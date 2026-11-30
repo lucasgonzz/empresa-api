@@ -425,13 +425,13 @@ SUMMARY;
      * Encabezado de la capa de la regla de envío del comercio (misión asistente-diario-20261128-envio). Va justo
      * antes del texto que escribió el dueño, que se pega tal cual en la línea siguiente.
      */
-    private const SHIPPING_RULE_INTRO = 'Regla de envío del negocio (la escribió el dueño y es lo único que podés decir sobre costos de envío):';
+    private const SHIPPING_RULE_INTRO = 'Regla de envío del negocio (la escribió el dueño; el sistema se la pasa al cliente, vos no la repitas):';
 
     /**
-     * Consigna que sigue a la regla de envío del dueño: se copia palabra por palabra (el filtro sólo deja pasar
-     * oraciones literales de la regla), sin cálculos y derivando al equipo lo que la regla no nombra.
+     * Consigna que sigue a la regla de envío del dueño: el modelo NO la repite ni calcula costos de envío; el sistema
+     * se la agrega al cliente, literal, cuando pregunta por envío (`agregar_regla_de_envio`).
      */
-    private const SHIPPING_RULE_INSTRUCTIONS = 'Si el cliente pregunta por el envío, copiale la o las oraciones de esa regla que correspondan, palabra por palabra, cada una como una oración aparte y sin agregarles nada adelante ni atrás, al final de tu respuesta y después de los precios de los productos. No calcules si su pedido o su localidad entran en una condición de la regla, no la apliques a su monto y no informes ningún costo de envío, peaje, envío gratis ni total con envío que no esté escrito así en la regla. Si su localidad o su caso no están nombrados en la regla, decile que el costo de envío lo confirma el equipo y terminá con [CONSULTA:cotizar envío y total].';
+    private const SHIPPING_RULE_INSTRUCTIONS = 'El sistema le pasa al cliente la regla de envío del negocio, tal cual, al final de tu mensaje. No la repitas, no la resumas, no la apliques ni calcules costos de envío, peaje ni totales con envío. Si el cliente pregunta por el envío, decilo en una línea: "Le paso nuestra regla de envío"; si no, no digas nada.';
 
     /**
      * Consigna de alternativas (ticket 172): ante un pedido genérico («una amoladora») el agente ofrece las

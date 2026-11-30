@@ -59,10 +59,10 @@ class Regla_de_envio_del_comercio_Test extends TestCase
     const REGLA_UNA_LINEA = 'Sin cargo desde $80.000 en Córdoba capital, $7.000 debajo, peaje en La Calera/Villa Allende/Carlos Paz.';
 
     /** Encabezado exacto de la capa de la regla en el prompt (PLAN §2.3). */
-    const INTRO = 'Regla de envío del negocio (la escribió el dueño y es lo único que podés decir sobre costos de envío):';
+    const INTRO = 'Regla de envío del negocio (la escribió el dueño; el sistema se la pasa al cliente, vos no la repitas):';
 
     /** Instrucciones exactas de la capa de la regla en el prompt (PLAN §2.3). */
-    const INSTRUCCIONES = 'Si el cliente pregunta por el envío, copiale la o las oraciones de esa regla que correspondan, palabra por palabra, cada una como una oración aparte y sin agregarles nada adelante ni atrás, al final de tu respuesta y después de los precios de los productos. No calcules si su pedido o su localidad entran en una condición de la regla, no la apliques a su monto y no informes ningún costo de envío, peaje, envío gratis ni total con envío que no esté escrito así en la regla. Si su localidad o su caso no están nombrados en la regla, decile que el costo de envío lo confirma el equipo y terminá con [CONSULTA:cotizar envío y total].';
+    const INSTRUCCIONES = 'El sistema le pasa al cliente la regla de envío del negocio, tal cual, al final de tu mensaje. No la repitas, no la resumas, no la apliques ni calcules costos de envío, peaje ni totales con envío. Si el cliente pregunta por el envío, decilo en una línea: "Le paso nuestra regla de envío"; si no, no digas nada.';
 
     /** @var User */
     protected $comercio;
