@@ -209,4 +209,52 @@ class CifrasDeArticulosIaHelperTest extends TestCase
         $this->assertSame([], CifrasDeArticulosIaHelper::sin_respaldo('Pagaste $20.000 de gastos en la caja.', []));
         $this->assertSame([], CifrasDeArticulosIaHelper::sin_respaldo('Los clientes que te deben suman $2.000.000 y la factura salió $15.000.', []));
     }
+
+    /**
+     * 🔴 R2 revisión: la caja de PLATA (entraron, hay, saldo, efectivo…) y los promedios no son precios de artículos.
+     *
+     * @test
+     */
+    public function la_caja_de_plata_y_los_promedios_no_se_verifican_como_precios()
+    {
+        $this->assertSame([], CifrasDeArticulosIaHelper::sin_respaldo('Entre efectivo y transferencias entraron $80.000 a la caja.', [50000, 30000]));
+        $this->assertSame([], CifrasDeArticulosIaHelper::sin_respaldo('En la caja hay $80.000 en total.', [50000, 30000]));
+        $this->assertSame([], CifrasDeArticulosIaHelper::sin_respaldo('Del cierre de la caja salieron $15.000.', []));
+        $this->assertSame([], CifrasDeArticulosIaHelper::sin_respaldo('El precio promedio de venta del mes fue $1.200.', []));
+
+        // La caja de un ARTÍCULO sigue siendo precio de artículo.
+        $this->assertSame(['precio:46023'], $this->resumen(CifrasDeArticulosIaHelper::sin_respaldo('La caja de 6 sale $46.023.', [6])));
+        $this->assertSame(['precio:46023'], $this->resumen(CifrasDeArticulosIaHelper::sin_respaldo('Sale $46.023 la caja.', [6])));
+    }
+
+    /**
+     * 🔴 R2 revisión: un precio calculado con un porcentaje (IVA, descuento, recargo) sobre UNA cifra del turno, o la
+     * diferencia o suma de dos cifras del turno (margen por unidad), tiene respaldo.
+     *
+     * @test
+     */
+    public function un_precio_calculado_desde_cifras_del_turno_tiene_respaldo()
+    {
+        $this->assertSame([], CifrasDeArticulosIaHelper::sin_respaldo('Con el 21% de IVA el Bolso sale $12.100.', [10000, 21]));
+        $this->assertSame([], CifrasDeArticulosIaHelper::sin_respaldo('Con 10% de descuento la caja sale $9.000.', [10000, 10]));
+        $this->assertSame([], CifrasDeArticulosIaHelper::sin_respaldo('Si le aplicás un 20% de recargo sale $12.000.', [10000, 20]));
+        // El IVA (21 o 10,5) vale aunque nadie lo haya dicho.
+        $this->assertSame([], CifrasDeArticulosIaHelper::sin_respaldo('Con IVA el Bolso sale $12.100.', [10000]));
+        $this->assertSame([], CifrasDeArticulosIaHelper::sin_respaldo('Con IVA reducido el Bolso sale $11.050.', [10000]));
+        $this->assertSame([], CifrasDeArticulosIaHelper::sin_respaldo('Margen: lo comprás a $8.000 y lo vendés a $10.000, te quedan $2.000 por unidad.', [8000, 10000]));
+        $this->assertSame([], CifrasDeArticulosIaHelper::sin_respaldo('Los dos juntos salen $18.000.', [8000, 10000]));
+    }
+
+    /**
+     * 🔴 R2 revisión: abrir el respaldo no tapa el caso real ni un precio sin relación con las cifras.
+     *
+     * @test
+     */
+    public function el_respaldo_por_calculo_no_tapa_el_caso_real()
+    {
+        $real = CifrasDeArticulosIaHelper::sin_respaldo('Hay *10 unidades*, a $18.856 de venta.', [2, 31282.35]);
+
+        $this->assertSame(['stock:10', 'precio:18856'], $this->resumen($real));
+        $this->assertSame(['precio:46023'], $this->resumen(CifrasDeArticulosIaHelper::sin_respaldo('El Bolso Zeta ZT-QB109 sale $46.023.', [2, 31282.35])));
+    }
 }
