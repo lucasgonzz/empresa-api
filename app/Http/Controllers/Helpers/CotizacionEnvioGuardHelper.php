@@ -644,44 +644,72 @@ class CotizacionEnvioGuardHelper
     }
 
     /**
-     * Preguntas y sustantivos de envío o entrega a domicilio en el texto del CLIENTE (ya sin acentos y en
-     * minúsculas). ESTRICTO: no cuentan los verbos sueltos sobre documentos, stock o pagos («enviame la lista»,
-     * «te envío el comprobante», «¿traen Fernet?», «¿entregan factura?»).
+     * Sustantivos y palabras propias del envío (texto ya sin acentos y en minúsculas). No los afectan las
+     * exclusiones de documentos o negociación: «envíos», «delivery», «domicilio», «peaje», «flete», «reparten»…
      */
-    const PATRONES_PREGUNTA_POR_ENVIO = [
-        // Sustantivo: «envíos», «el envío», «hacen envío», «costo de envío», o «Envío a…» al empezar.
+    const PATRONES_ENVIO_SUSTANTIVOS = [
+        // «envíos», «el envío», «hacen envío», «costo de envío», o «Envío a…» al empezar.
         '/\benvios\b/u',
         '/\b(?:el|un|de|del|con|sin|por|al|hay|hacen|hace|tiene|tienen|su|ese|este|cuanto\s+es\s+el)\s+envio\b/u',
         '/^\W*envio\s*(?:a|gratis|con|sin|hasta|por|\?|$)/u',
         '/\b(?:pago|pagar|pagas|pagan|pagamos|cobran|cobras|cobra|incluye|incluido|incluyen)\s+(?:el\s+|de\s+|por\s+)?envio\b/u',
-        // Palabras propias del reparto.
-        '/\b(?:delivery|domicilio|peajes?|fletes?|cadetes?|reparto|repartidor\w*)\b/u',
-        // «¿llegan a / hasta…?», «hasta dónde llegan / entregan / mandan».
-        '/\bllegan\s+(?:a|hasta)\b/u',
-        '/\bhasta\s+donde\s+(?:llegan|entregan|mandan|envian|llevan|traen)\b/u',
-        // «¿mandan / llevan / traen / entregan a|hasta|en…?», «¿envían a…?».
-        '/\b(?:mandan|llevan|traen|entregan|envian|acercan|alcanzan)\s+(?:a|hasta|en)\b/u',
-        // «(me) lo traen / acercan / alcanzan / llevan / mandan / envían / dejan / entregan».
-        '/\b(?:me\s+)?(?:lo|la|los|las)\s+(?:traen|acercan|alcanzan|llevan|mandan|envian|entregan|traigan|acerquen|alcancen|lleven|manden|envien|entreguen)\b/u',
-        // «¿me lo pueden mandar / enviar / traer…?» y «¿pueden traérmelo / entregarlo?» (con el pronombre del producto).
-        '/\bme\s+(?:lo|la|los|las)\s+(?:pueden|podrian|puede|podes)\s+(?:mandar|enviar|traer|llevar|acercar|alcanzar|entregar)\b/u',
-        '/\b(?:pueden|podrian|puede|podes)\s+(?:mandar|enviar|traer|llevar|acercar|alcanzar|entregar)(?:me)?(?:lo|la|los|las)\b/u',
-        // «¿envían al interior?», «¿envían por Andreani?».
-        '/\b(?:envian|mandan)\s+(?:al|por)\b/u',
+        // Palabras propias del reparto: «delivery», «a domicilio», «peaje», «flete», «cadete», «reparten / repartís», «hacen entregas».
+        '/\b(?:delivery|domicilio|peajes?|fletes?|cadetes?|repart\w*)\b/u',
+        '/\b(?:hacen|hace|tienen|tiene|hay|con)\s+entregas?\b/u',
+    ];
+
+    /**
+     * Preguntas con VERBOS de envío (texto ya sin acentos y en minúsculas): «¿me lo mandan / mandás / traés…?»,
+     * «¿llegan a…?», «mandámelo», «¿lo podés traer?», «cuánto cobran por llevarlo». Ceden ante las exclusiones de
+     * `PATRONES_EXCLUSION_DE_ENVIO` (documentos, negociación, reposición de stock).
+     */
+    const PATRONES_ENVIO_VERBOS = [
+        // «¿llegan / llegás a / hasta…?», «hasta dónde llegan / entregan / mandan».
+        '/\b(?:llegan|llegas)\s+(?:a|hasta)\b/u',
+        '/\bhasta\s+donde\s+(?:llegan|llegas|entregan|mandan|envian|llevan|traen)\b/u',
+        // «¿mandan / mandás / llevan / traen / entregan / envían a|hasta|en…?».
+        '/\b(?:mandan|mandas|llevan|llevas|traen|traes|entregan|entregas|envian|envias|acercan|acercas|alcanzan|alcanzas)\s+(?:a|hasta|en)\b/u',
+        '/\b(?:envian|envias|mandan|mandas)\s+(?:al|por)\b/u',
+        // «(me) lo traen / traés / acercan…» y subjuntivos (traigan / traigas…).
+        '/\b(?:me\s+)?(?:lo|la|los|las)\s+(?:traen|traes|acercan|acercas|alcanzan|alcanzas|llevan|llevas|mandan|mandas|envian|envias|entregan|entregas|traigan|traigas|acerquen|acerques|alcancen|alcances|lleven|lleves|manden|mandes|envien|envies|entreguen|entregues)\b/u',
+        // «¿(me) lo pueden / podés / podrías mandar / enviar / traer…?» y «¿pueden traérmelo / entregarlo?».
+        '/\b(?:me\s+)?(?:lo|la|los|las)\s+(?:pueden|podrian|puede|podes|podrias|podria)\s+(?:mandar|enviar|traer|llevar|acercar|alcanzar|entregar)\b/u',
+        '/\b(?:pueden|podrian|puede|podes|podrias|podria)\s+(?:mandar|enviar|traer|llevar|acercar|alcanzar|entregar)(?:me)?(?:lo|la|los|las)\b/u',
+        '/\b(?:podes|podrias|pueden|podrian)\s+(?:mandar|enviar|traer|llevar|acercar|alcanzar|entregar)\s+(?:a|hasta|al|en)\b/u',
+        // Imperativo con enclítico: «mandámelo», «traémelo», «llevámelo».
+        '/\b(?:manda|trae|lleva|acerca|envia|alcanza|entrega)me(?:lo|la|los|las)\b/u',
         // «¿pueden acercarlo / alcanzarlo / llevarlo / mandarlo a casa?».
         '/\b(?:acercar|alcanzar|llevar|mandar|traer|entregar)(?:lo|la|los|las|me)?\s+(?:a|hasta)\s+(?:mi\s+|la\s+|el\s+|su\s+)?(?:casa|domicilio|obra|local|negocio|oficina|direccion)\b/u',
-        // «cuánto sale / cobran por llevarlo / mandarlo / traerlo / enviarlo / el envío».
+        // «cuánto sale / cobran por llevarlo / mandarlo / traerlo / enviarlo».
         '/\bcuanto\s+(?:cobran|cobras|sale|cuesta|es)\b[^?.!]{0,30}\b(?:llevar(?:lo|la|los|las)|mand|traer|trae|envi|acerc|alcanz|traslad)\w*/u',
         '/\bcobran\s+(?:por\s+)?(?:llevar(?:lo|la|los|las)|mand|traer|envi|acerc)\w*/u',
-        // «¿lo pasan a buscar o hay que retirar?».
+        // «¿lo pasan a buscar o hay que retirar?», «me lo dejan en la puerta».
         '/\bpasan\s+a\s+buscar\b/u',
         '/\bhay\s+que\s+retirar\b/u',
         '/\bme\s+(?:lo|la|los|las)\s+dejan\s+en\b/u',
     ];
 
     /**
+     * Exclusiones de las preguntas con verbos (texto sin acentos y en minúsculas): si el texto trae cualquiera de
+     * estas, «me lo mandan» no habla de un envío sino de un documento, de una negociación o de stock. Ganan sobre
+     * `PATRONES_ENVIO_VERBOS`, pero no sobre los sustantivos.
+     */
+    const PATRONES_EXCLUSION_DE_ENVIO = [
+        // Canal o formato de un documento: por mail / WhatsApp, en PDF / Excel / lista / foto / archivo.
+        '/\bpor\s+(?:mail|e-?mail|correo|whatsapp|wpp|wsp|mensaje|chat|telegram)\b/u',
+        '/\ben\s+(?:pdf|excel|xls\w*|word|lista|listado|foto|fotos|archivo|imagen)\b/u',
+        // El documento como objeto.
+        '/\b(?:factura|facturas|presupuesto|lista|listado|comprobante|cbu|alias|catalogo|cotizacion|ticket|remito)\b/u',
+        // Negociación: «me lo dejan en $15.000 / en 3 cuotas».
+        '/\b(?:dejan|dejas|dejes|dejen)\b[^?.!]{0,15}(?:\$\s*\d|\d+\s*cuotas|cuotas)/u',
+        // Reposición de stock: «me los traen de nuevo / más stock / en stock».
+        '/\b(?:traen|traes|traigan|traigas|reponen)\b[^?.!]{0,20}\b(?:de\s+nuevo|otra\s+vez|stock)\b/u',
+    ];
+
+    /**
      * ¿El texto del CLIENTE pregunta o habla del envío? Sirve para que el sistema le pase la regla de envío del
-     * comercio (misión asistente-diario-20261128-envio). Estricto: ver `PATRONES_PREGUNTA_POR_ENVIO`.
+     * comercio (misión asistente-diario-20261128-envio). Estricto: ver `PATRONES_ENVIO_SUSTANTIVOS`,
+     * `PATRONES_ENVIO_VERBOS` y `PATRONES_EXCLUSION_DE_ENVIO`.
      *
      * @param  string  $texto  Mensajes del cliente de este turno, unidos.
      * @return bool
@@ -693,7 +721,21 @@ class CotizacionEnvioGuardHelper
         // «te envío…», «me lo envío…» es el verbo en primera persona (un comprobante, un total), no el sustantivo.
         $texto = (string) preg_replace('/\b(?:te|le|les|me|nos)\s+(?:lo\s+|la\s+|los\s+|las\s+)?envio\b/u', ' ', $texto);
 
-        foreach (self::PATRONES_PREGUNTA_POR_ENVIO as $patron) {
+        // Los sustantivos de envío cuentan siempre.
+        foreach (self::PATRONES_ENVIO_SUSTANTIVOS as $patron) {
+            if (preg_match($patron, $texto)) {
+                return true;
+            }
+        }
+
+        // Los verbos ceden ante un documento, una negociación o una reposición de stock en el mismo texto.
+        foreach (self::PATRONES_EXCLUSION_DE_ENVIO as $patron) {
+            if (preg_match($patron, $texto)) {
+                return false;
+            }
+        }
+
+        foreach (self::PATRONES_ENVIO_VERBOS as $patron) {
             if (preg_match($patron, $texto)) {
                 return true;
             }
