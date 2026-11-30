@@ -163,4 +163,50 @@ class CifrasDeArticulosIaHelperTest extends TestCase
             $this->assertTrue($esta, 'Faltó la cifra ' . $esperada . ' en ' . json_encode($cifras));
         }
     }
+
+    /**
+     * 🔴 R2.3: un precio suelto de un artículo (sin stock al lado) sin respaldo se detecta; con respaldo no.
+     *
+     * @test
+     */
+    public function un_precio_suelto_de_un_articulo_sin_respaldo_se_detecta()
+    {
+        $this->assertSame(['precio:46023'], $this->resumen(
+            CifrasDeArticulosIaHelper::sin_respaldo('El Bolso Zeta ZT-QB109 sale $46.023.', [2, 31282.35])
+        ));
+
+        $this->assertSame(['precio:46023'], $this->resumen(
+            CifrasDeArticulosIaHelper::sin_respaldo('El precio de venta es $46.023 cada una.', [])
+        ));
+
+        $this->assertSame([], CifrasDeArticulosIaHelper::sin_respaldo('El Bolso Zeta ZT-QB109 sale $31.282.', self::CIFRAS_DEL_BOLSO));
+    }
+
+    /**
+     * 🔴 R2.4: el precio suelto derivado por presentación (caja de 6 a $63.000, botella a $10.500) tiene respaldo.
+     *
+     * @test
+     */
+    public function un_precio_suelto_derivado_por_presentacion_tiene_respaldo()
+    {
+        $this->assertSame([], CifrasDeArticulosIaHelper::sin_respaldo('La botella sale $10.500.', [6, 63000]));
+
+        $this->assertSame(['precio:10501'], $this->resumen(
+            CifrasDeArticulosIaHelper::sin_respaldo('La botella sale $10.501.', [6, 63000])
+        ));
+    }
+
+    /**
+     * 🔴 R2.5: ventas, deudas, gastos y totales de comprobantes no son precios de artículos, aunque digan «sale» o «precio».
+     *
+     * @test
+     */
+    public function los_montos_que_no_son_de_articulos_no_se_verifican_como_precios()
+    {
+        $this->assertSame([], CifrasDeArticulosIaHelper::sin_respaldo('Hoy vendiste $3.811.087 en total.', []));
+        $this->assertSame([], CifrasDeArticulosIaHelper::sin_respaldo('Te deben $112.666 en la cuenta corriente.', []));
+        $this->assertSame([], CifrasDeArticulosIaHelper::sin_respaldo('El total de la venta N° 1234 es $55.000.', []));
+        $this->assertSame([], CifrasDeArticulosIaHelper::sin_respaldo('Pagaste $20.000 de gastos en la caja.', []));
+        $this->assertSame([], CifrasDeArticulosIaHelper::sin_respaldo('Los clientes que te deben suman $2.000.000 y la factura salió $15.000.', []));
+    }
 }
