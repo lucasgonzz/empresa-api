@@ -156,19 +156,12 @@ class CotizacionEnvioGuardHelper
      * que el equipo confirma el envío y el total (si no, se leía dos veces).
      *
      * @param  string  $cuerpo  Texto ya sin marcadores internos.
-     * Misión asistente-diario-20261128-envio: con una regla de envío cargada por el dueño (`$regla_de_envio`), una
-     * oración del modelo sólo se rescata si es UNA oración de la regla copiada tal cual (nada de paráfrasis,
-     * recortes ni cálculos), y además el filtro cierra dos formas elípticas sin la palabra «envío» («A Villa Allende
-     * también sin cargo», «Para Río Cuarto son $9.000» tras una oración de envío). Sin regla ('' por defecto) el
-     * comportamiento es exactamente el de siempre.
-     *
      * @param  array<int, string>  $dichos_del_negocio  Textos de los mensajes que escribió una persona del negocio en
      *                                                  este chat (vacío = el filtro de siempre).
-     * @param  string  $regla_de_envio  Regla de envío que cargó el dueño ('' = sin regla).
      * @return array{body: string, derivo: bool, frases: int}
      *         `frases` es la cantidad de oraciones sacadas.
      */
-    public static function revisar(string $cuerpo, array $dichos_del_negocio = [], string $regla_de_envio = ''): array
+    public static function revisar(string $cuerpo, array $dichos_del_negocio = []): array
     {
         $sin_cambios = ['body' => $cuerpo, 'derivo' => false, 'frases' => 0];
 
@@ -195,11 +188,6 @@ class CotizacionEnvioGuardHelper
         $conservadas = [];
         $frases      = 0;
 
-        // Modo regla: sólo con una regla de envío no vacía.
-        $regla_de_envio = trim($regla_de_envio);
-        $modo_regla     = $regla_de_envio !== '';
-        $datos_regla    = $modo_regla ? self::datos_de_la_regla($regla_de_envio) : [];
-
         $previo = '';
 
         foreach ($unidades as $unidad) {
@@ -210,10 +198,7 @@ class CotizacionEnvioGuardHelper
             $anterior = $previo;
             $previo   = $texto;
 
-            if (trim($texto) === ''
-                || ! self::es_cotizacion($texto, $anterior, $datos_regla)
-                || self::lo_dijo_el_comercio($texto, $dichos_del_negocio)
-                || ($modo_regla && self::lo_dijo_el_comercio($texto, [$regla_de_envio], true))) {
+            if (trim($texto) === '' || ! self::es_cotizacion($texto, $anterior) || self::lo_dijo_el_comercio($texto, $dichos_del_negocio)) {
                 $conservadas[] = [$texto, $separador];
                 continue;
             }
@@ -326,21 +311,13 @@ class CotizacionEnvioGuardHelper
      * Un total no se rescata con un importe de envío.
      *
      * @param  string  $oracion  La oración del modelo.
-     * Con `$solo_textual` (la regla de envío del dueño) se evalúa ÚNICAMENTE el criterio (0), antes del corte por
-     * importe no legible: la regla sólo vale copiada tal cual, y una oración literal con «ochenta mil» pasa.
-     *
      * @param  array<int, string>  $dichos_del_negocio  Mensajes que escribió una persona del negocio.
-     * @param  bool  $solo_textual  true = sólo la misma oración, nunca la comparación por contenido.
      * @return bool
      */
-    private static function lo_dijo_el_comercio(string $oracion, array $dichos_del_negocio, bool $solo_textual = false): bool
+    private static function lo_dijo_el_comercio(string $oracion, array $dichos_del_negocio): bool
     {
         if (! count($dichos_del_negocio)) {
             return false;
-        }
-
-        if ($solo_textual) {
-            return self::es_oracion_literal($oracion, $dichos_del_negocio);
         }
 
         // En la oración del MODELO no se clasifica el papel: todo importe suyo se trata como costo de envío.
@@ -393,141 +370,6 @@ class CotizacionEnvioGuardHelper
 
                 // (2) Cada cifra del modelo, como costo, en esta misma oración del comercio.
                 if ($es_importe && self::importes_incluidos($importes, self::importes_con_papel($frase))) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
-    /** (a) Vocabulario de envío y entrega (texto ya sin acentos y en minúsculas). */
-    const PATRON_TEMA_ENVIO = '/\b(?:envi\w*|mandamos|mandar|llev(?:o|amos|ar|arlo|arla|arte)|entreg\w*|domicilio|peajes?|fletes?|cadetes?|reparto|delivery|despacho\w*|retiro|retirar)\b/u';
-
-    /** (b) Vocabulario de costo y gratuidad (texto ya sin acentos y en minúsculas). */
-    const PATRON_TEMA_COSTO = '/\b(?:gratis|gratuit\w*|sin\s+(?:cargo|costo|recargo)|no\s+(?:cuesta\w*|hay\s+(?:costo|cargo|peaje)|paga\w*|pagas|vas\s+a\s+pagar|cobr\w*)|incluid[oa]s?|bonific\w*|cero|corre\s+por\s+(?:nuestra\s+)?cuenta|por\s+nuestra\s+cuenta|se\s+cobra\w*|cobramos|cobra\w*|costos?|cuest\w*|(?:te|le|les)\s+sal(?:e|en)|tarifas?|nada\s+mas|nada\s+adicional|adicional)\b/u';
-
-    /** (e) Referencia a la regla o al pedido del cliente (texto ya sin acentos y en minúsculas). */
-    const PATRON_TEMA_REFERENCIA = '/\b(?:es[ea]\s+(?:condicion|regla|monto)|esta\s+condicion|califica\w*|entra\w*|llegas?|llega\w*|aplica\w*|corresponde\w*|(?:su|tu)\s+(?:pedido|compra)\b[^.!?]{0,40}\b(?:supera|cumple|alcanza))\b/u';
-
-    /**
-     * (e, débil) «también», «es igual», «lo mismo»: charla común por sí solas. Sólo cuentan con (b), (c) o (d) en la
-     * misma oración, o si vienen justo después de una oración literal de la regla (texto sin acentos y en minúsculas).
-     */
-    const PATRON_TEMA_REFERENCIA_DEBIL = '/\b(?:tambien|es\s+igual|lo\s+mismo)\b/u';
-
-    /**
-     * Qué palabras de la regla del dueño no son lugares: conectores y vocabulario de compra que, tomados como
-     * «lugar», derivarían charla común («las compras», «menos de 5 unidades»).
-     */
-    const PALABRAS_NO_LUGAR_DE_LA_REGLA = ['compra', 'compras', 'menos', 'mas', 'suma', 'debajo', 'encima', 'monto', 'pedido', 'pedidos'];
-
-    /**
-     * Extrae de la regla del dueño lo que la identifica, sin nada fijo en el código: los lugares (palabras con
-     * contenido que no son vocabulario de envío ni de costo ni conectores) y las cifras (sólo dígitos).
-     *
-     * @param  string  $regla  Regla de envío ya recortada.
-     * @return array{lugares: array<int, string>, cifras: array<int, string>, regla: string}
-     */
-    private static function datos_de_la_regla(string $regla): array
-    {
-        // Palabras con contenido de la regla, sin las que ya cubre el vocabulario de envío o de costo.
-        $lugares = [];
-        foreach (self::palabras_con_contenido($regla) as $palabra) {
-            if (strlen($palabra) < 3 || in_array($palabra, self::PALABRAS_NO_LUGAR_DE_LA_REGLA, true)
-                || preg_match(self::PATRON_TEMA_ENVIO, $palabra) || preg_match(self::PATRON_TEMA_COSTO, $palabra)) {
-                continue;
-            }
-            $lugares[] = $palabra;
-        }
-
-        return ['lugares' => $lugares, 'cifras' => self::cifras_de($regla), 'regla' => $regla];
-    }
-
-    /**
-     * Las cifras de un texto, sólo con sus dígitos (un importe con puntos de miles queda como número corrido), sin repetidas.
-     *
-     * @param  string  $texto
-     * @return array<int, string>
-     */
-    private static function cifras_de(string $texto): array
-    {
-        preg_match_all('/\d[\d.,]*/u', $texto, $encontradas);
-
-        $cifras = [];
-        foreach ($encontradas[0] as $numero) {
-            $digitos = (string) preg_replace('/\D/', '', $numero);
-            if ($digitos !== '') {
-                $cifras[] = $digitos;
-            }
-        }
-
-        return array_values(array_unique($cifras));
-    }
-
-    /**
-     * Modo regla: ¿la oración toca el tema envío? Sí si cumple alguna de: (a) vocabulario de envío o entrega,
-     * (b) vocabulario de costo o gratuidad, (c) nombra un lugar de la regla, (d) trae una cifra de la regla o
-     * (e) se refiere a la regla o al pedido del cliente. Las derivaciones («lo confirma el equipo») sin
-     * gratuidad ni importe no cuentan: son lo que el filtro y el modelo tienen que decir.
-     *
-     * @param  string  $oracion  Oración del modelo.
-     * @param  array  $datos_regla  Salida de `datos_de_la_regla`.
-     * @param  string  $anterior  Unidad inmediatamente anterior ('' si no hay): sirve para «también» y similares.
-     * @return bool
-     */
-    private static function toca_el_tema_envio(string $oracion, array $datos_regla, string $anterior = ''): bool
-    {
-        $texto = self::sin_acentos(mb_strtolower($oracion));
-
-        // La derivación al equipo (la frase fija o la del modelo): sin gratuidad ni importe ni cifra, no cotiza.
-        $es_derivacion = preg_match('/\b(?:confirm\w*|cotiz\w*)\b/u', $texto) && preg_match('/\bequipo\b/u', $texto)
-            && ! preg_match(self::PATRON_GRATUIDAD, $oracion) && ! preg_match(self::PATRON_IMPORTE, $oracion)
-            && ! preg_match('/\d/', $texto);
-
-        if ($es_derivacion) {
-            return false;
-        }
-
-        if (preg_match(self::PATRON_TEMA_ENVIO, $texto) || preg_match(self::PATRON_TEMA_COSTO, $texto)
-            || preg_match(self::PATRON_TEMA_REFERENCIA, $texto)) {
-            return true;
-        }
-
-        // (c) Un lugar nombrado en la regla y (d) una cifra de la regla.
-        $con_lugar = (bool) count(array_intersect(self::palabras_de($oracion), $datos_regla['lugares']));
-        $con_cifra = (bool) count(array_intersect(self::cifras_de($oracion), $datos_regla['cifras']));
-
-        if ($con_lugar || $con_cifra) {
-            return true;
-        }
-
-        // (e, débil) Sólo si viene justo después de una oración literal de la regla.
-        return (bool) preg_match(self::PATRON_TEMA_REFERENCIA_DEBIL, $texto)
-            && trim($anterior) !== '' && self::es_oracion_literal($anterior, [$datos_regla['regla']]);
-    }
-
-    /**
-     * ¿La oración es, normalizada, una de las oraciones de estos textos? (criterio (0), sin comparar contenido).
-     *
-     * @param  string  $oracion  La oración del modelo.
-     * @param  array<int, string>  $textos  Textos cuyas oraciones valen (la regla de envío del dueño).
-     * @return bool
-     */
-    private static function es_oracion_literal(string $oracion, array $textos): bool
-    {
-        // La oración del modelo, normalizada ('' no es literal de nada).
-        $textual = self::normalizar_oracion($oracion);
-
-        foreach ($textos as $texto) {
-            $frases = preg_split(self::PATRON_CORTE, (string) $texto, -1, PREG_SPLIT_NO_EMPTY);
-
-            if ($frases === false) {
-                continue;
-            }
-
-            foreach ($frases as $frase) {
-                if ($textual !== '' && $textual === self::normalizar_oracion($frase)) {
                     return true;
                 }
             }
@@ -711,15 +553,10 @@ class CotizacionEnvioGuardHelper
      *      cuenta como cotización. Falso positivo esperable: «Hacemos envíos. Son $X las 2 botellas.»
      *
      * @param  string  $oracion
-     *  (R, sólo en modo regla) con una regla de envío cargada: la oración toca el tema envío (ver
-     *      `toca_el_tema_envio`) o trae un importe y la unidad anterior habla de envío, sin exigir que continúe su
-     *      costo («Hacemos envíos a toda la provincia. A Río Cuarto son $9.000.»).
-     *
      * @param  string  $anterior  Oración o línea inmediatamente anterior, tal como llegó ('' si no hay).
-     * @param  array  $datos_regla  Lugares y cifras de la regla de envío (`datos_de_la_regla`); vacío = sin regla.
      * @return bool
      */
-    private static function es_cotizacion(string $oracion, string $anterior = '', array $datos_regla = []): bool
+    private static function es_cotizacion(string $oracion, string $anterior = ''): bool
     {
         $importe = (bool) preg_match(self::PATRON_IMPORTE, $oracion);
         $numero  = $importe || (bool) preg_match(self::PATRON_NUMERO_PELADO, $oracion);
@@ -773,18 +610,6 @@ class CotizacionEnvioGuardHelper
             }
         }
 
-        // Modo regla (ronda 2): toda oración que toque el tema envío se trata como cotización; las literales de la
-        // regla se rescatan después en `revisar`. R2 sigue: un importe tras una oración que habla de envío.
-        if (count($datos_regla)) {
-            if (self::toca_el_tema_envio($oracion, $datos_regla, $anterior)) {
-                return true;
-            }
-
-            if ($importe && trim($anterior) !== '' && preg_match(self::PATRON_ENVIO, $anterior)) {
-                return true;
-            }
-        }
-
         return false;
     }
 
@@ -816,5 +641,24 @@ class CotizacionEnvioGuardHelper
             && preg_match(self::PATRON_ROTULO_DE_COSTO, $sin_formato);
 
         return $es_rotulo && preg_match(self::PATRON_LINEA_ROTULADA, $oracion);
+    }
+
+    /**
+     * Formas de preguntar por el envío que `PATRON_ENVIO` no cubre: «¿me lo traen?», «¿mandan a…?», «cuánto sale
+     * mandar», «¿llevan a…?», «¿entregan?». No incluye «llevar» ni «llevo» sueltos: «quiero llevar 2» es una compra.
+     */
+    const PATRON_PREGUNTA_POR_ENVIO = '/\b(?:env[ií]\w*|mand(?:an|ar|as|[aá]s|amos|en)|llev(?:an|[aá]s|en)|tra(?:en|er|[eé]s)|entreg\w*|trasl[aá]d\w*|repart\w*|despach\w*|cadete)\b/iu';
+
+    /**
+     * ¿El texto del CLIENTE pregunta o habla del envío? Sirve para que el sistema le pase la regla de envío del
+     * comercio (misión asistente-diario-20261128-envio). Reutiliza `PATRON_ENVIO` (envío, flete, peaje, domicilio,
+     * delivery…) y suma las formas de pregunta de `PATRON_PREGUNTA_POR_ENVIO`.
+     *
+     * @param  string  $texto  Mensajes del cliente de este turno, unidos.
+     * @return bool
+     */
+    public static function pregunta_por_envio(string $texto): bool
+    {
+        return (bool) (preg_match(self::PATRON_ENVIO, $texto) || preg_match(self::PATRON_PREGUNTA_POR_ENVIO, $texto));
     }
 }

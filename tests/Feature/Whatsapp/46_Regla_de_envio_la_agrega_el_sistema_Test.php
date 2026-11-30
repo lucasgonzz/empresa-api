@@ -293,6 +293,9 @@ class Regla_de_envio_la_agrega_el_sistema_Test extends TestCase
         $mensaje = $this->correr_job($chat);
         $this->assertSame('Sí, tenemos Malbec.', $mensaje->body, 'Ya salió y no volvió a preguntar: sin bloque.');
 
+        // La respuesta anterior quedó 'a_confirmar' (el job se omite si hay una esperando): se la da por enviada.
+        WhatsappChatMessage::where('whatsapp_chat_id', $chat->id)->update(['ai_status' => null]);
+
         $this->mensaje($chat, 'in', 'Y el envío a Carlos Paz, ¿cómo es?');
         $this->texto_de_la_ia = 'Te paso la regla otra vez.';
         $mensaje = $this->correr_job($chat);

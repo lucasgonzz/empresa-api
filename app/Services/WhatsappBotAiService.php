@@ -697,13 +697,12 @@ RULE;
             // Va acá, en el único lugar que produce el texto, para cubrir al job, a «Sugerir respuesta» y al
             // simulador sin que ninguno tenga que acordarse.
             if ($this->filters_shipping_quotes($config)) {
-                $resultado = $this->derivar_cotizacion(
-                    $resultado,
-                    $chat,
-                    self::human_replies_texts($history),
-                    $this->shipping_rule_text($config)
-                );
+                $resultado = $this->derivar_cotizacion($resultado, $chat, self::human_replies_texts($history));
             }
+
+            // Regla de envío del comercio (misión asistente-diario-20261128-envio): la agrega el SISTEMA, literal y
+            // DESPUÉS del filtro (así no se filtra), cuando el cliente pregunta por envío. El modelo no habla de costos.
+            $resultado = $this->agregar_regla_de_envio($resultado, $config, $history, $pending_customer_messages);
 
             if ($resultado['body'] === '') {
                 // El modelo contestó, pero la respuesta entera eran marcadores ([FOTO:...] y/o una marca de
@@ -741,14 +740,11 @@ RULE;
      * @param array<int, string> $human_replies Lo que escribió una persona del negocio en este chat (P8b): lo que
      *                                          el filtro no puede sacar porque ya lo dijo el comercio.
      *
-     * @param string $shipping_rule Regla de envío que cargó el dueño ('' = sin regla): el filtro la deja pasar sólo
-     *                              como oración literal.
-     *
      * @return array{body: string, bar_code: string, follow_up: string, follow_up_note: string}
      */
-    private function derivar_cotizacion(array $resultado, WhatsappChat $chat, array $human_replies = [], string $shipping_rule = ''): array
+    private function derivar_cotizacion(array $resultado, WhatsappChat $chat, array $human_replies = []): array
     {
-        $revision = CotizacionEnvioGuardHelper::revisar($resultado['body'], $human_replies, $shipping_rule);
+        $revision = CotizacionEnvioGuardHelper::revisar($resultado['body'], $human_replies);
 
         if (! $revision['derivo']) {
             return $resultado;
@@ -1549,6 +1545,71 @@ RULE;
         }
 
         return implode("\n\n", $blocks);
+    }
+
+    /**
+     * Encabezado fijo del bloque con que el sistema le pasa al cliente la regla de envío del comercio. Va en una
+     * constante para que el texto no se escriba en dos lugares (el bloque y la detección de «ya salió»).
+     */
+    private const SHIPPING_RULE_BLOCK_HEADER = 'Nuestra regla de envío:';
+
+    /**
+     * Cuántos mensajes salientes hacia atrás se mira para saber si el bloque de la regla ya salió.
+     */
+    private const SHIPPING_RULE_BLOCK_LOOKBACK = 10;
+
+    /**
+     * Con regla de envío cargada y el cliente preguntando por envío en este turno, deja la respuesta terminando en
+     * el bloque «Nuestra regla de envío:» más la regla tal cual (una sola vez por turno). Se llama DESPUÉS del
+     * filtro de cotizaciones: el bloque no se filtra. Si el bloque ya salió en los últimos mensajes salientes y el
+     * turno no es una pregunta nueva (el historial termina en un saliente, como en «Sugerir respuesta»), no se
+     * repite. Sin regla o sin pregunta, la respuesta queda como está.
+     *
+     * @param array{body: string, bar_code: string, follow_up: string, follow_up_note: string} $resultado
+     * @param WhatsappBotConfig $config Configuración del agente.
+     * @param \Illuminate\Support\Collection<int, WhatsappChatMessage> $history Historial del turno.
+     * @param string $pending_customer_messages Mensajes del cliente de este turno, unidos.
+     *
+     * @return array{body: string, bar_code: string, follow_up: string, follow_up_note: string}
+     */
+    private function agregar_regla_de_envio(array $resultado, WhatsappBotConfig $config, $history, string $pending_customer_messages): array
+    {
+        $regla = $this->shipping_rule_text($config);
+
+        if ($regla === '' || ! CotizacionEnvioGuardHelper::pregunta_por_envio($pending_customer_messages)) {
+            return $resultado;
+        }
+
+        $bloque = self::SHIPPING_RULE_BLOCK_HEADER . "\n" . $regla;
+
+        // Los últimos mensajes salientes del historial: ¿ya llevaban el bloque?
+        $ya_salio = false;
+        $vistos   = 0;
+        for ($index = $history->count() - 1; $index >= 0 && $vistos < self::SHIPPING_RULE_BLOCK_LOOKBACK; $index--) {
+            $message = $history->get($index);
+
+            if ($message->direction !== 'out') {
+                continue;
+            }
+
+            $vistos++;
+            if (strpos((string) $message->body, $bloque) !== false) {
+                $ya_salio = true;
+                break;
+            }
+        }
+
+        // ¿El historial termina en un mensaje del cliente? Entonces la pregunta de este turno es nueva y se contesta.
+        $ultimo        = $history->count() ? $history->get($history->count() - 1) : null;
+        $pregunta_nueva = ! is_null($ultimo) && $ultimo->direction === 'in';
+
+        if ($ya_salio && ! $pregunta_nueva) {
+            return $resultado;
+        }
+
+        $resultado['body'] = trim($resultado['body']) === '' ? $bloque : rtrim($resultado['body']) . "\n\n" . $bloque;
+
+        return $resultado;
     }
 
     /**
