@@ -581,6 +581,11 @@ RULE;
             // Capa de mixes, combos y promos (ticket 190): modo ('' | 'soft' | 'strict') y bloque de nota del turno.
             // En modo estricto (el cliente dijo «mix» o «combo») los artículos ajenos al pedido no llegan al modelo.
             $promos_layer = WhatsappAgentPromosHelper::for_turn($history, $pending_customer_messages, (int) $chat->user_id, $owner_user);
+            // Si el modo se heredó del mensaje anterior y el cliente pide otro producto, el turno va sin capa (P6).
+            if (WhatsappAgentPromosHelper::changed_topic($articles, $promos_layer)) {
+                Log::info('WhatsappBotAiService: el cliente cambió de tema después de un mix o combo; el turno va sin la capa de promos.', ['whatsapp_chat_id' => $chat->id]);
+                $promos_layer = ['mode' => '', 'block' => '', 'free_words' => [], 'from_previous' => false, 'topic_words' => []];
+            }
             $strict_mode  = $promos_layer['mode'] === 'strict';
             if ($strict_mode) {
                 $articles = WhatsappAgentPromosHelper::keep_strict_articles($articles, $promos_layer['free_words']);
