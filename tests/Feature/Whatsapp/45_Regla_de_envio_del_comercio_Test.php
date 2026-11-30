@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Whatsapp;
 
+use App\Http\Controllers\Helpers\CotizacionEnvioGuardHelper;
 use App\Jobs\GenerateWhatsappAiReplyJob;
 use App\Models\User;
 use App\Models\WhatsappBotConfig;
@@ -229,6 +230,18 @@ class Regla_de_envio_del_comercio_Test extends TestCase
     }
 
     /**
+     * El bloque que agrega el sistema cuando el cliente pregunta por envío (REVISION-2): encabezado fijo más la regla
+     * tal cual.
+     *
+     * @param  string  $regla
+     * @return string
+     */
+    protected function bloque($regla)
+    {
+        return 'Nuestra regla de envío:' . "\n" . $regla;
+    }
+
+    /**
      * El `system` del último payload que viajó a Anthropic.
      *
      * @return string
@@ -437,20 +450,21 @@ class Regla_de_envio_del_comercio_Test extends TestCase
      */
     public function test_la_regla_copiada_tal_cual_sale_sin_derivar()
     {
-        $copiado = "El Fernet Branca 750 ml sale \$17.000.\n\nEnvío sin cargo en Córdoba capital con compras desde \$80.000.\nA La Calera, Villa Allende y Carlos Paz se suma el peaje.";
+        // Mecanismo nuevo (REVISION-2): el modelo no copia la regla; el sistema agrega el bloque literal.
+        $texto_del_modelo = 'El Fernet Branca 750 ml sale $17.000.';
 
         foreach ([true, false] as $flag) {
             $this->cargar_regla(self::REGLA_RENGLONES, $flag);
-            $mensaje = $this->responder_con($copiado);
+            $mensaje = $this->responder_con($texto_del_modelo);
 
-            $this->assertSame($copiado, $mensaje->body, 'Renglones copiados (flag ' . ($flag ? 'prendido' : 'apagado') . ').');
+            $this->assertSame($texto_del_modelo . "\n\n" . $this->bloque(self::REGLA_RENGLONES), $mensaje->body, 'Renglones (flag ' . ($flag ? 'prendido' : 'apagado') . ').');
             $this->assertStringNotContainsString(self::FRASE, $mensaje->body);
-            $this->assertNull($mensaje->ai_follow_up, 'El filtro no abre consulta si la regla salió tal cual.');
+            $this->assertNull($mensaje->ai_follow_up, 'El filtro no abre consulta: el bloque del sistema no se filtra.');
         }
     }
 
     /**
-     * 🔴 CA4 — Con la regla en UNA línea cargada y el modelo copiándola, sale idéntica (flag prendido y apagado).
+     * 🔴 CA4 — Con la regla en UNA línea cargada, el bloque del sistema la trae idéntica (flag prendido y apagado).
      *
      * @group whatsapp
      * @test
@@ -459,9 +473,9 @@ class Regla_de_envio_del_comercio_Test extends TestCase
     {
         foreach ([true, false] as $flag) {
             $this->cargar_regla(self::REGLA_UNA_LINEA, $flag);
-            $mensaje = $this->responder_con(self::REGLA_UNA_LINEA);
+            $mensaje = $this->responder_con('Te paso nuestra regla de envío.');
 
-            $this->assertSame(self::REGLA_UNA_LINEA, $mensaje->body, 'Línea copiada (flag ' . ($flag ? 'prendido' : 'apagado') . ').');
+            $this->assertSame('Te paso nuestra regla de envío.' . "\n\n" . $this->bloque(self::REGLA_UNA_LINEA), $mensaje->body, 'Línea (flag ' . ($flag ? 'prendido' : 'apagado') . ').');
             $this->assertNull($mensaje->ai_follow_up);
         }
     }
@@ -512,19 +526,20 @@ class Regla_de_envio_del_comercio_Test extends TestCase
      */
     public function test_lo_que_no_es_la_regla_tal_cual_se_deriva($respuesta_del_modelo, $regla, $prohibido, $prefijo)
     {
+        // Mecanismo nuevo (REVISION-2): el cuerpo del modelo se comporta como en develop con el flag (lo que
+        // devuelve el filtro del mismo texto) y termina con el bloque literal del sistema.
         $this->cargar_regla($regla, true);
 
-        $mensaje = $this->responder_con($respuesta_del_modelo);
+        $esperado = CotizacionEnvioGuardHelper::revisar($respuesta_del_modelo, []);
+        $mensaje  = $this->responder_con($respuesta_del_modelo);
 
-        $this->assertStringNotContainsString($prohibido, $mensaje->body, 'No tenía que llegar al cliente: ' . $prohibido);
-        $this->assertStringEndsWith(self::FRASE, $mensaje->body);
-        if ($prefijo === '') {
-            $this->assertSame(self::FRASE, $mensaje->body, 'Sólo tenía que quedar la frase fija.');
+        $this->assertSame($esperado['body'] . "\n\n" . $this->bloque($regla), $mensaje->body);
+        if ($esperado['derivo']) {
+            $this->assertSame('consulta', $mensaje->ai_follow_up);
+            $this->assertSame(self::NOTA, $mensaje->ai_follow_up_note);
         } else {
-            $this->assertStringStartsWith($prefijo, $mensaje->body);
+            $this->assertNull($mensaje->ai_follow_up);
         }
-        $this->assertSame('consulta', $mensaje->ai_follow_up);
-        $this->assertSame(self::NOTA, $mensaje->ai_follow_up_note);
     }
 
     /* ------------------------------------------------------------------------------------------------
@@ -544,7 +559,7 @@ class Regla_de_envio_del_comercio_Test extends TestCase
 
         $mensaje = $this->responder_con('El envío a Villa Allende es sin cargo.');
 
-        $this->assertSame(self::FRASE, $mensaje->body);
+        $this->assertSame(self::FRASE . "\n\n" . $this->bloque(self::REGLA_RENGLONES), $mensaje->body);
         $this->assertSame('consulta', $mensaje->ai_follow_up);
         $this->assertSame(self::NOTA, $mensaje->ai_follow_up_note);
     }
@@ -578,7 +593,7 @@ class Regla_de_envio_del_comercio_Test extends TestCase
         $mensaje              = $this->correr_job($chat);
 
         $this->assertNotNull($mensaje, 'El job tenía que dejar la respuesta.');
-        $this->assertSame('Para su zona no tiene costo de envío.', $mensaje->body);
+        $this->assertSame('Para su zona no tiene costo de envío.' . "\n\n" . $this->bloque(self::REGLA_RENGLONES), $mensaje->body);
         $this->assertNull($mensaje->ai_follow_up, 'Lo dijo el comercio: no se deriva.');
     }
 }
