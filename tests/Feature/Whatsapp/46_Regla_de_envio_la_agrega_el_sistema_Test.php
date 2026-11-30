@@ -3,6 +3,7 @@
 namespace Tests\Feature\Whatsapp;
 
 use App\Http\Controllers\Helpers\CotizacionEnvioGuardHelper;
+use App\Services\WhatsappBotAiService;
 use App\Jobs\GenerateWhatsappAiReplyJob;
 use App\Models\User;
 use App\Models\WhatsappBotConfig;
@@ -188,8 +189,9 @@ class Regla_de_envio_la_agrega_el_sistema_Test extends TestCase
     }
 
     /**
-     * 🔴 (a) El cliente pregunta «¿hacen envíos a La Calera?» con la regla cargada: el mensaje termina con el bloque
-     * literal, con el filtro prendido y apagado.
+     * 🔴 (a) El cliente pregunta «¿hacen envíos a La Calera?» y el modelo marca [CONSULTA:cotizar envío y total]: el
+     * mensaje termina con el bloque literal, con el filtro prendido y apagado. Si el modelo NO marca ni el filtro
+     * deriva, no hay bloque (comportamiento de develop).
      *
      * @group whatsapp
      * @test
@@ -198,28 +200,18 @@ class Regla_de_envio_la_agrega_el_sistema_Test extends TestCase
     {
         foreach ([false, true] as $flag) {
             $this->cargar_regla(self::REGLA, $flag);
-            $this->texto_de_la_ia = 'Claro, te paso nuestra regla de envío.';
+            $this->texto_de_la_ia = "Claro, te paso nuestra regla de envío.\n[CONSULTA:cotizar envío y total]";
 
             $mensaje = $this->correr_job($this->chat_con(['¿Hacen envíos a La Calera?']));
 
             $this->assertSame('Claro, te paso nuestra regla de envío.' . "\n\n" . $this->bloque(), $mensaje->body, 'Flag ' . ($flag ? 'prendido' : 'apagado'));
-        }
-    }
+            WhatsappChatMessage::query()->update(['ai_status' => null]);
 
-    /**
-     * 🔴 Otras formas de preguntar por envío también agregan el bloque.
-     *
-     * @group whatsapp
-     * @test
-     */
-    public function test_otras_formas_de_preguntar_por_envio()
-    {
-        $this->cargar_regla(self::REGLA);
-
-        foreach (['¿Me lo traen a casa?', '¿Mandan a domicilio?', 'cuánto sale mandar a Villa Allende', '¿Tienen delivery?', '¿Cobran peaje?', '¿Hay flete a Carlos Paz?'] as $pregunta) {
-            $mensaje = $this->correr_job($this->chat_con([$pregunta]));
-
-            $this->assertStringEndsWith($this->bloque(), $mensaje->body, $pregunta);
+            // Sin marca y sin derivación: sin bloque, aunque el cliente pregunte por envío.
+            $this->texto_de_la_ia = 'Sí, hacemos envíos.';
+            $mensaje = $this->correr_job($this->chat_con(['¿Hacen envíos a La Calera?']));
+            $this->assertSame('Sí, hacemos envíos.', $mensaje->body, 'Sin marca ni derivación no hay bloque (flag ' . ($flag ? 'prendido' : 'apagado') . ').');
+            WhatsappChatMessage::query()->update(['ai_status' => null]);
         }
     }
 
@@ -268,6 +260,7 @@ class Regla_de_envio_la_agrega_el_sistema_Test extends TestCase
     {
         $this->cargar_regla(self::REGLA);
 
+        $this->texto_de_la_ia = "Te paso la regla.\n[CONSULTA:cotizar envío y total]";
         $mensaje = $this->correr_job($this->chat_con(['¿Hacen envíos?', '¿Y llegan a La Calera?']));
 
         $this->assertSame(1, substr_count($mensaje->body, self::ENCABEZADO));
@@ -297,7 +290,7 @@ class Regla_de_envio_la_agrega_el_sistema_Test extends TestCase
         WhatsappChatMessage::where('whatsapp_chat_id', $chat->id)->update(['ai_status' => null]);
 
         $this->mensaje($chat, 'in', 'Y el envío a Carlos Paz, ¿cómo es?');
-        $this->texto_de_la_ia = 'Es la que te pasé antes.';
+        $this->texto_de_la_ia = "Es la que te pasé antes.\n[CONSULTA:cotizar envío y total]";
         $mensaje = $this->correr_job($chat);
         $this->assertSame('Es la que te pasé antes.', $mensaje->body, 'Ya salió en los últimos 10 salientes: no se repite aunque pregunte de nuevo.');
     }
@@ -335,7 +328,8 @@ class Regla_de_envio_la_agrega_el_sistema_Test extends TestCase
             $this->texto_de_la_ia = $texto_del_modelo;
             $mensaje              = $this->correr_job($this->chat_con(['¿Hacen envíos a La Calera?']));
 
-            $this->assertSame($esperado['body'] . "\n\n" . $this->bloque(), $mensaje->body, $texto_del_modelo);
+            // Sólo lo que develop deriva lleva el bloque; lo que develop deja pasar sale como siempre.
+            $this->assertSame($esperado['body'] . ($esperado['derivo'] ? "\n\n" . $this->bloque() : ''), $mensaje->body, $texto_del_modelo);
             $this->assertSame($esperado['derivo'], $mensaje->ai_follow_up === 'consulta', $texto_del_modelo . ' (consulta abierta)');
         }
     }
@@ -349,12 +343,12 @@ class Regla_de_envio_la_agrega_el_sistema_Test extends TestCase
     public function test_el_bloque_no_pasa_por_el_filtro()
     {
         $this->cargar_regla(self::REGLA, true);
-        $this->texto_de_la_ia = 'Te paso la regla.';
+        $this->texto_de_la_ia = "Te paso la regla.\n[CONSULTA:cotizar envío y total]";
 
         $mensaje = $this->correr_job($this->chat_con(['¿Cuánto cuesta el envío?']));
 
-        $this->assertSame('Te paso la regla.' . "\n\n" . $this->bloque(), $mensaje->body);
-        $this->assertNull($mensaje->ai_follow_up, 'Nada se derivó: el bloque no se filtra.');
+        $this->assertSame('Te paso la regla.' . "\n\n" . $this->bloque(), $mensaje->body, 'El bloque no se filtra aunque traiga importes.');
+        $this->assertSame('consulta', $mensaje->ai_follow_up);
     }
 
     /**
@@ -428,6 +422,41 @@ class Regla_de_envio_la_agrega_el_sistema_Test extends TestCase
     }
 
     /**
+     * 🔴 ENMIENDA 2 — Con regla cargada el prompt suma UNA línea (la constante PEDIR_MARCA del servicio) que le pide al
+     * modelo terminar con [CONSULTA:cotizar envío y total] ante cualquier pregunta de envío; sin regla no la lleva.
+     *
+     * @group whatsapp
+     * @test
+     */
+    public function test_con_regla_el_prompt_pide_la_marca_de_envio_y_sin_regla_no()
+    {
+        $linea = 'Si el cliente pregunta por envíos, zonas a las que llegan, entregas o su costo, aunque no pida un número, terminá con [CONSULTA:cotizar envío y total]: el sistema le pasa nuestra regla de envío.';
+        $payloads = [];
+        Http::fake([
+            'api.anthropic.com/*' => function ($request) use (&$payloads) {
+                $payloads[] = $request->data();
+
+                return Http::response(['model' => 'x', 'content' => [['type' => 'text', 'text' => 'Hola.']], 'usage' => ['input_tokens' => 1, 'output_tokens' => 1]], 200);
+            },
+            '*' => Http::response(['data' => [['embedding' => [1.0, 0.0, 0.0]]]], 200),
+        ]);
+
+        $this->cargar_regla(self::REGLA, false);
+        $this->correr_job($this->chat_con(['Hola']));
+        $con_regla = (string) $payloads[count($payloads) - 1]['system'];
+        $this->assertStringContainsString($linea, $con_regla);
+        $this->assertStringNotContainsString('Córdoba capital', $con_regla, 'La regla no va en el prompt.');
+
+        WhatsappChatMessage::query()->update(['ai_status' => null]);
+        foreach ([false, true] as $flag) {
+            $this->cargar_regla(null, $flag);
+            $this->correr_job($this->chat_con(['Hola']));
+            $this->assertStringNotContainsString($linea, (string) $payloads[count($payloads) - 1]['system'], 'Sin regla el prompt es el de develop.');
+            WhatsappChatMessage::query()->update(['ai_status' => null]);
+        }
+    }
+
+    /**
      * 🔴 Con la regla cargada, la regla NO viaja al modelo: el prompt es el de develop con el flag (COTIZACION_RULE).
      *
      * @group whatsapp
@@ -455,20 +484,4 @@ class Regla_de_envio_la_agrega_el_sistema_Test extends TestCase
         $this->assertStringNotContainsString('Regla de envío del negocio', $system);
     }
 
-    /**
-     * 🔴 El detector del helper: preguntas por envío sí, charla de compra no.
-     *
-     * @group whatsapp
-     * @test
-     */
-    public function test_el_detector_del_helper()
-    {
-        foreach (['¿hacen envíos?', 'me lo traen?', 'mandan a Córdoba', 'cuánto sale mandar', 'a domicilio?', 'tienen delivery', 'costo de envío', 'cobran peaje'] as $texto) {
-            $this->assertTrue(CotizacionEnvioGuardHelper::pregunta_por_envio($texto), $texto);
-        }
-
-        foreach (['quiero llevar 2 botellas', '¿tienen Malbec?', 'hola, buen día', ''] as $texto) {
-            $this->assertFalse(CotizacionEnvioGuardHelper::pregunta_por_envio($texto), $texto);
-        }
-    }
 }

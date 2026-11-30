@@ -430,7 +430,8 @@ class Regla_de_envio_del_comercio_Test extends TestCase
             $system = $this->ultimo_system();
             $caso   = 'flag ' . ($flag ? 'prendido' : 'apagado');
 
-            $this->assertSame($base . "\n\n" . $this->cotizacion_rule(), $system, $caso . ': prompt de develop con COTIZACION_RULE al final.');
+            // ENMIENDA 2: COTIZACION_RULE de develop más UNA línea que pide la marca de consulta de envío.
+            $this->assertStringStartsWith($base . "\n\n" . $this->cotizacion_rule(), $system, $caso . ': prompt de develop con COTIZACION_RULE.');
             $this->assertStringNotContainsString('Córdoba capital', $system, $caso . ': el texto de la regla no va al modelo.');
             $this->assertStringNotContainsString('Regla de envío del negocio', $system, $caso . ': ni una capa de la regla.');
         }
@@ -449,16 +450,16 @@ class Regla_de_envio_del_comercio_Test extends TestCase
      */
     public function test_la_regla_copiada_tal_cual_sale_sin_derivar()
     {
-        // Mecanismo nuevo (REVISION-2): el modelo no copia la regla; el sistema agrega el bloque literal.
+        // Mecanismo final (ENMIENDA 2): el modelo no copia la regla; si marca la consulta de envío, el sistema agrega el
+        // bloque literal.
         $texto_del_modelo = 'El Fernet Branca 750 ml sale $17.000.';
 
         foreach ([true, false] as $flag) {
             $this->cargar_regla(self::REGLA_RENGLONES, $flag);
-            $mensaje = $this->responder_con($texto_del_modelo);
+            $mensaje = $this->responder_con($texto_del_modelo . "\n[CONSULTA:cotizar envío y total]");
 
             $this->assertSame($texto_del_modelo . "\n\n" . $this->bloque(self::REGLA_RENGLONES), $mensaje->body, 'Renglones (flag ' . ($flag ? 'prendido' : 'apagado') . ').');
-            $this->assertStringNotContainsString(self::FRASE, $mensaje->body);
-            $this->assertNull($mensaje->ai_follow_up, 'El filtro no abre consulta: el bloque del sistema no se filtra.');
+            $this->assertStringNotContainsString(self::FRASE, $mensaje->body, 'El bloque del sistema no se filtra.');
         }
     }
 
@@ -472,10 +473,9 @@ class Regla_de_envio_del_comercio_Test extends TestCase
     {
         foreach ([true, false] as $flag) {
             $this->cargar_regla(self::REGLA_UNA_LINEA, $flag);
-            $mensaje = $this->responder_con('Te paso nuestra regla de envío.');
+            $mensaje = $this->responder_con("Te paso nuestra regla de envío.\n[CONSULTA:cotizar envío y total]");
 
             $this->assertSame('Te paso nuestra regla de envío.' . "\n\n" . $this->bloque(self::REGLA_UNA_LINEA), $mensaje->body, 'Línea (flag ' . ($flag ? 'prendido' : 'apagado') . ').');
-            $this->assertNull($mensaje->ai_follow_up);
         }
     }
 
@@ -540,7 +540,8 @@ class Regla_de_envio_del_comercio_Test extends TestCase
         $esperado = CotizacionEnvioGuardHelper::revisar($respuesta_del_modelo, []);
         $mensaje  = $this->responder_con($respuesta_del_modelo);
 
-        $this->assertSame($esperado['body'] . "\n\n" . $this->bloque($regla), $mensaje->body);
+        // Sólo lo que develop deriva lleva el bloque del sistema (ENMIENDA 2).
+        $this->assertSame($esperado['body'] . ($esperado['derivo'] ? "\n\n" . $this->bloque($regla) : ''), $mensaje->body);
         if ($esperado['derivo']) {
             $this->assertSame('consulta', $mensaje->ai_follow_up);
             $this->assertSame(self::NOTA, $mensaje->ai_follow_up_note);
@@ -600,7 +601,7 @@ class Regla_de_envio_del_comercio_Test extends TestCase
         $mensaje              = $this->correr_job($chat);
 
         $this->assertNotNull($mensaje, 'El job tenía que dejar la respuesta.');
-        $this->assertSame('Para su zona no tiene costo de envío.' . "\n\n" . $this->bloque(self::REGLA_RENGLONES), $mensaje->body);
+        $this->assertSame('Para su zona no tiene costo de envío.', $mensaje->body, 'Develop no deriva lo dicho por el comercio y el modelo no marcó: sin bloque.');
         $this->assertNull($mensaje->ai_follow_up, 'Lo dijo el comercio: no se deriva.');
     }
 }
