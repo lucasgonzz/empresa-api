@@ -495,6 +495,15 @@ class AsistenteIaService
     protected $herramientas_del_turno = [];
 
     /**
+     * Los números que devolvieron las herramientas en la respuesta que se está generando (misión
+     * asistente-diario-20261130, P1): lo que respalda el stock y los precios que el texto final le dice a la
+     * persona. Lo mira CifrasDeArticulosIaHelper::sin_respaldo().
+     *
+     * @var array<int, float>
+     */
+    protected $cifras_del_turno = [];
+
+    /**
      * El detalle técnico de una respuesta que terminó en respuesta_sin_terminar() (segunda ronda de
      * arreglos, F3), o null. El job lo guarda en `error_mensaje` del mensaje aunque quede `listo`: el
      * mensaje no es un error para la persona, pero lo que lo cortó tiene que quedar a la vista para
@@ -575,6 +584,7 @@ class AsistenteIaService
         $this->cargas_vistas_de_otras_conversaciones = [];
         $this->ventas_repetidas_del_turno = [];
         $this->herramientas_del_turno = [];
+        $this->cifras_del_turno = [];
         $this->detalle_tecnico = null;
         $this->marcar_progreso = true;
         $this->manual_de_prueba = null;
@@ -1804,6 +1814,41 @@ class AsistenteIaService
             }
 
             /*
+             * Misión asistente-diario-20261130 (P1): el stock y los precios de artículos que el texto afirma tienen
+             * que salir de una consulta de ESTE turno (o de lo que escribió la persona). Sólo por WhatsApp, el canal
+             * del caso real: el test 107 del panel fija que una cifra suelta se deja. Si no, se reintenta una
+             * vez pidiendo la consulta; si el reintento tampoco, lo cambia la guarda de después del bucle.
+             */
+            if (! $cerrando
+                && is_null($texto_antes_del_reintento)
+                && $iterations < $max_iterations
+                && ($this->ahora() - $inicio_del_loop) <= self::PRESUPUESTO_SEGUNDOS) {
+
+                $cifras_permitidas   = $es_whatsapp ? $this->cifras_permitidas($conversation, $assistant_message, $confirmacion_determinista) : [];
+                $cifras_sin_respaldo = $es_whatsapp ? \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::sin_respaldo($final_text, $cifras_permitidas, $cifras_permitidas) : [];
+
+                if (count($cifras_sin_respaldo)) {
+
+                    Log::warning('AsistenteIaService: el texto da stock o precios sin consulta del turno; se reintenta una vez.', [
+                        'ai_conversation_id' => $conversation->id,
+                        'ai_message_id'      => $assistant_message->id,
+                        'iterations'         => $iterations,
+                        'cifras'             => array_column($cifras_sin_respaldo, 'escrita'),
+                        'modelo'             => $model,
+                    ]);
+
+                    $texto_antes_del_reintento = $final_text;
+
+                    $messages[] = ['role' => 'assistant', 'content' => $final_text];
+                    $messages[] = ['role' => 'user', 'content' => \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::nota_para_reintentar($cifras_sin_respaldo)];
+
+                    $final_text = '';
+
+                    continue;
+                }
+            }
+
+            /*
              * Misión asistente-diario-20261116 (rama C, 30/10 #14): una respuesta en PORTUGUÉS o en INGLÉS
              * («$228 milhões», Ferre Total 30/10) se reintenta UNA vez pidiendo la MISMA respuesta en español.
              * A diferencia del chino, vale también después de herramientas (el caso real fue así): el pedido
@@ -2154,6 +2199,22 @@ class AsistenteIaService
          */
         if (! $la_tarjeta_cambio_el_texto) {
             $final_text = $this->texto_veraz($final_text, $tools, $conversation, $assistant_message, $herramientas_pedidas, $guarda_de_envio, ! is_null($texto_antes_del_reintento));
+
+            // P1 de asistente-diario-20261130: lo que sigue sin respaldo en una consulta del turno no se manda; va el aviso.
+            $cifras_permitidas   = $es_whatsapp ? $this->cifras_permitidas($conversation, $assistant_message, $confirmacion_determinista) : [];
+            $cifras_sin_respaldo = $es_whatsapp ? \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::sin_respaldo($final_text, $cifras_permitidas, $cifras_permitidas) : [];
+
+            if (count($cifras_sin_respaldo)) {
+
+                Log::warning('AsistenteIaService: el texto sigue dando stock o precios sin consulta del turno; se cambian por el aviso.', [
+                    'ai_conversation_id' => $conversation->id,
+                    'ai_message_id'      => $assistant_message->id,
+                    'cifras'             => array_column($cifras_sin_respaldo, 'escrita'),
+                    'hubo_reintento'     => ! is_null($texto_antes_del_reintento),
+                ]);
+
+                $final_text = \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::texto_seguro($final_text, $cifras_sin_respaldo);
+            }
         }
 
         /* P4 (W2) de la misión asistente-mejoras-4-dias: lo que ya quedó hecho en el turno no se vuelve a preguntar. */
@@ -2614,6 +2675,7 @@ Cómo hablás:
 Qué podés afirmar:
 - SOLO lo que salga de las herramientas de consulta o del contexto de esta
   conversación. Nunca inventes números, precios, saldos, stock ni fechas.
+- Si un número que diste antes no coincide con lo que devuelve la consulta, decí que el dato anterior estaba mal y dá el verificado. Nunca expliques la diferencia con causas que no están en los datos (que el sistema cambió entre una consulta y otra, un descuento, un redondeo).
 - Si no tenés el dato, decilo en una oración y ofrecé qué sí podés consultar.
 - 🔴 No existe un «después»: cada respuesta tuya termina el turno, no seguís trabajando en segundo
   plano y no le volvés a escribir a la persona por tu cuenta. Nunca cierres con «dame un momento»,
@@ -8060,6 +8122,28 @@ CONFIRMACION;
     }
 
     /**
+     * Las cifras con las que se puede respaldar el stock y los precios del texto final (P1 de
+     * asistente-diario-20261130): lo que devolvieron las herramientas de ESTE turno, los números que escribió
+     * la persona en el pedido que se contesta y los de la confirmación determinista del turno, si hubo.
+     *
+     * @param  AiConversation  $conversation
+     * @param  AiMessage  $assistant_message
+     * @param  array|null  $confirmacion_determinista  Lo que devolvió ConfirmacionDeterministaIaHelper::quizas_confirmar(), o null.
+     * @return array<int, float>
+     */
+    private function cifras_permitidas(AiConversation $conversation, AiMessage $assistant_message, $confirmacion_determinista): array
+    {
+        // Los textos de donde salen números además de las herramientas: el pedido y el resultado de la confirmación.
+        $textos = [$this->pedido_de_la_persona($conversation, $assistant_message)];
+
+        if (! is_null($confirmacion_determinista)) {
+            $textos[] = (string) ConfirmacionDeterministaIaHelper::texto_de_respaldo($confirmacion_determinista);
+        }
+
+        return array_merge($this->cifras_del_turno, \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::cifras_de(implode("\n", $textos)));
+    }
+
+    /**
      * Anota en $herramientas_del_turno qué contestó una herramienta (misión
      * asistente-truvari-pedidos-fallidos). Nunca rompe el loop.
      *
@@ -8098,6 +8182,11 @@ CONFIRMACION;
                 'ok'     => (bool) $ok,
                 'codigo' => $codigo,
             ];
+
+            // P1 de asistente-diario-20261130: los números de una consulta que salió bien respaldan lo que dice el texto final.
+            if (! $con_error) {
+                $this->cifras_del_turno = array_merge($this->cifras_del_turno, \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::cifras_de(is_array($datos) ? $datos : (string) $content));
+            }
         } catch (\Throwable $e) {
             // El rastro es para las guardas: si no se pudo anotar, la guarda mira como si no hubiera salido bien.
         }
