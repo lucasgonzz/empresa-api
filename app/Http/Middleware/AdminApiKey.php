@@ -52,15 +52,31 @@ class AdminApiKey
             return $next($request);
         }
 
-        $received = $request->header('X-Admin-Api-Key');
-
-        if ($expected === '' || empty($received) || !hash_equals($expected, (string) $received)) {
-            $this->registrar_rechazo($request, ! empty($received));
+        if (! $this->clave_valida($request, $expected)) {
+            $this->registrar_rechazo($request, ! empty($request->header('X-Admin-Api-Key')));
 
             return response()->json(['error' => 'unauthorized'], 401);
         }
 
         return $next($request);
+    }
+
+    /**
+     * ¿El request trae un `X-Admin-Api-Key` válido contra una clave efectivamente cargada en la instancia? Es la
+     * comprobación de `admin.api.key:siempre`, sin tri-estado y sin responder nada: la usan las operaciones que
+     * abren o cierran una puerta (hoy `bloquear_sistema` de `mensualidad-update`) para decidir si aplican esa parte
+     * sin cortar el resto del request. Una instancia sin clave cargada NUNCA da true.
+     *
+     * @param Request     $request  Request HTTP entrante.
+     * @param string|null $expected Clave ya normalizada (null = la de la instancia).
+     * @return bool
+     */
+    public function clave_valida(Request $request, $expected = null)
+    {
+        $expected = is_null($expected) ? $this->clave_de_la_instancia() : $expected;
+        $received = $request->header('X-Admin-Api-Key');
+
+        return $expected !== '' && ! empty($received) && hash_equals($expected, (string) $received);
     }
 
     /**

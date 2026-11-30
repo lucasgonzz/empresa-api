@@ -5,6 +5,7 @@ namespace App\Http\Controllers\AdminSync;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Helpers\MensualidadHelper;
 use App\Http\Controllers\Helpers\SistemaBloqueadoHelper;
+use App\Http\Middleware\AdminApiKey;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -217,8 +218,14 @@ class MensualidadController extends Controller
             }
         }
 
-        // Bloqueo: sólo si viene con valor y la columna existe. Al bloquear se fija cuándo; al desbloquear se limpia.
-        if (!is_null($request->input('bloquear_sistema')) && MensualidadHelper::existe_columna('sistema_bloqueado')) {
+        // Bloqueo: sólo si viene con valor, la columna existe y el request trae una clave de admin VÁLIDA contra una
+        // clave cargada en la instancia (misma comprobación que `admin.api.key:siempre`). Bloquear o liberar abre y
+        // cierra una puerta: en una instancia sin clave, o con el gate apagado, cualquiera podría hacerlo (incluido el
+        // propio cliente bloqueado). Sin clave válida se IGNORA (sin 401) y el resto se aplica; la respuesta dice
+        // `bloqueo_aplicado` con el valor real. Al bloquear se fija cuándo; al desbloquear se limpia.
+        if (!is_null($request->input('bloquear_sistema'))
+            && MensualidadHelper::existe_columna('sistema_bloqueado')
+            && app(AdminApiKey::class)->clave_valida($request)) {
             $bloquear = $request->boolean('bloquear_sistema');
 
             if ($bloquear && !$user->sistema_bloqueado) {
