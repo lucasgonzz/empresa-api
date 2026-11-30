@@ -21,7 +21,7 @@ namespace App\Http\Controllers\Helpers\asistente_ia;
  *   - stock: «hay 10 unidades», «tiene 2 cajas», «stock: 5», «5 en stock» (una cantidad con su unidad Y
  *     una señal de stock en la misma oración);
  *   - precio: «$18.856» en una oración que habla del precio de un artículo («sale», «de venta», «cada
- *     una», «la caja»…) Y que además da un stock; un precio suelto no se verifica (ver afirmaciones()).
+ *     una», «la caja»…), con o sin stock al lado (ronda R2: también el precio suelto).
  *   Se ignoran las oraciones que hablan de lo dicho antes («el que te pasé») y las que no son cifras de un
  *   artículo (ventas, saldos, gastos).
  *
@@ -56,7 +56,7 @@ class CifrasDeArticulosIaHelper
      * de venta» es el precio de un artículo y no tiene que quedar ignorado, por eso no cuenta cuando
      * viene después de «de ».
      */
-    const AJENAS = '/\b(vendiste|vendió|vendieron|(?<!de )ventas?|facturaste|facturó|facturación|cobraste|cobrado|recaudaste|saldo|debe|deuda|cuenta corriente|gastos?|pagaste|pagos?|ganancia|comisión)\b/iu';
+    const AJENAS = '/\b(vendiste|vendió|vendieron|(?<!de )ventas?|facturaste|facturó|facturación|cobraste|cobrado|recaudaste|saldo|debe|deben|debés|debes|adeudan|deuda|cuenta corriente|gastos?|pagaste|pagos?|ganancia|comisión)\b/iu';
 
     /** Una cantidad en formato argentino (punto de miles, coma decimal) o con punto decimal. */
     const NUMERO = '\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?';
@@ -133,17 +133,13 @@ class CifrasDeArticulosIaHelper
             }
 
             /*
-             * El precio sólo se mira en la oración que además da un stock («hay 10 unidades, a $18.856 de venta»:
-             * el caso real). Un precio suelto («la botella sale $45.666,67 de los $274.000 la caja de 6») lo calcula
-             * el modelo con datos de antes de este turno y los tests 107/P140/P141 fijan que no se toca: decisión
-             * del Programador, ver ## Pendientes de la misión.
+             * Ronda R2 (decisión de Lucas, 30/11/2026): el precio de un artículo se verifica también SUELTO («el bolso
+             * sale $46.023», sin stock al lado). Las oraciones de ventas, deudas, gastos y totales de comprobantes ya
+             * quedaron afuera arriba (AJENAS), y precios_de() exige además una señal de precio en la oración.
              */
-            if (count($stocks)) {
+            foreach (self::precios_de($plana) as $encontrado) {
 
-                foreach (self::precios_de($plana) as $encontrado) {
-
-                    $afirmaciones[] = ['tipo' => 'precio', 'valor' => $encontrado[0], 'unidad' => $unidad, 'escrita' => $encontrado[1]];
-                }
+                $afirmaciones[] = ['tipo' => 'precio', 'valor' => $encontrado[0], 'unidad' => $unidad, 'escrita' => $encontrado[1]];
             }
         }
 
