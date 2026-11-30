@@ -897,7 +897,8 @@ class PropuestaStockIaHelper
             );
         }
 
-        $texto = 'Stock de ' . self::nombre_de_articulo($articulo) . ' actualizado: ' . self::numero($antes) . ' → ' . self::numero($despues);
+        $texto = 'Stock de ' . self::nombre_de_articulo($articulo) . ' actualizado: ' . self::numero($antes) . ' → ' . self::numero($despues)
+            . self::en_cajas_con_botellas($despues, self::caja_de_articulo($contexto, $articulo));
 
         // Mismo 🔴 que en un depósito: si el número no es el de la tarjeta, se dice por qué.
         if (abs($despues - $prometido) > 0.01) {
@@ -1496,7 +1497,8 @@ class PropuestaStockIaHelper
         }
 
         $texto = 'Stock de ' . self::nombre_de_deposito_por_id($address_id) . ' actualizado: '
-            . self::numero($antes) . ' → ' . self::numero($despues);
+            . self::numero($antes) . ' → ' . self::numero($despues)
+            . self::en_cajas_con_botellas($despues, self::caja_de_articulo($contexto, $articulo));
 
         /*
          * 🔴 SI EL NÚMERO NO ES EL QUE DECÍA LA TARJETA, SE DICE. La persona leyó "10 → 20" y
@@ -2022,6 +2024,48 @@ class PropuestaStockIaHelper
     ];
 
     /**
+     * De cuántas unidades es la caja del artículo, o null si no se vende por caja: presentación mayor a 1 en un
+     * negocio donde la presentación multiplica el precio (módulo vinoteca y precio por cálculo). Es lo que la
+     * tarjeta muestra como «→ 4 cajas (de 6)» y lo que el resultado de confirmar dice como «5 cajas (30 botellas)».
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  Article  $articulo
+     * @return float|null
+     */
+    protected static function caja_de_articulo(ContextoDeCargaIa $contexto, Article $articulo)
+    {
+        $completo = Article::with('provider')->where('user_id', $contexto->owner_id)->where('id', (int) $articulo->id)->first();
+
+        if (is_null($completo) || !is_numeric($completo->presentacion) || (float) $completo->presentacion <= 1
+            || !ArticleHelper::presentacion_multiplica_el_precio($completo, $contexto->owner)) {
+
+            return null;
+        }
+
+        return (float) $completo->presentacion;
+    }
+
+    /**
+     * « cajas (30 botellas)» detrás del stock que quedó, o '' si el artículo no se vende por caja: la unidad que la
+     * tarjeta ya mostraba, en el resultado de confirmar (singular si es una sola caja).
+     *
+     * 🔴 EL CASO REAL (Truvari, WhatsApp, mensaje 920): el resultado decía «Stock de … actualizado: 0 → 5» sin unidad
+     * y el modelo lo contó como «pasó de 0 a 5 unidades» cuando eran 5 cajas de 6.
+     *
+     * @param  float  $cantidad  Stock que quedó, en cajas.
+     * @param  float|null  $caja_de  De cuántas unidades es la caja, o null.
+     * @return string
+     */
+    protected static function en_cajas_con_botellas($cantidad, $caja_de)
+    {
+        if (is_null($caja_de)) {
+            return '';
+        }
+
+        return ' ' . (abs((float) $cantidad - 1) < 0.001 ? 'caja' : 'cajas') . ' (' . self::numero((float) $cantidad * $caja_de) . ' botellas)';
+    }
+
+    /**
      * «N cajas» de un artículo que se vende por caja (misión asistente-mejoras-4-dias, 16/11/2026, P2, V3).
      *
      * 🔴 EL CASO REAL (Truvari, 13/11/2026, conversación 23). «Agrégale cuatro unidades en stock» → «¿4 cajas o
@@ -2042,15 +2086,12 @@ class PropuestaStockIaHelper
      */
     protected static function cajas_dichas(ContextoDeCargaIa $contexto, AiMessage $mensaje, Article $articulo, $cantidad)
     {
-        $completo = Article::with('provider')->where('user_id', $contexto->owner_id)->where('id', (int) $articulo->id)->first();
+        $caja_de = self::caja_de_articulo($contexto, $articulo);
 
-        if (is_null($completo) || !is_numeric($completo->presentacion) || (float) $completo->presentacion <= 1
-            || !ArticleHelper::presentacion_multiplica_el_precio($completo, $contexto->owner)) {
+        if (is_null($caja_de)) {
 
             return [$cantidad, null, null];
         }
-
-        $caja_de = (float) $completo->presentacion;
 
         $dichas = self::cajas_que_dijo($contexto, $mensaje);
 
