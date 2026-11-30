@@ -128,6 +128,23 @@ class CompanyPerformanceHelper {
 
             $company_performance->fecha = $this->format_segment_label($segmento_inicio, $segmento_fin);
 
+            /*
+             * Precargar relaciones antes del delete (y antes de PaymentMethodsHelper, que sólo
+             * lee relaciones y setea atributos, así que el orden no cambia su resultado): el resumen suma pivots en memoria
+             * y el registro temporal se elimina para no contaminar la caché mensual.
+             */
+            $company_performance->load(
+                'expense_concepts',
+                'gastos',
+                'ingresos_mostrador',
+                'ingresos_cuenta_corriente',
+                'users_payment_methods',
+                'addresses_payment_methods'
+            );
+
+            /* Ítem sintético "Sin método de pago / Otros" (ticket 177): va después del load, que si no lo pisaría. */
+            ReportPaymentMethodHelper::append_no_method_items($company_performance);
+
             $helper = new PaymentMethodsHelper($company_performance, $this->user_id);
 
             $helper->set_users_relation();
@@ -149,19 +166,6 @@ class CompanyPerformanceHelper {
 
             /* Flag para que el frontend sepa si hay datos históricos de deuda para este segmento */
             $company_performance->snapshot_disponible = !is_null($snapshot);
-
-            /*
-             * Precargar relaciones antes del delete: el resumen suma pivots en memoria
-             * y el registro temporal se elimina para no contaminar la caché mensual.
-             */
-            $company_performance->load(
-                'expense_concepts',
-                'gastos',
-                'ingresos_mostrador',
-                'ingresos_cuenta_corriente',
-                'users_payment_methods',
-                'addresses_payment_methods'
-            );
 
             $this->meses_anteriores[] = $company_performance;
 
@@ -489,6 +493,18 @@ class CompanyPerformanceHelper {
 
     function sumar_relation($company_performance, $relation_name) {
         foreach ($company_performance->{$relation_name} as $payment_method) {
+
+            // Bucket "Sin método de pago / Otros" (id 0): no está en el catálogo, se crea al sumarlo (ticket 177).
+            if (
+                ReportPaymentMethodHelper::is_no_method($payment_method->id)
+                && !isset($this->suma_company_performances[$relation_name][$payment_method->id])
+            ) {
+                $this->suma_company_performances[$relation_name][$payment_method->id] = [
+                    'id'    => ReportPaymentMethodHelper::NO_METHOD_ID,
+                    'name'  => ReportPaymentMethodHelper::NO_METHOD_NAME,
+                    'pivot' => ['amount' => 0],
+                ];
+            }
 
             if (isset($this->suma_company_performances[$relation_name][$payment_method->id])) {
 
