@@ -664,7 +664,12 @@ RULE;
                 'referencia_id' => $chat->exists ? (int) $chat->id : null,
             ]);
 
-            $resultado = $this->split_markers($this->extract_text($body));
+            $texto_del_modelo = $this->extract_text($body);
+            $resultado        = $this->split_markers($texto_del_modelo);
+
+            // ¿El modelo escribió la marca de consulta de cotizar envío? Se mira en el texto crudo porque
+            // `split_markers` descarta la consulta cuando también hay un [PEDIDO:…] (el pedido gana).
+            $modelo_marco_envio = (bool) preg_match('/\[\s*C\s*O\s*N\s*S\s*U\s*L\s*T\s*A\s*:[^\]]*cotizar\s+env[ií]o/iu', $texto_del_modelo);
 
             // Defensa barata: si el modelo repite el rótulo del historial en su texto, el cliente no lo tiene que ver.
             if (strpos($resultado['body'], self::HUMAN_REPLY_LABEL) !== false) {
@@ -684,9 +689,13 @@ RULE;
             // Opción por negocio, apagada de fábrica: sin ella no se llama al filtro y el resultado es el de siempre.
             // Va acá, en el único lugar que produce el texto, para cubrir al job, a «Sugerir respuesta» y al
             // simulador sin que ninguno tenga que acordarse.
-            if ((bool) $config->derivar_cotizacion_envio) {
+            if ($this->filters_shipping_quotes($config)) {
                 $resultado = $this->derivar_cotizacion($resultado, $chat, self::human_replies_texts($history));
             }
+
+            // Regla de envío del comercio (misión asistente-diario-20261128-envio): la agrega el SISTEMA, literal y
+            // DESPUÉS del filtro (así no se filtra), cuando el cliente pregunta por envío. El modelo no habla de costos.
+            $resultado = $this->agregar_regla_de_envio($resultado, $config, $history, $modelo_marco_envio);
 
             if ($resultado['body'] === '') {
                 // El modelo contestó, pero la respuesta entera eran marcadores ([FOTO:...] y/o una marca de
@@ -1519,11 +1528,118 @@ RULE;
 
         // Derivar cotizaciones de envío (misión truvari-envio-coherente v2): opcional, apagada de fábrica y AL
         // FINAL, como las otras capas opcionales, para que el prompt de antes quede como prefijo del de después.
-        if ((bool) $config->derivar_cotizacion_envio) {
+        // Con una regla de envío cargada (misión asistente-diario-20261128-envio) el prompt es el de develop con el flag
+        // encendido: COTIZACION_RULE tal cual y NADA de la regla. La regla no viaja al modelo: la agrega el sistema.
+        if ($this->filters_shipping_quotes($config)) {
             $blocks[] = self::COTIZACION_RULE;
         }
 
+        // Con regla cargada, una línea más: ante cualquier pregunta de envío el modelo marca la consulta y el sistema
+        // le pasa la regla (`agregar_regla_de_envio`). Sin regla, el prompt es el de develop.
+        if ($this->shipping_rule_text($config) !== '') {
+            $blocks[] = self::SHIPPING_RULE_ASK_MARKER;
+        }
+
         return implode("\n\n", $blocks);
+    }
+
+    /**
+     * Línea que se suma al prompt cuando el negocio cargó una regla de envío: le pide al modelo que ante cualquier
+     * pregunta de envíos, zonas, entregas o costo termine con la marca de consulta de cotizar envío, que es lo que
+     * dispara el bloque con la regla literal (misión asistente-diario-20261128-envio, ENMIENDA 2). La regla NO viaja
+     * al modelo.
+     */
+    private const SHIPPING_RULE_ASK_MARKER = 'Si el cliente pregunta por envíos, zonas a las que llegan, entregas o su costo, aunque no pida un número, terminá con [CONSULTA:cotizar envío y total]: el sistema le pasa nuestra regla de envío.';
+
+    /**
+     * Encabezado fijo del bloque con que el sistema le pasa al cliente la regla de envío del comercio. Va en una
+     * constante para que el texto no se escriba en dos lugares (el bloque y la detección de «ya salió»).
+     */
+    private const SHIPPING_RULE_BLOCK_HEADER = 'Nuestra regla de envío:';
+
+    /**
+     * Cuántos mensajes salientes hacia atrás se mira para saber si el bloque de la regla ya salió.
+     */
+    private const SHIPPING_RULE_BLOCK_LOOKBACK = 10;
+
+    /**
+     * Con regla de envío cargada, deja la respuesta terminando en el bloque «Nuestra regla de envío:» más la regla
+     * tal cual (a lo sumo una vez). Se llama DESPUÉS del filtro de cotizaciones: el bloque no se filtra. Se agrega
+     * si (i) el modelo marcó una consulta de cotizar envío (`[CONSULTA:cotizar envío y total]`, que el servicio ya
+     * dejó en `follow_up`/`follow_up_note`) o (ii) el filtro derivó una cotización (deja la misma nota). No se agrega si el
+     * bloque ya salió en los últimos mensajes salientes del chat. Sin regla, la respuesta queda como está.
+     *
+     * @param array{body: string, bar_code: string, follow_up: string, follow_up_note: string} $resultado
+     * @param WhatsappBotConfig $config Configuración del agente.
+     * @param \Illuminate\Support\Collection<int, WhatsappChatMessage> $history Historial del turno.
+     * @param bool $modelo_marco_envio true si el texto del modelo traía `[CONSULTA:cotizar envío…]` (aunque un
+     *                                 `[PEDIDO:…]` haya ganado el seguimiento).
+     *
+     * @return array{body: string, bar_code: string, follow_up: string, follow_up_note: string}
+     */
+    private function agregar_regla_de_envio(array $resultado, WhatsappBotConfig $config, $history, bool $modelo_marco_envio = false): array
+    {
+        $regla = $this->shipping_rule_text($config);
+
+        if ($regla === '') {
+            return $resultado;
+        }
+
+        // (i) y (ii): el modelo marcó la consulta de cotizar envío, o el filtro derivó (deja «cotizar envío y total» en
+        // la nota, sea cual sea el seguimiento: consulta, o pedido con la nota sumada).
+        $consulta_de_envio = $modelo_marco_envio
+            || (bool) preg_match('/cotizar\s+env[ií]o/iu', (string) $resultado['follow_up_note']);
+
+        if (! $consulta_de_envio) {
+            return $resultado;
+        }
+
+        $bloque = self::SHIPPING_RULE_BLOCK_HEADER . "\n" . $regla;
+
+        // Los últimos mensajes salientes del historial: ¿ya llevaban el bloque?
+        $vistos = 0;
+        for ($index = $history->count() - 1; $index >= 0 && $vistos < self::SHIPPING_RULE_BLOCK_LOOKBACK; $index--) {
+            $message = $history->get($index);
+
+            if ($message->direction !== 'out') {
+                continue;
+            }
+
+            $vistos++;
+            if (strpos((string) $message->body, $bloque) !== false) {
+                return $resultado;
+            }
+        }
+
+        $resultado['body'] = trim($resultado['body']) === '' ? $bloque : rtrim($resultado['body']) . "\n\n" . $bloque;
+
+        return $resultado;
+    }
+
+    /**
+     * La regla de envío que cargó el dueño, recortada ('' si no hay).
+     *
+     * @param WhatsappBotConfig $config Configuración del agente.
+     *
+     * @return string
+     */
+    private function shipping_rule_text(WhatsappBotConfig $config): string
+    {
+        return trim((string) $config->shipping_rule);
+    }
+
+    /**
+     * ¿Hay que correr el filtro de cotizaciones en este negocio? Sí si el dueño prendió
+     * `derivar_cotizacion_envio` o si cargó una regla de envío: con regla y flag apagado, nada más haría cumplir
+     * «únicamente con la regla» (misión asistente-diario-20261128-envio).
+     *
+     * @param WhatsappBotConfig $config Configuración del agente.
+     *
+     * @return bool
+     */
+    private function filters_shipping_quotes(WhatsappBotConfig $config): bool
+    {
+        return (bool) $config->derivar_cotizacion_envio || $this->shipping_rule_text($config) !== '';
     }
 
     /**
