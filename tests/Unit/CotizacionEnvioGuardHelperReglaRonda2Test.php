@@ -138,6 +138,11 @@ class CotizacionEnvioGuardHelperReglaRonda2Test extends TestCase
             'deriva el modelo'            => ['El costo de envío te lo cotiza el equipo.'],
             'deriva el modelo 2'          => ['El equipo te confirma el envío y el total en breve.'],
             'charla sin tema'             => ['¡Hola! Con gusto te ayudo con tu consulta.'],
+            // Falsos positivos acotados: «lleva/llevan» en 3.ª persona y «también / es igual / lo mismo» solos.
+            'lleva unidades'              => ['Lleva 2 unidades.'],
+            'el combo lleva'              => ['El combo lleva un Malbec y un Cabernet.'],
+            'también tenemos stock'       => ['También tenemos stock del Malbec.'],
+            'es lo mismo que el Rutini'   => ['Es lo mismo que el Rutini de 750.'],
         ];
     }
 
@@ -165,6 +170,28 @@ class CotizacionEnvioGuardHelperReglaRonda2Test extends TestCase
 
             $this->assertFalse($resultado['derivo'], $cuerpo . ' — no tenía que derivarse.');
             $this->assertSame($cuerpo, $resultado['body'], $cuerpo . ' — tenía que salir idéntico.');
+        }
+    }
+
+    /**
+     * «también / es igual / lo mismo» cuentan si la oración viene justo después de una oración literal de la regla
+     * (aunque no tengan nada más del tema) y se siguen derivando; las frases con llevamos / te lo llevo también.
+     *
+     * @return void
+     */
+    public function test_tambien_tras_la_literal_y_llevar_en_primera_persona_se_derivan()
+    {
+        $literal = "Envío sin cargo en Córdoba capital con compras desde \$80.000.";
+
+        foreach (['También el Malbec.', 'Es lo mismo.', 'Es igual.'] as $frase) {
+            $resultado = CotizacionEnvioGuardHelper::revisar($literal . "\n" . $frase, [], self::REGLA_RENGLONES);
+            $this->assertTrue($resultado['derivo'], $frase . ' tras la literal tenía que derivarse.');
+            $this->assertSame($literal . "\n\n" . self::FRASE, $resultado['body']);
+        }
+
+        foreach (['Te lo llevamos a domicilio.', 'Te lo llevo mañana.', 'Podés llevar el pedido vos.'] as $frase) {
+            $resultado = CotizacionEnvioGuardHelper::revisar($frase, [], self::REGLA_RENGLONES);
+            $this->assertTrue($resultado['derivo'], $frase . ' tenía que derivarse.');
         }
     }
 
