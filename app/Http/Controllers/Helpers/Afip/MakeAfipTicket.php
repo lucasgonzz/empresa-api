@@ -169,8 +169,9 @@ class MakeAfipTicket {
             }
             return ['estado' => 'rechazada', 'message' => 'ARCA rechazó el comprobante. Revisá los errores de facturación de la venta; no se confirmó una factura emitida.', 'afip_ticket_id' => $ticket->id];
         }
-        if ($sin_certificado) {
-            // Sin certificado la excepción salió antes de la red: se mantiene el estado
+        if ($sin_certificado && !$conciliar) {
+            // Sin certificado la excepción salió antes de la red (sólo al emitir: al conciliar un intento ya
+            // numerado el envío original pudo llegar a ARCA y se conserva el texto genérico). Se mantiene el estado
             // `pendiente_verificacion` (lo leen listas cerradas del asistente IA) y se suma `motivo`.
             $ambiente = $ticket->afip_information && $ticket->afip_information->afip_ticket_production
                 ? 'producción' : 'homologación';
