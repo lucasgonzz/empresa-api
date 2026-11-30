@@ -37,6 +37,14 @@ class CotizacionEnvioGuardHelperPreguntaPorEnvioTest extends TestCase
             'y para que me lo acerquen?', 'quiero que me lo traigan', '¿Cuánto me sale que me lo traigan?', '¿Me lo pueden mandar?',
             '¿Me lo pueden enviar a Villa María?', '¿Pueden traérmelo?', '¿Envían al interior?', '¿Envían por Andreani?',
             '¿Pueden entregarlo el martes?',
+            // Revisión de merge 1: voseo, segunda persona e imperativos con enclítico.
+            '¿Me lo mandás?', '¿Me lo traés?', '¿Me lo llevás?', '¿Me lo enviás?', '¿Me lo acercás?', '¿Me lo mandás a casa?',
+            'Mandámelo a casa por favor', '¿Lo podés traer?', '¿Me lo podrías mandar?', '¿Mandás a Carlos Paz?', '¿Llegás a Villa Allende?',
+            '¿Cuánto sale que me lo traigas?', '¿Hacen entregas?', '¿Reparten?', '¿Ustedes reparten en Córdoba?', '¿Lo pueden traer mañana?',
+            '¿Lo traés?',
+            // Casos propios.
+            'Che, ¿me lo traés hoy a la obra?', '¿Podés alcanzarlo hasta mi local?', '¿Ustedes tienen reparto los sábados?',
+            'hacen entregas en Río Cuarto?', '¿Lo acercás a Unquillo?', 'Llevámelo mañana a casa por favor',
         ];
 
         return array_map(function ($texto) {
@@ -60,6 +68,13 @@ class CotizacionEnvioGuardHelperPreguntaPorEnvioTest extends TestCase
             // Revisión 4: cantidades tras llevar, negociación y retiro por el local.
             '¿Cuánto sale si llevo 6?', '¿Cuánto me cobran por llevar 10 cajas?', '¿Cuánto cuesta llevar 10?', '¿Me lo dejan a $15.000?',
             '¿A qué hora puedo pasar a buscar?',
+            // Revisión de merge 1: negociación, canal o formato de documento y reposición de stock.
+            '¿Me lo dejan en $15.000?', '¿Me lo dejan en 3 cuotas?', '¿Me lo pueden mandar por mail?', '¿Me lo pueden enviar en PDF?',
+            '¿Me los pueden mandar en una lista?', 'Me la mandan por WhatsApp la factura?', '¿Me lo mandan por mail el presupuesto?',
+            '¿Me los traen de nuevo en stock?', '¿Me la pueden mandar? la factura digo',
+            // Casos propios.
+            'Mandame la lista de precios por favor', '¿Me traés el Malbec de 750?', '¿Me pasás el alias para transferir?',
+            '¿Me lo dejás a $12.000 si llevo 3?', '¿Me mandás el catálogo por WhatsApp?', '¿Podés traer más stock de Fernet?',
             'hola, buen día', '¿Qué horarios tienen?', '', 'gracias', 'dale, quiero 6 de Fernet', '¿Me pasan la lista de precios?',
         ];
 
