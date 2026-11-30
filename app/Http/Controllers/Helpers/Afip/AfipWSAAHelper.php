@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Helpers\Afip;
 
+use App\Exceptions\CertificadoDeArcaFaltanteException;
 use Illuminate\Support\Facades\Log;
 
 class AfipWSAAHelper {
@@ -53,11 +54,13 @@ class AfipWSAAHelper {
 
         // Si falta el certificado o la clave, avisar explícitamente en vez de dejar que falle más
         // abajo con un error de OpenSSL indescifrable (realpath() de un archivo inexistente da false).
+        // Se tira una excepción propia (subclase de \Exception, mismo mensaje de siempre) para que
+        // MakeAfipTicket distinga «falta configuración local, no se envió nada» de «ARCA no respondió».
         if (!file_exists($cert_path)) {
-            throw new \Exception("Falta el certificado de AFIP en {$cert_path}. Ver docs/afip.md.");
+            throw new CertificadoDeArcaFaltanteException("Falta el certificado de AFIP en {$cert_path}. Ver docs/afip.md.");
         }
         if (!file_exists($key_path)) {
-            throw new \Exception("Falta la clave privada de AFIP en {$key_path}. Ver docs/afip.md.");
+            throw new CertificadoDeArcaFaltanteException("Falta la clave privada de AFIP en {$key_path}. Ver docs/afip.md.");
         }
 
         $this->cert = 'file://'.realpath($cert_path);
