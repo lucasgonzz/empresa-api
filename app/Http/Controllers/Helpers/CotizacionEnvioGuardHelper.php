@@ -156,12 +156,19 @@ class CotizacionEnvioGuardHelper
      * que el equipo confirma el envío y el total (si no, se leía dos veces).
      *
      * @param  string  $cuerpo  Texto ya sin marcadores internos.
+     * Misión asistente-diario-20261128-envio: con una regla de envío cargada por el dueño (`$regla_de_envio`), una
+     * oración del modelo sólo se rescata si es UNA oración de la regla copiada tal cual (nada de paráfrasis,
+     * recortes ni cálculos), y además el filtro cierra dos formas elípticas sin la palabra «envío» («A Villa Allende
+     * también sin cargo», «Para Río Cuarto son $9.000» tras una oración de envío). Sin regla ('' por defecto) el
+     * comportamiento es exactamente el de siempre.
+     *
      * @param  array<int, string>  $dichos_del_negocio  Textos de los mensajes que escribió una persona del negocio en
      *                                                  este chat (vacío = el filtro de siempre).
+     * @param  string  $regla_de_envio  Regla de envío que cargó el dueño ('' = sin regla).
      * @return array{body: string, derivo: bool, frases: int}
      *         `frases` es la cantidad de oraciones sacadas.
      */
-    public static function revisar(string $cuerpo, array $dichos_del_negocio = []): array
+    public static function revisar(string $cuerpo, array $dichos_del_negocio = [], string $regla_de_envio = ''): array
     {
         $sin_cambios = ['body' => $cuerpo, 'derivo' => false, 'frases' => 0];
 
@@ -188,6 +195,10 @@ class CotizacionEnvioGuardHelper
         $conservadas = [];
         $frases      = 0;
 
+        // Modo regla: sólo con una regla de envío no vacía.
+        $regla_de_envio = trim($regla_de_envio);
+        $modo_regla     = $regla_de_envio !== '';
+
         $previo = '';
 
         foreach ($unidades as $unidad) {
@@ -198,7 +209,10 @@ class CotizacionEnvioGuardHelper
             $anterior = $previo;
             $previo   = $texto;
 
-            if (trim($texto) === '' || ! self::es_cotizacion($texto, $anterior) || self::lo_dijo_el_comercio($texto, $dichos_del_negocio)) {
+            if (trim($texto) === ''
+                || ! self::es_cotizacion($texto, $anterior, $modo_regla)
+                || self::lo_dijo_el_comercio($texto, $dichos_del_negocio)
+                || ($modo_regla && self::lo_dijo_el_comercio($texto, [$regla_de_envio], true))) {
                 $conservadas[] = [$texto, $separador];
                 continue;
             }
@@ -311,13 +325,21 @@ class CotizacionEnvioGuardHelper
      * Un total no se rescata con un importe de envío.
      *
      * @param  string  $oracion  La oración del modelo.
+     * Con `$solo_textual` (la regla de envío del dueño) se evalúa ÚNICAMENTE el criterio (0), antes del corte por
+     * importe no legible: la regla sólo vale copiada tal cual, y una oración literal con «ochenta mil» pasa.
+     *
      * @param  array<int, string>  $dichos_del_negocio  Mensajes que escribió una persona del negocio.
+     * @param  bool  $solo_textual  true = sólo la misma oración, nunca la comparación por contenido.
      * @return bool
      */
-    private static function lo_dijo_el_comercio(string $oracion, array $dichos_del_negocio): bool
+    private static function lo_dijo_el_comercio(string $oracion, array $dichos_del_negocio, bool $solo_textual = false): bool
     {
         if (! count($dichos_del_negocio)) {
             return false;
+        }
+
+        if ($solo_textual) {
+            return self::es_oracion_literal($oracion, $dichos_del_negocio);
         }
 
         // En la oración del MODELO no se clasifica el papel: todo importe suyo se trata como costo de envío.
@@ -370,6 +392,35 @@ class CotizacionEnvioGuardHelper
 
                 // (2) Cada cifra del modelo, como costo, en esta misma oración del comercio.
                 if ($es_importe && self::importes_incluidos($importes, self::importes_con_papel($frase))) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * ¿La oración es, normalizada, una de las oraciones de estos textos? (criterio (0), sin comparar contenido).
+     *
+     * @param  string  $oracion  La oración del modelo.
+     * @param  array<int, string>  $textos  Textos cuyas oraciones valen (la regla de envío del dueño).
+     * @return bool
+     */
+    private static function es_oracion_literal(string $oracion, array $textos): bool
+    {
+        // La oración del modelo, normalizada ('' no es literal de nada).
+        $textual = self::normalizar_oracion($oracion);
+
+        foreach ($textos as $texto) {
+            $frases = preg_split(self::PATRON_CORTE, (string) $texto, -1, PREG_SPLIT_NO_EMPTY);
+
+            if ($frases === false) {
+                continue;
+            }
+
+            foreach ($frases as $frase) {
+                if ($textual !== '' && $textual === self::normalizar_oracion($frase)) {
                     return true;
                 }
             }
@@ -553,10 +604,15 @@ class CotizacionEnvioGuardHelper
      *      cuenta como cotización. Falso positivo esperable: «Hacemos envíos. Son $X las 2 botellas.»
      *
      * @param  string  $oracion
+     *  (R, sólo en modo regla) con una regla de envío cargada: (R1) afirma gratuidad aunque no nombre el envío
+     *      («A Villa Allende también sin cargo») y (R2) trae un importe y la unidad anterior habla de envío, sin
+     *      exigir que continúe su costo («Hacemos envíos a toda la provincia. A Río Cuarto son $9.000.»).
+     *
      * @param  string  $anterior  Oración o línea inmediatamente anterior, tal como llegó ('' si no hay).
+     * @param  bool  $modo_regla  true si el negocio cargó una regla de envío.
      * @return bool
      */
-    private static function es_cotizacion(string $oracion, string $anterior = ''): bool
+    private static function es_cotizacion(string $oracion, string $anterior = '', bool $modo_regla = false): bool
     {
         $importe = (bool) preg_match(self::PATRON_IMPORTE, $oracion);
         $numero  = $importe || (bool) preg_match(self::PATRON_NUMERO_PELADO, $oracion);
@@ -606,6 +662,17 @@ class CotizacionEnvioGuardHelper
 
             // «desde $…» y «más de $…» también son precios de catálogo: sólo cuentan si se habla de una compra.
             if (preg_match(self::PATRON_UMBRAL_BLANDO, $oracion) && preg_match(self::PATRON_CONTEXTO_COMPRA, $oracion)) {
+                return true;
+            }
+        }
+
+        // Modo regla (R1 y R2): las formas elípticas que con la regla en el prompt son la extrapolación más probable.
+        if ($modo_regla) {
+            if (preg_match(self::PATRON_GRATUIDAD, $oracion)) {
+                return true;
+            }
+
+            if ($importe && trim($anterior) !== '' && preg_match(self::PATRON_ENVIO, $anterior)) {
                 return true;
             }
         }

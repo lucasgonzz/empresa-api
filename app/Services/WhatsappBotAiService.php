@@ -422,6 +422,18 @@ SUMMARY;
     private const COTIZACION_RULE = 'No informes costo de envío, peaje, envío gratis ni totales con envío. Si el cliente lo pide, decile que el costo de envío y el total los confirma el equipo y terminá con [CONSULTA:cotizar envío y total].';
 
     /**
+     * Encabezado de la capa de la regla de envío del comercio (misión asistente-diario-20261128-envio). Va justo
+     * antes del texto que escribió el dueño, que se pega tal cual en la línea siguiente.
+     */
+    private const SHIPPING_RULE_INTRO = 'Regla de envío del negocio (la escribió el dueño y es lo único que podés decir sobre costos de envío):';
+
+    /**
+     * Consigna que sigue a la regla de envío del dueño: se copia palabra por palabra (el filtro sólo deja pasar
+     * oraciones literales de la regla), sin cálculos y derivando al equipo lo que la regla no nombra.
+     */
+    private const SHIPPING_RULE_INSTRUCTIONS = 'Si el cliente pregunta por el envío, copiale la o las oraciones de esa regla que correspondan, palabra por palabra, cada una como una oración aparte y sin agregarles nada adelante ni atrás, al final de tu respuesta y después de los precios de los productos. No calcules si su pedido o su localidad entran en una condición de la regla, no la apliques a su monto y no informes ningún costo de envío, peaje, envío gratis ni total con envío que no esté escrito así en la regla. Si su localidad o su caso no están nombrados en la regla, decile que el costo de envío lo confirma el equipo y terminá con [CONSULTA:cotizar envío y total].';
+
+    /**
      * Consigna de alternativas (ticket 172): ante un pedido genérico («una amoladora») el agente ofrece las
      * opciones con stock en vez de elegir una sola. Va después de la consigna de la foto y antes de las
      * marcas internas; el orden por stock de la búsqueda (`BusquedaHibridaDeArticulosHelper`) es su par.
@@ -684,8 +696,13 @@ RULE;
             // Opción por negocio, apagada de fábrica: sin ella no se llama al filtro y el resultado es el de siempre.
             // Va acá, en el único lugar que produce el texto, para cubrir al job, a «Sugerir respuesta» y al
             // simulador sin que ninguno tenga que acordarse.
-            if ((bool) $config->derivar_cotizacion_envio) {
-                $resultado = $this->derivar_cotizacion($resultado, $chat, self::human_replies_texts($history));
+            if ($this->filters_shipping_quotes($config)) {
+                $resultado = $this->derivar_cotizacion(
+                    $resultado,
+                    $chat,
+                    self::human_replies_texts($history),
+                    $this->shipping_rule_text($config)
+                );
             }
 
             if ($resultado['body'] === '') {
@@ -724,11 +741,14 @@ RULE;
      * @param array<int, string> $human_replies Lo que escribió una persona del negocio en este chat (P8b): lo que
      *                                          el filtro no puede sacar porque ya lo dijo el comercio.
      *
+     * @param string $shipping_rule Regla de envío que cargó el dueño ('' = sin regla): el filtro la deja pasar sólo
+     *                              como oración literal.
+     *
      * @return array{body: string, bar_code: string, follow_up: string, follow_up_note: string}
      */
-    private function derivar_cotizacion(array $resultado, WhatsappChat $chat, array $human_replies = []): array
+    private function derivar_cotizacion(array $resultado, WhatsappChat $chat, array $human_replies = [], string $shipping_rule = ''): array
     {
-        $revision = CotizacionEnvioGuardHelper::revisar($resultado['body'], $human_replies);
+        $revision = CotizacionEnvioGuardHelper::revisar($resultado['body'], $human_replies, $shipping_rule);
 
         if (! $revision['derivo']) {
             return $resultado;
@@ -1519,11 +1539,42 @@ RULE;
 
         // Derivar cotizaciones de envío (misión truvari-envio-coherente v2): opcional, apagada de fábrica y AL
         // FINAL, como las otras capas opcionales, para que el prompt de antes quede como prefijo del de después.
-        if ((bool) $config->derivar_cotizacion_envio) {
+        // Con una regla de envío cargada (misión asistente-diario-20261128-envio) la capa de la regla va en lugar
+        // de COTIZACION_RULE, que la contradice («No informes costo de envío…»).
+        $regla_de_envio = $this->shipping_rule_text($config);
+        if ($regla_de_envio !== '') {
+            $blocks[] = self::SHIPPING_RULE_INTRO . "\n" . $regla_de_envio . "\n" . self::SHIPPING_RULE_INSTRUCTIONS;
+        } elseif ((bool) $config->derivar_cotizacion_envio) {
             $blocks[] = self::COTIZACION_RULE;
         }
 
         return implode("\n\n", $blocks);
+    }
+
+    /**
+     * La regla de envío que cargó el dueño, recortada ('' si no hay).
+     *
+     * @param WhatsappBotConfig $config Configuración del agente.
+     *
+     * @return string
+     */
+    private function shipping_rule_text(WhatsappBotConfig $config): string
+    {
+        return trim((string) $config->shipping_rule);
+    }
+
+    /**
+     * ¿Hay que correr el filtro de cotizaciones en este negocio? Sí si el dueño prendió
+     * `derivar_cotizacion_envio` o si cargó una regla de envío: con regla y flag apagado, nada más haría cumplir
+     * «únicamente con la regla» (misión asistente-diario-20261128-envio).
+     *
+     * @param WhatsappBotConfig $config Configuración del agente.
+     *
+     * @return bool
+     */
+    private function filters_shipping_quotes(WhatsappBotConfig $config): bool
+    {
+        return (bool) $config->derivar_cotizacion_envio || $this->shipping_rule_text($config) !== '';
     }
 
     /**
