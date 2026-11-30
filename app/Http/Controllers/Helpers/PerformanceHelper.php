@@ -322,12 +322,14 @@ class PerformanceHelper
                         $total = (float)$pago->haber;
                     } 
 
-                    $this->pagos_a_proveedores[$payment_method->id]['total'] += $total;
+                    // Reparto por método sin depender de que el id exista (ticket 177).
+                    ReportPaymentMethodHelper::add_amount($this->pagos_a_proveedores, $payment_method->id, $total);
 
                 } 
             } else {
 
-                $this->pagos_a_proveedores[3]['total'] += $pago->haber;
+                // Sin método: Efectivo si existe, si no bucket Otros (ticket 177).
+                ReportPaymentMethodHelper::add_amount($this->pagos_a_proveedores, null, $pago->haber);
             }
 
         }
@@ -445,6 +447,12 @@ class PerformanceHelper
         foreach ($this->users_payment_methods as $user_payment_methods) {
             
             foreach ($user_payment_methods['payment_methods'] as $payment_method) {
+
+                // El bucket Otros no se guarda por empleado: los gráficos de empleado de la SPA indexan
+                // por el catálogo de métodos y un id 0 los rompe (ticket 177).
+                if (ReportPaymentMethodHelper::is_no_method($payment_method['id'])) {
+                    continue;
+                }
                 
                 $this->company_performance->users_payment_methods()->attach($payment_method['id'], [
                     'amount'     => $payment_method['total'],
@@ -469,6 +477,11 @@ class PerformanceHelper
         foreach ($this->addresses_payment_methods as $address_payment_methods) {
             
             foreach ($address_payment_methods['payment_methods'] as $payment_method) {
+
+                // Idem empleados: el gráfico por sucursal de la SPA no tolera el id 0 (ticket 177).
+                if (ReportPaymentMethodHelper::is_no_method($payment_method['id'])) {
+                    continue;
+                }
                 
                 $this->company_performance->addresses_payment_methods()->attach($payment_method['id'], [
                     'amount'        => $payment_method['total'],
@@ -684,18 +697,16 @@ class PerformanceHelper
                             $total -= $payment_method->pivot->discount_amount;
                         }
 
-                        $this->ingresos_mostrador[$payment_method->id]['total'] += $total;
+                        ReportPaymentMethodHelper::add_amount($this->ingresos_mostrador, $payment_method->id, $total);
                     }
 
                 } else {
 
+                    // Método de la cabecera de la venta: null/0 va a Efectivo si existe (si no, a Otros)
+                    // y un id inexistente va a Otros (ticket 177).
                     $current_acount_payment_method_id = $sale->current_acount_payment_method_id;
 
-                    if (is_null($current_acount_payment_method_id) || $current_acount_payment_method_id == 0) {
-                        $current_acount_payment_method_id = 3;
-                    }
-
-                    $this->ingresos_mostrador[$current_acount_payment_method_id]['total'] += $this->total_sale;
+                    ReportPaymentMethodHelper::add_amount($this->ingresos_mostrador, $current_acount_payment_method_id, $this->total_sale);
                 }
 
 
@@ -860,7 +871,7 @@ class PerformanceHelper
             if (!is_null($payment_method_id) && $payment_method_id != 0) {
 
                 if (isset($this->users_payment_methods[$employee_id])) {
-                    $this->users_payment_methods[$employee_id]['payment_methods'][$payment_method_id]['total'] += (float)$this->total_sale;
+                    ReportPaymentMethodHelper::add_amount($this->users_payment_methods[$employee_id]['payment_methods'], $payment_method_id, (float)$this->total_sale);
                 }
             
             } else if (count($this->sale->current_acount_payment_methods) >= 1) {
@@ -875,7 +886,7 @@ class PerformanceHelper
                     }
 
                     if (isset($this->users_payment_methods[$employee_id])) {
-                        $this->users_payment_methods[$employee_id]['payment_methods'][$payment_method->id]['total'] += $total;
+                        ReportPaymentMethodHelper::add_amount($this->users_payment_methods[$employee_id]['payment_methods'], $payment_method->id, $total);
                     }
                 }
             }
@@ -894,7 +905,7 @@ class PerformanceHelper
 
             if (!is_null($payment_method_id) && $payment_method_id != 0) {
 
-                $this->addresses_payment_methods[$address_id]['payment_methods'][$payment_method_id]['total'] += (float)$this->total_sale;
+                ReportPaymentMethodHelper::add_amount($this->addresses_payment_methods[$address_id]['payment_methods'], $payment_method_id, (float)$this->total_sale);
             
             } else if (count($this->sale->current_acount_payment_methods) >= 1) {
 
@@ -907,7 +918,7 @@ class PerformanceHelper
                         $total -= (float)$payment_method->pivot->discount_amount;
                     }
 
-                    $this->addresses_payment_methods[$address_id]['payment_methods'][$payment_method->id]['total'] += $total;
+                    ReportPaymentMethodHelper::add_amount($this->addresses_payment_methods[$address_id]['payment_methods'], $payment_method->id, $total);
                 }
             }
         }
@@ -1134,15 +1145,8 @@ class PerformanceHelper
 
                     $suma_payment_methods += $total;
 
-                    if (!isset($this->ingresos_cuenta_corriente[$payment_method->id])) {
-                        $this->ingresos_cuenta_corriente[$payment_method->id] = [
-                            'id'        => $payment_method->id,
-                            'nombre'    => $payment_method->name,
-                            'total'     => 0,
-                        ];
-                    } 
-
-                    $this->ingresos_cuenta_corriente[$payment_method->id]['total'] += $total;
+                    // El alta perezosa de métodos ausentes la resuelve el helper central (ticket 177).
+                    ReportPaymentMethodHelper::add_amount($this->ingresos_cuenta_corriente, $payment_method->id, $total);
 
                     if (!isset($this->users_payment_methods[$employee_id])) {
                         
@@ -1153,18 +1157,19 @@ class PerformanceHelper
                         ];
                     }
 
-                    $this->users_payment_methods[$employee_id]['payment_methods'][$payment_method->id]['total'] += $total;
+                    ReportPaymentMethodHelper::add_amount($this->users_payment_methods[$employee_id]['payment_methods'], $payment_method->id, $total);
                 } 
             } else {
 
                 $suma_payment_methods = null;
 
-                $this->ingresos_cuenta_corriente[3]['total'] += $pago->haber;
+                // Sin método: Efectivo si existe, si no bucket Otros (ticket 177).
+                ReportPaymentMethodHelper::add_amount($this->ingresos_cuenta_corriente, null, $pago->haber);
 
                 // Soporte t177: el $employee_id del cobro puede no ser un empleado del dueño (usuario
                 // borrado, 0). Se inicializa su fila igual que en la rama con métodos de pago de
                 // arriba; sin esto, "Undefined offset" tira el reporte entero. La plata no se descarta:
-                // ya entró a ingresos_cuenta_corriente[3] y PaymentMethodsHelper::set_users_relation
+                // ya entró al reparto de ingresos_cuenta_corriente y PaymentMethodsHelper::set_users_relation
                 // omite después a quien no es empleado.
                 if (!isset($this->users_payment_methods[$employee_id])) {
 
@@ -1175,7 +1180,7 @@ class PerformanceHelper
                     ];
                 }
 
-                $this->users_payment_methods[$employee_id]['payment_methods'][3]['total'] += $pago->haber;
+                ReportPaymentMethodHelper::add_amount($this->users_payment_methods[$employee_id]['payment_methods'], null, $pago->haber);
             }
 
         }
@@ -1358,9 +1363,7 @@ class PerformanceHelper
 
                 $payment_method_id = $payment_method->id;
 
-                if (isset($this->payment_methods_gastos[$payment_method_id])) {
-                    $this->payment_methods_gastos[$payment_method_id]['total'] += $monto_metodo;
-                }
+                ReportPaymentMethodHelper::add_amount($this->payment_methods_gastos, $payment_method_id, $monto_metodo);
             }
 
             return;
@@ -1368,13 +1371,8 @@ class PerformanceHelper
 
         $payment_method_id = $expense->current_acount_payment_method_id;
 
-        if (is_null($payment_method_id) || $payment_method_id == 0) {
-            $payment_method_id = 3;
-        }
-
-        if (isset($this->payment_methods_gastos[$payment_method_id])) {
-            $this->payment_methods_gastos[$payment_method_id]['total'] += $amount;
-        }
+        // null/0 va a Efectivo si existe (si no, a Otros); inexistente va a Otros (ticket 177).
+        ReportPaymentMethodHelper::add_amount($this->payment_methods_gastos, $payment_method_id, $amount);
     }
 
     function get_expense_concepts() {
@@ -1554,11 +1552,7 @@ class PerformanceHelper
 
                 $current_acount_payment_method_id = $sale->current_acount_payment_method_id;
 
-                if (is_null($current_acount_payment_method_id)) {
-                    $current_acount_payment_method_id = 3;
-                }
-
-                $metodos_de_pago[$current_acount_payment_method_id]['total'] += $total_sale;
+                ReportPaymentMethodHelper::add_amount($metodos_de_pago, $current_acount_payment_method_id, $total_sale);
             } else {
                 $a_cuentas_corrientes += $total_sale;
             }
