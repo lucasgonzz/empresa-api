@@ -33,6 +33,10 @@ class CotizacionEnvioGuardHelperPreguntaPorEnvioTest extends TestCase
             'Cuánto sale mandar a Villa Allende', 'cuánto sale mandarlo', 'cuánto cobran por llevarlo', 'cuánto cobran por mandarlo',
             'cuánto sale llevarlo a casa', 'cuánto es el envío', '¿Lo pasan a buscar o hay que retirar?', 'pasan a buscar el pedido?',
             '¿Se retira en el local o lo mandan?', 'me lo dejan en la puerta de mi casa?',
+            // Revisión 4: subjuntivos y «me lo pueden…».
+            'y para que me lo acerquen?', 'quiero que me lo traigan', '¿Cuánto me sale que me lo traigan?', '¿Me lo pueden mandar?',
+            '¿Me lo pueden enviar a Villa María?', '¿Pueden traérmelo?', '¿Envían al interior?', '¿Envían por Andreani?',
+            '¿Pueden entregarlo el martes?',
         ];
 
         return array_map(function ($texto) {
@@ -53,6 +57,9 @@ class CotizacionEnvioGuardHelperPreguntaPorEnvioTest extends TestCase
             '¿Traen Fernet?', '¿Traen Malbec de 750?', '¿Tienen stock de Malbec?', '¿Entregan factura A?', '¿Entregan factura?',
             'quiero llevar 2 botellas', 'me llevo 3', 'me lo llevo', '¿Cuánto sale el Fernet?', '¿Cuánto cuesta el Malbec?',
             '¿Aceptan transferencia?', 'pago con tarjeta', '¿Pueden mandarme el CBU?', 'mandame la foto', 'mandame el precio',
+            // Revisión 4: cantidades tras llevar, negociación y retiro por el local.
+            '¿Cuánto sale si llevo 6?', '¿Cuánto me cobran por llevar 10 cajas?', '¿Cuánto cuesta llevar 10?', '¿Me lo dejan a $15.000?',
+            '¿A qué hora puedo pasar a buscar?',
             'hola, buen día', '¿Qué horarios tienen?', '', 'gracias', 'dale, quiero 6 de Fernet', '¿Me pasan la lista de precios?',
         ];
 

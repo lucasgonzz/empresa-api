@@ -394,6 +394,40 @@ class Regla_de_envio_la_agrega_el_sistema_Test extends TestCase
     }
 
     /**
+     * 🔴 (i)/(ii) con un [PEDIDO:…] armado: si el filtro derivó, el seguimiento queda 'pedido' con la nota «… · cotizar
+     * envío y total» y el bloque va igual; si el modelo escribió además [CONSULTA:cotizar envío…] y el pedido ganó,
+     * también; un pedido sin nada de envío no lleva bloque.
+     *
+     * @group whatsapp
+     * @test
+     */
+    public function test_el_bloque_va_tambien_cuando_el_seguimiento_es_un_pedido()
+    {
+        $this->cargar_regla(self::REGLA);
+
+        // Filtro derivó + pedido: la nota termina en «cotizar envío y total».
+        $this->texto_de_la_ia = "Anoto 2 Fernet. El envío cuesta \$7.000.\n[PEDIDO:2 Fernet]";
+        $mensaje = $this->correr_job($this->chat_con(['Quiero 2 Fernet para La Calera']));
+        $this->assertSame('pedido', $mensaje->ai_follow_up);
+        $this->assertStringEndsWith('cotizar envío y total', (string) $mensaje->ai_follow_up_note);
+        $this->assertStringEndsWith($this->bloque(), $mensaje->body, 'Derivó con un pedido: lleva bloque.');
+
+        // El modelo marcó pedido y consulta de envío; el pedido gana y la marca de envío no se pierde.
+        WhatsappChatMessage::query()->update(['ai_status' => null]);
+        $this->texto_de_la_ia = "Anoto 2 Fernet. El envío lo confirma el equipo.\n[PEDIDO:2 Fernet]\n[CONSULTA:cotizar envío y total]";
+        $mensaje = $this->correr_job($this->chat_con(['Quiero 2 Fernet para Carlos Paz']));
+        $this->assertSame('pedido', $mensaje->ai_follow_up);
+        $this->assertStringEndsWith($this->bloque(), $mensaje->body, 'Pedido + consulta de envío: lleva bloque.');
+
+        // Pedido sin nada de envío: sin bloque.
+        WhatsappChatMessage::query()->update(['ai_status' => null]);
+        $this->texto_de_la_ia = "Anoto 2 Fernet.\n[PEDIDO:2 Fernet]";
+        $mensaje = $this->correr_job($this->chat_con(['Quiero 2 Fernet']));
+        $this->assertSame('pedido', $mensaje->ai_follow_up);
+        $this->assertSame('Anoto 2 Fernet.', $mensaje->body, 'Pedido sin envío: sin bloque.');
+    }
+
+    /**
      * 🔴 Con la regla cargada, la regla NO viaja al modelo: el prompt es el de develop con el flag (COTIZACION_RULE).
      *
      * @group whatsapp
