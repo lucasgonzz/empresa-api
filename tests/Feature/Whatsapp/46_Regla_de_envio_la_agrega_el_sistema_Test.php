@@ -479,7 +479,7 @@ class Regla_de_envio_la_agrega_el_sistema_Test extends TestCase
 
         $system = (string) $payloads[count($payloads) - 1]['system'];
         $constantes = (new \ReflectionClass(\App\Services\WhatsappBotAiService::class))->getConstants();
-        $this->assertStringEndsWith((string) $constantes['COTIZACION_RULE'], $system);
+        $this->assertStringContainsString((string) $constantes['COTIZACION_RULE'], $system, 'COTIZACION_RULE de develop sigue en el prompt (ENMIENDA 2 suma una línea después).');
         $this->assertStringNotContainsString('Córdoba capital', $system, 'La regla no va en el prompt.');
         $this->assertStringNotContainsString('Regla de envío del negocio', $system);
     }

@@ -695,7 +695,7 @@ RULE;
 
             // Regla de envío del comercio (misión asistente-diario-20261128-envio): la agrega el SISTEMA, literal y
             // DESPUÉS del filtro (así no se filtra), cuando el cliente pregunta por envío. El modelo no habla de costos.
-            $resultado = $this->agregar_regla_de_envio($resultado, $config, $history, $pending_customer_messages, $modelo_marco_envio);
+            $resultado = $this->agregar_regla_de_envio($resultado, $config, $history, $modelo_marco_envio);
 
             if ($resultado['body'] === '') {
                 // El modelo contestó, pero la respuesta entera eran marcadores ([FOTO:...] y/o una marca de
@@ -1534,8 +1534,22 @@ RULE;
             $blocks[] = self::COTIZACION_RULE;
         }
 
+        // Con regla cargada, una línea más: ante cualquier pregunta de envío el modelo marca la consulta y el sistema
+        // le pasa la regla (`agregar_regla_de_envio`). Sin regla, el prompt es el de develop.
+        if ($this->shipping_rule_text($config) !== '') {
+            $blocks[] = self::SHIPPING_RULE_ASK_MARKER;
+        }
+
         return implode("\n\n", $blocks);
     }
+
+    /**
+     * Línea que se suma al prompt cuando el negocio cargó una regla de envío: le pide al modelo que ante cualquier
+     * pregunta de envíos, zonas, entregas o costo termine con la marca de consulta de cotizar envío, que es lo que
+     * dispara el bloque con la regla literal (misión asistente-diario-20261128-envio, ENMIENDA 2). La regla NO viaja
+     * al modelo.
+     */
+    private const SHIPPING_RULE_ASK_MARKER = 'Si el cliente pregunta por envíos, zonas a las que llegan, entregas o su costo, aunque no pida un número, terminá con [CONSULTA:cotizar envío y total]: el sistema le pasa nuestra regla de envío.';
 
     /**
      * Encabezado fijo del bloque con que el sistema le pasa al cliente la regla de envío del comercio. Va en una
@@ -1552,20 +1566,18 @@ RULE;
      * Con regla de envío cargada, deja la respuesta terminando en el bloque «Nuestra regla de envío:» más la regla
      * tal cual (a lo sumo una vez). Se llama DESPUÉS del filtro de cotizaciones: el bloque no se filtra. Se agrega
      * si (i) el modelo marcó una consulta de cotizar envío (`[CONSULTA:cotizar envío y total]`, que el servicio ya
-     * dejó en `follow_up`/`follow_up_note`), (ii) el filtro derivó una cotización (deja la misma nota) o (iii) el
-     * detector estricto ve una pregunta de envío en los mensajes del cliente de este turno. No se agrega si el
+     * dejó en `follow_up`/`follow_up_note`) o (ii) el filtro derivó una cotización (deja la misma nota). No se agrega si el
      * bloque ya salió en los últimos mensajes salientes del chat. Sin regla, la respuesta queda como está.
      *
      * @param array{body: string, bar_code: string, follow_up: string, follow_up_note: string} $resultado
      * @param WhatsappBotConfig $config Configuración del agente.
      * @param \Illuminate\Support\Collection<int, WhatsappChatMessage> $history Historial del turno.
-     * @param string $pending_customer_messages Mensajes del cliente de este turno, unidos.
      * @param bool $modelo_marco_envio true si el texto del modelo traía `[CONSULTA:cotizar envío…]` (aunque un
      *                                 `[PEDIDO:…]` haya ganado el seguimiento).
      *
      * @return array{body: string, bar_code: string, follow_up: string, follow_up_note: string}
      */
-    private function agregar_regla_de_envio(array $resultado, WhatsappBotConfig $config, $history, string $pending_customer_messages, bool $modelo_marco_envio = false): array
+    private function agregar_regla_de_envio(array $resultado, WhatsappBotConfig $config, $history, bool $modelo_marco_envio = false): array
     {
         $regla = $this->shipping_rule_text($config);
 
@@ -1578,8 +1590,7 @@ RULE;
         $consulta_de_envio = $modelo_marco_envio
             || (bool) preg_match('/cotizar\s+env[ií]o/iu', (string) $resultado['follow_up_note']);
 
-        // (iii) El cliente pregunta por el envío en este turno.
-        if (! $consulta_de_envio && ! CotizacionEnvioGuardHelper::pregunta_por_envio($pending_customer_messages)) {
+        if (! $consulta_de_envio) {
             return $resultado;
         }
 
