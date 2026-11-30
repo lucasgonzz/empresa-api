@@ -276,7 +276,7 @@ class Regla_de_envio_la_agrega_el_sistema_Test extends TestCase
 
     /**
      * 🔴 (d) Si el bloque ya salió en los últimos 10 mensajes salientes y el cliente no volvió a preguntar por
-     * envío, no se repite; si vuelve a preguntar, sí.
+     * envío, no se repite; tampoco si vuelve a preguntar mientras siga entre los últimos 10 salientes.
      *
      * @group whatsapp
      * @test
@@ -297,9 +297,9 @@ class Regla_de_envio_la_agrega_el_sistema_Test extends TestCase
         WhatsappChatMessage::where('whatsapp_chat_id', $chat->id)->update(['ai_status' => null]);
 
         $this->mensaje($chat, 'in', 'Y el envío a Carlos Paz, ¿cómo es?');
-        $this->texto_de_la_ia = 'Te paso la regla otra vez.';
+        $this->texto_de_la_ia = 'Es la que te pasé antes.';
         $mensaje = $this->correr_job($chat);
-        $this->assertStringEndsWith($this->bloque(), $mensaje->body, 'Volvió a preguntar: el bloque va de nuevo.');
+        $this->assertSame('Es la que te pasé antes.', $mensaje->body, 'Ya salió en los últimos 10 salientes: no se repite aunque pregunte de nuevo.');
     }
 
     /**
@@ -355,6 +355,70 @@ class Regla_de_envio_la_agrega_el_sistema_Test extends TestCase
 
         $this->assertSame('Te paso la regla.' . "\n\n" . $this->bloque(), $mensaje->body);
         $this->assertNull($mensaje->ai_follow_up, 'Nada se derivó: el bloque no se filtra.');
+    }
+
+    /**
+     * 🔴 (i) La respuesta del modelo trae la marca [CONSULTA:cotizar envío y total] aunque el cliente no haya
+     * preguntado por envío con palabras del detector: el sistema agrega el bloque (y la marca sale del texto).
+     *
+     * @group whatsapp
+     * @test
+     */
+    public function test_la_marca_de_consulta_de_cotizar_envio_agrega_el_bloque()
+    {
+        $this->cargar_regla(self::REGLA);
+        $this->texto_de_la_ia = "Eso lo confirma el equipo.\n[CONSULTA:cotizar envío y total]";
+
+        $mensaje = $this->correr_job($this->chat_con(['¿Cuánto me sale llevar 10 cajas a Río Cuarto?']));
+
+        $this->assertSame('Eso lo confirma el equipo.' . "\n\n" . $this->bloque(), $mensaje->body);
+        $this->assertSame('consulta', $mensaje->ai_follow_up);
+    }
+
+    /**
+     * 🔴 (ii) El filtro derivó una cotización: el sistema agrega el bloque aunque el cliente no haya usado palabras
+     * de envío.
+     *
+     * @group whatsapp
+     * @test
+     */
+    public function test_si_el_filtro_deriva_se_agrega_el_bloque()
+    {
+        $this->cargar_regla(self::REGLA);
+        $this->texto_de_la_ia = 'El envío cuesta $7.000.';
+
+        $mensaje = $this->correr_job($this->chat_con(['Quiero 2 Fernet para La Calera']));
+
+        $this->assertSame(self::FRASE . "\n\n" . $this->bloque(), $mensaje->body);
+        $this->assertSame('consulta', $mensaje->ai_follow_up);
+    }
+
+    /**
+     * 🔴 Con la regla cargada, la regla NO viaja al modelo: el prompt es el de develop con el flag (COTIZACION_RULE).
+     *
+     * @group whatsapp
+     * @test
+     */
+    public function test_la_regla_no_viaja_al_prompt()
+    {
+        $this->cargar_regla(self::REGLA, false);
+        $payloads = [];
+        Http::fake([
+            'api.anthropic.com/*' => function ($request) use (&$payloads) {
+                $payloads[] = $request->data();
+
+                return Http::response(['model' => 'x', 'content' => [['type' => 'text', 'text' => 'Hola.']], 'usage' => ['input_tokens' => 1, 'output_tokens' => 1]], 200);
+            },
+            '*' => Http::response(['data' => [['embedding' => [1.0, 0.0, 0.0]]]], 200),
+        ]);
+
+        $this->correr_job($this->chat_con(['Hola']));
+
+        $system = (string) $payloads[count($payloads) - 1]['system'];
+        $constantes = (new \ReflectionClass(\App\Services\WhatsappBotAiService::class))->getConstants();
+        $this->assertStringEndsWith((string) $constantes['COTIZACION_RULE'], $system);
+        $this->assertStringNotContainsString('Córdoba capital', $system, 'La regla no va en el prompt.');
+        $this->assertStringNotContainsString('Regla de envío del negocio', $system);
     }
 
     /**

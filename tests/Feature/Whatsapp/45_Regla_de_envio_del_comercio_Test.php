@@ -418,12 +418,11 @@ class Regla_de_envio_del_comercio_Test extends TestCase
      */
     public function test_la_regla_llega_rotulada_al_final_del_prompt()
     {
-        // Prompt base: sin regla y con el flag apagado (es el prefijo de todos los demás).
+        // ENMIENDA: la regla NO va en el prompt. Con regla cargada el prompt es el de develop con el flag encendido
+        // (COTIZACION_RULE tal cual, al final) y no contiene el texto de la regla.
         $this->poner_flag(false);
         $this->responder_con('Respuesta de prueba.');
         $base = $this->ultimo_system();
-
-        $capa = self::INTRO . "\n" . self::REGLA_RENGLONES . "\n" . self::INSTRUCCIONES;
 
         foreach ([true, false] as $flag) {
             $this->cargar_regla(self::REGLA_RENGLONES, $flag);
@@ -431,9 +430,9 @@ class Regla_de_envio_del_comercio_Test extends TestCase
             $system = $this->ultimo_system();
             $caso   = 'flag ' . ($flag ? 'prendido' : 'apagado');
 
-            $this->assertStringEndsWith($capa, $system, $caso . ': el último bloque es la capa exacta de la regla.');
-            $this->assertStringNotContainsString($this->cotizacion_rule(), $system, $caso . ': COTIZACION_RULE contradice la regla y no va.');
-            $this->assertSame($base . "\n\n" . $capa, $system, $caso . ': antes de la capa el prompt es el de siempre (prefijo).');
+            $this->assertSame($base . "\n\n" . $this->cotizacion_rule(), $system, $caso . ': prompt de develop con COTIZACION_RULE al final.');
+            $this->assertStringNotContainsString('Córdoba capital', $system, $caso . ': el texto de la regla no va al modelo.');
+            $this->assertStringNotContainsString('Regla de envío del negocio', $system, $caso . ': ni una capa de la regla.');
         }
     }
 
@@ -511,7 +510,15 @@ class Regla_de_envio_del_comercio_Test extends TestCase
     }
 
     /**
-     * CA5 — Con la regla cargada, lo que el modelo diga que no sea una oración de la regla tal cual se saca del
+     * CA5 (ENMIENDA) — con regla cargada, el cuerpo del modelo nunca es más permisivo que develop con el flag
+     * encendido: se compara contra `CotizacionEnvioGuardHelper::revisar()` (el de develop) y termina con el bloque.
+     *
+     * Huecos del filtro de develop que SIGUEN (deuda de esa clase, no de esta misión): paráfrasis sin la palabra de
+     * envío («el traslado va de regalo», «cubrimos / alcanzamos / despachamos hasta…», «misma condición»), zonas
+     * nuevas sin importe, importes escritos como «ochenta lucas» y gratuidad elíptica («A Villa Allende también sin
+     * cargo») sin palabra de envío.
+     *
+     * Texto original: con la regla cargada, lo que el modelo diga que no sea una oración de la regla tal cual se saca del
      * cuerpo: queda sólo lo permitido más la frase fija, el chat pasa a consulta y la nota es la de cotizar.
      *
      * @dataProvider casos_que_no_son_la_regla_tal_cual
