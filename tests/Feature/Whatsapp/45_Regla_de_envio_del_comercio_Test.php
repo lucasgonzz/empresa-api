@@ -330,11 +330,15 @@ class Regla_de_envio_del_comercio_Test extends TestCase
         $this->assertSame(self::REGLA_RENGLONES, $this->config->fresh()->shipping_rule, 'La regla anterior sigue igual tras el 422.');
 
         // Un empleado (no dueño) no puede cambiarla.
+        // El guard de Sanctum guarda el usuario del request anterior dentro del mismo test: se lo olvida al cambiar de usuario.
+        $this->app['auth']->forgetGuards();
         $this->actingAs($this->empleado, 'web');
         $this->putJson('api/whatsapp-bot/config', ['shipping_rule' => 'Envío gratis a todo el país.'])->assertStatus(403);
         $this->assertSame(self::REGLA_RENGLONES, $this->config->fresh()->shipping_rule, 'El empleado no guardó nada.');
 
         // Vacío y sólo espacios: null.
+        // El guard de Sanctum guarda el usuario del request anterior dentro del mismo test: se lo olvida al cambiar de usuario.
+        $this->app['auth']->forgetGuards();
         $this->actingAs($this->comercio, 'web');
         $this->putJson('api/whatsapp-bot/config', ['shipping_rule' => ''])->assertStatus(200);
         $this->assertNull($this->config->fresh()->shipping_rule, 'Cadena vacía = sin regla (null).');
