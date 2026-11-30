@@ -56,7 +56,19 @@ class CifrasDeArticulosIaHelper
      * de venta» es el precio de un artículo y no tiene que quedar ignorado, por eso no cuenta cuando
      * viene después de «de ».
      */
-    const AJENAS = '/\b(vendiste|vendió|vendieron|(?<!de )ventas?|facturaste|facturó|facturación|cobraste|cobrado|recaudaste|saldo|debe|deben|debés|debes|adeudan|deuda|cuenta corriente|gastos?|pagaste|pagos?|ganancia|comisión)\b/iu';
+    const AJENAS = '/\b(vendiste|vendió|vendieron|(?<!de )ventas?|facturaste|facturó|facturación|cobraste|cobrado|recaudaste|saldo|debe|deben|debés|debes|adeudan|deuda|cuenta corriente|gastos?|pagaste|pagos?|ganancia|comisión|promedio|efectivo|transferencias?)\b/iu';
+
+    /**
+     * La caja de PLATA (no la caja de un artículo): «entraron $80.000 a la caja», «en la caja hay $80.000», «cierre de
+     * caja», «caja principal». Sólo se aplica a una oración con «$»; «la caja de 6 sale $X» sigue siendo un precio.
+     */
+    const CAJA_DE_PLATA = '/\b(?:(?:en|a|de|desde) la caja\b.{0,60}\b(?:hay|entr[óo]|entraron|sali[óo]|salieron|saldo|cierre|apertura)\b|\b(?:hay|entr[óo]|entraron|sali[óo]|salieron|saldo|cierre|apertura)\b.{0,60}\b(?:en|a|de|desde) la caja\b|(?:cierre|apertura|arqueo) de (?:la )?caja|caja (?:principal|chica|grande|fuerte|diaria|del d[ií]a))/iu';
+
+    /** Porcentajes que valen como respaldo aunque nadie los haya dicho: el IVA. */
+    const PORCENTAJES_DE_IVA = [21, 10.5];
+
+    /** Tope de cifras del turno con las que se prueban pares (suma y diferencia): n^2 comparaciones por precio. */
+    const MAXIMO_DE_CIFRAS_PARA_PARES = 300;
 
     /** Una cantidad en formato argentino (punto de miles, coma decimal) o con punto decimal. */
     const NUMERO = '\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?';
@@ -125,6 +137,12 @@ class CifrasDeArticulosIaHelper
                 continue;
             }
 
+            // La caja de plata: sólo cuenta si la oración trae un monto en pesos.
+            if (strpos($plana, '$') !== false && preg_match(self::CAJA_DE_PLATA, $plana) === 1) {
+
+                continue;
+            }
+
             $stocks = self::stocks_de($plana);
 
             foreach ($stocks as $encontrado) {
@@ -187,7 +205,8 @@ class CifrasDeArticulosIaHelper
                 continue;
             }
 
-            if (! self::tiene_respaldo((float) $afirmacion['valor'], $cifras, $multiplicadores, $tolerancia)) {
+            if (! self::tiene_respaldo((float) $afirmacion['valor'], $cifras, $multiplicadores, $tolerancia)
+                && ! ($afirmacion['tipo'] === 'precio' && self::es_un_precio_calculado((float) $afirmacion['valor'], $cifras, $tolerancia))) {
 
                 $sin_respaldo[] = $afirmacion;
             }
@@ -591,6 +610,69 @@ class CifrasDeArticulosIaHelper
         }
 
         return array_values($encontrados);
+    }
+
+    /**
+     * true si un precio se calcula desde las cifras del turno: (a) UNA cifra más o menos un porcentaje (recargo, descuento,
+     * IVA), donde el porcentaje es una cifra del turno (o dicha por la persona, que entra en `$cifras`) entre 0 y 100, o el IVA
+     * (21 / 10,5) aunque nadie lo haya dicho; (b) la suma o la diferencia de dos cifras (el margen por unidad). Nunca combina
+     * más de una cifra con un porcentaje ni más de dos cifras entre sí.
+     *
+     * @param  float  $valor
+     * @param  array<int, float|int>  $cifras
+     * @param  float  $tolerancia
+     * @return bool
+     */
+    protected static function es_un_precio_calculado(float $valor, array $cifras, float $tolerancia): bool
+    {
+        $cifras = array_values(array_map('floatval', $cifras));
+
+        // Los porcentajes posibles: el IVA y las cifras del turno de 0 a 100 (sin repetir).
+        $porcentajes = [];
+
+        foreach (array_merge(self::PORCENTAJES_DE_IVA, $cifras) as $porcentaje) {
+
+            if ($porcentaje > 0 && $porcentaje <= 100) {
+
+                $porcentajes[(string) round($porcentaje, 4)] = (float) $porcentaje;
+            }
+        }
+
+        foreach ($cifras as $cifra) {
+
+            foreach ($porcentajes as $porcentaje) {
+
+                if (abs($valor - $cifra * (1 + $porcentaje / 100)) <= $tolerancia
+                    || abs($valor - $cifra * (1 - $porcentaje / 100)) <= $tolerancia) {
+
+                    return true;
+                }
+            }
+        }
+
+        // Pares: suma o diferencia de dos cifras, acotado para no explotar con una consulta enorme.
+        if (count($cifras) > self::MAXIMO_DE_CIFRAS_PARA_PARES) {
+
+            return false;
+        }
+
+        foreach ($cifras as $indice => $una) {
+
+            foreach ($cifras as $otra_indice => $otra) {
+
+                if ($indice === $otra_indice) {
+
+                    continue;
+                }
+
+                if (abs($valor - ($una + $otra)) <= $tolerancia || abs($valor - ($una - $otra)) <= $tolerancia) {
+
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
