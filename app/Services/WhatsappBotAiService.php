@@ -664,7 +664,12 @@ RULE;
                 'referencia_id' => $chat->exists ? (int) $chat->id : null,
             ]);
 
-            $resultado = $this->split_markers($this->extract_text($body));
+            $texto_del_modelo = $this->extract_text($body);
+            $resultado        = $this->split_markers($texto_del_modelo);
+
+            // ¿El modelo escribió la marca de consulta de cotizar envío? Se mira en el texto crudo porque
+            // `split_markers` descarta la consulta cuando también hay un [PEDIDO:…] (el pedido gana).
+            $modelo_marco_envio = (bool) preg_match('/\[\s*C\s*O\s*N\s*S\s*U\s*L\s*T\s*A\s*:[^\]]*cotizar\s+env[ií]o/iu', $texto_del_modelo);
 
             // Defensa barata: si el modelo repite el rótulo del historial en su texto, el cliente no lo tiene que ver.
             if (strpos($resultado['body'], self::HUMAN_REPLY_LABEL) !== false) {
@@ -690,7 +695,7 @@ RULE;
 
             // Regla de envío del comercio (misión asistente-diario-20261128-envio): la agrega el SISTEMA, literal y
             // DESPUÉS del filtro (así no se filtra), cuando el cliente pregunta por envío. El modelo no habla de costos.
-            $resultado = $this->agregar_regla_de_envio($resultado, $config, $history, $pending_customer_messages);
+            $resultado = $this->agregar_regla_de_envio($resultado, $config, $history, $pending_customer_messages, $modelo_marco_envio);
 
             if ($resultado['body'] === '') {
                 // El modelo contestó, pero la respuesta entera eran marcadores ([FOTO:...] y/o una marca de
@@ -1555,10 +1560,12 @@ RULE;
      * @param WhatsappBotConfig $config Configuración del agente.
      * @param \Illuminate\Support\Collection<int, WhatsappChatMessage> $history Historial del turno.
      * @param string $pending_customer_messages Mensajes del cliente de este turno, unidos.
+     * @param bool $modelo_marco_envio true si el texto del modelo traía `[CONSULTA:cotizar envío…]` (aunque un
+     *                                 `[PEDIDO:…]` haya ganado el seguimiento).
      *
      * @return array{body: string, bar_code: string, follow_up: string, follow_up_note: string}
      */
-    private function agregar_regla_de_envio(array $resultado, WhatsappBotConfig $config, $history, string $pending_customer_messages): array
+    private function agregar_regla_de_envio(array $resultado, WhatsappBotConfig $config, $history, string $pending_customer_messages, bool $modelo_marco_envio = false): array
     {
         $regla = $this->shipping_rule_text($config);
 
@@ -1566,9 +1573,10 @@ RULE;
             return $resultado;
         }
 
-        // (i) y (ii): la consulta abierta es de cotizar envío (la marca del modelo o la nota del filtro).
-        $consulta_de_envio = $resultado['follow_up'] === WhatsappChat::FOLLOW_UP_CONSULTA
-            && (bool) preg_match('/cotizar\s+env[ií]o/iu', (string) $resultado['follow_up_note']);
+        // (i) y (ii): el modelo marcó la consulta de cotizar envío, o el filtro derivó (deja «cotizar envío y total» en
+        // la nota, sea cual sea el seguimiento: consulta, o pedido con la nota sumada).
+        $consulta_de_envio = $modelo_marco_envio
+            || (bool) preg_match('/cotizar\s+env[ií]o/iu', (string) $resultado['follow_up_note']);
 
         // (iii) El cliente pregunta por el envío en este turno.
         if (! $consulta_de_envio && ! CotizacionEnvioGuardHelper::pregunta_por_envio($pending_customer_messages)) {

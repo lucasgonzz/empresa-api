@@ -662,14 +662,19 @@ class CotizacionEnvioGuardHelper
         // «¿mandan / llevan / traen / entregan a|hasta|en…?», «¿envían a…?».
         '/\b(?:mandan|llevan|traen|entregan|envian|acercan|alcanzan)\s+(?:a|hasta|en)\b/u',
         // «(me) lo traen / acercan / alcanzan / llevan / mandan / envían / dejan / entregan».
-        '/\b(?:me\s+)?(?:lo|la|los|las)\s+(?:traen|acercan|alcanzan|llevan|mandan|envian|dejan|entregan)\b/u',
+        '/\b(?:me\s+)?(?:lo|la|los|las)\s+(?:traen|acercan|alcanzan|llevan|mandan|envian|entregan|traigan|acerquen|alcancen|lleven|manden|envien|entreguen)\b/u',
+        // «¿me lo pueden mandar / enviar / traer…?» y «¿pueden traérmelo / entregarlo?» (con el pronombre del producto).
+        '/\bme\s+(?:lo|la|los|las)\s+(?:pueden|podrian|puede|podes)\s+(?:mandar|enviar|traer|llevar|acercar|alcanzar|entregar)\b/u',
+        '/\b(?:pueden|podrian|puede|podes)\s+(?:mandar|enviar|traer|llevar|acercar|alcanzar|entregar)(?:me)?(?:lo|la|los|las)\b/u',
+        // «¿envían al interior?», «¿envían por Andreani?».
+        '/\b(?:envian|mandan)\s+(?:al|por)\b/u',
         // «¿pueden acercarlo / alcanzarlo / llevarlo / mandarlo a casa?».
         '/\b(?:acercar|alcanzar|llevar|mandar|traer|entregar)(?:lo|la|los|las|me)?\s+(?:a|hasta)\s+(?:mi\s+|la\s+|el\s+|su\s+)?(?:casa|domicilio|obra|local|negocio|oficina|direccion)\b/u',
         // «cuánto sale / cobran por llevarlo / mandarlo / traerlo / enviarlo / el envío».
-        '/\bcuanto\s+(?:cobran|cobras|sale|cuesta|es)\b[^?.!]{0,30}\b(?:llev|mand|traer|trae|envi|acerc|alcanz|traslad)\w*/u',
-        '/\bcobran\s+(?:por\s+)?(?:llev|mand|traer|envi|acerc)\w*/u',
+        '/\bcuanto\s+(?:cobran|cobras|sale|cuesta|es)\b[^?.!]{0,30}\b(?:llevar(?:lo|la|los|las)|mand|traer|trae|envi|acerc|alcanz|traslad)\w*/u',
+        '/\bcobran\s+(?:por\s+)?(?:llevar(?:lo|la|los|las)|mand|traer|envi|acerc)\w*/u',
         // «¿lo pasan a buscar o hay que retirar?».
-        '/\b(?:pasan?|pasar)\s+a\s+buscar\b/u',
+        '/\bpasan\s+a\s+buscar\b/u',
         '/\bhay\s+que\s+retirar\b/u',
         '/\bme\s+(?:lo|la|los|las)\s+dejan\s+en\b/u',
     ];
