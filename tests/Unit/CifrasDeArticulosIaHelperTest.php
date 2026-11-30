@@ -1,0 +1,166 @@
+<?php
+
+namespace Tests\Unit;
+
+use App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Misión asistente-diario-20261130 (P1, CA1 a CA3): la guarda determinista de cifras de artículos.
+ *
+ * 🔴 EL CASO REAL (Pescamayorista, conversación 37, WhatsApp): el asistente del dueño dijo «hay *10
+ * unidades* … a $18.856 de venta» de un artículo que tenía 2 unidades y $31.282, y después explicó la
+ * diferencia con «el sistema cambió entre una y otra». Los números no salían de ninguna consulta.
+ *
+ * El helper es una función pura (sin base ni estado): recibe el texto que se le iba a mandar a la
+ * persona y las cifras que devolvieron las herramientas del turno, y dice qué afirmaciones de stock o
+ * de precio de un artículo no tienen respaldo. Los fixtures son sintéticos.
+ *
+ * IMPORTANTE (PHP 7.4): sin match, str_contains, ?->, argumentos nombrados, union types ni enum.
+ *
+ * @group chat-ia
+ */
+class CifrasDeArticulosIaHelperTest extends TestCase
+{
+    /** Lo que devolvería la consulta de un artículo: stock 2 y precio 31282,35. */
+    const CIFRAS_DEL_BOLSO = [2, 31282.35];
+
+    /**
+     * Resume una lista de afirmaciones como «tipo:valor» para compararla sin atarse a las otras claves.
+     *
+     * @param  array  $afirmaciones  Lo que devolvió `sin_respaldo()`.
+     * @return array<int, string>
+     */
+    protected function resumen(array $afirmaciones)
+    {
+        $resumen = [];
+
+        foreach ($afirmaciones as $afirmacion) {
+            $resumen[] = $afirmacion['tipo'] . ':' . (0 + $afirmacion['valor']);
+        }
+
+        return $resumen;
+    }
+
+    /**
+     * 🔴 CA1: el 10 y el $18.856 del bolso no salen de ninguna consulta; el 2 y el $31.282 sí.
+     *
+     * @test
+     */
+    public function las_cifras_inventadas_no_tienen_respaldo()
+    {
+        $inventado = 'Encontré el *Bolso Zeta ZT-QB109*: hay *10 unidades* en el depósito Principal, a $18.856 de venta.';
+
+        $this->assertSame(['stock:10', 'precio:18856'], $this->resumen(
+            CifrasDeArticulosIaHelper::sin_respaldo($inventado, self::CIFRAS_DEL_BOLSO)
+        ));
+
+        $verificado = 'Encontré el *Bolso Zeta ZT-QB109*: tiene *2 unidades* en el depósito Principal, a $31.282 de venta.';
+
+        $this->assertSame([], CifrasDeArticulosIaHelper::sin_respaldo($verificado, self::CIFRAS_DEL_BOLSO));
+
+        $solo_el_precio = 'El bolso tiene *1 unidad* en stock, a $46.023 de venta.';
+
+        $this->assertSame(['precio:46023'], $this->resumen(
+            CifrasDeArticulosIaHelper::sin_respaldo($solo_el_precio, [1, 35358])
+        ));
+    }
+
+    /**
+     * 🔴 CA2: lo derivado de una cifra de la consulta, lo dicho en pasado y lo que no es un artículo
+     * (ventas, saldos) no dispara la guarda.
+     *
+     * @test
+     */
+    public function lo_derivado_lo_pasado_y_lo_ajeno_no_dispara()
+    {
+        // Cajas y botellas: 5 cajas = 30 botellas; el precio de la caja y el de la botella (63.000 / 6).
+        $this->assertSame([], CifrasDeArticulosIaHelper::sin_respaldo(
+            'Tiene *5* en stock, o sea 5 cajas (30 botellas). El precio es $63.000 la caja y $10.500 la botella.',
+            [5, 6, 63000, 10500]
+        ));
+
+        // Seis botellas a $17.000 son $102.000: el 6 viene de lo que pidió la persona (enteros de contexto).
+        $this->assertSame([], CifrasDeArticulosIaHelper::sin_respaldo(
+            'Las 6 botellas salen $102.000, a $17.000 cada una.',
+            [17000],
+            [6]
+        ));
+
+        // Lo que se dijo antes y el sistema no encuentra: es una referencia al pasado, no una afirmación.
+        $this->assertSame([], CifrasDeArticulosIaHelper::sin_respaldo(
+            'El de 3 unidades y $26.438 que te pasé antes no figura en ninguna consulta.',
+            []
+        ));
+
+        // Ventas: no es el stock ni el precio de un artículo.
+        $this->assertSame([], CifrasDeArticulosIaHelper::sin_respaldo('Hoy vendiste $230.000 en 12 ventas.', []));
+
+        // El texto del reporte a soporte, que cita importes de una consulta y de una venta.
+        $this->assertSame([], CifrasDeArticulosIaHelper::sin_respaldo(
+            'Quedó reportado a soporte: la consulta te mostró $43.777,80 y la venta calculó $65.666,70.',
+            []
+        ));
+    }
+
+    /**
+     * 🔴 CA3: el texto seguro saca la oración que no se pudo verificar y agrega el aviso aparte; si no
+     * queda nada, va sólo el aviso. Y `cifras_de()` junta los números de una respuesta de herramienta.
+     *
+     * @test
+     */
+    public function texto_seguro_saca_la_oracion_y_avisa()
+    {
+        $texto = "Encontré el bolso.\nHay *10 unidades*, a \$18.856 de venta.\n¿Te armo la venta?";
+
+        $sin_respaldo = CifrasDeArticulosIaHelper::sin_respaldo($texto, self::CIFRAS_DEL_BOLSO);
+
+        $this->assertNotEmpty($sin_respaldo);
+
+        $this->assertSame(
+            "Encontré el bolso.\n¿Te armo la venta?\n\n" . CifrasDeArticulosIaHelper::AVISO_SIN_VERIFICAR,
+            CifrasDeArticulosIaHelper::texto_seguro($texto, $sin_respaldo)
+        );
+
+        $solo_la_oracion = 'Hay *10 unidades*, a $18.856 de venta.';
+
+        $this->assertSame(
+            CifrasDeArticulosIaHelper::AVISO_SIN_VERIFICAR,
+            CifrasDeArticulosIaHelper::texto_seguro($solo_la_oracion, CifrasDeArticulosIaHelper::sin_respaldo($solo_la_oracion, self::CIFRAS_DEL_BOLSO))
+        );
+
+        $this->assertSame(
+            'No te paso ese stock ni ese precio porque no los pude verificar en el sistema en esta respuesta. Preguntame de nuevo por ese artículo y lo consulto.',
+            CifrasDeArticulosIaHelper::AVISO_SIN_VERIFICAR
+        );
+    }
+
+    /**
+     * 🔴 CA3 (segunda parte): los números anidados, los que vienen como texto y los que van adentro de un
+     * string («Stock: 0 → 5») se juntan todos.
+     *
+     * @test
+     */
+    public function cifras_de_junta_numeros_anidados_y_embebidos()
+    {
+        $cifras = CifrasDeArticulosIaHelper::cifras_de([
+            'filas' => [
+                ['stock' => 2, 'precio' => '31282.35', 'texto' => 'Stock: 0 → 5'],
+            ],
+        ]);
+
+        foreach ([2, 31282.35, 0, 5] as $esperada) {
+
+            $esta = false;
+
+            foreach ($cifras as $cifra) {
+
+                if (abs($cifra - $esperada) < 0.001) {
+                    $esta = true;
+                }
+            }
+
+            $this->assertTrue($esta, 'Faltó la cifra ' . $esperada . ' en ' . json_encode($cifras));
+        }
+    }
+}

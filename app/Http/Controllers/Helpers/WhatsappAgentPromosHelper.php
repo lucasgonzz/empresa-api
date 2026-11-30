@@ -61,13 +61,17 @@ class WhatsappAgentPromosHelper
      * @param int                            $user_id  Dueño del chat (aislamiento entre negocios).
      * @param \App\Models\User|null          $owner_user Dueño, con sus extensiones.
      *
-     * @return array{mode: string, block: string, free_words: array} `free_words`: palabras de producto de los
-     *         mensajes pendientes SIN disparadora estricta (sólo con el modo derivado del texto pendiente);
-     *         el service se las pasa a `keep_strict_articles` para no sacar lo que el cliente pidió además del mix.
+     * @return array{mode: string, block: string, free_words: array, from_previous: bool, topic_words: array}
+     *         `free_words`: palabras de producto de los mensajes pendientes SIN disparadora estricta (sólo con el
+     *         modo derivado del texto pendiente); el service se las pasa a `keep_strict_articles` para no sacar
+     *         lo que el cliente pidió además del mix. `from_previous`: el modo salió del intercambio anterior, no
+     *         del texto pendiente. `topic_words`: con `from_previous`, las palabras de producto del mensaje actual
+     *         que no describen a ninguna promo/combo del negocio (misión asistente-diario-20261130, P6); las usa
+     *         `changed_topic()` para saber si el cliente pasó a pedir otro producto.
      */
     public static function for_turn($history, $pending, $user_id, $owner_user): array
     {
-        $empty = ['mode' => '', 'block' => '', 'free_words' => []];
+        $empty = ['mode' => '', 'block' => '', 'free_words' => [], 'from_previous' => false, 'topic_words' => []];
 
         // Sin dueño no se sabe qué módulos tiene.
         if (is_null($owner_user)) {
@@ -116,9 +120,16 @@ class WhatsappAgentPromosHelper
             $free_words = self::free_words_of($pending, self::promo_name_tokens($found['entries'], $user_id, $with_promos, $with_combos));
         }
 
+        // P6 (asistente-diario-20261130): con el modo heredado, las palabras de producto del mensaje actual que no
+        // describen a ninguna promo/combo del negocio. «Quiero 6 botellas de fernet» trae «fernet»; «El de Ernesto», nada.
+        $topic_words = [];
+        if ($from_previous) {
+            $topic_words = self::free_words_of($pending, self::promo_name_tokens([], $user_id, $with_promos, $with_combos));
+        }
+
         if (empty($found['entries'])) {
             // Modo estricto: se avisa que no hay coincidencia; modo suave: el turno queda como hoy.
-            return ['mode' => $mode, 'block' => $mode === 'strict' ? self::NONE : '', 'free_words' => $free_words];
+            return ['mode' => $mode, 'block' => $mode === 'strict' ? self::NONE : '', 'free_words' => $free_words, 'from_previous' => $from_previous, 'topic_words' => $topic_words];
         }
 
         $entries = $found['entries'];
@@ -146,7 +157,7 @@ class WhatsappAgentPromosHelper
             $block .= "\n" . self::RULE_STRICT;
         }
 
-        return ['mode' => $mode, 'block' => $block, 'free_words' => $free_words];
+        return ['mode' => $mode, 'block' => $block, 'free_words' => $free_words, 'from_previous' => $from_previous, 'topic_words' => $topic_words];
     }
 
     /**
@@ -179,6 +190,45 @@ class WhatsappAgentPromosHelper
         }
 
         return $kept;
+    }
+
+    /**
+     * true si el cliente cambió de tema: el modo mix/combo se heredó del mensaje anterior y el mensaje actual pide
+     * un producto común (un artículo SIN «mix» ni «combo» en el nombre que tiene alguna de las palabras de producto
+     * del mensaje). Entonces la capa de promos no se aplica al turno.
+     *
+     * 🔴 EL CASO REAL (Truvari, chat 72): «¿Tenés combos?» → lista de combos → «Quiero 6 botellas de fernet». El modo
+     * estricto se heredó, las palabras libres no se calcularon y el Fernet que la búsqueda sí encontró se sacó:
+     * el agente derivó «Permítame consultar con el equipo». «El de Ernesto» (palabra del nombre de una promo) y
+     * «El primero» (ningún artículo se llama así) siguen en el mix.
+     *
+     * @param array $articles Artículos de la búsqueda del turno, ANTES del filtro estricto (objetos o arrays).
+     * @param array $layer    Lo que devolvió `for_turn()`.
+     *
+     * @return bool
+     */
+    public static function changed_topic(array $articles, array $layer): bool
+    {
+        if (empty($layer['from_previous']) || empty($layer['topic_words'])) {
+            return false;
+        }
+
+        foreach ($articles as $article) {
+            // Nombre del artículo, venga como array u objeto.
+            if (is_array($article)) {
+                $name = isset($article['name']) ? $article['name'] : '';
+            } else {
+                $name = (is_object($article) && isset($article->name)) ? $article->name : '';
+            }
+
+            // Un artículo común (no mix ni combo) que nombra lo que el cliente pidió.
+            if (! self::has_word_of((string) $name, self::STRICT_WORDS)
+                && self::has_word_of((string) $name, $layer['topic_words'])) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

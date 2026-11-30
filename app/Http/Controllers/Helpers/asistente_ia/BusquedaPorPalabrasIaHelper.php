@@ -36,6 +36,12 @@ class BusquedaPorPalabrasIaHelper
         'x', 'a', 'al', 'en', 'un', 'una', 'unos', 'unas', 'que', 'q',
     ];
 
+    /** Lo más largo que puede ser un texto para buscarlo también como código compacto (P4 de asistente-diario-20261130). */
+    const LARGO_MAXIMO_PARA_COMPACTAR = 60;
+
+    /** Cuántas palabras código-like de una búsqueda se buscan además por su forma compacta (rendimiento). */
+    const MAXIMO_DE_CODIGOS_COMPACTOS = 3;
+
     /** Un tronco más corto que esto encuentra cualquier cosa: no se recorta el plural. */
     const LARGO_MINIMO_DEL_TRONCO = 3;
 
@@ -68,12 +74,20 @@ class BusquedaPorPalabrasIaHelper
 
         $nombre = array_values($columnas)[0];
 
-        return $query->where(function ($sub) use ($texto, $palabras, $columnas, $nombre) {
+        // Si la frase entera es un código («CR-FB109», «FB 202»), también se busca sin guiones ni espacios.
+        $compacto_de_la_frase = self::compacto($texto);
 
-            // La frase entera, como siempre.
-            $sub->where(function ($frase) use ($texto, $columnas) {
+        return $query->where(function ($sub) use ($texto, $palabras, $columnas, $nombre, $compacto_de_la_frase) {
+
+            // La frase entera, como siempre, y en forma compacta si es un código.
+            $sub->where(function ($frase) use ($texto, $columnas, $compacto_de_la_frase) {
 
                 self::alguna_columna($frase, $texto, $columnas);
+
+                if (!is_null($compacto_de_la_frase)) {
+
+                    self::alguna_columna_compacta($frase, $compacto_de_la_frase, $columnas);
+                }
             });
 
             /*
@@ -82,11 +96,31 @@ class BusquedaPorPalabrasIaHelper
              */
             if (count($palabras)) {
 
-                $sub->orWhere(function ($todas) use ($palabras, $nombre) {
+                $sub->orWhere(function ($todas) use ($palabras, $nombre, $columnas) {
+
+                    // Cuántas palabras código-like se llevan la búsqueda compacta (el resto sólo busca en el nombre).
+                    $codigos_compactos = 0;
 
                     foreach ($palabras as $palabra) {
 
-                        $todas->where($nombre, 'LIKE', self::patron_like_de_la_palabra($palabra));
+                        $compacto = $codigos_compactos < self::MAXIMO_DE_CODIGOS_COMPACTOS ? self::compacto($palabra) : null;
+
+                        if (is_null($compacto)) {
+
+                            $todas->where($nombre, 'LIKE', self::patron_like_de_la_palabra($palabra));
+
+                            continue;
+                        }
+
+                        $codigos_compactos++;
+
+                        // Un código: en el nombre como lo dijo, o compacto en el nombre y en los códigos del artículo.
+                        $todas->where(function ($codigo) use ($palabra, $compacto, $nombre, $columnas) {
+
+                            $codigo->where($nombre, 'LIKE', self::patron_like_de_la_palabra($palabra));
+
+                            self::alguna_columna_compacta($codigo, $compacto, $columnas);
+                        });
                     }
                 });
             }
@@ -125,6 +159,18 @@ class BusquedaPorPalabrasIaHelper
             $bindings[] = $escapado;
         }
 
+        // Un código dicho sin guiones («QB202») también cuenta como la frase entera: el exacto primero.
+        $compacto = self::compacto($texto);
+
+        if (!is_null($compacto)) {
+
+            foreach ($columnas as $columna) {
+
+                $condiciones[] = self::sql_compacto($columna) . ' LIKE ?';
+                $bindings[] = '%' . addcslashes($compacto, '%_\\') . '%';
+            }
+        }
+
         return $query->orderByRaw('CASE WHEN (' . implode(' OR ', $condiciones) . ') THEN 0 ELSE 1 END', $bindings);
     }
 
@@ -142,6 +188,9 @@ class BusquedaPorPalabrasIaHelper
     {
         $frase = self::normalizar($texto);
 
+        // Si la frase es un código, también vale el código compacto con borde de dígito (P4 de asistente-diario-20261130).
+        $compacto = self::compacto($texto);
+
         $con_la_frase = [];
 
         foreach ($candidatos as $candidato) {
@@ -150,7 +199,15 @@ class BusquedaPorPalabrasIaHelper
 
                 $valor = isset($candidato->{$columna}) ? self::normalizar((string) $candidato->{$columna}) : '';
 
-                if ($frase !== '' && $valor !== '' && mb_strpos($valor, $frase) !== false) {
+                /*
+                 * Un código («QB202») sólo cuenta si está entero: sin un dígito pegado («BT-QB2020» es otro código).
+                 * Lo que no es un código se compara como siempre, por la frase tal cual.
+                 */
+                $la_tiene = is_null($compacto)
+                    ? ($frase !== '' && $valor !== '' && mb_strpos($valor, $frase) !== false)
+                    : ($valor !== '' && self::contiene_con_borde(self::sin_separadores($valor), $compacto));
+
+                if ($la_tiene) {
 
                     $con_la_frase[] = $candidato;
 
@@ -196,6 +253,14 @@ class BusquedaPorPalabrasIaHelper
 
                 if (!in_array($palabra, $tokens, true)) {
 
+                    // Un código dicho sin guiones («qb202») también vale si está entero en el nombre («BT-QB 202»).
+                    $compacto = self::compacto($palabra);
+
+                    if (!is_null($compacto) && self::contiene_con_borde(self::sin_separadores($nombre), $compacto)) {
+
+                        continue;
+                    }
+
                     return false;
                 }
 
@@ -209,6 +274,118 @@ class BusquedaPorPalabrasIaHelper
         }
 
         return true;
+    }
+
+    /**
+     * El texto como CÓDIGO COMPACTO («CR-FB 109» → «crfb109»), o null si no parece un código.
+     *
+     * 🔴 EL CASO REAL (Pescamayorista, WhatsApp, misión asistente-diario-20261130, P4): «CRFB109», «FB206» y
+     * «FB202» no encontraban los artículos cargados como «CR-FB109», «BT-FB206» o «BT-FB 202»: se comparaba el
+     * texto tal cual, con sus guiones y espacios. Compacto = minúsculas, sin acentos y sin espacios, guiones,
+     * puntos, guiones bajos ni barras.
+     *
+     * Sólo es un código si son 1 a 4 letras, 2 o más dígitos y hasta 3 letras de cola (`crfb109`, `fb202`,
+     * `zzp69`); así no se compactan las medidas («60x60», «10mm», «2.5»), los números sueltos («4 litros») ni
+     * las frases. Un texto de más de 60 caracteres no se compacta.
+     *
+     * @param  string  $texto
+     * @return string|null
+     */
+    public static function compacto($texto)
+    {
+        if (mb_strlen(trim((string) $texto)) > self::LARGO_MAXIMO_PARA_COMPACTAR) {
+
+            return null;
+        }
+
+        $compacto = self::sin_separadores(self::normalizar($texto));
+
+        return preg_match('/^[a-z]{1,4}\d{2,}[a-z]{0,3}$/', $compacto) === 1 ? $compacto : null;
+    }
+
+    /**
+     * El texto ya normalizado sin espacios, guiones, puntos, guiones bajos ni barras.
+     *
+     * @param  string  $normalizado
+     * @return string
+     */
+    protected static function sin_separadores($normalizado)
+    {
+        return (string) preg_replace('/[\s\-._\/]+/u', '', (string) $normalizado);
+    }
+
+    /**
+     * true si el código compacto está en el texto compacto SIN un dígito pegado a ninguno de sus lados:
+     * `fb202` está en «btfb202» y en «bt fb 202», pero no en «btfb2020» (otro código).
+     *
+     * @param  string  $pajar  Texto compacto donde buscar.
+     * @param  string  $aguja  Código compacto.
+     * @return bool
+     */
+    protected static function contiene_con_borde($pajar, $aguja)
+    {
+        $largo = strlen($aguja);
+        $desde = 0;
+
+        if ($largo === 0) {
+
+            return false;
+        }
+
+        while (($posicion = strpos($pajar, $aguja, $desde)) !== false) {
+
+            $antes   = $posicion > 0 ? $pajar[$posicion - 1] : '';
+            $despues = isset($pajar[$posicion + $largo]) ? $pajar[$posicion + $largo] : '';
+
+            if (!ctype_digit($antes) && !ctype_digit($despues)) {
+
+                return true;
+            }
+
+            $desde = $posicion + 1;
+        }
+
+        return false;
+    }
+
+    /**
+     * La expresión SQL que deja una columna sin espacios, guiones, puntos, guiones bajos ni barras.
+     *
+     * 🔴 `REPLACE` anidado y no una expresión regular: MySQL 5.7 no tiene `REGEXP_REPLACE` y los dos motores que
+     * hay en producción la implementan distinto (mismo criterio que BuyerHelper::sql_solo_digitos()). La columna
+     * la pone el código que llama, nunca la persona.
+     *
+     * @param  string  $columna  Columna ya calificada si hace falta ('articles.name').
+     * @return string
+     */
+    protected static function sql_compacto($columna)
+    {
+        $expresion = $columna;
+
+        foreach ([' ', '-', '.', '_', '/'] as $separador) {
+
+            $expresion = "REPLACE(" . $expresion . ", '" . $separador . "', '')";
+        }
+
+        return $expresion;
+    }
+
+    /**
+     * `(REPLACE(col1…) LIKE '%c%' OR REPLACE(col2…) LIKE '%c%' ...)`: el código compacto en alguna columna.
+     *
+     * @param  mixed  $query
+     * @param  string  $compacto
+     * @param  array<int, string>  $columnas
+     * @return void
+     */
+    protected static function alguna_columna_compacta($query, $compacto, array $columnas)
+    {
+        $escapado = '%' . addcslashes((string) $compacto, '%_\\') . '%';
+
+        foreach ($columnas as $columna) {
+
+            $query->orWhereRaw(self::sql_compacto($columna) . ' LIKE ?', [$escapado]);
+        }
     }
 
     /**

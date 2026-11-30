@@ -63,6 +63,34 @@ class TextoFinalIaHelper
     ];
 
     /**
+     * Palabras funcionales del inglés con las que se reconoce una oración de razonamiento SIN etiqueta (misión
+     * asistente-diario-20261130, P2). No incluye «a», «no» ni «me», que también son castellano.
+     */
+    const PALABRAS_INGLESAS_DE_RAZONAMIENTO = [
+        'the', 'an', 'and', 'but', 'or', 'if', 'he', 'she', 'it', 'they', 'i', 'we', 'you', 'is', 'are', 'was',
+        'were', 'be', 'been', 'has', 'have', 'had', "hasn't", "haven't", 'do', 'does', 'did', "didn't",
+        "doesn't", "don't", "isn't", 'can', 'could', 'should', 'would', 'will', 'might', 'may', 'must', 'not',
+        'to', 'of', 'in', 'on', 'at', 'for', 'with', 'about', 'that', 'this', 'there', "there's", "it's",
+        "he's", 'what', 'which', 'who', 'maybe', 'actually', 'hmm', 'so', 'just', 'still', 'since', 'then',
+        'also', 'already', 'now', 'wait', 'let', "let's", "i'll", "i'm", 'said', 'says', 'asked', 'wants',
+    ];
+
+    /**
+     * Marcadores que, en una oración inglesa, alcanzan para tomar el párrafo como razonamiento aunque sea
+     * una sola oración: los de MARCADORES_DE_RAZONAMIENTO más estos (P2 de asistente-diario-20261130).
+     */
+    const MARCADORES_SIN_ETIQUETA = [
+        'actually', 'hmm', 'he says', 'she says', 'he said', 'he asked', 'he wants', 'maybe', 'i could', 'i did',
+        'but there', 'in case',
+    ];
+
+    /** Una nota-instrucción que el modelo se escribe a sí mismo y que nunca es parte de una respuesta. */
+    const NOTA_SIEMPRE = '/^(en (una|1|dos|2|tres|3) (l[ií]neas?|oraci[oó]n(es)?)|s[eé] (breve|corto|concisa?)|(respond[eé]|contest[aá]) (corto|breve|en una l[ií]nea)|sin rodeos|m[aá]ximo \d+ (l[ií]neas|palabras))\.?$/iu';
+
+    /** Una nota-instrucción que sólo se saca cuando hay razonamiento en el mensaje o va junto a otra nota. */
+    const NOTA_CON_RAZONAMIENTO = '/^no (prometas|inventes|repitas|menciones|expliques|agregues|ofrezcas|digas|uses|pongas)\b.{0,60}\.?$/iu';
+
+    /**
      * El texto sin las oraciones filtradas, o el original si no queda nada.
      *
      * @param  string  $texto
@@ -276,6 +304,23 @@ class TextoFinalIaHelper
             return trim(self::limpiar($texto, $nombres_de_herramientas));
         }
 
+        /*
+         * Después el razonamiento SIN etiqueta (misión asistente-diario-20261130, P2): párrafos en inglés dentro de una
+         * respuesta en castellano, notas-instrucción y la respuesta final pegada al razonamiento. Si sacó algo, lo que
+         * sigue trabaja sobre lo que quedó, igual que con los bloques etiquetados.
+         */
+        $sin_razonamiento = self::sin_razonamiento_sin_etiqueta($texto);
+
+        if ($sin_razonamiento !== $texto) {
+
+            if (trim($sin_razonamiento) === '') {
+
+                return '';
+            }
+
+            return trim(self::limpiar($sin_razonamiento, $nombres_de_herramientas));
+        }
+
         $renglones = preg_split('/\r\n|\n/u', $texto);
 
         if (!is_array($renglones)) {
@@ -380,6 +425,486 @@ class TextoFinalIaHelper
         $limpio = (string) preg_replace('/^[ \t]+(?=\S)/u', '', $limpio);
 
         return trim(preg_replace('/\n{3,}/', "\n\n", str_replace("\r\n", "\n", $limpio)));
+    }
+
+    /**
+     * El texto sin el razonamiento del modelo que llegó SIN etiquetas, o el mismo texto (byte por byte) si no hay
+     * nada que sacar. Misión asistente-diario-20261130, P2.
+     *
+     * 🔴 EL CASO REAL (Ferre Total, mensaje 869, WhatsApp): la respuesta en castellano, una nota para sí mismo («No
+     * prometas tiempos. En una línea.»), cinco párrafos de razonamiento en inglés sin ningún marcador y, pegada al
+     * último con un punto sin espacio («…doesn't match.Quedó reportado…»), la respuesta final. El filtro por
+     * oración no los agarraba: casi ninguna oración tenía un marcador, y la pegada quedaba entera por tener castellano.
+     *
+     * Cómo decide (todo por párrafo, nunca por la proporción del mensaje: comía catálogos en inglés):
+     *   1. Un párrafo con algún renglón de lista no se toca ni cuenta (ahí están los nombres de los productos).
+     *   2. Se despegan las oraciones pegadas por un punto sin espacio (salvo links y mails).
+     *   3. Una oración es «inglesa» si tiene 6 palabras o más, al menos 3 palabras funcionales inglesas (un tercio
+     *      o más), ninguna castellana ni tildes, sin contar lo citado ni los links.
+     *   4. Un párrafo es de razonamiento si tiene 2 oraciones inglesas o 1 con marcador, Y el mensaje tiene alguna
+     *      oración en castellano fuera de esos párrafos (si no, es un mensaje en inglés y no se toca).
+     *   5. En un párrafo de razonamiento se descarta toda oración inglesa; las que vienen DESPUÉS de la última
+     *      descartada son la cola pegada, la respuesta final.
+     *   6. Las notas-instrucción (NOTA_SIEMPRE) se sacan siempre; las de NOTA_CON_RAZONAMIENTO sólo si hay
+     *      razonamiento en el mensaje o van junto a otra nota.
+     *   7. Con razonamiento, queda lo de DESPUÉS (la cola más los párrafos que le siguen) si hubo cola pegada o si
+     *      repite el comienzo de lo de ANTES (era un borrador repetido); si no, queda lo de antes y lo de después.
+     *
+     * @param  string  $texto
+     * @return string
+     */
+    protected static function sin_razonamiento_sin_etiqueta($texto)
+    {
+        $texto = (string) $texto;
+
+        $bloques = preg_split('/(?:\r?\n[ \t]*){2,}/u', trim($texto));
+
+        if (!is_array($bloques) || !count($bloques)) {
+
+            return $texto;
+        }
+
+        // Cada párrafo analizado: ver analizar_parrafo().
+        $parrafos = [];
+
+        foreach ($bloques as $bloque) {
+
+            $parrafos[] = self::analizar_parrafo($bloque);
+        }
+
+        // El mensaje tiene razonamiento si algún párrafo lo es, y es una respuesta en castellano si alguna oración
+        // fuera de esos párrafos tiene dos palabras funcionales españolas.
+        $primero = null;
+        $ultimo = null;
+        $hay_castellano = false;
+
+        foreach ($parrafos as $indice => $parrafo) {
+
+            if ($parrafo['razona']) {
+
+                $primero = is_null($primero) ? $indice : $primero;
+                $ultimo = $indice;
+
+                continue;
+            }
+
+            foreach ($parrafo['lineas'] as $oraciones) {
+
+                foreach ($oraciones as $oracion) {
+
+                    if (self::palabras_espanolas(self::sin_lo_citado(self::sin_links($oracion))) >= 2) {
+
+                        $hay_castellano = true;
+                    }
+                }
+            }
+        }
+
+        $con_razonamiento = !is_null($primero) && $hay_castellano;
+
+        /* Lo que queda de cada párrafo sin las notas; un párrafo que no cambió vuelve crudo. */
+        $hay_nota_en_el_mensaje = false;
+        $cambio = false;
+
+        foreach ($parrafos as $indice => $parrafo) {
+
+            if ($parrafo['lista']) {
+
+                $parrafos[$indice]['queda'] = $parrafo['crudo'];
+
+                continue;
+            }
+
+            $hay_nota_siempre = false;
+
+            foreach ($parrafo['lineas'] as $oraciones) {
+
+                foreach ($oraciones as $oracion) {
+
+                    if (preg_match(self::NOTA_SIEMPRE, trim($oracion))) {
+
+                        $hay_nota_siempre = true;
+                    }
+                }
+            }
+
+            $lineas_que_quedan = [];
+            $saque = false;
+
+            foreach ($parrafo['lineas'] as $oraciones) {
+
+                $oraciones_que_quedan = [];
+
+                foreach ($oraciones as $oracion) {
+
+                    $es_nota = preg_match(self::NOTA_SIEMPRE, trim($oracion))
+                        || (($con_razonamiento || $hay_nota_siempre) && preg_match(self::NOTA_CON_RAZONAMIENTO, trim($oracion)));
+
+                    if ($es_nota) {
+
+                        $saque = true;
+
+                        continue;
+                    }
+
+                    $oraciones_que_quedan[] = $oracion;
+                }
+
+                $lineas_que_quedan[] = $oraciones_que_quedan;
+            }
+
+            $parrafos[$indice]['lineas_que_quedan'] = $lineas_que_quedan;
+            $parrafos[$indice]['queda'] = $saque ? self::unir_lineas($lineas_que_quedan) : $parrafo['crudo'];
+
+            if ($saque) {
+
+                $cambio = true;
+            }
+        }
+
+        if (!$con_razonamiento) {
+
+            if (!$cambio) {
+
+                return $texto;
+            }
+
+            $salida = [];
+
+            foreach ($parrafos as $parrafo) {
+
+                if (trim($parrafo['queda']) !== '') {
+
+                    $salida[] = $parrafo['queda'];
+                }
+            }
+
+            return implode("\n\n", $salida);
+        }
+
+        /* Con razonamiento: lo de antes del primero, y la cola pegada del último más lo que le sigue. */
+        $antes = [];
+        $despues = [];
+
+        foreach ($parrafos as $indice => $parrafo) {
+
+            if ($indice < $primero && trim($parrafo['queda']) !== '') {
+
+                $antes[] = $parrafo['queda'];
+            }
+
+            if ($indice > $ultimo && trim($parrafo['queda']) !== '') {
+
+                $despues[] = $parrafo['queda'];
+            }
+        }
+
+        // La cola pegada: las oraciones que vienen después de la última descartada del último párrafo de razonamiento.
+        $cola = self::cola_pegada($parrafos[$ultimo]['lineas_que_quedan']);
+
+        if ($cola !== '') {
+
+            array_unshift($despues, $cola);
+        }
+
+        $texto_de_antes = implode("\n\n", $antes);
+        $texto_de_despues = implode("\n\n", $despues);
+
+        if ($texto_de_despues !== ''
+            && ($cola !== '' || self::primeras_palabras($texto_de_despues, 3) === self::primeras_palabras($texto_de_antes, 3))) {
+
+            return $texto_de_despues;
+        }
+
+        return implode("\n\n", array_filter([$texto_de_antes, $texto_de_despues], function ($parte) {
+            return $parte !== '';
+        }));
+    }
+
+    /**
+     * El análisis de un párrafo para sin_razonamiento_sin_etiqueta().
+     *
+     * @param  string  $bloque
+     * @return array{crudo: string, lista: bool, lineas: array<int, array<int, string>>, razona: bool}
+     */
+    protected static function analizar_parrafo($bloque)
+    {
+        $lineas = preg_split('/\r?\n/u', trim((string) $bloque));
+
+        $analisis = ['crudo' => (string) $bloque, 'lista' => false, 'lineas' => [], 'razona' => false];
+
+        if (!is_array($lineas)) {
+
+            return $analisis;
+        }
+
+        foreach ($lineas as $linea) {
+
+            if (self::es_de_lista($linea)) {
+
+                $analisis['lista'] = true;
+
+                return $analisis;
+            }
+        }
+
+        $inglesas = 0;
+        $con_marcador = false;
+
+        foreach ($lineas as $linea) {
+
+            $oraciones = self::oraciones_despegadas($linea);
+
+            $analisis['lineas'][] = $oraciones;
+
+            foreach ($oraciones as $oracion) {
+
+                if (self::es_oracion_inglesa($oracion)) {
+
+                    $inglesas++;
+
+                    if (self::tiene_marcador_sin_etiqueta($oracion)) {
+
+                        $con_marcador = true;
+                    }
+                }
+            }
+        }
+
+        $analisis['razona'] = $inglesas >= 2 || ($inglesas === 1 && $con_marcador);
+
+        return $analisis;
+    }
+
+    /**
+     * Las oraciones de un renglón, separando las que el modelo pegó con un punto sin espacio («match.Quedó»),
+     * salvo adentro de un link o un mail.
+     *
+     * @param  string  $linea
+     * @return array<int, string>
+     */
+    protected static function oraciones_despegadas($linea)
+    {
+        // Los links y los mails se guardan aparte: su punto no es un fin de oración.
+        $protegidos = [];
+
+        $protegida = preg_replace_callback('~(?:https?://|www\.)\S+|\S+@\S+~iu', function ($coincidencia) use (&$protegidos) {
+
+            $clave = "\x01" . count($protegidos) . "\x02";
+
+            $protegidos[$clave] = $coincidencia[0];
+
+            return $clave;
+        }, (string) $linea);
+
+        if (!is_string($protegida)) {
+
+            return [trim((string) $linea)];
+        }
+
+        // Una minúscula y su punto pegados a una mayúscula o a ¿¡: ahí empieza otra oración.
+        $protegida = (string) preg_replace('/(?<=[a-záéíóúñ][.!?])(?=[A-ZÁÉÍÓÚÑ¿¡])/u', ' ', $protegida);
+
+        $oraciones = preg_split('/(?<=[.!?…])\s+/u', trim($protegida), -1, PREG_SPLIT_NO_EMPTY);
+
+        if (!is_array($oraciones)) {
+
+            return [trim((string) $linea)];
+        }
+
+        return array_map(function ($oracion) use ($protegidos) {
+
+            return strtr($oracion, $protegidos);
+        }, $oraciones);
+    }
+
+    /**
+     * El texto sin links ni mails (su mayúscula y sus puntos no son prosa).
+     *
+     * @param  string  $texto
+     * @return string
+     */
+    protected static function sin_links($texto)
+    {
+        return (string) preg_replace('~(?:https?://|www\.)\S+|\S+@\S+~iu', ' ', (string) $texto);
+    }
+
+    /**
+     * Las palabras de una oración en minúsculas, con su apóstrofo («doesn't»).
+     *
+     * @param  string  $oracion
+     * @return array<int, string>
+     */
+    protected static function palabras_de($oracion)
+    {
+        $minusculas = str_replace("\u{2019}", "'", mb_strtolower((string) $oracion));
+
+        preg_match_all("/\\p{L}[\\p{L}']*/u", $minusculas, $coincidencias);
+
+        return $coincidencias[0];
+    }
+
+    /**
+     * true si la oración es inglesa de razonamiento (regla 3 de sin_razonamiento_sin_etiqueta()).
+     *
+     * @param  string  $oracion
+     * @return bool
+     */
+    protected static function es_oracion_inglesa($oracion)
+    {
+        $limpia = self::sin_lo_citado(self::sin_links($oracion));
+
+        if (preg_match('/[áéíóúüñÁÉÍÓÚÜÑ¿¡]/u', $limpia) || self::palabras_espanolas($limpia) > 0) {
+
+            return false;
+        }
+
+        $palabras = self::palabras_de($limpia);
+
+        if (count($palabras) < 6) {
+
+            return false;
+        }
+
+        $inglesas = self::cuantas_palabras_inglesas($palabras);
+
+        return $inglesas >= 3 && $inglesas * 3 >= count($palabras);
+    }
+
+    /**
+     * Cuántas de las palabras son funcionales del inglés de razonamiento.
+     *
+     * @param  array<int, string>  $palabras
+     * @return int
+     */
+    protected static function cuantas_palabras_inglesas(array $palabras)
+    {
+        $cuantas = 0;
+
+        foreach ($palabras as $palabra) {
+
+            if (in_array($palabra, self::PALABRAS_INGLESAS_DE_RAZONAMIENTO, true)) {
+
+                $cuantas++;
+            }
+        }
+
+        return $cuantas;
+    }
+
+    /**
+     * true si la oración, sin lo citado, no tiene castellano (ni palabras ni tildes) y tiene alguna palabra
+     * inglesa: dentro de un párrafo de razonamiento, se descarta. Una oración corta sin palabras de ningún
+     * idioma («Listo.») no se toma por razonamiento.
+     *
+     * @param  string  $oracion
+     * @return bool
+     */
+    protected static function es_oracion_para_descartar($oracion)
+    {
+        $limpia = self::sin_lo_citado(self::sin_links($oracion));
+
+        if (preg_match('/[áéíóúüñÁÉÍÓÚÜÑ¿¡]/u', $limpia) || self::palabras_espanolas($limpia) > 0) {
+
+            return false;
+        }
+
+        return self::cuantas_palabras_inglesas(self::palabras_de($limpia)) >= 1 || self::tiene_marcador_sin_etiqueta($limpia);
+    }
+
+    /**
+     * true si la oración tiene un marcador de razonamiento (los de siempre o los de MARCADORES_SIN_ETIQUETA).
+     *
+     * @param  string  $oracion
+     * @return bool
+     */
+    protected static function tiene_marcador_sin_etiqueta($oracion)
+    {
+        if (self::tiene_marcador($oracion)) {
+
+            return true;
+        }
+
+        $minusculas = str_replace("\u{2019}", "'", mb_strtolower((string) $oracion));
+
+        foreach (self::MARCADORES_SIN_ETIQUETA as $marcador) {
+
+            if (preg_match("/(?<![a-z'])" . preg_quote($marcador, '/') . "(?![a-z'])/u", $minusculas)) {
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Las oraciones de un párrafo de razonamiento que vienen después de la última descartada: la respuesta
+     * final que el modelo pegó al razonamiento. '' si no hay.
+     *
+     * @param  array<int, array<int, string>>  $lineas  Las oraciones de cada renglón, sin las notas.
+     * @return string
+     */
+    protected static function cola_pegada(array $lineas)
+    {
+        $oraciones = [];
+
+        foreach ($lineas as $linea) {
+
+            foreach ($linea as $oracion) {
+
+                $oraciones[] = $oracion;
+            }
+        }
+
+        $ultima_descartada = -1;
+
+        foreach ($oraciones as $indice => $oracion) {
+
+            if (self::es_oracion_para_descartar($oracion)) {
+
+                $ultima_descartada = $indice;
+            }
+        }
+
+        return trim(implode(' ', array_slice($oraciones, $ultima_descartada + 1)));
+    }
+
+    /**
+     * Las líneas de oraciones de un párrafo unidas otra vez: un renglón por línea, oraciones separadas por un espacio.
+     *
+     * @param  array<int, array<int, string>>  $lineas
+     * @return string
+     */
+    protected static function unir_lineas(array $lineas)
+    {
+        $renglones = [];
+
+        foreach ($lineas as $oraciones) {
+
+            if (count($oraciones)) {
+
+                $renglones[] = implode(' ', $oraciones);
+            }
+        }
+
+        return implode("\n", $renglones);
+    }
+
+    /**
+     * Las primeras palabras de un texto, en minúsculas y sin tildes ni signos, para ver si dos textos arrancan igual.
+     *
+     * @param  string  $texto
+     * @param  int  $cuantas
+     * @return string
+     */
+    protected static function primeras_palabras($texto, $cuantas)
+    {
+        $normalizado = strtr(mb_strtolower((string) $texto), ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u', 'ñ' => 'n']);
+
+        $palabras = preg_split('/[^a-z0-9]+/', $normalizado, -1, PREG_SPLIT_NO_EMPTY);
+
+        return implode(' ', array_slice(is_array($palabras) ? $palabras : [], 0, $cuantas));
     }
 
     /**
