@@ -42,6 +42,9 @@ class CifrasDeArticulosIaHelper
     /** Tolerancia al comparar un stock (una cantidad con dos decimales). */
     const TOLERANCIA_DE_STOCK = 0.011;
 
+    /** Hasta cuántos stocks se prueban todos los subconjuntos al sumar (2^12 sumas); con más, sólo el total. */
+    const MAXIMO_DE_STOCKS_PARA_SUBCONJUNTOS = 12;
+
     /** Tope de profundidad al recorrer lo que devolvió una herramienta. */
     const PROFUNDIDAD_MAXIMA = 12;
 
@@ -83,6 +86,22 @@ class CifrasDeArticulosIaHelper
         self::juntar_cifras($datos, $encontradas, 0);
 
         return array_values($encontradas);
+    }
+
+    /**
+     * Los valores de las claves `stock` de lo que devolvió una herramienta, UNO POR OCURRENCIA (dos artículos con
+     * stock 2 dan dos veces 2): con ellos se respalda un total que suma varios stocks consultados.
+     *
+     * @param  mixed  $datos  Lo que devolvió la herramienta, ya decodificado.
+     * @return array<int, float>
+     */
+    public static function cifras_de_stock($datos): array
+    {
+        $stocks = [];
+
+        self::juntar_stocks($datos, $stocks, 0);
+
+        return $stocks;
     }
 
     /**
@@ -141,9 +160,10 @@ class CifrasDeArticulosIaHelper
      * @param  string  $texto
      * @param  array<int, float|int>  $cifras  Lo que devolvieron las herramientas del turno (y lo que dijo la persona).
      * @param  array<int, float|int>  $enteros_de_contexto  Enteros que valen sólo como multiplicador o divisor.
+     * @param  array<int, float|int>  $stocks  Los stocks que devolvieron las consultas del turno (cifras_de_stock()): un stock afirmado también tiene respaldo si es la suma de varios de ellos.
      * @return array<int, array{tipo: string, valor: float, unidad: string, escrita: string}> Vacío = todo respaldado.
      */
-    public static function sin_respaldo(string $texto, array $cifras, array $enteros_de_contexto = []): array
+    public static function sin_respaldo(string $texto, array $cifras, array $enteros_de_contexto = [], array $stocks = []): array
     {
         // Los posibles multiplicadores: enteros de 2 a 10.000, de las cifras y del contexto, sin repetir.
         $multiplicadores = [];
@@ -158,11 +178,18 @@ class CifrasDeArticulosIaHelper
             }
         }
 
+        $sumas = self::sumas_de_stock($stocks);
+
         $sin_respaldo = [];
 
         foreach (self::afirmaciones($texto) as $afirmacion) {
 
             $tolerancia = $afirmacion['tipo'] === 'precio' ? self::TOLERANCIA_DE_PRECIO : self::TOLERANCIA_DE_STOCK;
+
+            if ($afirmacion['tipo'] === 'stock' && self::es_una_suma((float) $afirmacion['valor'], $sumas, $tolerancia)) {
+
+                continue;
+            }
 
             if (! self::tiene_respaldo((float) $afirmacion['valor'], $cifras, $multiplicadores, $tolerancia)) {
 
@@ -248,6 +275,96 @@ class CifrasDeArticulosIaHelper
     // ---------------------------------------------------------------------
     // Internos
     // ---------------------------------------------------------------------
+
+    /**
+     * Las sumas posibles de los stocks consultados: la de cualquier subconjunto si son hasta 12, y si son más sólo
+     * el total (el costo es 2^n).
+     *
+     * @param  array<int, float|int>  $stocks
+     * @return array<int, float>
+     */
+    protected static function sumas_de_stock(array $stocks): array
+    {
+        $stocks = array_values(array_filter(array_map('floatval', $stocks), function ($stock) {
+            return $stock > 0;
+        }));
+
+        if (count($stocks) < 2) {
+
+            return [];
+        }
+
+        if (count($stocks) > self::MAXIMO_DE_STOCKS_PARA_SUBCONJUNTOS) {
+
+            return [array_sum($stocks)];
+        }
+
+        // Las sumas alcanzables, sin repetir (se redondean para no acumular error de coma flotante).
+        $sumas = [0.0];
+
+        foreach ($stocks as $stock) {
+
+            foreach ($sumas as $suma) {
+
+                $nueva = round($suma + $stock, 4);
+
+                $sumas[] = $nueva;
+            }
+
+            $sumas = array_values(array_unique($sumas));
+        }
+
+        return $sumas;
+    }
+
+    /**
+     * true si el valor es alguna de las sumas.
+     *
+     * @param  float  $valor
+     * @param  array<int, float>  $sumas
+     * @param  float  $tolerancia
+     * @return bool
+     */
+    protected static function es_una_suma(float $valor, array $sumas, float $tolerancia): bool
+    {
+        foreach ($sumas as $suma) {
+
+            if ($suma > 0 && abs($valor - $suma) <= $tolerancia) {
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Junta el valor de cada clave `stock` numérica, en profundidad.
+     *
+     * @param  mixed  $valor
+     * @param  array<int, float>  $stocks  Se completa por referencia.
+     * @param  int  $profundidad
+     * @return void
+     */
+    protected static function juntar_stocks($valor, array &$stocks, int $profundidad): void
+    {
+        if ($profundidad > self::PROFUNDIDAD_MAXIMA || ! (is_array($valor) || is_object($valor))) {
+
+            return;
+        }
+
+        foreach ((array) $valor as $clave => $hijo) {
+
+            if ($clave === 'stock' && is_numeric($hijo)) {
+
+                $stocks[] = (float) $hijo;
+
+                continue;
+            }
+
+            self::juntar_stocks($hijo, $stocks, $profundidad + 1);
+        }
+    }
 
     /**
      * Recorre en profundidad lo que devolvió una herramienta y junta sus números.

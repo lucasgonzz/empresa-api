@@ -504,6 +504,14 @@ class AsistenteIaService
     protected $cifras_del_turno = [];
 
     /**
+     * Los `stock` que devolvieron las herramientas de la respuesta (uno por artículo): respaldan un total que los
+     * suma (revisión 1 de P1, asistente-diario-20261130).
+     *
+     * @var array<int, float>
+     */
+    protected $stocks_del_turno = [];
+
+    /**
      * El detalle técnico de una respuesta que terminó en respuesta_sin_terminar() (segunda ronda de
      * arreglos, F3), o null. El job lo guarda en `error_mensaje` del mensaje aunque quede `listo`: el
      * mensaje no es un error para la persona, pero lo que lo cortó tiene que quedar a la vista para
@@ -585,6 +593,7 @@ class AsistenteIaService
         $this->ventas_repetidas_del_turno = [];
         $this->herramientas_del_turno = [];
         $this->cifras_del_turno = [];
+        $this->stocks_del_turno = [];
         $this->detalle_tecnico = null;
         $this->marcar_progreso = true;
         $this->manual_de_prueba = null;
@@ -1825,7 +1834,7 @@ class AsistenteIaService
                 && ($this->ahora() - $inicio_del_loop) <= self::PRESUPUESTO_SEGUNDOS) {
 
                 $cifras_permitidas   = $es_whatsapp ? $this->cifras_permitidas($conversation, $assistant_message, $confirmacion_determinista) : [];
-                $cifras_sin_respaldo = $es_whatsapp ? \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::sin_respaldo($final_text, $cifras_permitidas, $cifras_permitidas) : [];
+                $cifras_sin_respaldo = $es_whatsapp ? \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::sin_respaldo($final_text, $cifras_permitidas, $cifras_permitidas, $this->stocks_del_turno) : [];
 
                 if (count($cifras_sin_respaldo)) {
 
@@ -2202,7 +2211,7 @@ class AsistenteIaService
 
             // P1 de asistente-diario-20261130: lo que sigue sin respaldo en una consulta del turno no se manda; va el aviso.
             $cifras_permitidas   = $es_whatsapp ? $this->cifras_permitidas($conversation, $assistant_message, $confirmacion_determinista) : [];
-            $cifras_sin_respaldo = $es_whatsapp ? \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::sin_respaldo($final_text, $cifras_permitidas, $cifras_permitidas) : [];
+            $cifras_sin_respaldo = $es_whatsapp ? \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::sin_respaldo($final_text, $cifras_permitidas, $cifras_permitidas, $this->stocks_del_turno) : [];
 
             if (count($cifras_sin_respaldo)) {
 
@@ -8186,6 +8195,7 @@ CONFIRMACION;
             // P1 de asistente-diario-20261130: los números de una consulta que salió bien respaldan lo que dice el texto final.
             if (! $con_error) {
                 $this->cifras_del_turno = array_merge($this->cifras_del_turno, \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::cifras_de(is_array($datos) ? $datos : (string) $content));
+                $this->stocks_del_turno = array_merge($this->stocks_del_turno, \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::cifras_de_stock($datos));
             }
         } catch (\Throwable $e) {
             // El rastro es para las guardas: si no se pudo anotar, la guarda mira como si no hubiera salido bien.
