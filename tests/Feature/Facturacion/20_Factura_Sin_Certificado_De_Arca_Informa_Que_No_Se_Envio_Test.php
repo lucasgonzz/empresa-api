@@ -139,6 +139,31 @@ class Factura_Sin_Certificado_De_Arca_Informa_Que_No_Se_Envio_Test extends Empre
         $this->assertStringContainsString('No se pudo confirmar la emisión ante ARCA', $respuesta->json('message'));
         $this->assertArrayNotHasKey('motivo', $respuesta->json());
     }
+
+    /**
+     * Ronda 2 (revisor): si un intento YA numerado se concilia (consulta) y falta el certificado, el envío
+     * original pudo haber llegado a ARCA, así que «No se envió nada» sería falso. Se conserva el texto de
+     * siempre, sin `motivo`.
+     */
+    public function test_conciliar_un_intento_numerado_sin_certificado_no_afirma_que_no_se_envio()
+    {
+        $venta = $this->venta();
+        // Primer intento con timeout simulado: queda numerado, sin CAE, con su AfipError genérico.
+        $transporte = new TransporteSimuladoSinCertificadoTest();
+        $transporte->modo = 'timeout';
+        $this->app->instance(TransporteDeFacturaHelper::class, $transporte);
+        $this->postear($venta)->assertStatus(201)->assertJsonPath('estado', 'pendiente_verificacion');
+
+        // Reintento con el transporte REAL: concilia el intento numerado y falta el certificado.
+        $this->app->instance(TransporteDeFacturaHelper::class, new TransporteDeFacturaHelper());
+        $respuesta = $this->postear($venta);
+
+        $respuesta->assertStatus(201)->assertJsonPath('estado', 'pendiente_verificacion');
+        $this->assertArrayNotHasKey('motivo', $respuesta->json());
+        $this->assertStringNotContainsString('No se envió nada a ARCA', $respuesta->json('message'));
+        $this->assertStringContainsString('No se pudo confirmar la emisión ante ARCA', $respuesta->json('message'));
+        $this->assertSame(1, $venta->afip_tickets()->count());
+    }
 }
 
 /** Transporte sin red: autoriza con un CAE ficticio o simula un timeout genérico (no de certificado). */
