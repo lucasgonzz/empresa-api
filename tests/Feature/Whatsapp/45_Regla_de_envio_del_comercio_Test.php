@@ -489,7 +489,7 @@ class Regla_de_envio_del_comercio_Test extends TestCase
             'CA5.4 zona con peaje sin cargo' => ['El envío a Villa Allende es sin cargo.', $r, 'Villa Allende', ''],
             'CA5.5 elipsis de zona'          => ['Envío sin cargo en Córdoba capital con compras desde $80.000. A Villa Allende también sin cargo.', $r, 'Villa Allende', 'Envío sin cargo en Córdoba capital con compras desde $80.000.'],
             'CA5.6 tarifa inventada'         => ['El envío a Río Cuarto cuesta $9.000.', $r, '$9.000', ''],
-            'CA5.7 importe pegado al envio'  => ['Hacemos envíos a toda la provincia. A Río Cuarto son $9.000.', $r, '$9.000', 'Hacemos envíos a toda la provincia.'],
+            'CA5.7 importe pegado al envio'  => ['Hacemos envíos a toda la provincia. A Río Cuarto son $9.000.', $r, '$9.000', ''],
             'CA5.8 recorte sin lugar'        => ['El envío cuesta $7.000.', $r, '$7.000', ''],
             'CA5.9 peaje inventado'          => ['El peaje a La Calera es de $6.000.', $r, '$6.000', ''],
             'CA5.10 recorte de una linea'    => ['Sin cargo desde $80.000 en Córdoba capital.', self::REGLA_UNA_LINEA, '$80.000', ''],

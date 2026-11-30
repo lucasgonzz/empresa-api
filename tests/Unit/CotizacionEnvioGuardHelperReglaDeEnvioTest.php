@@ -187,9 +187,8 @@ class CotizacionEnvioGuardHelperReglaDeEnvioTest extends TestCase
         $resultado = $this->con_regla('Hacemos envíos a toda la provincia. A Río Cuarto son $9.000.', self::REGLA_RENGLONES);
 
         $this->assertTrue($resultado['derivo'], 'Caso 7 tenía que derivarse.');
-        $this->assertStringStartsWith('Hacemos envíos a toda la provincia.', $resultado['body']);
         $this->assertStringNotContainsString('$9.000', $resultado['body']);
-        $this->assertStringEndsWith(self::FRASE, $resultado['body']);
+        $this->assertSame(self::FRASE, $resultado['body'], 'La cobertura inventada también se deriva: sólo queda la frase fija.');
     }
 
     /**
