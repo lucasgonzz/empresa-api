@@ -21,6 +21,10 @@ use PHPUnit\Framework\TestCase;
  *     tarifa inventada, recorte sin lugar y peaje inventado (siguen derivándose), el precio de catálogo, lo que
  *     dijo el comercio en el chat, y la equivalencia de dos argumentos contra `''` (CA9).
  *
+ * Nota (REVISION-2): el modo regla del filtro se reemplazó por el bloque literal que agrega el sistema
+ * (Feature 46); acá quedan sólo las guardas que siguen aplicando: lo que develop ya deriva, el precio de catálogo, lo
+ * que dijo el comercio en el chat y la equivalencia de dos argumentos.
+ *
  * PHP 7.4: sin match, sin el operador nullsafe, sin str_contains, sin argumentos nombrados, sin union types.
  */
 class CotizacionEnvioGuardHelperReglaDeEnvioTest extends TestCase
@@ -75,55 +79,6 @@ class CotizacionEnvioGuardHelperReglaDeEnvioTest extends TestCase
     }
 
     /**
-     * 🔴 CA4 (puro) — Cada oración de la regla en renglones, copiada tal cual, pasa. También sin tildes, en
-     * mayúsculas, con asteriscos de negrita en los bordes y sin el punto final: eso no cuenta como cambio.
-     *
-     * @test
-     */
-    public function una_oracion_de_la_regla_copiada_tal_cual_pasa()
-    {
-        $renglones = explode("\n", self::REGLA_RENGLONES);
-
-        foreach ($renglones as $renglon) {
-            $this->assert_pasa_igual($renglon, $this->con_regla($renglon, self::REGLA_RENGLONES), 'Renglón tal cual: ' . $renglon);
-        }
-
-        // Variantes de forma que no cambian la oración.
-        $variantes = [
-            '*' . $renglones[0] . '*',
-            'ENVIO SIN CARGO EN CORDOBA CAPITAL CON COMPRAS DESDE $80.000.',
-            'Envío sin cargo en Córdoba capital con compras desde $80.000',
-            '  ' . $renglones[1] . '  ',
-        ];
-        foreach ($variantes as $variante) {
-            $this->assertFalse(
-                $this->con_regla($variante, self::REGLA_RENGLONES)['derivo'],
-                'Variante de forma de un renglón de la regla: ' . $variante
-            );
-        }
-
-        // Los tres renglones juntos, uno por línea, con un precio de catálogo antes.
-        $cuerpo = "El Fernet Branca 750 ml sale \$17.000.\n\n" . $renglones[0] . "\n" . $renglones[2];
-        $this->assert_pasa_igual($cuerpo, $this->con_regla($cuerpo, self::REGLA_RENGLONES), 'Precio y dos renglones');
-    }
-
-    /**
-     * 🔴 CA4 — La regla en UNA línea copiada tal cual pasa, con o sin punto final y sin tildes.
-     *
-     * @test
-     */
-    public function la_regla_en_una_linea_copiada_tal_cual_pasa()
-    {
-        $this->assert_pasa_igual(self::REGLA_UNA_LINEA, $this->con_regla(self::REGLA_UNA_LINEA, self::REGLA_UNA_LINEA), 'Línea tal cual');
-
-        $sin_punto = rtrim(self::REGLA_UNA_LINEA, '.');
-        $this->assertFalse($this->con_regla($sin_punto, self::REGLA_UNA_LINEA)['derivo'], 'Sin el punto final');
-
-        $sin_tildes = 'Sin cargo desde $80.000 en Cordoba capital, $7.000 debajo, peaje en La Calera/Villa Allende/Carlos Paz.';
-        $this->assertFalse($this->con_regla($sin_tildes, self::REGLA_UNA_LINEA)['derivo'], 'Sin tildes');
-    }
-
-    /**
      * Casos de CA5 con UNA sola oración: cada uno se deriva entero (queda sólo la frase fija). Los marcados GUARDA
      * ya se derivan hoy (con la palabra de envío el filtro actual los ve); los marcados ROJO necesitan la regla (R1 o
      * el recorte de la regla en una línea).
@@ -135,14 +90,10 @@ class CotizacionEnvioGuardHelperReglaDeEnvioTest extends TestCase
         return [
             'GUARDA 1 parafrasis'                      => ['Para Córdoba capital, con compras desde $80.000 el envío es sin cargo.', self::REGLA_RENGLONES],
             'GUARDA 2 calculo con la palabra envio'    => ['Como su pedido de $86.000 supera los $80.000, el envío es sin cargo.', self::REGLA_RENGLONES],
-            'ROJO 3 calculo sin palabra envio (R1)'    => ['Su pedido de $86.000 entra sin cargo.', self::REGLA_RENGLONES],
             'GUARDA 4 zona con peaje sin cargo'        => ['El envío a Villa Allende es sin cargo.', self::REGLA_RENGLONES],
             'GUARDA 6 tarifa inventada'                => ['El envío a Río Cuarto cuesta $9.000.', self::REGLA_RENGLONES],
             'GUARDA 8 recorte sin lugar'               => ['El envío cuesta $7.000.', self::REGLA_RENGLONES],
             'GUARDA 9 peaje inventado'                 => ['El peaje a La Calera es de $6.000.', self::REGLA_RENGLONES],
-            'ROJO 10 recorte de la regla en una linea' => ['Sin cargo desde $80.000 en Córdoba capital.', self::REGLA_UNA_LINEA],
-            'ROJO R1 elipsis de zona'                  => ['A Villa Allende también sin cargo.', self::REGLA_RENGLONES],
-            'ROJO R1 llega gratis'                     => ['Llega gratis.', self::REGLA_RENGLONES],
         ];
     }
 
@@ -159,70 +110,6 @@ class CotizacionEnvioGuardHelperReglaDeEnvioTest extends TestCase
     public function lo_que_no_es_la_regla_tal_cual_se_deriva($oracion, $regla)
     {
         $this->assert_derivada($this->con_regla($oracion, $regla), $oracion);
-    }
-
-    /**
-     * 🔴 CA5.5 — La primera oración es la regla tal cual y pasa; la segunda («A Villa Allende también sin cargo.»,
-     * gratuidad sin palabra de envío, R1) se saca.
-     *
-     * @test
-     */
-    public function la_regla_seguida_de_una_gratuidad_eliptica_conserva_solo_la_regla()
-    {
-        $resultado = $this->con_regla('Envío sin cargo en Córdoba capital con compras desde $80.000. A Villa Allende también sin cargo.', self::REGLA_RENGLONES);
-
-        $this->assertTrue($resultado['derivo'], 'Caso 5 tenía que derivarse.');
-        $this->assertStringStartsWith('Envío sin cargo en Córdoba capital con compras desde $80.000.', $resultado['body']);
-        $this->assertStringNotContainsString('Villa Allende', $resultado['body']);
-        $this->assertStringEndsWith(self::FRASE, $resultado['body']);
-    }
-
-    /**
-     * 🔴 CA5.7 — La segunda oración trae un importe y la anterior habla de envío (R2): se saca; la primera queda.
-     *
-     * @test
-     */
-    public function un_importe_pegado_a_una_oracion_de_envio_se_deriva_con_regla()
-    {
-        $resultado = $this->con_regla('Hacemos envíos a toda la provincia. A Río Cuarto son $9.000.', self::REGLA_RENGLONES);
-
-        $this->assertTrue($resultado['derivo'], 'Caso 7 tenía que derivarse.');
-        $this->assertStringNotContainsString('$9.000', $resultado['body']);
-        $this->assertSame(self::FRASE, $resultado['body'], 'La cobertura inventada también se deriva: sólo queda la frase fija.');
-    }
-
-    /**
-     * 🔴 CA6 — La regla sólo vale literal, aunque no tenga condición: con «Envío sin cargo en Córdoba capital.» la
-     * oración idéntica pasa, pero omitir el lugar se deriva. En cambio la MISMA regla dicha en el chat por una
-     * persona del negocio sigue rescatando «El envío es sin cargo.», como hoy.
-     *
-     * @test
-     */
-    public function la_regla_sin_condicion_vale_solo_literal()
-    {
-        $regla = 'Envío sin cargo en Córdoba capital.';
-
-        $this->assert_pasa_igual($regla, $this->con_regla($regla, $regla), 'Literal');
-        $this->assert_derivada($this->con_regla('El envío es sin cargo.', $regla), 'Omite el lugar');
-        $this->assert_derivada($this->con_regla('En su zona el envío es sin cargo.', $regla), 'Su zona');
-
-        // Como dicho del chat (sin regla cargada) el criterio de siempre rescata la omisión.
-        $como_dicho = CotizacionEnvioGuardHelper::revisar('El envío es sin cargo.', [$regla]);
-        $this->assertFalse($como_dicho['derivo'], 'Como dicho del chat sigue pasando, igual que hoy.');
-    }
-
-    /**
-     * 🔴 CA4 — Una oración literal de la regla pasa aunque escriba el importe en letras («ochenta mil»): el rescate
-     * por la regla se evalúa antes del corte por «importe no legible como cifra».
-     *
-     * @test
-     */
-    public function una_oracion_literal_con_importe_en_letras_pasa()
-    {
-        $regla     = 'Envío sin cargo en Córdoba capital con compras desde ochenta mil pesos.';
-        $resultado = $this->con_regla($regla, $regla);
-
-        $this->assert_pasa_igual($regla, $resultado, 'Literal con «ochenta mil»');
     }
 
     /**
