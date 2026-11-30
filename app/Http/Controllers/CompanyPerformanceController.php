@@ -9,6 +9,7 @@ namespace App\Http\Controllers;
 use App\Http\Controllers\Helpers\CompanyPerformanceHelper;
 use App\Http\Controllers\Helpers\CompanyPerformanceUsersAddressesPaymentMethodsHelper as PaymentMethodsHelper;
 use App\Http\Controllers\Helpers\PerformanceHelper;
+use App\Http\Controllers\Helpers\ReportPaymentMethodHelper;
 use App\Http\Controllers\Helpers\RangoFechasReporteHelper;
 use App\Models\CompanyPerformance;
 use Carbon\Carbon;
@@ -60,6 +61,9 @@ class CompanyPerformanceController extends Controller
         $this->check_tiempo_ultima_creada($request->boolean('forzar'));
 
         $company_performance = $this->get_company_performance_today(true);
+
+        /* Ítem sintético "Sin método de pago / Otros" para lo cobrado sin método o con un método borrado (ticket 177) */
+        ReportPaymentMethodHelper::append_no_method_items($company_performance);
 
         $helper = new PaymentMethodsHelper($company_performance, $this->userId());
 

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Helpers\contabilidad;
 
 use App\Http\Controllers\Helpers\Afip\AfipWsHelper;
+use App\Http\Controllers\Helpers\ReportPaymentMethodHelper;
 use App\Http\Controllers\Helpers\sale\CostoDeVentaHelper;
 use App\Http\Controllers\Helpers\sale\IvaDeVentaHelper;
 use App\Models\AfipTicket;
@@ -2493,6 +2494,9 @@ class ContabilidadRepository
     {
         list($desde, $hasta) = self::rango($desde, $hasta);
 
+        // Id al que va lo que no tiene método: Efectivo (3) si existe, si no el bucket Otros (0). Ticket 177.
+        $id_sin_metodo = (int) ReportPaymentMethodHelper::legacy_default_method_id();
+
         // Factory: builder fresco y SIN GROUP BY en cada invocación (regla 05).
         $base = function () use ($user_id, $desde, $hasta, $filtros) {
             $query = Expense::query()
@@ -2513,7 +2517,7 @@ class ContabilidadRepository
             ->whereNotIn('expenses.id', $ids_multi_metodo)
             ->selectRaw('
                 CASE
-                    WHEN expenses.current_acount_payment_method_id IS NULL OR expenses.current_acount_payment_method_id = 0 THEN 3
+                    WHEN expenses.current_acount_payment_method_id IS NULL OR expenses.current_acount_payment_method_id = 0 THEN ' . $id_sin_metodo . '
                     ELSE expenses.current_acount_payment_method_id
                 END as current_acount_payment_method_id,
                 expenses.caja_id as caja_id,
@@ -2788,6 +2792,9 @@ class ContabilidadRepository
      */
     public static function cobranzas_mostrador_por_caja_metodo($user_id, $desde, $hasta, $filtros = [])
     {
+        // Id al que va lo que no tiene método: Efectivo (3) si existe, si no el bucket Otros (0). Ticket 177.
+        $id_sin_metodo = (int) ReportPaymentMethodHelper::legacy_default_method_id();
+
         $base = function () use ($user_id, $desde, $hasta, $filtros) {
             return self::query_cobranzas_mostrador($user_id, $desde, $hasta, $filtros);
         };
@@ -2799,7 +2806,7 @@ class ContabilidadRepository
             ->whereNotIn('sales.id', $ids_multi)
             ->selectRaw('
                 CASE
-                    WHEN sales.current_acount_payment_method_id IS NULL OR sales.current_acount_payment_method_id = 0 THEN 3
+                    WHEN sales.current_acount_payment_method_id IS NULL OR sales.current_acount_payment_method_id = 0 THEN ' . $id_sin_metodo . '
                     ELSE sales.current_acount_payment_method_id
                 END as current_acount_payment_method_id,
                 sales.caja_id as caja_id,
@@ -2838,6 +2845,9 @@ class ContabilidadRepository
      */
     public static function cobranzas_cuenta_corriente_por_caja_metodo($user_id, $desde, $hasta, $filtros = [])
     {
+        // Id al que va lo que no tiene método: Efectivo (3) si existe, si no el bucket Otros (0). Ticket 177.
+        $id_sin_metodo = (int) ReportPaymentMethodHelper::legacy_default_method_id();
+
         $base = function () use ($user_id, $desde, $hasta, $filtros) {
             return self::query_cobranzas_cuenta_corriente($user_id, $desde, $hasta, $filtros);
         };
@@ -2848,7 +2858,7 @@ class ContabilidadRepository
             ->whereNotIn('current_acounts.id', $ids_multi)
             ->selectRaw('
                 CASE
-                    WHEN current_acounts.current_acount_payment_method_id IS NULL OR current_acounts.current_acount_payment_method_id = 0 THEN 3
+                    WHEN current_acounts.current_acount_payment_method_id IS NULL OR current_acounts.current_acount_payment_method_id = 0 THEN ' . $id_sin_metodo . '
                     ELSE current_acounts.current_acount_payment_method_id
                 END as current_acount_payment_method_id,
                 SUM(current_acounts.haber) as total
@@ -2934,6 +2944,9 @@ class ContabilidadRepository
      */
     public static function pagos_a_proveedores_por_caja_metodo($user_id, $desde, $hasta, $filtros = [])
     {
+        // Id al que va lo que no tiene método: Efectivo (3) si existe, si no el bucket Otros (0). Ticket 177.
+        $id_sin_metodo = (int) ReportPaymentMethodHelper::legacy_default_method_id();
+
         $base = function () use ($user_id, $desde, $hasta, $filtros) {
             return self::query_pagos_a_proveedores_cc($user_id, $desde, $hasta, $filtros);
         };
@@ -2944,7 +2957,7 @@ class ContabilidadRepository
             ->whereNotIn('current_acounts.id', $ids_multi)
             ->selectRaw('
                 CASE
-                    WHEN current_acounts.current_acount_payment_method_id IS NULL OR current_acounts.current_acount_payment_method_id = 0 THEN 3
+                    WHEN current_acounts.current_acount_payment_method_id IS NULL OR current_acounts.current_acount_payment_method_id = 0 THEN ' . $id_sin_metodo . '
                     ELSE current_acounts.current_acount_payment_method_id
                 END as current_acount_payment_method_id,
                 SUM(current_acounts.haber) as total
@@ -2973,14 +2986,14 @@ class ContabilidadRepository
         // Compras a proveedores sin cuenta corriente: `provider_orders` no tiene columna de caja
         // ni de método de pago (se pagan "de una", fuera del circuito de caja/CC — mismo
         // criterio de la deuda técnica BAJA ya documentada en query_pagos_a_proveedores_sin_cc()).
-        // Se agrupan bajo método 3 (efectivo, convención legacy) y caja_id null.
+        // Se agrupan bajo el método por defecto (Efectivo si existe, si no Otros) y caja_id null.
         $sin_cc_total = (float) self::query_pagos_a_proveedores_sin_cc($user_id, $desde, $hasta, $filtros)->sum('total');
 
         if ($sin_cc_total > 0) {
-            $key = '3-';
+            $key = $id_sin_metodo . '-';
             if (!isset($desglose_cc[$key])) {
                 $desglose_cc[$key] = [
-                    'current_acount_payment_method_id' => 3,
+                    'current_acount_payment_method_id' => $id_sin_metodo,
                     'caja_id'                            => null,
                     'total'                               => 0.0,
                 ];
