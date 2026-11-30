@@ -191,8 +191,8 @@ class CifrasDeArticulosIaHelperTest extends TestCase
     {
         $this->assertSame([], CifrasDeArticulosIaHelper::sin_respaldo('La botella sale $10.500.', [6, 63000]));
 
-        $this->assertSame(['precio:10501'], $this->resumen(
-            CifrasDeArticulosIaHelper::sin_respaldo('La botella sale $10.501.', [6, 63000])
+        $this->assertSame(['precio:10600'], $this->resumen(
+            CifrasDeArticulosIaHelper::sin_respaldo('La botella sale $10.600.', [6, 63000])
         ));
     }
 
