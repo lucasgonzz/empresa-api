@@ -644,21 +644,56 @@ class CotizacionEnvioGuardHelper
     }
 
     /**
-     * Formas de preguntar por el envío que `PATRON_ENVIO` no cubre: «¿me lo traen?», «¿mandan a…?», «cuánto sale
-     * mandar», «¿llevan a…?», «¿entregan?». No incluye «llevar» ni «llevo» sueltos: «quiero llevar 2» es una compra.
+     * Preguntas y sustantivos de envío o entrega a domicilio en el texto del CLIENTE (ya sin acentos y en
+     * minúsculas). ESTRICTO: no cuentan los verbos sueltos sobre documentos, stock o pagos («enviame la lista»,
+     * «te envío el comprobante», «¿traen Fernet?», «¿entregan factura?»).
      */
-    const PATRON_PREGUNTA_POR_ENVIO = '/\b(?:env[ií]\w*|mand(?:an|ar|as|[aá]s|amos|en)|llev(?:an|[aá]s|en)|tra(?:en|er|[eé]s)|entreg\w*|trasl[aá]d\w*|repart\w*|despach\w*|cadete)\b/iu';
+    const PATRONES_PREGUNTA_POR_ENVIO = [
+        // Sustantivo: «envíos», «el envío», «hacen envío», «costo de envío», o «Envío a…» al empezar.
+        '/\benvios\b/u',
+        '/\b(?:el|un|de|del|con|sin|por|al|hay|hacen|hace|tiene|tienen|su|ese|este|cuanto\s+es\s+el)\s+envio\b/u',
+        '/^\W*envio\s*(?:a|gratis|con|sin|hasta|por|\?|$)/u',
+        '/\b(?:pago|pagar|pagas|pagan|pagamos|cobran|cobras|cobra|incluye|incluido|incluyen)\s+(?:el\s+|de\s+|por\s+)?envio\b/u',
+        // Palabras propias del reparto.
+        '/\b(?:delivery|domicilio|peajes?|fletes?|cadetes?|reparto|repartidor\w*)\b/u',
+        // «¿llegan a / hasta…?», «hasta dónde llegan / entregan / mandan».
+        '/\bllegan\s+(?:a|hasta)\b/u',
+        '/\bhasta\s+donde\s+(?:llegan|entregan|mandan|envian|llevan|traen)\b/u',
+        // «¿mandan / llevan / traen / entregan a|hasta|en…?», «¿envían a…?».
+        '/\b(?:mandan|llevan|traen|entregan|envian|acercan|alcanzan)\s+(?:a|hasta|en)\b/u',
+        // «(me) lo traen / acercan / alcanzan / llevan / mandan / envían / dejan / entregan».
+        '/\b(?:me\s+)?(?:lo|la|los|las)\s+(?:traen|acercan|alcanzan|llevan|mandan|envian|dejan|entregan)\b/u',
+        // «¿pueden acercarlo / alcanzarlo / llevarlo / mandarlo a casa?».
+        '/\b(?:acercar|alcanzar|llevar|mandar|traer|entregar)(?:lo|la|los|las|me)?\s+(?:a|hasta)\s+(?:mi\s+|la\s+|el\s+|su\s+)?(?:casa|domicilio|obra|local|negocio|oficina|direccion)\b/u',
+        // «cuánto sale / cobran por llevarlo / mandarlo / traerlo / enviarlo / el envío».
+        '/\bcuanto\s+(?:cobran|cobras|sale|cuesta|es)\b[^?.!]{0,30}\b(?:llev|mand|traer|trae|envi|acerc|alcanz|traslad)\w*/u',
+        '/\bcobran\s+(?:por\s+)?(?:llev|mand|traer|envi|acerc)\w*/u',
+        // «¿lo pasan a buscar o hay que retirar?».
+        '/\b(?:pasan?|pasar)\s+a\s+buscar\b/u',
+        '/\bhay\s+que\s+retirar\b/u',
+        '/\bme\s+(?:lo|la|los|las)\s+dejan\s+en\b/u',
+    ];
 
     /**
      * ¿El texto del CLIENTE pregunta o habla del envío? Sirve para que el sistema le pase la regla de envío del
-     * comercio (misión asistente-diario-20261128-envio). Reutiliza `PATRON_ENVIO` (envío, flete, peaje, domicilio,
-     * delivery…) y suma las formas de pregunta de `PATRON_PREGUNTA_POR_ENVIO`.
+     * comercio (misión asistente-diario-20261128-envio). Estricto: ver `PATRONES_PREGUNTA_POR_ENVIO`.
      *
      * @param  string  $texto  Mensajes del cliente de este turno, unidos.
      * @return bool
      */
     public static function pregunta_por_envio(string $texto): bool
     {
-        return (bool) (preg_match(self::PATRON_ENVIO, $texto) || preg_match(self::PATRON_PREGUNTA_POR_ENVIO, $texto));
+        $texto = self::sin_acentos(mb_strtolower($texto));
+
+        // «te envío…», «me lo envío…» es el verbo en primera persona (un comprobante, un total), no el sustantivo.
+        $texto = (string) preg_replace('/\b(?:te|le|les|me|nos)\s+(?:lo\s+|la\s+|los\s+|las\s+)?envio\b/u', ' ', $texto);
+
+        foreach (self::PATRONES_PREGUNTA_POR_ENVIO as $patron) {
+            if (preg_match($patron, $texto)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
