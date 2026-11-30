@@ -402,13 +402,19 @@ class CotizacionEnvioGuardHelper
     }
 
     /** (a) Vocabulario de envío y entrega (texto ya sin acentos y en minúsculas). */
-    const PATRON_TEMA_ENVIO = '/\b(?:envi\w*|mandamos|mandar|llev(?:o|amos|a|ar|an)|entreg\w*|domicilio|peajes?|fletes?|cadetes?|reparto|delivery|despacho\w*|retiro|retirar)\b/u';
+    const PATRON_TEMA_ENVIO = '/\b(?:envi\w*|mandamos|mandar|llev(?:o|amos|ar|arlo|arla|arte)|entreg\w*|domicilio|peajes?|fletes?|cadetes?|reparto|delivery|despacho\w*|retiro|retirar)\b/u';
 
     /** (b) Vocabulario de costo y gratuidad (texto ya sin acentos y en minúsculas). */
     const PATRON_TEMA_COSTO = '/\b(?:gratis|gratuit\w*|sin\s+(?:cargo|costo|recargo)|no\s+(?:cuesta\w*|hay\s+(?:costo|cargo|peaje)|paga\w*|pagas|vas\s+a\s+pagar|cobr\w*)|incluid[oa]s?|bonific\w*|cero|corre\s+por\s+(?:nuestra\s+)?cuenta|por\s+nuestra\s+cuenta|se\s+cobra\w*|cobramos|cobra\w*|costos?|cuest\w*|(?:te|le|les)\s+sal(?:e|en)|tarifas?|nada\s+mas|nada\s+adicional|adicional)\b/u';
 
     /** (e) Referencia a la regla o al pedido del cliente (texto ya sin acentos y en minúsculas). */
-    const PATRON_TEMA_REFERENCIA = '/\b(?:es[ea]\s+(?:condicion|regla|monto)|esta\s+condicion|califica\w*|entra\w*|llegas?|llega\w*|aplica\w*|corresponde\w*|tambien|es\s+igual|lo\s+mismo|(?:su|tu)\s+(?:pedido|compra)\b[^.!?]{0,40}\b(?:supera|cumple|alcanza))\b/u';
+    const PATRON_TEMA_REFERENCIA = '/\b(?:es[ea]\s+(?:condicion|regla|monto)|esta\s+condicion|califica\w*|entra\w*|llegas?|llega\w*|aplica\w*|corresponde\w*|(?:su|tu)\s+(?:pedido|compra)\b[^.!?]{0,40}\b(?:supera|cumple|alcanza))\b/u';
+
+    /**
+     * (e, débil) «también», «es igual», «lo mismo»: charla común por sí solas. Sólo cuentan con (b), (c) o (d) en la
+     * misma oración, o si vienen justo después de una oración literal de la regla (texto sin acentos y en minúsculas).
+     */
+    const PATRON_TEMA_REFERENCIA_DEBIL = '/\b(?:tambien|es\s+igual|lo\s+mismo)\b/u';
 
     /**
      * Qué palabras de la regla del dueño no son lugares: conectores y vocabulario de compra que, tomados como
@@ -421,7 +427,7 @@ class CotizacionEnvioGuardHelper
      * contenido que no son vocabulario de envío ni de costo ni conectores) y las cifras (sólo dígitos).
      *
      * @param  string  $regla  Regla de envío ya recortada.
-     * @return array{lugares: array<int, string>, cifras: array<int, string>}
+     * @return array{lugares: array<int, string>, cifras: array<int, string>, regla: string}
      */
     private static function datos_de_la_regla(string $regla): array
     {
@@ -435,7 +441,7 @@ class CotizacionEnvioGuardHelper
             $lugares[] = $palabra;
         }
 
-        return ['lugares' => $lugares, 'cifras' => self::cifras_de($regla)];
+        return ['lugares' => $lugares, 'cifras' => self::cifras_de($regla), 'regla' => $regla];
     }
 
     /**
@@ -467,9 +473,10 @@ class CotizacionEnvioGuardHelper
      *
      * @param  string  $oracion  Oración del modelo.
      * @param  array  $datos_regla  Salida de `datos_de_la_regla`.
+     * @param  string  $anterior  Unidad inmediatamente anterior ('' si no hay): sirve para «también» y similares.
      * @return bool
      */
-    private static function toca_el_tema_envio(string $oracion, array $datos_regla): bool
+    private static function toca_el_tema_envio(string $oracion, array $datos_regla, string $anterior = ''): bool
     {
         $texto = self::sin_acentos(mb_strtolower($oracion));
 
@@ -487,13 +494,17 @@ class CotizacionEnvioGuardHelper
             return true;
         }
 
-        // (c) Un lugar nombrado en la regla.
-        if (count(array_intersect(self::palabras_de($oracion), $datos_regla['lugares']))) {
+        // (c) Un lugar nombrado en la regla y (d) una cifra de la regla.
+        $con_lugar = (bool) count(array_intersect(self::palabras_de($oracion), $datos_regla['lugares']));
+        $con_cifra = (bool) count(array_intersect(self::cifras_de($oracion), $datos_regla['cifras']));
+
+        if ($con_lugar || $con_cifra) {
             return true;
         }
 
-        // (d) Una cifra de la regla.
-        return (bool) count(array_intersect(self::cifras_de($oracion), $datos_regla['cifras']));
+        // (e, débil) Sólo si viene justo después de una oración literal de la regla.
+        return (bool) preg_match(self::PATRON_TEMA_REFERENCIA_DEBIL, $texto)
+            && trim($anterior) !== '' && self::es_oracion_literal($anterior, [$datos_regla['regla']]);
     }
 
     /**
@@ -765,7 +776,7 @@ class CotizacionEnvioGuardHelper
         // Modo regla (ronda 2): toda oración que toque el tema envío se trata como cotización; las literales de la
         // regla se rescatan después en `revisar`. R2 sigue: un importe tras una oración que habla de envío.
         if (count($datos_regla)) {
-            if (self::toca_el_tema_envio($oracion, $datos_regla)) {
+            if (self::toca_el_tema_envio($oracion, $datos_regla, $anterior)) {
                 return true;
             }
 
