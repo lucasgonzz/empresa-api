@@ -266,4 +266,15 @@ class CifrasDeArticulosIaHelperTest extends TestCase
         // R3.2: un precio suelto inventado queda sin verificar (decisión de Lucas, opción A).
         $this->assertSame([], CifrasDeArticulosIaHelper::sin_respaldo('El Bolso Zeta ZT-QB109 sale $46.023.', [2, 31282.35]));
     }
+
+    /**
+     * 🔴 R3 revisión: «deben/debés» no saltean un stock inventado (AJENAS vuelve a la de develop: sólo «debe»).
+     *
+     * @test
+     */
+    public function deben_y_debes_no_saltean_un_stock_sin_respaldo()
+    {
+        $this->assertSame(['stock:10'], $this->resumen(CifrasDeArticulosIaHelper::sin_respaldo('Tenés 10 unidades, debés reponer.', [2])));
+        $this->assertSame(['stock:10'], $this->resumen(CifrasDeArticulosIaHelper::sin_respaldo('Hay 10 unidades del bolso y te deben 3 cajas.', [2, 3])));
+    }
 }
