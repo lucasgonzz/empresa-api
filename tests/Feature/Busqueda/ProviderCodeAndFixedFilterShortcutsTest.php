@@ -6,6 +6,7 @@ use App\Models\Article;
 use App\Models\ArticleVariant;
 use App\Models\Category;
 use App\Models\ExtencionEmpresa;
+use App\Models\Iva;
 use App\Models\Provider;
 use App\Models\User;
 use Illuminate\Support\Facades\Event;
@@ -326,6 +327,25 @@ class ProviderCodeAndFixedFilterShortcutsTest extends BusquedaTestCase
                 'props' => ['name'],
                 'extra_filters' => $filters,
             ])));
+        }
+    }
+
+    /** Un atajo de IVA toma el porcentaje visible, incluso en rutas directas de Vender y Receta. */
+    public function test_shortcuts_match_visible_iva_label_in_catalog_and_direct_search(): void
+    {
+        // El catálogo queda aislado aunque las etiquetas de IVA sean globales.
+        $target_iva = Iva::create(['percentage' => '29.11']);
+        $other_iva = Iva::create(['percentage' => '51.17']);
+        $target = $this->make_article('Taladro atajo directo', ['iva_id' => $target_iva->id]);
+        $this->make_article('Taladro IVA distinto', ['iva_id' => $other_iva->id]);
+        $filters = [['key' => 'iva_id', 'operator' => 'relation_contains', 'value' => '29.']];
+
+        $listed = $this->search('listado', '', ['props' => ['name'], 'extra_filters' => $filters]);
+        $this->assertSame([$target->id], $this->ids($listed));
+
+        foreach ([self::VENDER_SEARCH, '/api/vender/buscar-articulo-por-nombre/1'] as $route) {
+            $response = $this->postJson($route, ['query_value' => '', 'extra_filters' => $filters])->assertOk();
+            $this->assertSame([$target->id], $this->ids($response, 'vender'));
         }
     }
 
