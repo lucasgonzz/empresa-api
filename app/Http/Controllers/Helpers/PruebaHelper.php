@@ -58,6 +58,8 @@ class PruebaHelper
         'prueba.gasto',
         'prueba.tienda_pedido',
         'prueba.agente',
+        // Misión seguimiento-implementacion-contextual: el agente HIZO un trabajo (acción confirmada o factura leída).
+        'prueba.agente_trabajo',
         'prueba.vencida',
     ];
 
@@ -685,7 +687,43 @@ class PruebaHelper
             'semilla_presente' => SemillaRegistroHelper::semilla_presente($owner_id),
             'hitos'            => $hitos,
             'activa'           => !is_null(self::config($owner_id)),
+            'estado_real'      => self::estado_real($owner_id),
         ];
+    }
+
+    /**
+     * El canal que viaja en `datos.canal` de los hitos del agente: `whatsapp` si el mensaje es de WhatsApp y
+     * `sistema` para todo lo demás (panel, `mcp`, `app`, sin dato).
+     *
+     * @param string|null $canal El `canal` del AiMessage.
+     * @return string 'whatsapp' | 'sistema'
+     */
+    public static function canal_para_el_hito($canal)
+    {
+        return (string) $canal === 'whatsapp' ? 'whatsapp' : 'sistema';
+    }
+
+    /**
+     * Lo que el negocio TIENE de verdad, independiente de los hitos (que sólo dicen qué hizo por primera vez):
+     * `{articulos}` = artículos activos y sin borrar del dueño, sin contar los de la semilla de ejemplo. El
+     * admin lo usa para no pedirle «cargá artículos» a quien ya los cargó por otro camino.
+     *
+     * @param int $owner_id
+     * @return array
+     */
+    public static function estado_real($owner_id)
+    {
+        // Ids de los artículos de ejemplo que sembró el sistema: no son del negocio.
+        $ids_de_la_semilla = SemillaRegistroHelper::ids($owner_id, 'articles');
+
+        // El modelo Article usa SoftDeletes: los borrados ya quedan afuera.
+        $consulta = Article::where('user_id', (int) $owner_id)->where('status', 'active');
+
+        if (count($ids_de_la_semilla)) {
+            $consulta->whereNotIn('id', $ids_de_la_semilla);
+        }
+
+        return ['articulos' => (int) $consulta->count()];
     }
 
     /**
