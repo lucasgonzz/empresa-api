@@ -177,10 +177,24 @@ class GenerateWhatsappAiReplyJob implements ShouldQueue
             // marcar pero el token SIGUE vigente (instalación a mitad de migración, job encolado antes del
             // despliegue), se genera igual y simplemente no hay viñeta: la respuesta nunca depende del progreso.
             $marcado = WhatsappChat::marcar_progreso_ia($this->chat_id, WhatsappChat::PROGRESS_GENERANDO, now(), $this->schedule_token);
+            if (! $marcado && ! $scheduler->is_token_current($this->chat_id, $this->schedule_token)) {
+                return;
+            }
+
+            // 🔴 Re-chequeo entre la escritura de «generando» y el aviso/la llamada al modelo: una persona pudo
+            // contestar en ese hueco. Si ya no hay nada sin responder se sale SIN anunciar la generación; el
+            // `finally` apaga el estado recién escrito y avisa que la viñeta se fue. (`has_unanswered_inbound`
+            // consulta la base, no el `$chat` cargado al arrancar.)
+            if (! $this->has_unanswered_inbound($chat)) {
+                Log::channel('daily')->debug('GenerateWhatsappAiReplyJob: omitido (alguien respondió justo antes de generar).', [
+                    'chat_id' => $this->chat_id,
+                ]);
+
+                return;
+            }
+
             if ($marcado) {
                 $scheduler->publicar_progreso($this->chat_id);
-            } elseif (! $scheduler->is_token_current($this->chat_id, $this->schedule_token)) {
-                return;
             }
 
             // Se pide la variante con foto porque este es el ÚNICO consumidor que puede hacer
