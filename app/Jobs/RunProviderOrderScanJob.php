@@ -4,6 +4,9 @@ namespace App\Jobs;
 
 use App\Http\Controllers\Helpers\AgentesIaHelper;
 use App\Http\Controllers\Helpers\BackgroundProcessHelper;
+use App\Http\Controllers\Helpers\PruebaHelper;
+use App\Http\Controllers\Helpers\PruebaHitosHelper;
+use App\Models\AiConversation;
 use App\Models\ProviderOrderScan;
 use App\Models\User;
 use App\Notifications\GlobalNotification;
@@ -158,6 +161,8 @@ class RunProviderOrderScanJob implements ShouldQueue
             $this->notificar_fin($scan);
 
             LocalActividad::escaneo_terminado($scan);
+
+            $this->emitir_hito_de_trabajo($scan);
 
         } catch (\RuntimeException $e) {
             /*
@@ -456,6 +461,48 @@ class RunProviderOrderScanJob implements ShouldQueue
         /* Si por alguna carrera rarísima ya quedó "listo", no lo pisamos con error. */
         if (!is_null($scan) && $scan->estado !== 'listo') {
             $this->finalizar_con_error($scan, 'El escaneo falló inesperadamente: ' . $exception->getMessage());
+        }
+    }
+
+    /**
+     * Hito de la prueba gratuita `prueba.agente_trabajo` (misión seguimiento-implementacion-contextual, CA32 y
+     * D13): el agente LEYÓ una factura que el dueño le pidió por la conversación del asistente.
+     *
+     * 🔴 SÓLO CUENTA EL ESCANEO PEDIDO POR EL AGENTE: `ai_conversation_id` no nulo. Un escaneo sacado desde la
+     * pantalla de compras (sin conversación) es trabajo del dueño con la cámara, no del agente. Y se mira lo
+     * GUARDADO: el escaneo tiene que estar `listo`; `pendiente`, `procesando` y `error` no son un trabajo
+     * hecho (este método sólo se llama desde el camino feliz, pero la guarda queda por si alguien lo mueve).
+     * No exige que el dueño confirme la compra (D13): eso mediría una acción suya, no del agente.
+     *
+     * El hito es una métrica: si algo falla acá no puede cambiar el resultado del escaneo, que ya quedó
+     * guardado y avisado. Único por dueño y tipo (lo garantiza RegistrarHitoDePruebaJob).
+     *
+     * @param \App\Models\ProviderOrderScan $scan
+     * @return void
+     */
+    protected function emitir_hito_de_trabajo(ProviderOrderScan $scan)
+    {
+        try {
+            $guardado = ProviderOrderScan::find($scan->id);
+
+            if (is_null($guardado) || $guardado->estado !== 'listo' || empty($guardado->ai_conversation_id)) {
+                return;
+            }
+
+            // El canal es el de la conversación donde se pidió: WhatsApp o el panel del sistema.
+            $conversacion = AiConversation::find((int) $guardado->ai_conversation_id);
+            $canal = (!is_null($conversacion) && $conversacion->origen === AiConversation::ORIGEN_WHATSAPP) ? 'whatsapp' : 'sistema';
+
+            PruebaHitosHelper::emitir('prueba.agente_trabajo', [
+                'fuente' => 'escaneo',
+                'id'     => (int) $guardado->id,
+                'canal'  => PruebaHelper::canal_para_el_hito($canal),
+            ], (int) $guardado->user_id);
+        } catch (\Throwable $e) {
+            Log::warning('RunProviderOrderScanJob: no se pudo emitir el hito de trabajo del agente', [
+                'provider_order_scan_id' => $scan->id,
+                'error'                  => $e->getMessage(),
+            ]);
         }
     }
 }
