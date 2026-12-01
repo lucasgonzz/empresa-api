@@ -138,6 +138,9 @@ class MakeAfipTicket {
 
     private function contactar_arca($ticket, $sale, bool $conciliar): array
     {
+        // Verdadero si la excepción atrapada fue la falta del certificado de ARCA: en ese caso no se
+        // envió nada a ARCA y el aviso tiene que decirlo (antes se informaba como «sin confirmar»).
+        $sin_certificado = false;
         try {
             $transporte = app(TransporteDeFacturaHelper::class);
             if ($conciliar) {
@@ -146,6 +149,7 @@ class MakeAfipTicket {
                 $transporte->emitir($ticket);
             }
         } catch (\Throwable $e) {
+            $sin_certificado = $e instanceof \App\Exceptions\CertificadoDeArcaFaltanteException;
             // No se revierte ni se borra evidencia de un pedido que pudo llegar a ARCA.
             Log::error('No se pudo confirmar la respuesta fiscal del ticket '.$ticket->id.': '.$e->getMessage());
         }
@@ -164,6 +168,23 @@ class MakeAfipTicket {
                 ]);
             }
             return ['estado' => 'rechazada', 'message' => 'ARCA rechazó el comprobante. Revisá los errores de facturación de la venta; no se confirmó una factura emitida.', 'afip_ticket_id' => $ticket->id];
+        }
+        if ($sin_certificado && !$conciliar) {
+            // Sin certificado la excepción salió antes de la red (sólo al emitir: al conciliar un intento ya
+            // numerado el envío original pudo llegar a ARCA y se conserva el texto genérico). Se mantiene el estado
+            // `pendiente_verificacion` (lo leen listas cerradas del asistente IA) y se suma `motivo`.
+            $ambiente = $ticket->afip_information && $ticket->afip_information->afip_ticket_production
+                ? 'producción' : 'homologación';
+            $mensaje_sin_certificado = 'No se envió nada a ARCA: este sistema no tiene cargado el certificado de ARCA para '
+                .$ambiente.'. Avisá a soporte; podés volver a facturar la venta cuando esté cargado.';
+            if (!$ticket->afip_errors()->exists()) {
+                AfipError::create([
+                    'sale_id' => $sale->id, 'afip_ticket_id' => $ticket->id, 'code' => 0,
+                    'message' => $mensaje_sin_certificado,
+                ]);
+            }
+            return ['estado' => 'pendiente_verificacion', 'motivo' => 'sin_certificado',
+                'message' => $mensaje_sin_certificado, 'afip_ticket_id' => $ticket->id];
         }
         if (!$ticket->afip_errors()->exists()) {
             AfipError::create([

@@ -495,6 +495,23 @@ class AsistenteIaService
     protected $herramientas_del_turno = [];
 
     /**
+     * Los números que devolvieron las herramientas en la respuesta que se está generando (misión
+     * asistente-diario-20261130, P1): lo que respalda el stock y los precios que el texto final le dice a la
+     * persona. Lo mira CifrasDeArticulosIaHelper::sin_respaldo().
+     *
+     * @var array<int, float>
+     */
+    protected $cifras_del_turno = [];
+
+    /**
+     * Los `stock` que devolvieron las herramientas de la respuesta (uno por artículo): respaldan un total que los
+     * suma (revisión 1 de P1, asistente-diario-20261130).
+     *
+     * @var array<int, float>
+     */
+    protected $stocks_del_turno = [];
+
+    /**
      * El detalle técnico de una respuesta que terminó en respuesta_sin_terminar() (segunda ronda de
      * arreglos, F3), o null. El job lo guarda en `error_mensaje` del mensaje aunque quede `listo`: el
      * mensaje no es un error para la persona, pero lo que lo cortó tiene que quedar a la vista para
@@ -575,6 +592,8 @@ class AsistenteIaService
         $this->cargas_vistas_de_otras_conversaciones = [];
         $this->ventas_repetidas_del_turno = [];
         $this->herramientas_del_turno = [];
+        $this->cifras_del_turno = [];
+        $this->stocks_del_turno = [];
         $this->detalle_tecnico = null;
         $this->marcar_progreso = true;
         $this->manual_de_prueba = null;
@@ -939,7 +958,9 @@ class AsistenteIaService
          * mensaje: «Sí, tal cual…», «Si, no me preguntes tantas veces»—.
          */
         $confirma_en_whatsapp = $assistant_message->confirma_por_texto() && $con_acciones && is_null($confirmacion_determinista)
-            && $this->empieza_con_un_si($this->pedido_de_la_persona($conversation, $assistant_message));
+            && ($this->empieza_con_un_si($this->pedido_de_la_persona($conversation, $assistant_message))
+                // Misión asistente-diario-20261201 (P1): también si contesta con el nombre una aclaración de carga.
+                || $this->responde_a_una_aclaracion_de_carga($conversation, $assistant_message));
 
         /* Las herramientas que el modelo pidió en este turno, en orden: rastro para el log de la guarda. */
         $herramientas_pedidas = [];
@@ -1804,6 +1825,41 @@ class AsistenteIaService
             }
 
             /*
+             * Misión asistente-diario-20261130 (P1): el stock y los precios de artículos que el texto afirma tienen
+             * que salir de una consulta de ESTE turno (o de lo que escribió la persona). En TODOS los canales (panel,
+             * app y WhatsApp; ronda R2, decisión de Lucas 30/11/2026). Si no, se reintenta una
+             * vez pidiendo la consulta; si el reintento tampoco, lo cambia la guarda de después del bucle.
+             */
+            if (! $cerrando
+                && is_null($texto_antes_del_reintento)
+                && $iterations < $max_iterations
+                && ($this->ahora() - $inicio_del_loop) <= self::PRESUPUESTO_SEGUNDOS) {
+
+                $cifras_permitidas   = $this->cifras_permitidas($conversation, $assistant_message, $confirmacion_determinista);
+                $cifras_sin_respaldo = \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::sin_respaldo($final_text, $cifras_permitidas, $cifras_permitidas, $this->stocks_del_turno);
+
+                if (count($cifras_sin_respaldo)) {
+
+                    Log::warning('AsistenteIaService: el texto da stock o precios sin consulta del turno; se reintenta una vez.', [
+                        'ai_conversation_id' => $conversation->id,
+                        'ai_message_id'      => $assistant_message->id,
+                        'iterations'         => $iterations,
+                        'cifras'             => array_column($cifras_sin_respaldo, 'escrita'),
+                        'modelo'             => $model,
+                    ]);
+
+                    $texto_antes_del_reintento = $final_text;
+
+                    $messages[] = ['role' => 'assistant', 'content' => $final_text];
+                    $messages[] = ['role' => 'user', 'content' => \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::nota_para_reintentar($cifras_sin_respaldo)];
+
+                    $final_text = '';
+
+                    continue;
+                }
+            }
+
+            /*
              * Misión asistente-diario-20261116 (rama C, 30/10 #14): una respuesta en PORTUGUÉS o en INGLÉS
              * («$228 milhões», Ferre Total 30/10) se reintenta UNA vez pidiendo la MISMA respuesta en español.
              * A diferencia del chino, vale también después de herramientas (el caso real fue así): el pedido
@@ -2061,7 +2117,12 @@ class AsistenteIaService
                 'texto'                => mb_substr($final_text, 0, 300),
             ]);
 
-            $final_text = TarjetaPrometidaIaHelper::sin_las_cargas_dadas_por_hechas($final_text, TarjetaPrometidaIaHelper::AVISO_POR_TEXTO);
+            /* El mismo criterio de «pasó de A a B» con el que se detectó (sólo con la aclaración de un pedido de carga). */
+            $final_text = TarjetaPrometidaIaHelper::sin_las_cargas_dadas_por_hechas(
+                $final_text,
+                TarjetaPrometidaIaHelper::AVISO_POR_TEXTO,
+                $this->responde_a_una_aclaracion_de_carga($conversation, $assistant_message)
+            );
         }
 
         if ($guarda_de_tarjeta && ! $la_tarjeta_cambio_el_texto) {
@@ -2154,6 +2215,22 @@ class AsistenteIaService
          */
         if (! $la_tarjeta_cambio_el_texto) {
             $final_text = $this->texto_veraz($final_text, $tools, $conversation, $assistant_message, $herramientas_pedidas, $guarda_de_envio, ! is_null($texto_antes_del_reintento));
+
+            // P1 de asistente-diario-20261130: lo que sigue sin respaldo en una consulta del turno no se manda; va el aviso.
+            $cifras_permitidas   = $this->cifras_permitidas($conversation, $assistant_message, $confirmacion_determinista);
+            $cifras_sin_respaldo = \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::sin_respaldo($final_text, $cifras_permitidas, $cifras_permitidas, $this->stocks_del_turno);
+
+            if (count($cifras_sin_respaldo)) {
+
+                Log::warning('AsistenteIaService: el texto sigue dando stock o precios sin consulta del turno; se cambian por el aviso.', [
+                    'ai_conversation_id' => $conversation->id,
+                    'ai_message_id'      => $assistant_message->id,
+                    'cifras'             => array_column($cifras_sin_respaldo, 'escrita'),
+                    'hubo_reintento'     => ! is_null($texto_antes_del_reintento),
+                ]);
+
+                $final_text = \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::texto_seguro($final_text, $cifras_sin_respaldo);
+            }
         }
 
         /* P4 (W2) de la misión asistente-mejoras-4-dias: lo que ya quedó hecho en el turno no se vuelve a preguntar. */
@@ -2614,6 +2691,7 @@ Cómo hablás:
 Qué podés afirmar:
 - SOLO lo que salga de las herramientas de consulta o del contexto de esta
   conversación. Nunca inventes números, precios, saldos, stock ni fechas.
+- Si un número que diste antes no coincide con lo que devuelve la consulta, decí que el dato anterior estaba mal y dá el verificado. Nunca expliques la diferencia con causas que no están en los datos (que el sistema cambió entre una consulta y otra, un descuento, un redondeo).
 - Si no tenés el dato, decilo en una oración y ofrecé qué sí podés consultar.
 - 🔴 No existe un «después»: cada respuesta tuya termina el turno, no seguís trabajando en segundo
   plano y no le volvés a escribir a la persona por tu cuenta. Nunca cierres con «dame un momento»,
@@ -5202,7 +5280,17 @@ CONFIRMACION;
 
         $saneado = $this->sin_lo_dicho_de_ventas_ya_registradas($saneado, $conversation);
 
-        $tipo = TarjetaPrometidaIaHelper::afirma_una_carga_hecha($saneado);
+        /*
+         * Revisión 1 de asistente-diario-20261201 (P1): «pasó de A a B» solo cuenta como carga dada por hecha en el caso
+         * del plan —por texto, el «Si» o el nombre que contesta la aclaración de un pedido de carga—; en una consulta o
+         * en un chat de pantalla es la respuesta correcta.
+         */
+        $tipo = TarjetaPrometidaIaHelper::afirma_una_carga_hecha($saneado, false);
+
+        if ($tipo === '' && $confirma_en_whatsapp && ! $this->habla_de_un_pago($saneado)
+            && $this->responde_a_una_aclaracion_de_carga($conversation, $assistant_message)) {
+            $tipo = TarjetaPrometidaIaHelper::afirma_una_carga_hecha($saneado);
+        }
 
         if ($tipo === '') {
             return '';
@@ -5219,7 +5307,10 @@ CONFIRMACION;
 
             $anterior = $this->respuesta_anterior_del_asistente($conversation, $assistant_message);
 
-            if (is_null($anterior) || ! CargaSinPropuestaIaHelper::termina_pidiendo_confirmar((string) $anterior->contenido)) {
+            // Misión asistente-diario-20261201 (P1): la aclaración de un pedido de carga también cuenta.
+            if (is_null($anterior)
+                || (! CargaSinPropuestaIaHelper::termina_pidiendo_confirmar((string) $anterior->contenido)
+                    && ! $this->responde_a_una_aclaracion_de_carga($conversation, $assistant_message))) {
                 return '';
             }
         }
@@ -5281,6 +5372,39 @@ CONFIRMACION;
         }
 
         return '';
+    }
+
+    /**
+     * true si el mensaje de la persona contesta una ACLARACIÓN del asistente a un pedido de carga
+     * («Sumale 6 unidades» → «¿Las 6 van a X?» → «Si» / «X»). Misión asistente-diario-20261201 (P1): D1 sólo
+     * dejaba correr la guarda de la carga dada por hecha si la respuesta anterior pedía confirmar; la
+     * aclaración también lleva a una carga, y ahí el «Quedó cargado» sin acción es la misma mentira.
+     *
+     * @param  AiConversation  $conversation
+     * @param  AiMessage  $assistant_message
+     * @return bool
+     */
+    protected function responde_a_una_aclaracion_de_carga(AiConversation $conversation, AiMessage $assistant_message): bool
+    {
+        $anterior = $this->respuesta_anterior_del_asistente($conversation, $assistant_message);
+
+        if (is_null($anterior)) {
+            return false;
+        }
+
+        /* Un «No, dejá» a la aclaración no es una respuesta que lleve a una carga: no se verifica nada. */
+        if (preg_match('/^no(?:\s|$)/', \App\Http\Controllers\Helpers\asistente_ia\VeracidadDelTurnoIaHelper::normalizar($this->pedido_de_la_persona($conversation, $assistant_message)))) {
+            return false;
+        }
+
+        /* El mensaje de la persona al que contestó esa respuesta anterior. */
+        $pedido_anterior = (string) AiMessage::where('ai_conversation_id', $conversation->id)
+                                             ->where('rol', 'user')
+                                             ->where('id', '<', $anterior->id)
+                                             ->orderBy('id', 'DESC')
+                                             ->value('contenido');
+
+        return CargaSinPropuestaIaHelper::aclara_una_carga_pedida((string) $anterior->contenido, $pedido_anterior);
     }
 
     /**
@@ -8060,6 +8184,28 @@ CONFIRMACION;
     }
 
     /**
+     * Las cifras con las que se puede respaldar el stock y los precios del texto final (P1 de
+     * asistente-diario-20261130): lo que devolvieron las herramientas de ESTE turno, los números que escribió
+     * la persona en el pedido que se contesta y los de la confirmación determinista del turno, si hubo.
+     *
+     * @param  AiConversation  $conversation
+     * @param  AiMessage  $assistant_message
+     * @param  array|null  $confirmacion_determinista  Lo que devolvió ConfirmacionDeterministaIaHelper::quizas_confirmar(), o null.
+     * @return array<int, float>
+     */
+    private function cifras_permitidas(AiConversation $conversation, AiMessage $assistant_message, $confirmacion_determinista): array
+    {
+        // Los textos de donde salen números además de las herramientas: el pedido y el resultado de la confirmación.
+        $textos = [$this->pedido_de_la_persona($conversation, $assistant_message)];
+
+        if (! is_null($confirmacion_determinista)) {
+            $textos[] = (string) ConfirmacionDeterministaIaHelper::texto_de_respaldo($confirmacion_determinista);
+        }
+
+        return array_merge($this->cifras_del_turno, \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::cifras_de(implode("\n", $textos)));
+    }
+
+    /**
      * Anota en $herramientas_del_turno qué contestó una herramienta (misión
      * asistente-truvari-pedidos-fallidos). Nunca rompe el loop.
      *
@@ -8098,6 +8244,12 @@ CONFIRMACION;
                 'ok'     => (bool) $ok,
                 'codigo' => $codigo,
             ];
+
+            // P1 de asistente-diario-20261130: los números de una consulta que salió bien respaldan lo que dice el texto final.
+            if (! $con_error) {
+                $this->cifras_del_turno = array_merge($this->cifras_del_turno, \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::cifras_de(is_array($datos) ? $datos : (string) $content));
+                $this->stocks_del_turno = array_merge($this->stocks_del_turno, \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::cifras_de_stock($datos));
+            }
         } catch (\Throwable $e) {
             // El rastro es para las guardas: si no se pudo anotar, la guarda mira como si no hubiera salido bien.
         }

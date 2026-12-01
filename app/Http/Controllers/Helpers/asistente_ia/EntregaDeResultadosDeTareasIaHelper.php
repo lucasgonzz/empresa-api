@@ -282,6 +282,34 @@ class EntregaDeResultadosDeTareasIaHelper
     }
 
     /**
+     * true si ya alcanza con lo guardado: hay resultados por entregar, la persona sólo escribió un saludo o un
+     * acuse («Buenas», «Dale») y alguno de los resultados termina en una pregunta. En ese caso el turno entrega
+     * el texto guardado solo y NO llama al modelo (que, viendo la misma pregunta en su contexto, la volvía a
+     * escribir entera: San Blas, mensaje 132). Misión asistente-diario-20261201 (P4a).
+     *
+     * @param  array<int, array{id: int, titulo: string, texto: string}>  $pendientes
+     * @param  string  $pedido  Lo que escribió la persona.
+     * @return bool
+     */
+    public static function alcanza_con_lo_guardado(array $pendientes, $pedido): bool
+    {
+        if (!count($pendientes) || !SaludoOAcuseIaHelper::es_saludo_o_acuse($pedido)) {
+
+            return false;
+        }
+
+        foreach ($pendientes as $pendiente) {
+
+            if (mb_strpos((string) $pendiente['texto'], '?') !== false) {
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Sólo el texto de armar(): la respuesta del turno con los resultados que entran por delante.
      *
      * @param  array<int, array{id: int, titulo: string, texto: string}>  $pendientes

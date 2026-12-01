@@ -80,9 +80,13 @@ class ArticleOfferSheetPdf extends fpdf
         $owner_id = UserHelper::userId();
         $this->load_articles_for_user($ids, $owner_id);
 
-        // Porcentaje de efectivo/transferencia: una sola consulta por PDF, no una por artículo.
+        /*
+         * Porcentaje de efectivo/transferencia: una sola consulta por PDF, no una por artículo.
+         * Manda el descuento general vinculado a la plantilla (si es válido) y, si no, las reglas
+         * por medio de pago (soporte-t173-m52).
+         */
         if ($this->template->mostrar_precio_efectivo) {
-            $this->cash_discount_percentage = ArticleOfferCashPriceHelper::cash_discount_percentage($owner_id);
+            $this->cash_discount_percentage = ArticleOfferCashPriceHelper::template_cash_discount_percentage($this->template, $owner_id);
         }
 
         $this->AddPage();

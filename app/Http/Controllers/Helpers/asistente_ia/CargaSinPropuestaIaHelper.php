@@ -123,6 +123,51 @@ class CargaSinPropuestaIaHelper
     }
 
     /**
+     * true si el texto es un PEDIDO de carga de stock («Sumale 6 unidades en stock», «Agrégale 4 unidades»,
+     * «ponele stock de cuatro»): un imperativo de stock/carga —sin pregunta— y una cantidad (dígitos o
+     * número en letras) o una palabra de stock (stock, unidades, cajas, botellas).
+     *
+     * Misión asistente-diario-20261201 (P1/P5): lo usan la guarda de la carga dada por hecha (para saber si la
+     * aclaración que el asistente hizo venía de un pedido de carga) y la nota del último aviso de sin stock.
+     *
+     * @param  string  $texto  Lo que escribió la persona.
+     * @return bool
+     */
+    public static function es_pedido_de_carga($texto)
+    {
+        $normalizado = VeracidadDelTurnoIaHelper::normalizar((string) $texto);
+
+        /* Una pregunta («¿Cuánto stock hay?») es una consulta, no un pedido. */
+        if ($normalizado === '' || strpos((string) $texto, '?') !== false || strpos((string) $texto, '¿') !== false) {
+            return false;
+        }
+
+        /* El verbo imperativo de stock o carga, al empezar alguna palabra: «sumale», «agregale», «ponele». */
+        if (! preg_match('/\b(?:sum|agreg|carg|pon|repon|sub|baj|sac|rest|descont|dej)\w*/', $normalizado)) {
+            return false;
+        }
+
+        /* La cantidad (dígitos o en letras) o una palabra de stock. */
+        return (bool) preg_match('/\d|\b(?:uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|doce|veinte|stock|unidades?|cajas?|botellas?)\b/', $normalizado);
+    }
+
+    /**
+     * true si la respuesta anterior del asistente fue una ACLARACIÓN (terminó preguntando) a un pedido de
+     * carga: «Sumale 6 unidades en stock» → «¿Las 6 van a DESCONFIADO VERMUT?». El «Si» (o el nombre) que
+     * sigue contesta esa aclaración y lo que el asistente hace después es la carga: si dice que quedó hecha,
+     * tiene que haberla hecho. Misión asistente-diario-20261201 (P1).
+     *
+     * @param  string  $respuesta_anterior  Lo que contestó el asistente antes de este turno.
+     * @param  string  $pedido_anterior     El mensaje de la persona al que contestó esa respuesta.
+     * @return bool
+     */
+    public static function aclara_una_carga_pedida($respuesta_anterior, $pedido_anterior)
+    {
+        return TarjetaPrometidaIaHelper::termina_preguntando((string) $respuesta_anterior)
+            && self::es_pedido_de_carga($pedido_anterior);
+    }
+
+    /**
      * La nota del reintento.
      *
      * @return string

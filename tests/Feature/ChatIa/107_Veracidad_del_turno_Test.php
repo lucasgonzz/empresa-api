@@ -618,18 +618,18 @@ class Veracidad_del_turno_Test extends TestCase
      */
     public function si_sigue_prometiendo_se_cambia_la_oracion_por_el_aviso_tambien_en_el_panel()
     {
-        $prometido = "Hay 3 unidades del Nieto Senetiner Brut Nature.\nReviso cómo está publicado el artículo en la tienda y te confirmo si hay algo que lo esté frenando.";
+        $prometido = "Encontré el Nieto Senetiner Brut Nature en el sistema.\nReviso cómo está publicado el artículo en la tienda y te confirmo si hay algo que lo esté frenando.";
 
         $this->el_modelo_contesta([
             $this->end_turn($prometido),
-            $this->end_turn("Hay 3 unidades del Nieto Senetiner Brut Nature.\nReviso y te confirmo en un momento."),
+            $this->end_turn("Encontré el Nieto Senetiner Brut Nature en el sistema.\nReviso y te confirmo en un momento."),
         ]);
 
         list($conversation, $assistant) = $this->conversacion([], '¿Y por qué en la tienda figura otra cosa?', null);
 
         $texto = (new AsistenteIaService())->responder($conversation, $assistant);
 
-        $this->assertSame("Hay 3 unidades del Nieto Senetiner Brut Nature.\n\n" . PromesaDeAccionFuturaIaHelper::TEXTO_HONESTO, $texto);
+        $this->assertSame("Encontré el Nieto Senetiner Brut Nature en el sistema.\n\n" . PromesaDeAccionFuturaIaHelper::TEXTO_HONESTO, $texto);
         $this->assertCount(2, $this->bodies_enviados());
     }
 

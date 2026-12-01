@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Helpers;
 
 use App\Models\CurrentAcountPaymentMethodDiscount;
+use App\Models\Discount;
 
 /**
  * Precio "pagando en efectivo o transferencia" del cartel de ofertas (misión soporte-t173-m44,
@@ -112,6 +113,127 @@ class ArticleOfferCashPriceHelper
         }
 
         return $best_percentage;
+    }
+
+    /**
+     * Normaliza el id de descuento que llega de la plantilla o del request: null, '', 0, '0' o un
+     * valor no numérico/negativo equivalen a "sin vínculo" (null); un entero positivo se devuelve como int.
+     *
+     * Un texto no numérico NO se trata como "sin vínculo" sino como un id que no existe (se devuelve
+     * -1, que ningún descuento tiene) para que el controlador avise en vez de borrar el vínculo sin decir nada.
+     *
+     * @param  mixed  $value  Valor crudo.
+     * @return int|null  Id positivo, -1 si es basura no numérica, null si no hay vínculo.
+     */
+    public static function normalize_discount_id($value)
+    {
+        if (is_null($value) || $value === '' || $value === false) {
+            return null;
+        }
+
+        if (!is_numeric($value)) {
+            return -1;
+        }
+
+        $id = (int) $value;
+
+        return $id === 0 ? null : ($id > 0 ? $id : -1);
+    }
+
+    /**
+     * Descuento vinculado: el que tiene ese id, es del dueño y no está borrado. NO filtra por cliente
+     * ni por porcentaje: eso lo decide `linked_discount_problem()` para poder dar el mensaje preciso.
+     *
+     * @param  mixed  $discount_id  Id crudo (se normaliza).
+     * @param  int    $owner_id     Id del dueño.
+     * @return \App\Models\Discount|null
+     */
+    public static function find_linked_discount($discount_id, $owner_id)
+    {
+        $id = self::normalize_discount_id($discount_id);
+
+        if (is_null($id)) {
+            return null;
+        }
+
+        // Discount usa SoftDeletes: los borrados quedan afuera solos.
+        return Discount::where('id', $id)->where('user_id', $owner_id)->first();
+    }
+
+    /**
+     * Texto con el problema del descuento vinculado, o null si no hay vínculo o es utilizable.
+     * Es el mensaje que ve el usuario en el 422 al guardar la plantilla: dice qué pasa y qué hacer.
+     *
+     * @param  mixed  $discount_id  Id crudo (se normaliza).
+     * @param  int    $owner_id     Id del dueño.
+     * @return string|null
+     */
+    public static function linked_discount_problem($discount_id, $owner_id)
+    {
+        if (is_null(self::normalize_discount_id($discount_id))) {
+            return null;
+        }
+
+        $discount = self::find_linked_discount($discount_id, $owner_id);
+
+        if (is_null($discount)) {
+            return 'El descuento elegido para el cartel no existe o fue borrado. '
+                .'Elegí otro en «Descuento del cartel» o dejalo en «Sin vincular».';
+        }
+
+        if (!is_null($discount->client_id)) {
+            return 'El descuento «'.$discount->name.'» es de un cliente y el cartel lo ve cualquiera. '
+                .'Elegí un descuento general (sin cliente) o dejalo en «Sin vincular».';
+        }
+
+        $percentage = (float) $discount->percentage;
+        if ($percentage <= 0 || $percentage >= 100) {
+            // Sin decimales sobrantes: 0, 100, 7,5.
+            $shown = rtrim(rtrim(number_format($percentage, 2, ',', ''), '0'), ',');
+
+            return 'El descuento «'.$discount->name.'» tiene '.$shown.' %: para el cartel tiene que ser '
+                .'mayor que 0 y menor que 100. Corregilo en Descuentos o elegí otro.';
+        }
+
+        return null;
+    }
+
+    /**
+     * Porcentaje del descuento vinculado, o null si no hay vínculo o tiene algún problema (borrado,
+     * ajeno, de cliente, porcentaje fuera de rango). Nunca lanza excepción.
+     *
+     * @param  mixed  $discount_id  Id crudo (se normaliza).
+     * @param  int    $owner_id     Id del dueño.
+     * @return float|null
+     */
+    public static function linked_discount_percentage($discount_id, $owner_id)
+    {
+        if (is_null(self::normalize_discount_id($discount_id))
+            || !is_null(self::linked_discount_problem($discount_id, $owner_id))) {
+            return null;
+        }
+
+        return (float) self::find_linked_discount($discount_id, $owner_id)->percentage;
+    }
+
+    /**
+     * Porcentaje que usa el cartel de una plantilla: el del descuento vinculado si es válido (es la
+     * elección explícita del dueño y gana a las reglas por medio de pago); si no hay vínculo o es
+     * inválido, el de las reglas de efectivo/transferencia; y si no hay ninguno, null (sin recuadro).
+     *
+     * @param  object  $template  Plantilla (lee `discount_id`; puede no tenerlo).
+     * @param  int     $owner_id  Id del dueño.
+     * @return float|null
+     */
+    public static function template_cash_discount_percentage($template, $owner_id)
+    {
+        $linked = self::linked_discount_percentage(isset($template->discount_id) ? $template->discount_id : null, $owner_id);
+
+        if (!is_null($linked)) {
+            return $linked;
+        }
+
+        return self::cash_discount_percentage($owner_id);
     }
 
     /**
