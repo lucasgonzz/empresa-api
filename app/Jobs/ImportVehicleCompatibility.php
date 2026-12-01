@@ -22,16 +22,23 @@ class ImportVehicleCompatibility implements ShouldQueue
     /** Identificador persistido de la importación. */
     private $import_id;
 
-    /** @param int $import_id Identificador de una carga de la API de compatibilidades. */
-    public function __construct(int $import_id)
+    /** Identifica la carga incluso si un reset reinicia el contador numérico. */
+    private $file_path;
+
+    /**
+     * @param int $import_id Identificador de una carga de la API de compatibilidades.
+     * @param string $file_path Nombre privado aleatorio asignado al subir la planilla.
+     */
+    public function __construct(int $import_id, string $file_path)
     {
         $this->import_id = $import_id;
+        $this->file_path = $file_path;
     }
 
     /** Se ejecuta en el worker de la instalación que guardó el archivo. */
     public function handle(): void
     {
-        $import = VehicleCompatibilityImport::find($this->import_id);
+        $import = VehicleCompatibilityImport::where('file_path', $this->file_path)->find($this->import_id);
         if ($import === null) {
             return;
         }
@@ -45,7 +52,7 @@ class ImportVehicleCompatibility implements ShouldQueue
     /** Registra el fallo final de worker y retira el archivo privado si quedaron intentos agotados. */
     public function failed(Throwable $error): void
     {
-        $import = VehicleCompatibilityImport::find($this->import_id);
+        $import = VehicleCompatibilityImport::where('file_path', $this->file_path)->find($this->import_id);
         if ($import !== null && !in_array($import->status, ['completed', 'failed'], true)) {
             VehicleCompatibilityHelper::finish_import($import, 'failed', 'No pudimos completar la importación. Volvé a subir la planilla.');
         }

@@ -190,6 +190,28 @@ class VehicleCompatibilityTest extends EmpresaTestCase
         $this->assertSame($after->json('revision'), $updated->json('vehicle_compatibilities_revision'));
     }
 
+    /** Una cola externa al reset no puede operar con el mismo ID de una carga distinta. */
+    public function test_old_job_cannot_change_an_import_id_reused_after_reset(): void
+    {
+        $this->enable_extension();
+        Queue::fake([ImportVehicleCompatibility::class]);
+        Storage::fake('local');
+
+        $id = $this->post('/api/vehicle-compatibility-imports', ['file' => $this->excel_upload()], ['Accept' => 'application/json'])
+            ->assertStatus(202)->json('id');
+        $old_job = Queue::pushed(ImportVehicleCompatibility::class)->first();
+        $new_path = 'vehicle-compatibility-imports/otra-planilla.xlsx';
+        Storage::disk('local')->put($new_path, 'Planilla nueva');
+        DB::table('vehicle_compatibility_imports')->where('id', $id)->update(['file_path' => $new_path]);
+
+        $this->app->call([$old_job, 'handle']);
+        $old_job->failed(new \RuntimeException('Fallo anterior al reset.'));
+
+        Storage::disk('local')->assertExists($new_path);
+        $this->getJson("/api/vehicle-compatibility-imports/{$id}")->assertOk()
+            ->assertJsonPath('status', 'queued')->assertJsonPath('processed', 0);
+    }
+
     /** Las rutas nuevas sólo ven artículos e importaciones del dueño autenticado. */
     public function test_foreign_records_are_not_visible_to_the_current_owner(): void
     {
