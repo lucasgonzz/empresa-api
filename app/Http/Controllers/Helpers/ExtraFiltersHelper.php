@@ -2,8 +2,11 @@
 
 namespace App\Http\Controllers\Helpers;
 
+use App\Models\Iva;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 
 /**
  * Helper genérico de "filtros extra" (extra_filters) para los buscadores del sistema.
@@ -84,6 +87,12 @@ class ExtraFiltersHelper
             $operator = $extra_filter['operator'];
             // Valor del filtro (puede no venir, en cuyo caso es null).
             $value = isset($extra_filter['value']) ? $extra_filter['value'] : null;
+
+            // Los atajos toman texto literal: "todos", "0" y los comodines también son criterios.
+            if ($operator === 'contains' || $operator === 'relation_contains') {
+                self::apply_shortcut_contains($models, $table, $key, $operator, $value);
+                continue;
+            }
 
             // Validación de la key contra el schema real de la tabla, SIEMPRE, antes de usarla en
             // cualquier where. Excepciones: los operadores que NO filtran por una columna de la
@@ -269,6 +278,65 @@ class ExtraFiltersHelper
         }
 
         return $models;
+    }
+
+    /**
+     * Aplica una subcadena literal de un atajo sobre un escalar o el nombre de una relación.
+     *
+     * @param \Illuminate\Database\Eloquent\Builder $models Consulta del buscador.
+     * @param string $table Tabla real del modelo.
+     * @param mixed $key Clave enviada por el buscador.
+     * @param string $operator Operador de subcadena de un atajo.
+     * @param mixed $value Criterio enviado por el buscador.
+     */
+    private static function apply_shortcut_contains($models, string $table, $key, string $operator, $value): void
+    {
+        if (!is_string($key) || !is_scalar($value) || is_bool($value) || (string) $value === ''
+            || !Schema::hasColumn($table, $key)) {
+            return;
+        }
+
+        // Los nombres de columna siempre vienen del esquema, el criterio va como parámetro.
+        $add_contains = function ($query, string $column) use ($value) {
+            $qualified = $query->getModel()->qualifyColumn($column);
+            $wrapped = $query->getQuery()->getGrammar()->wrap($qualified);
+            $query->whereRaw("LOCATE(LOWER(?), LOWER($wrapped)) > 0", [(string) $value]);
+        };
+
+        if ($operator === 'contains') {
+            if (self::is_numeric_column($table, $key)) {
+                $add_contains($models, $key);
+            }
+            return;
+        }
+
+        if (!preg_match('/^([a-zA-Z][a-zA-Z0-9_]*)_id\z/', $key, $match)) {
+            return;
+        }
+
+        // El nombre parte de una FK válida, nunca de un método libre enviado por el cliente.
+        $method = $match[1];
+        $model_class = get_class($models->getModel());
+        $relation = ColumnFiltersHelper::relacion_real($model_class, $method);
+        if ($relation === null && Str::camel($method) !== $method) {
+            $method = Str::camel($method);
+            $relation = ColumnFiltersHelper::relacion_real($model_class, $method);
+        }
+
+        if (!$relation instanceof BelongsTo || $relation->getForeignKeyName() !== $key) {
+            return;
+        }
+
+        // IVA no tiene nombre. El selector muestra el porcentaje como texto de la opción.
+        $related_model = $relation->getRelated();
+        $label_column = $related_model instanceof Iva ? 'percentage' : 'name';
+        if (!Schema::hasColumn($related_model->getTable(), $label_column)) {
+            return;
+        }
+
+        $models->whereHas($method, function ($related) use ($add_contains, $label_column) {
+            $add_contains($related, $label_column);
+        });
     }
 
     /**

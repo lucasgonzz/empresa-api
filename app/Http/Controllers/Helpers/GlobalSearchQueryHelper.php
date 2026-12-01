@@ -54,9 +54,11 @@ class GlobalSearchQueryHelper
      *        en el grupo 'todas' va adentro de la prop `name` (cada palabra: `name LIKE kw` o la
      *        alternativa), nunca en las demas props. Con `null` el SQL generado es identico al de
      *        siempre.
+     * @param callable|null $complete_criterion_condition Coincidencia aditiva del criterio completo.
+     *        Se ejecuta una sola vez, por fuera de los grupos por palabra y dentro del grupo de texto.
      * @return \Illuminate\Database\Eloquent\Builder
      */
-    public static function apply($models, $query_value, $props, $relation_props, $conector, $table, $model_instance, $extra_text_conditions = null, $name_extension_condition = null, array $property_conditions = [])
+    public static function apply($models, $query_value, $props, $relation_props, $conector, $table, $model_instance, $extra_text_conditions = null, $name_extension_condition = null, array $property_conditions = [], ?callable $complete_criterion_condition = null)
     {
         // Criterio de texto normalizado. Si viene vacío, la búsqueda puede ser solo por filtros
         // fijos (extra_filters): no tocamos la query.
@@ -149,6 +151,7 @@ class GlobalSearchQueryHelper
             empty($strict_props) && empty($distributed_props)
             && empty($strict_relations) && empty($distributed_relations)
             && is_null($extra_text_conditions)
+            && is_null($complete_criterion_condition)
         ) {
             return $models;
         }
@@ -165,7 +168,8 @@ class GlobalSearchQueryHelper
             $table,
             $extra_text_conditions,
             $name_extension_condition,
-            $property_conditions
+            $property_conditions,
+            $complete_criterion_condition
         ) {
             // Hay grupo estricto si hay al menos una prop o relacion en modo 'todas'.
             $has_strict_group = !empty($strict_props) || !empty($strict_relations);
@@ -310,6 +314,11 @@ class GlobalSearchQueryHelper
                 $query->where(function ($grupo) use ($extra_text_conditions, $keywords) {
                     call_user_func($extra_text_conditions, $grupo, $keywords);
                 });
+            }
+
+            // La coincidencia completa suma filas sin modificar los modos de los grupos anteriores.
+            if ($complete_criterion_condition) {
+                $query->orWhere($complete_criterion_condition);
             }
         });
     }

@@ -17,7 +17,7 @@ class TableColumnPreferenceController extends Controller
      *   (guarda también, por columna, `keyword_mode`, y a nivel de fila el `settings` con el
      *   modo de búsqueda del modelo, ej: { "conector": "or" }).
      * - global_search_filters: filtros fijos que el usuario agrega al lado del buscador general
-     *   (guarda por columna `filter_kind`, `operator` y `default_value`).
+     *   (guarda por columna `filter_kind`, `operator`, `default_value` y `shortcut`).
      * - btm_*: columnas de una relación belongs_to_many puntual (ej: btm_provider_order_articles).
      * - search_*: columnas del modal de búsqueda de una relación con ámbito propio, es decir cuando
      *   el consumidor declara sus propias `props_to_show` (ej: search_provider_order_articles, el
@@ -74,8 +74,11 @@ class TableColumnPreferenceController extends Controller
 
     /**
      * Normaliza una columna guardada en JSON (tabla, búsqueda o belongs_to_many).
+     *
+     * @param array $item Columna validada del payload.
+     * @param bool $allow_shortcut Habilita el símbolo sólo en filtros fijos.
      */
-    protected function normalize_column_payload(array $item): array
+    protected function normalize_column_payload(array $item, bool $allow_shortcut = false): array
     {
         $column = [
             'key' => $item['key'],
@@ -112,6 +115,11 @@ class TableColumnPreferenceController extends Controller
         // default_value: valor por defecto del filtro fijo, casteado a string. Se descarta si viene vacío.
         if (isset($item['default_value']) && $item['default_value'] !== '') {
             $column['default_value'] = (string) $item['default_value'];
+        }
+
+        // Las preferencias anteriores y las de otras familias siguen sin este campo.
+        if ($allow_shortcut && isset($item['shortcut']) && $item['shortcut'] !== '') {
+            $column['shortcut'] = $item['shortcut'];
         }
 
         // keyword_mode: cómo se comporta esta prop frente a las palabras del criterio (solo global_search).
@@ -157,7 +165,9 @@ class TableColumnPreferenceController extends Controller
     {
         $this->assert_preference_type($preference_type);
 
-        $request->validate([
+        // El símbolo pertenece a la fila de preferencias de este usuario y modelo.
+        $allow_shortcut = $preference_type === 'global_search_filters';
+        $rules = [
             'columns' => 'required|array',
             'columns.*.key' => 'required|string',
             'columns.*.visible' => 'required|boolean',
@@ -177,11 +187,15 @@ class TableColumnPreferenceController extends Controller
             // Modo de búsqueda a nivel de modelo (no por columna): { conector: 'or' | 'and' }.
             'settings' => 'nullable|array',
             'settings.conector' => 'nullable|string|in:or,and',
-        ]);
+        ];
+        if ($allow_shortcut) {
+            $rules['columns.*.shortcut'] = ['nullable', 'string', 'regex:/\A[\p{P}\p{S}]\z/u', 'distinct:strict'];
+        }
+        $request->validate($rules);
 
         $columns = collect($request->columns)
-            ->map(function ($item) {
-                return $this->normalize_column_payload($item);
+            ->map(function ($item) use ($allow_shortcut) {
+                return $this->normalize_column_payload($item, $allow_shortcut);
             })
             ->sortBy('order')
             ->values()

@@ -9,28 +9,144 @@ use Illuminate\Support\Facades\DB;
 /** La referencia pertenece al par artículo/proveedor, nunca al último proveedor del artículo. */
 class CodigosDeProveedor
 {
+    /**
+     * Conserva la comparación exacta o parcial histórica de un término de Compras.
+     */
     public static function filtrar($query, $codigo, $provider_id = null, $parcial = false)
     {
         $operador = $parcial ? 'LIKE' : '=';
         $valor = $parcial ? '%' . (string) $codigo . '%' : (string) $codigo;
 
-        return $query->where(function ($grupo) use ($provider_id, $operador, $valor) {
-            $grupo->where(function ($legado) use ($provider_id, $operador, $valor) {
-                $legado->where('articles.provider_code', $operador, $valor);
+        return self::where_searchable_codes($query, $provider_id, function ($sub, $column) use ($operador, $valor) {
+            $sub->where($column, $operador, $valor);
+        });
+    }
+
+    /**
+     * Elimina espacios y guiones ASCII, y conserva los demás caracteres.
+     */
+    public static function normalize_code($value): string
+    {
+        return mb_strtolower(str_replace([' ', '-'], '', (string) $value), 'UTF-8');
+    }
+
+    /**
+     * Devuelve el criterio completo normalizado sólo si el código está seleccionado.
+     *
+     * @param array $props Props propias, simples o con clave `key`.
+     * @param string $value Criterio original del buscador.
+     */
+    public static function normalized_query_for_props(array $props, string $value): string
+    {
+        foreach ($props as $prop) {
+            $key = is_array($prop) ? ($prop['key'] ?? null) : $prop;
+            if ($key === 'provider_code') {
+                return self::normalize_code($value);
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * Suma una coincidencia por subcadena completa sobre los códigos buscables.
+     *
+     * @param \Illuminate\Database\Eloquent\Builder $query Consulta sobre articles.
+     * @param string $normalized_query Criterio ya normalizado con normalize_code.
+     * @param int $owner_id Dueño autenticado que ya limita la consulta de artículos.
+     * @param int|null $provider_id Proveedor elegido en Compras, si corresponde.
+     * @return \Illuminate\Database\Eloquent\Builder
+     */
+    public static function filter_normalized($query, string $normalized_query, int $owner_id, $provider_id = null)
+    {
+        if ($normalized_query === '') {
+            return $query;
+        }
+
+        return self::where_searchable_codes($query, $provider_id, function ($sub, $column) use ($normalized_query) {
+            // LOCATE trata %, _ y otros caracteres como texto. La comparación binaria
+            // distingue acentos tras bajar mayúsculas, igual que la comparación PHP.
+            $sub->whereRaw("LOCATE(BINARY ?, BINARY LOWER(REPLACE(REPLACE($column, ' ', ''), '-', ''))) > 0", [$normalized_query]);
+        }, $owner_id);
+    }
+
+    /**
+     * Repite la condición normalizada sobre un artículo ya cargado para descriptores y desglose.
+     * Si se cargaron proveedores en lote, compara cada código sin concatenar referencias distintas.
+     *
+     * @param Article $article Artículo con user_id, provider_id y el código legado real.
+     * @param string $normalized_query Criterio ya normalizado con normalize_code.
+     * @param int|null $provider_id Proveedor elegido en Compras, si corresponde.
+     */
+    public static function matches_normalized(Article $article, string $normalized_query, $provider_id = null): bool
+    {
+        if ($normalized_query === '') {
+            return false;
+        }
+
+        // En Compras la fase de variantes puede reemplazar provider_code para el matching anterior.
+        if ((!$provider_id || (int) $article->provider_id === (int) $provider_id)
+            && strpos(self::normalize_code($article->getRawOriginal('provider_code')), $normalized_query) !== false) {
+            return true;
+        }
+
+        if (!$article->relationLoaded('providers')) {
+            return false;
+        }
+
+        foreach ($article->providers as $provider) {
+            if ((int) $provider->user_id !== (int) $article->user_id
+                || ($provider_id && (int) $provider->id !== (int) $provider_id)) {
+                continue;
+            }
+
+            if (strpos(self::normalize_code($provider->pivot->provider_code), $normalized_query) !== false) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Aplica la comparación elegida al campo legado y al pivot del mismo dueño.
+     *
+     * @param \Illuminate\Database\Eloquent\Builder $query Consulta sobre articles.
+     * @param int|null $provider_id Proveedor elegido, si corresponde.
+     * @param callable $condition Agrega la comparación a una de las dos columnas fijas.
+     * @param int|null $owner_id Dueño de la búsqueda completa, o null para conservar la consulta por palabra.
+     * @return \Illuminate\Database\Eloquent\Builder
+     */
+    private static function where_searchable_codes($query, $provider_id, callable $condition, ?int $owner_id = null)
+    {
+        return $query->where(function ($grupo) use ($provider_id, $condition, $owner_id) {
+            $grupo->where(function ($legado) use ($provider_id, $condition) {
+                $condition($legado, 'articles.provider_code');
                 if ($provider_id) {
                     $legado->where('articles.provider_id', (int) $provider_id);
                 }
-            })->orWhereExists(function ($relacion) use ($provider_id, $operador, $valor) {
-                $relacion->select(DB::raw(1))->from('article_provider')
-                    ->join('providers', 'providers.id', '=', 'article_provider.provider_id')
-                    ->whereColumn('article_provider.article_id', 'articles.id')
-                    ->whereColumn('providers.user_id', 'articles.user_id')
-                    ->whereNull('providers.deleted_at')
-                    ->where('article_provider.provider_code', $operador, $valor);
-                if ($provider_id) {
-                    $relacion->where('article_provider.provider_id', (int) $provider_id);
-                }
             });
+
+            // Un solo conjunto de IDs para el dueño autenticado evita volver a evaluar la
+            // normalización del pivot por cada artículo del catálogo.
+            $pivot = $grupo->getQuery()->newQuery()->from('article_provider')
+                ->join('providers', 'providers.id', '=', 'article_provider.provider_id')
+                ->whereNull('providers.deleted_at');
+            $condition($pivot, 'article_provider.provider_code');
+            if ($provider_id) {
+                $pivot->where('article_provider.provider_id', (int) $provider_id);
+            }
+
+            if ($owner_id !== null) {
+                $pivot->select('article_provider.article_id')->where('providers.user_id', $owner_id);
+                $grupo->orWhereIn('articles.id', $pivot);
+            } else {
+                // Compras conserva la subconsulta correlacionada de cada palabra histórica.
+                $pivot->selectRaw('1')
+                    ->whereColumn('article_provider.article_id', 'articles.id')
+                    ->whereColumn('providers.user_id', 'articles.user_id');
+                $grupo->addWhereExistsQuery($pivot, 'or');
+            }
         });
     }
 
