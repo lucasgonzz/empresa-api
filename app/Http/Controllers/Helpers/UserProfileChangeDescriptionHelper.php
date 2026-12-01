@@ -36,6 +36,8 @@ class UserProfileChangeDescriptionHelper
         'sale_ticket_width',
         'default_current_acount_payment_method_id',
         'vender_exigir_eleccion_medio_pago',
+        'recargos_en_precios_personalizados',
+        'cuenta_corriente_como_medio_de_pago',
         'discount_stock_from_recipe_after_advance_to_next_status',
         'article_ticket_info_id',
         'dias_alertar_empleados_ventas_no_cobradas',
@@ -103,6 +105,8 @@ class UserProfileChangeDescriptionHelper
         'sale_ticket_width' => 'Ancho del ticket de venta',
         'default_current_acount_payment_method_id' => 'Medio de pago por defecto en cuenta corriente',
         'vender_exigir_eleccion_medio_pago' => 'Elegir el medio de pago en cada venta',
+        'recargos_en_precios_personalizados' => 'Aplicar recargos y descuentos de la venta también a los precios personalizados',
+        'cuenta_corriente_como_medio_de_pago' => 'Elegir la cuenta corriente como un medio de pago',
         'discount_stock_from_recipe_after_advance_to_next_status' => 'Descontar stock de recetas al avanzar estado',
         'article_ticket_info_id' => 'Información en ticket de artículo',
         'dias_alertar_empleados_ventas_no_cobradas' => 'Días para alertar empleados (ventas no cobradas)',
@@ -345,6 +349,8 @@ class UserProfileChangeDescriptionHelper
             'iva_included',
             'ask_amount_in_vender',
             'siempre_omitir_en_cuenta_corriente',
+            'recargos_en_precios_personalizados',
+            'cuenta_corriente_como_medio_de_pago',
             // Tarea 4: siguen siendo boolish (por si se muestran sueltas en otro contexto), y se
             // suma redondear_miles_en_vender, que faltaba.
             'redondear_miles_en_vender',

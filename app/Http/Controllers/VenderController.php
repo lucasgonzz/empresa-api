@@ -3,12 +3,14 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\Helpers\BalanzaHelper;
+use App\Http\Controllers\Helpers\ExtraFiltersHelper;
 use App\Http\Controllers\Helpers\UserHelper;
 use App\Http\Controllers\Helpers\VenderSearchHelper;
 use App\Http\Controllers\Helpers\article\ArticlePricesHelper;
 use App\Http\Controllers\Helpers\article\ArticleVariantBarCodeHelper;
 use App\Models\Article;
 use App\Models\ArticleVariant;
+use App\Services\Compras\CodigosDeProveedor;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
@@ -394,6 +396,8 @@ class VenderController extends Controller
 
         // Palabras del criterio de busqueda, tal como las separa el helper.
         $keywords = explode(' ', trim($request->query_value));
+        // La búsqueda por código usa una segunda alternativa con el criterio completo.
+        $normalized_code = CodigosDeProveedor::normalize_code($request->query_value);
 
         // Extensiones que habilitan busqueda por descripcion y por codigo de barras (parcial).
         $search_descripcion_en_vender = UserHelper::hasExtencion('search_descripcion_en_vender');
@@ -402,6 +406,10 @@ class VenderController extends Controller
         // Filtros fijos propios de Vender (categoria y opcion de stock).
         $category_id = $request->category_id;
         $stock_option = $request->stock_option;
+        // Los buscadores que reutilizan esta ruta pueden sumar atajos al criterio anterior.
+        $extra_filters = $request->input('extra_filters');
+        $filters_only = is_array($extra_filters) && $extra_filters !== []
+            && trim((string) $request->query_value) === '';
 
         // Paginado manual (la expansion de variantes cambia la cantidad de filas).
         $per_page = 50;
@@ -413,8 +421,9 @@ class VenderController extends Controller
         $contexto = $from_provider_order_or_recipe ? 'provider_order' : 'vender';
 
         // 1. Buscar todos los artículos cuyo name o provider_code coincidan con alguna palabra
+        $owner_id = $this->userId();
         $articles = Article::where('status', 'active')
-                        ->where('user_id', $this->userId());
+                        ->where('user_id', $owner_id);
 
         // Exclusion de insumos, delegada en el helper (salvo pedido a proveedor / receta).
         $articles = VenderSearchHelper::apply_conditions($articles, $request->query_value, $contexto);
@@ -428,7 +437,12 @@ class VenderController extends Controller
         // que las dos rutas devuelvan lo mismo.
         $variant_condition = VenderSearchHelper::variant_description_condition_callback();
 
-        $articles->where(function ($query_builder) use ($keywords, $from_provider_order_or_recipe, $search_descripcion_en_vender, $search_bar_code_en_vender, $bar_code_condition, $variant_condition) {
+        $articles->where(function ($query_builder) use ($keywords, $from_provider_order_or_recipe, $search_descripcion_en_vender, $search_bar_code_en_vender, $bar_code_condition, $variant_condition, $normalized_code, $owner_id, $filters_only) {
+                            // Una búsqueda exclusivamente por atajos no necesita condición de texto.
+                            if ($filters_only) {
+                                return;
+                            }
+
                             if (count($keywords) === 1) {
                                 $keyword = $keywords[0];
 
@@ -483,6 +497,11 @@ class VenderController extends Controller
                                     });
                                 }
                             }
+                            if ($normalized_code !== '') {
+                                $query_builder->orWhere(function ($sub) use ($normalized_code, $owner_id) {
+                                    CodigosDeProveedor::filter_normalized($sub, $normalized_code, $owner_id);
+                                });
+                            }
                         });
 
         if ($category_id) {
@@ -501,6 +520,10 @@ class VenderController extends Controller
             }
         }
 
+        if ($extra_filters !== null) {
+            $articles = ExtraFiltersHelper::apply($articles, 'articles', $extra_filters);
+        }
+
         // Paginado real (2 fases), en vez de traer TODOS los articulos que matchean con las 27
         // relaciones de withAllSinAcopio() antes de paginar en PHP.
         //
@@ -513,6 +536,11 @@ class VenderController extends Controller
             $articles_query->with(['article_variants' => function ($variant_query) {
                 $variant_query->select('id', 'article_id', 'bar_code', 'oculta', 'variant_description');
             }]);
+
+            // El pivot se carga en lote únicamente si hay que verificar códigos al expandir.
+            if ($normalized_code !== '') {
+                $articles_query->addSelect('user_id', 'provider_id')->with('providers');
+            }
         }
 
         $pagina_sql = VenderSearchHelper::pagina_sql_si_no_expande($articles_query, $per_page, $current_page);
@@ -520,7 +548,7 @@ class VenderController extends Controller
 
         Log::info(count($light_articles). ' articulos');
 
-        $descriptors = VenderSearchHelper::match_descriptors($light_articles, $request->query_value);
+        $descriptors = VenderSearchHelper::match_descriptors($light_articles, $request->query_value, $normalized_code);
 
         $page_descriptors = $pagina_sql ? $descriptors : $descriptors->forPage($current_page, $per_page)->values();
         $total_descriptores = $pagina_sql ? $pagina_sql->total() : $descriptors->count();

@@ -742,6 +742,24 @@ class SaleHelper extends Controller {
         }
     }
 
+    /**
+     * Limpia el cobro anterior al editar una venta que queda a cuenta con el nuevo selector.
+     *
+     * @param \App\Models\Sale $sale Venta con cliente y decisión de omisión ya actualizados.
+     * @param bool $account_as_payment El dueño habilitó la opción exclusiva.
+     * @return void
+     */
+    static function clear_previous_payments_for_current_account($sale, bool $account_as_payment): void {
+
+        if ($account_as_payment && $sale->client_id && !$sale->omitir_en_cuenta_corriente) {
+
+            // El medio único puede venir de un PUT parcial y el pivote puede ser de un cobro anterior.
+            $sale->current_acount_payment_method_id = null;
+            $sale->current_acount_payment_methods()->detach();
+            $sale->unsetRelation('current_acount_payment_methods');
+        }
+    }
+
     static function attachSelectedPaymentMethods($sale, $request){
 
         if (is_null($sale->client_id) || $sale->omitir_en_cuenta_corriente) {

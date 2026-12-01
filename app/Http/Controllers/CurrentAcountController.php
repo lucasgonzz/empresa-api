@@ -236,8 +236,15 @@ class CurrentAcountController extends Controller
          */
         $this->guardar_retenciones_sufridas($pago, $request->current_acount_payment_methods, $request->model_name, $request->model_id);
 
-        // Hito de la prueba gratuita (C2, misión prueba-experiencia-empresa): cero costo fuera de una prueba.
-        PruebaHitosHelper::emitir('prueba.pago_cc', ['id' => (int) $pago->id, 'model_name' => (string) $request->model_name]);
+        /*
+         * Hito de la prueba gratuita (C2, misión prueba-experiencia-empresa): cero costo fuera de una prueba.
+         * Misión seguimiento-implementacion-contextual (CA30): sólo el cobro a un CLIENTE cuenta. El pago a un
+         * proveedor pasa por este mismo método, pero no es lo que el flujo del admin quiere medir (cobrar en
+         * cuenta corriente); por eso se compara contra 'client' y no contra «cualquier cosa menos proveedor».
+         */
+        if ((string) $request->model_name === 'client') {
+            PruebaHitosHelper::emitir('prueba.pago_cc', ['id' => (int) $pago->id, 'model_name' => 'client']);
+        }
 
         $this->sendAddModelNotification($request->model_name, $request->model_id);
         Log::info('Terminando de guardar pago');

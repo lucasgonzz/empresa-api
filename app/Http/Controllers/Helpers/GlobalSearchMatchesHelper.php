@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\Helpers;
 
+use App\Models\Article;
+use App\Services\Compras\CodigosDeProveedor;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Facades\Schema;
 
@@ -147,11 +149,19 @@ class GlobalSearchMatchesHelper
         $sin_atribuir = 0;
         $con_multiples = 0;
 
+        // Listado ya trae los proveedores de la página con withAll(). Se usan los códigos de
+        // cada pivot por separado para atribuir las coincidencias que agregó la búsqueda completa.
+        $normalized_code = $model_instance instanceof Article && isset($numeric_columns['provider_code'])
+            ? CodigosDeProveedor::normalize_code($query_value)
+            : '';
+
         foreach ($row_list as $row) {
             $matched_count = 0;
 
             foreach ($own_entries as &$entry) {
-                if (self::own_prop_matches($row, $entry['key'], $keywords, $numeric_columns[$entry['key']])) {
+                if (self::own_prop_matches($row, $entry['key'], $keywords, $numeric_columns[$entry['key']])
+                    || ($entry['key'] === 'provider_code' && $normalized_code !== '' && $row instanceof Article
+                        && CodigosDeProveedor::matches_normalized($row, $normalized_code))) {
                     $entry['cantidad']++;
                     $matched_count++;
                 }

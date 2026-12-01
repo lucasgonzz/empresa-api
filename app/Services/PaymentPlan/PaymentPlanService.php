@@ -2,9 +2,11 @@
 
 namespace App\Services\PaymentPlan;
 
+use App\Http\Controllers\Helpers\currentAcount\CuentaCorrienteLock;
 use App\Models\CurrentAcount;
 use App\Models\PaymentPlan;
 use App\Models\PaymentPlanCuota;
+use App\Models\Sale;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -189,8 +191,20 @@ class PaymentPlanService
         /** Nota de cada cuota que mandó el modal, indexada por número de cuota. */
         $notas_por_cuota = $this->notas_por_cuota($request->cuotas);
 
+        // Serializar el alta con las conversiones del selector nuevo de Vender.
+        $account_as_payment = (bool) optional($sale->user)->cuenta_corriente_como_medio_de_pago;
+
         // Transacción: el plan sin sus cuotas (o con la mitad) no debe quedar nunca guardado.
-        return DB::transaction(function () use ($request, $sale, $cantidad_cuotas, $frequency, $interval_in_days, $start_date, $total_amount, $moneda_id, $notas_por_cuota) {
+        return DB::transaction(function () use ($request, $sale, $cantidad_cuotas, $frequency, $interval_in_days, $start_date, $total_amount, $moneda_id, $notas_por_cuota, $account_as_payment) {
+
+            if ($account_as_payment) {
+                $sale = $this->lock_financeable_sale($sale, $moneda_id);
+                $total_amount = $this->importe_a_financiar($request, $sale);
+
+                if ((int) round($total_amount * 100) < $cantidad_cuotas) {
+                    throw new InvalidArgumentException('El importe a financiar no alcanza para '.$cantidad_cuotas.' cuotas.');
+                }
+            }
 
             $plan = PaymentPlan::create([
                 'sale_id'          => $sale->id,
@@ -234,6 +248,33 @@ class PaymentPlanService
 
             return $plan->load('cuotas');
         });
+    }
+
+    /**
+     * Serializa el alta del plan con el cambio del medio de pago de la venta.
+     *
+     * @param Sale $sale Venta elegida para financiar.
+     * @param int $currency_id Moneda que vio el usuario al preparar el plan.
+     * @return Sale Venta bajo candado y con su débito vigente.
+     * @throws InvalidArgumentException Si el PUT concurrente cambió o retiró la deuda.
+     */
+    private function lock_financeable_sale(Sale $sale, int $currency_id): Sale
+    {
+        // Mismo orden que SaleController: primero la fila de la venta, después la cuenta.
+        $locked_sale = Sale::whereKey($sale->id)->where('user_id', $sale->user_id)->lockForUpdate()->first();
+
+        if (!$locked_sale || (int) $locked_sale->client_id !== (int) $sale->client_id
+            || $this->moneda_de_la_venta($locked_sale) !== $currency_id) {
+            throw new InvalidArgumentException('La venta cambió mientras se preparaba el plan. Volvé a abrirla y revisá los datos.');
+        }
+
+        CuentaCorrienteLock::bloquear('client', $locked_sale->client_id);
+
+        if ($locked_sale->omitir_en_cuenta_corriente || !$this->saldo_de_venta($locked_sale)['en_cuenta_corriente']) {
+            throw new InvalidArgumentException('La venta ya no está en la cuenta corriente del cliente. Volvé a abrirla y revisá los datos.');
+        }
+
+        return $locked_sale;
     }
 
     /**
