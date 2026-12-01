@@ -1,0 +1,184 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Jobs\ImportVehicleCompatibility;
+use App\Models\Article;
+use App\Models\ExtencionEmpresa;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Storage;
+use PhpOffice\PhpSpreadsheet\Cell\DataType;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+use Tests\EmpresaTestCase;
+
+class VehicleCompatibilityTest extends EmpresaTestCase
+{
+    /** Usa la ruta real del artículo sin los cupos compartidos del entorno. */
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config(['recursos_articulos.activo' => false]);
+    }
+
+    /** La extensión apagada ignora el campo y bloquea carga y lectura nuevas. */
+    public function test_disabled_feature_does_not_publish_compatibilities(): void
+    {
+        $response = $this->postJson('/api/article', $this->article_payload([
+            'vehicle_compatibilities' => [$this->compatibility()],
+        ]))->assertCreated();
+
+        $id = $response->json('model.id');
+        $this->getJson("/api/article/{$id}/vehicle-compatibilities")->assertForbidden();
+        $this->postJson('/api/vehicle-compatibility-imports', [])->assertForbidden();
+        $this->assertDatabaseMissing('article_vehicle_compatibilities', ['article_id' => $id]);
+        $response->assertJsonMissingPath('model.vehicle_compatibilities');
+    }
+
+    /** Guarda el catálogo compartido, conserva el campo omitido y permite vaciar las filas. */
+    public function test_article_form_replaces_compatibilities_only_when_sent(): void
+    {
+        $this->enable_extension();
+        $row = $this->compatibility();
+        $id = $this->postJson('/api/article', $this->article_payload([
+            'vehicle_compatibilities' => [$row],
+        ]))->assertCreated()->json('model.id');
+
+        $this->getJson("/api/article/{$id}/vehicle-compatibilities")
+            ->assertOk()->assertExactJson(['vehicle_compatibilities' => [$row]]);
+
+        $this->putJson("/api/article/{$id}", $this->article_payload(['id' => $id]))->assertOk();
+        $this->getJson("/api/article/{$id}/vehicle-compatibilities")
+            ->assertOk()->assertExactJson(['vehicle_compatibilities' => [$row]]);
+
+        $this->putJson("/api/article/{$id}", $this->article_payload([
+            'id' => $id,
+            'vehicle_compatibilities' => [],
+        ]))->assertOk();
+        $this->getJson("/api/article/{$id}/vehicle-compatibilities")
+            ->assertOk()->assertExactJson(['vehicle_compatibilities' => []]);
+    }
+
+    /** Un rango invertido devuelve 422 antes de cambiar los datos de la ficha. */
+    public function test_invalid_range_keeps_article_untouched(): void
+    {
+        $this->enable_extension();
+        $id = $this->postJson('/api/article', $this->article_payload())->assertCreated()->json('model.id');
+        $this->putJson("/api/article/{$id}", $this->article_payload([
+            'id' => $id,
+            'name' => 'Cambio que debe revertirse',
+            'vehicle_compatibilities' => [array_replace($this->compatibility(), ['year_to' => 2000])],
+        ]))->assertUnprocessable();
+        $this->assertDatabaseHas('articles', ['id' => $id, 'name' => 'Repuesto prueba de compatibilidad']);
+    }
+
+    /** El importador conserva ceros del código, procesa una fila inválida y sigue con las demás. */
+    public function test_import_is_queued_and_keeps_processing_after_an_unknown_code(): void
+    {
+        $this->enable_extension();
+        Queue::fake([ImportVehicleCompatibility::class]);
+        Storage::fake('local');
+        $first_id = $this->postJson('/api/article', $this->article_payload(['sku' => '00077201']))
+            ->assertCreated()->json('model.id');
+        $second_id = $this->postJson('/api/article', $this->article_payload([
+            'name' => 'Segundo repuesto de prueba',
+            'provider_code' => '00077202',
+        ]))->assertCreated()->json('model.id');
+
+        $upload = $this->excel_upload();
+        $response = $this->post('/api/vehicle-compatibility-imports', ['file' => $upload], ['Accept' => 'application/json']);
+        $response->assertStatus(202)->assertJsonPath('status', 'queued');
+        $id = $response->json('id');
+
+        Queue::assertPushed(ImportVehicleCompatibility::class, 1);
+        $job = Queue::pushed(ImportVehicleCompatibility::class)->first();
+        $this->app->call([$job, 'handle']);
+        $this->app->call([$job, 'handle']);
+
+        $this->getJson("/api/vehicle-compatibility-imports/{$id}")->assertOk()
+            ->assertJsonPath('status', 'completed')->assertJsonPath('processed', 3)
+            ->assertJsonPath('imported', 2)->assertJsonPath('errors.0.row', 3)
+            ->assertJsonMissingPath('file_path');
+        $this->assertDatabaseHas('article_vehicle_compatibilities', ['article_id' => $first_id, 'year_from' => 2010]);
+        $this->assertDatabaseHas('article_vehicle_compatibilities', ['article_id' => $second_id, 'year_from' => 2011]);
+        $this->assertSame(1, DB::table('vehicle_brands')->where('user_id', auth()->id())->where('normalized_name', 'ford')->count());
+        $this->assertSame([], Storage::disk('local')->allFiles());
+    }
+
+    /** Las rutas nuevas sólo ven artículos e importaciones del dueño autenticado. */
+    public function test_foreign_records_are_not_visible_to_the_current_owner(): void
+    {
+        $this->enable_extension();
+        $article = Article::query()->where('user_id', auth()->id())->firstOrFail();
+        $article->update(['user_id' => 987654321]);
+        $this->getJson("/api/article/{$article->id}/vehicle-compatibilities")->assertNotFound();
+        $this->getJson('/api/vehicle-compatibility-imports/987654321')->assertNotFound();
+    }
+
+    /** Asigna la extensión únicamente al comerciante ficticio del test. */
+    private function enable_extension(): void
+    {
+        $extension = ExtencionEmpresa::firstOrCreate([
+            'slug' => 'compatibilidad_vehiculos',
+        ], ['name' => 'Compatibilidad de vehículos']);
+
+        auth()->user()->extencions()->syncWithoutDetaching([$extension->id]);
+    }
+
+    /**
+     * Genera un Excel de tres filas para probar normalización, código textual y errores por fila.
+     * @return UploadedFile
+     */
+    private function excel_upload(): UploadedFile
+    {
+        $spreadsheet = new Spreadsheet();
+        $sheet = $spreadsheet->getActiveSheet();
+        $sheet->fromArray([
+            ['Código interno', 'Código proveedor', 'Marca', 'Modelo', 'Año desde', 'Año hasta', 'Observación'],
+            [null, null, ' Ford ', 'Focus', 2010, 2014, 'Motor 2.0'],
+            [null, null, 'Ford', 'Focus', 2010, 2014, null],
+            [null, null, 'FÓRD', 'Focus', 2011, 2012, null],
+        ]);
+        $sheet->setCellValueExplicit('A2', '00077201', DataType::TYPE_STRING);
+        $sheet->setCellValueExplicit('A3', '00077299', DataType::TYPE_STRING);
+        $sheet->setCellValueExplicit('B4', '00077202', DataType::TYPE_STRING);
+
+        $temporary = tmpfile();
+        $path = stream_get_meta_data($temporary)['uri'];
+        (new Xlsx($spreadsheet))->save($path);
+        $content = file_get_contents($path);
+        fclose($temporary);
+
+        return UploadedFile::fake()->createWithContent('compatibilidades.xlsx', $content);
+    }
+
+    /**
+     * Construye una fila con extremos inclusivos y comentario opcional.
+     * @return array
+     */
+    private function compatibility(): array
+    {
+        return ['brand' => 'Ford', 'model' => 'Focus', 'year_from' => 2010, 'year_to' => 2014, 'observation' => null];
+    }
+
+    /**
+     * Construye el payload de artículo usado por el formulario.
+     * @param array $overrides
+     * @return array
+     */
+    private function article_payload(array $overrides = []): array
+    {
+        return array_replace([
+            'name' => 'Repuesto prueba de compatibilidad',
+            'cost' => 100, 'iva_id' => 2, 'aplicar_iva' => 1,
+            'apply_provider_percentage_gain' => 0, 'cost_in_dollars' => 0, 'provider_cost_in_dollars' => 0,
+            'online' => 0, 'in_offer' => 0, 'precio_pausado' => 0, 'default_in_vender' => 0,
+            'personalizar_price_en_vender' => 0, 'omitir_en_lista_pdf' => 0, 'mercado_libre' => 0,
+            'disponible_tienda_nube' => 0, 'requires_shipping' => 0, 'free_shipping' => 0, 'es_insumo' => 0,
+            'featured' => 0, 'price_types' => [], 'price_type_monedas' => [], 'tags' => [],
+            'addresses' => [], 'childrens' => [],
+        ], $overrides);
+    }
+}
