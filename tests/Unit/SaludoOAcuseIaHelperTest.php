@@ -16,7 +16,7 @@ use PHPUnit\Framework\TestCase;
  * sólo si TODO el texto es una secuencia de cortesías (≤ 40 caracteres, sin tildes ni puntuación, ni emojis). En
  * cuanto hay un pedido, una pregunta o un dato («Buenas, ¿cuánto vendí hoy?», «Dale, cargale 4»), es false.
  *
- * IMPORTANTE (PHP 7.4): sin match, str_contains, ?->, argumentos nombrados, union types ni enum.
+ * IMPORTANTE (PHP 7.4): sin match, sin str_contains, sin nullsafe, sin argumentos nombrados, sin union types ni enum.
  *
  * @group chat-ia
  */

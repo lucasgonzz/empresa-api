@@ -37,7 +37,7 @@ use Tests\EmpresaTestCase;
  * Fixtures sintéticos (artículos «P220»). El modelo es un Http::fake con una secuencia que, agotada, contesta un
  * 500: una llamada de más queda grabada y el conteo la ve.
  *
- * IMPORTANTE (PHP 7.4): sin match, str_contains, ?->, argumentos nombrados, union types ni enum.
+ * IMPORTANTE (PHP 7.4): sin match, sin str_contains, sin nullsafe, sin argumentos nombrados, sin union types ni enum.
  *
  * @group chat-ia
  */

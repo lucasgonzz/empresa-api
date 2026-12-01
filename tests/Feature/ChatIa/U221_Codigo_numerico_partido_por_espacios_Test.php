@@ -34,7 +34,7 @@ use Tests\EmpresaTestCase;
  * Lo que NO tiene que romperse: las medidas y cantidades («2 10», «60 x 60», «x 5 lts»), `compacto()` (U216 CA14) y
  * que las palabras sueltas no se busquen en los códigos (test 69).
  *
- * IMPORTANTE (PHP 7.4): sin match, str_contains, ?->, argumentos nombrados, union types ni enum.
+ * IMPORTANTE (PHP 7.4): sin match, sin str_contains, sin nullsafe, sin argumentos nombrados, sin union types ni enum.
  *
  * @group chat-ia
  */

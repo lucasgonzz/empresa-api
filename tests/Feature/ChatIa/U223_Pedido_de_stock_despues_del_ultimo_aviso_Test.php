@@ -29,7 +29,7 @@ use Tests\TestCase;
  *
  * Fixtures sintéticos (artículos «P223»). Moldes: U192 (la conversación con avisos) y 107 (el modelo doblado).
  *
- * IMPORTANTE (PHP 7.4): sin match, str_contains, ?->, argumentos nombrados, union types ni enum.
+ * IMPORTANTE (PHP 7.4): sin match, sin str_contains, sin nullsafe, sin argumentos nombrados, sin union types ni enum.
  *
  * @group chat-ia
  */
