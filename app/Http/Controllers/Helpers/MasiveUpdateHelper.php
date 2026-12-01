@@ -11,6 +11,7 @@ use App\Http\Controllers\Helpers\article\ArticlePricesHelper;
 use App\Http\Controllers\Helpers\article\ArticleProviderDiscountHelper;
 use App\Http\Controllers\Helpers\article\StockMinimoMaximoEnMasivaHelper;
 use App\Http\Controllers\Helpers\article\precios\PrecioFinalEnMasivaHelper;
+use App\Http\Controllers\Helpers\article\precios\PrecioPorListaEnMasivaHelper;
 use App\Http\Controllers\Helpers\article\precios\RecalculoDePreciosEnLote;
 use App\Http\Controllers\Helpers\combo\ComboCalculadoHelper;
 use App\Http\Controllers\Stock\StockMovementController;
@@ -760,6 +761,13 @@ class MasiveUpdateHelper
                         'operation' => $change['operation'],
                         'form_key' => $change['form_key'],
                     ];
+                    /*
+                     * Margen / precio manual por lista (misión precios-masivos-listas): el cambio trae
+                     * cómo estaba la fila del pivote para poder revertirla. El historial lo ignora.
+                     */
+                    if (isset($change['pivot_anterior'])) {
+                        $change_payload['pivot_anterior'] = $change['pivot_anterior'];
+                    }
                     if ($model_name == 'article') {
                         $article_changes[$change['prop_key']] = $change_payload;
                     } else {
@@ -1367,6 +1375,17 @@ class MasiveUpdateHelper
         }
 
         /*
+         * "Margen de ganancia / precio manual de la lista X" (misión precios-masivos-listas,
+         * 1/12/2026): `{increment|decrement|set}_{percentage_gain|price}_lista_{id}` vive en el pivote
+         * `article_price_type`, no en `articles`. Rama propia y antes de las genéricas (darían "Unknown
+         * column"). Valida negocio y lista, escribe sólo el pivote (el motor recalcula el precio en la
+         * tanda) y deja `pivot_anterior` para la reversión. Detalle en PrecioPorListaEnMasivaHelper.
+         */
+        if (PrecioPorListaEnMasivaHelper::es_clave_de_masiva($form['key'])) {
+            return PrecioPorListaEnMasivaHelper::aplicar_en_masiva($model, $form, $owner, $memoria_de_la_corrida);
+        }
+
+        /*
          * "Precio final sube/baja X %" (misión asistente-masiva-precio-manual, 10/10/2026): no es una
          * columna sino el precio que se cobra, así que tiene su propia rama. La palanca se decide por
          * artículo, con el comercio: en uno de precio manual sube ese precio; donde el margen no mueve
@@ -1634,6 +1653,9 @@ class MasiveUpdateHelper
 
             $revert_changes = [];
 
+            // Listas cuyo pivote ya se restauró en ESTE artículo (ver la rama de abajo).
+            $listas_restauradas = [];
+
             foreach ($changes as $prop_key => $change) {
                 /*
                  * array_key_exists y no isset (tanda correctivos 2408, ítem 6): isset da false
@@ -1658,6 +1680,26 @@ class MasiveUpdateHelper
 
                     if (!is_null($revertido)) {
                         $revert_changes[$prop_key] = $revertido;
+                    }
+                    continue;
+                }
+
+                /*
+                 * Espejo de la rama por lista de apply_form_change() (misión precios-masivos-listas):
+                 * se restaura el `pivot_anterior` de la fila. Con margen Y precio manual de la MISMA lista
+                 * en una masiva, vale el del PRIMER cambio registrado (el estado de antes de la masiva) y
+                 * los demás de esa lista se saltean, o quedaría el estado intermedio.
+                 */
+                if (PrecioPorListaEnMasivaHelper::es_prop_key($prop_key)) {
+                    $lista_id = PrecioPorListaEnMasivaHelper::lista_del_prop_key($prop_key);
+
+                    if (!isset($listas_restauradas[$lista_id])) {
+                        $listas_restauradas[$lista_id] = true;
+                        $revertido = PrecioPorListaEnMasivaHelper::revertir_en_masiva($model, $prop_key, $change, $user_del_comercio, $memoria_de_la_corrida);
+
+                        if (!is_null($revertido)) {
+                            $revert_changes[$prop_key] = $revertido;
+                        }
                     }
                     continue;
                 }
@@ -2127,6 +2169,22 @@ class MasiveUpdateHelper
                     'parrafos' => $parrafos,
                 ],
             ];
+
+            /*
+             * Qué cambió y en cuáles artículos (misión precios-masivos-listas): sólo en la actualización
+             * de artículos; "Resultado" queda como está. Si falla armarlo, el aviso sale igual.
+             */
+            if ($es_de_articulos && !$is_revert) {
+                try {
+                    $secciones = $sin_cambios
+                        ? PrecioPorListaEnMasivaHelper::seccion_de_lo_que_se_pidio($masive_update)
+                        : PrecioPorListaEnMasivaHelper::secciones_de_lo_que_cambio($masive_update);
+
+                    $info_to_show = array_merge($info_to_show, $secciones);
+                } catch (\Throwable $e) {
+                    Log::warning('MasiveUpdateHelper: no se pudo armar el detalle del aviso de la masiva ' . $masive_update->id . ': ' . $e->getMessage());
+                }
+            }
 
             $entendido_button = [
                 'btn_text' => 'Entendido',
