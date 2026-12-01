@@ -2117,7 +2117,12 @@ class AsistenteIaService
                 'texto'                => mb_substr($final_text, 0, 300),
             ]);
 
-            $final_text = TarjetaPrometidaIaHelper::sin_las_cargas_dadas_por_hechas($final_text, TarjetaPrometidaIaHelper::AVISO_POR_TEXTO);
+            /* El mismo criterio de «pasó de A a B» con el que se detectó (sólo con la aclaración de un pedido de carga). */
+            $final_text = TarjetaPrometidaIaHelper::sin_las_cargas_dadas_por_hechas(
+                $final_text,
+                TarjetaPrometidaIaHelper::AVISO_POR_TEXTO,
+                $this->responde_a_una_aclaracion_de_carga($conversation, $assistant_message)
+            );
         }
 
         if ($guarda_de_tarjeta && ! $la_tarjeta_cambio_el_texto) {
@@ -5275,7 +5280,17 @@ CONFIRMACION;
 
         $saneado = $this->sin_lo_dicho_de_ventas_ya_registradas($saneado, $conversation);
 
-        $tipo = TarjetaPrometidaIaHelper::afirma_una_carga_hecha($saneado);
+        /*
+         * Revisión 1 de asistente-diario-20261201 (P1): «pasó de A a B» solo cuenta como carga dada por hecha en el caso
+         * del plan —por texto, el «Si» o el nombre que contesta la aclaración de un pedido de carga—; en una consulta o
+         * en un chat de pantalla es la respuesta correcta.
+         */
+        $tipo = TarjetaPrometidaIaHelper::afirma_una_carga_hecha($saneado, false);
+
+        if ($tipo === '' && $confirma_en_whatsapp && ! $this->habla_de_un_pago($saneado)
+            && $this->responde_a_una_aclaracion_de_carga($conversation, $assistant_message)) {
+            $tipo = TarjetaPrometidaIaHelper::afirma_una_carga_hecha($saneado);
+        }
 
         if ($tipo === '') {
             return '';
