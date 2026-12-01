@@ -40,8 +40,9 @@ use Illuminate\Support\Facades\Schema;
  * nada, y una venta que no adjunta nada es la venta sin caja de arriba: por eso se rechaza en vez
  * de dejarla pasar.
  *
- * ⚠️ SOLO SE OPINA SI EL REQUEST HABLA DEL COBRO: un `current_acount_payment_method_id` con valor
- * (0 incluido) o un `selected_payment_methods` que sea array. La SPA manda las dos claves SIEMPRE,
+ * ⚠️ En altas y ediciones del modo anterior sólo se opina si el request habla del cobro:
+ * un `current_acount_payment_method_id` con valor (0 incluido) o un `selected_payment_methods`
+ * que sea array. La SPA manda las dos claves SIEMPRE,
  * en el alta y en la edicion (`store/vender/vender.js`, `previus_sales.js`, el payload offline),
  * asi que para VENDER la regla es total. Un request que no trae ninguna de las dos —una
  * integracion, un script, un test que mide otra cosa— no esta cobrando con un placeholder: no esta
@@ -187,7 +188,8 @@ class PaymentMethodHelper {
 			return self::motivo_cobro_incompatible_con_cuenta_corriente($request);
 		}
 
-		return self::motivo_sin_metodo_de_pago($request, $es_de_contado);
+		// Con el selector nuevo, también un PUT parcial de contado rehace el cobro.
+		return self::motivo_sin_metodo_de_pago($request, $es_de_contado, $account_as_payment);
 	}
 
 	/**
@@ -322,9 +324,10 @@ class PaymentMethodHelper {
 	 *
 	 * @param  \Illuminate\Http\Request  $request
 	 * @param  bool                      $es_de_contado
+	 * @param  bool $require_explicit_payment Si el PUT de contado debe traer un medio aun cuando es parcial.
 	 * @return array|null
 	 */
-	protected static function motivo_sin_metodo_de_pago($request, $es_de_contado) {
+	protected static function motivo_sin_metodo_de_pago($request, $es_de_contado, bool $require_explicit_payment = false) {
 
 		if (!$es_de_contado) {
 			return null;
@@ -333,11 +336,11 @@ class PaymentMethodHelper {
 		$habla_del_cobro = !is_null($request->current_acount_payment_method_id)
 							|| is_array($request->selected_payment_methods);
 
-		if (!$habla_del_cobro) {
+		if (!$require_explicit_payment && !$habla_del_cobro) {
 			return null;
 		}
 
-		if (!CurrentAcountPaymentMethod::query()->exists()) {
+		if (!$require_explicit_payment && !CurrentAcountPaymentMethod::query()->exists()) {
 			return null;
 		}
 
