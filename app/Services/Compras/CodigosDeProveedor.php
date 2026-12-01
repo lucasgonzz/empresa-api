@@ -138,8 +138,15 @@ class CodigosDeProveedor
             }
 
             if ($owner_id !== null) {
-                $pivot->select('article_provider.article_id')->where('providers.user_id', $owner_id);
-                $grupo->orWhereIn('articles.id', $pivot);
+                $matching_ids = $pivot->select('article_provider.article_id')
+                    ->where('providers.user_id', $owner_id)->distinct();
+
+                // DISTINCT impide fusionar la derivada con la subconsulta correlacionada.
+                // El pivot se recorre una vez. EXISTS sólo compara IDs del conjunto resultante.
+                $matched_articles = $pivot->newQuery()->selectRaw('1')
+                    ->fromSub($matching_ids, 'matching_provider_codes')
+                    ->whereColumn('matching_provider_codes.article_id', 'articles.id');
+                $grupo->addWhereExistsQuery($matched_articles, 'or');
             } else {
                 // Compras conserva la subconsulta correlacionada de cada palabra histórica.
                 $pivot->selectRaw('1')
