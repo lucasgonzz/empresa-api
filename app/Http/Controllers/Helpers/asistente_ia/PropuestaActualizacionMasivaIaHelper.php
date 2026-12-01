@@ -510,12 +510,46 @@ class PropuestaActualizacionMasivaIaHelper
             $renglones[] = ['etiqueta' => 'Atención', 'valor' => 'El margen del artículo mueve la lista «Precio final»: las otras listas siguen con su margen'];
         }
 
+        // Con «Precio final» y otras listas la masiva de la pantalla fija el precio y vacía el margen; la del
+        // asistente no, porque la tarjeta dice que a los de margen "no les mueve el precio".
+        if (!empty($comercio['otras_listas'])) {
+
+            $update_form = self::marcar_precio_global_del_asistente($update_form);
+        }
+
         return [
             'renglones'   => $renglones,
             'update_form' => $update_form,
             'legibles'    => $legibles,
             'cambios'     => $cambios,
         ];
+    }
+
+    /**
+     * Marca con `por_asistente` los ítems del precio manual global (`set_price`, `increment_price`,
+     * `decrement_price`) del formulario que arma el asistente.
+     *
+     * Misión precios-masivos-listas, ronda 3 (revisión 2A, H2): en una cuenta con la lista «Precio final» y
+     * otras listas, la masiva de la pantalla trata esas claves como el precio manual de «Precio final»
+     * (fija el precio y vacía el margen, como la ficha). La tarjeta del asistente, en cambio, le promete
+     * al dueño que los artículos que calculan con margen no cambian, así que sus masivas quedan fuera de esa
+     * rama (PrecioPorListaEnMasivaHelper::es_precio_global_con_precio_final()) y siguen como antes. Es una
+     * marca dentro del ítem del `update_form`, que viaja en `criteria_json`: no hace falta una columna.
+     *
+     * @param  array  $update_form
+     * @return array  El mismo formulario, con la marca en esos ítems.
+     */
+    protected static function marcar_precio_global_del_asistente(array $update_form)
+    {
+        foreach ($update_form as $i => $form) {
+
+            if (is_array($form) && isset($form['key']) && in_array($form['key'], ['set_price', 'increment_price', 'decrement_price'], true)) {
+
+                $update_form[$i]['por_asistente'] = true;
+            }
+        }
+
+        return $update_form;
     }
 
     /**

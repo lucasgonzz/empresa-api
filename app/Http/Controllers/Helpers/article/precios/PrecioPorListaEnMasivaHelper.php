@@ -262,7 +262,7 @@ class PrecioPorListaEnMasivaHelper
      * con otras listas: una de las tres claves globales del precio, con un valor utilizable, sobre un
      * artículo, y el dueño carga el precio por lista en el artículo (MargenesPorListaIaHelper::aplica())
      * y tiene la lista «Precio final». Un "Setear" con valor cero o negativo no entra: sigue por la
-     * rama de siempre.
+     * rama de siempre. Tampoco entra el ítem marcado `por_asistente` (lo arma el asistente de IA).
      *
      * Se resuelve una vez por dueño y corrida (memoria de la corrida).
      *
@@ -275,6 +275,17 @@ class PrecioPorListaEnMasivaHelper
     public static function es_precio_global_con_precio_final($model, array $form, $owner = null, $memoria = null)
     {
         if (!($model instanceof Article) || !isset($form['key']) || !in_array($form['key'], self::CLAVES_DE_PRECIO_GLOBAL, true)) {
+            return false;
+        }
+
+        /*
+         * Las masivas que arma el asistente de IA no entran (revisión 2A, H2): su tarjeta le promete al
+         * dueño que a los artículos que calculan con margen el cambio "no les mueve el precio", y esta rama
+         * les vaciaría el margen. El asistente marca sus ítems con `por_asistente` (ver
+         * PropuestaActualizacionMasivaIaHelper::marcar_precio_global_del_asistente) y siguen por la rama
+         * de siempre, coherentes con su tarjeta.
+         */
+        if (!empty($form['por_asistente'])) {
             return false;
         }
 
@@ -349,7 +360,7 @@ class PrecioPorListaEnMasivaHelper
         foreach ($update_form as $form) {
             $clave = is_array($form) && isset($form['key']) ? $form['key'] : null;
 
-            if (in_array($clave, self::CLAVES_DE_PRECIO_GLOBAL, true)) {
+            if (in_array($clave, self::CLAVES_DE_PRECIO_GLOBAL, true) && empty($form['por_asistente'])) {
                 $de_precio[] = $form;
             } else {
                 $resto[] = $form;
