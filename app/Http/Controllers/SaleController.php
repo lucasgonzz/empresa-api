@@ -1098,6 +1098,15 @@ class SaleController extends Controller
              */
             CuentaCorrienteLock::bloquear('client', [$model->client_id, $request->client_id]);
 
+            // Un cobro concurrente pudo dejar imputaciones antes de tomar el candado de la cuenta.
+            if ($account_as_payment) {
+                $conversion_error = PaymentMethodHelper::validar_conversion_de_cuenta_corriente($request, $model);
+                if (!is_null($conversion_error)) {
+                    DB::rollBack();
+                    return response()->json($conversion_error, 422);
+                }
+            }
+
             /*
              * Si el débito de la venta se muda (cambio de cliente o de moneda, misión
              * edicion-completa-ventas-presupuestos), el cliente que queda tiene que tener la cuenta

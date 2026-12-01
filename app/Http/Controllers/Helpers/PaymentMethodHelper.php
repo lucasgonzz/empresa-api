@@ -3,9 +3,13 @@
 namespace App\Http\Controllers\Helpers;
 
 use App\Http\Controllers\Helpers\ChequeHelper;
+use App\Http\Controllers\Helpers\sale\CambioDeCuentaDeVentaHelper;
 use App\Models\Caja;
+use App\Models\CurrentAcount;
 use App\Models\CurrentAcountPaymentMethod;
+use App\Models\PaymentPlan;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Los metodos de pago de una venta: el reparto en varios (`attach_payment_methods()`, que ya
@@ -176,23 +180,68 @@ class PaymentMethodHelper {
 	 */
 	static function validar_venta_actualizada($request, $sale, bool $account_as_payment = false) {
 
-		// Un PUT que omite la clave conserva la decisión que está guardada.
-		$omitir = $request->exists('omitir_en_cuenta_corriente')
-					? $request->omitir_en_cuenta_corriente
-					: $sale->omitir_en_cuenta_corriente;
-
-		// Sin cliente la venta se trata como contado, igual que al adjuntar el cobro.
-		$es_de_contado = is_null($request->client_id) || $omitir;
+		// El resultado del PUT incluye la decisión guardada cuando la solicitud no la modifica.
+		$es_de_contado = self::edit_result_is_cash($request, $sale);
 
 		if ($account_as_payment && !$es_de_contado) {
 			return self::motivo_cobro_incompatible_con_cuenta_corriente($request);
 		}
 
+		return self::motivo_sin_metodo_de_pago($request, $es_de_contado);
+	}
+
+	/**
+	 * Impide una conversión que no puede conciliar los cobros o el débito que ya existen.
+	 * Se ejecuta con los candados de venta y cuenta tomados, antes de modificar cualquiera.
+	 *
+	 * @param \Illuminate\Http\Request $request Estado de cobro y revisión del PUT.
+	 * @param \App\Models\Sale $sale Venta guardada y bloqueada.
+	 * @return array|null Motivo del rechazo, o null si puede continuar.
+	 */
+	static function validar_conversion_de_cuenta_corriente($request, $sale) {
+
+		// No se consulta la cuenta al editar renglones de una venta que mantiene el modo de cobro.
+		$was_cash = !$sale->client_id || (bool) $sale->omitir_en_cuenta_corriente;
+		$will_be_cash = is_null(CambioDeCuentaDeVentaHelper::client_id_que_queda($request))
+			|| self::edit_result_is_cash($request, $sale);
+		if ($was_cash === $will_be_cash) {
+			return null;
+		}
+
+		// El PUT no concilia el débito mientras la venta queda para revisar o revisada.
+		$leaves_in_review = $request->to_check || $request->checked;
+		if ($was_cash) {
+			if ($leaves_in_review && $sale->current_acount_payment_methods()->exists()) {
+				return [
+					'message' => 'Terminá la revisión antes de pasar a cuenta corriente una venta que ya tiene un cobro.',
+					'cambio_de_medio_de_pago_en_revision' => true,
+				];
+			}
+
+			return null;
+		}
+
+		// Si ya existe un débito, convertir la venta en revisión dejaría deuda y cobro a la vez.
+		$debit = $sale->current_acounts()->whereNull('haber')->whereNotNull('debe')->first();
+		if ($leaves_in_review && $debit) {
+			return [
+				'message' => 'Terminá la revisión antes de cambiar el medio de pago de una venta que está en cuenta corriente.',
+				'cambio_de_medio_de_pago_en_revision' => true,
+			];
+		}
+
 		if (
-			$account_as_payment && $es_de_contado
-			&& $sale->client_id && !$sale->omitir_en_cuenta_corriente
-			&& Caja::where('user_id', $sale->user_id)->exists()
+			($debit && self::debit_has_payments($debit))
+			|| $sale->current_acounts()->whereNotNull('haber')->whereNotNull('credit_account_id')->exists()
+			|| PaymentPlan::where('sale_id', $sale->id)->exists()
 		) {
+			return [
+				'message' => 'La venta tiene cobros, notas de crédito o un plan de pago en la cuenta corriente. Conservá Cuenta corriente como medio de pago.',
+				'venta_con_movimientos_en_cuenta_corriente' => true,
+			];
+		}
+
+		if (Caja::where('user_id', $sale->user_id)->exists()) {
 			// El PUT no registra movimientos de caja. La deuda debe cobrarse desde la cuenta.
 			return [
 				'message' => 'El comercio tiene cajas configuradas. Registrá el cobro desde la cuenta corriente del cliente.',
@@ -200,7 +249,48 @@ class PaymentMethodHelper {
 			];
 		}
 
-		return self::motivo_sin_metodo_de_pago($request, $es_de_contado);
+		return null;
+	}
+
+	/**
+	 * Determina la condición de contado que quedará guardada en la variante de edición.
+	 *
+	 * @param \Illuminate\Http\Request $request Datos del PUT.
+	 * @param \App\Models\Sale $sale Estado persistido previo al PUT.
+	 * @return bool
+	 */
+	private static function edit_result_is_cash($request, $sale): bool {
+
+		// Un PUT que omite la clave conserva la decisión que está guardada.
+		$omit_account = $request->exists('omitir_en_cuenta_corriente')
+			? $request->omitir_en_cuenta_corriente
+			: $sale->omitir_en_cuenta_corriente;
+
+		return is_null($request->client_id) || (bool) $omit_account;
+	}
+
+	/**
+	 * Detecta cobros asentados, imputados o dirigidos al débito de la venta.
+	 *
+	 * @param \App\Models\CurrentAcount $debit Débito de la venta.
+	 * @return bool
+	 */
+	private static function debit_has_payments($debit): bool {
+
+		// El sistema anterior también asentaba el estado de pagado sin una imputación.
+		if (
+			$debit->status === 'pagado' || (float) $debit->pagandose > 0
+			|| $debit->pagado_por()->reorder()->exists()
+			|| CurrentAcount::where('to_pay_id', $debit->id)->exists()
+		) {
+			return true;
+		}
+
+		// Un cobro a varios movimientos puede incluir este débito antes de estar imputado.
+		return Schema::hasColumn('current_acounts', 'to_pay_ids')
+			&& CurrentAcount::where('credit_account_id', $debit->credit_account_id)
+				->whereJsonContains('to_pay_ids', (int) $debit->id)
+				->exists();
 	}
 
 	/**
