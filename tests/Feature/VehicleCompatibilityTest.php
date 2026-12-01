@@ -108,6 +108,42 @@ class VehicleCompatibilityTest extends EmpresaTestCase
         $this->assertSame([], Storage::disk('local')->allFiles());
     }
 
+    /** Reanuda desde un avance confirmado sin sobrescribir lo que cambió luego una ficha. */
+    public function test_import_resumes_from_its_persisted_checkpoint(): void
+    {
+        $this->enable_extension();
+        Queue::fake([ImportVehicleCompatibility::class]);
+        Storage::fake('local');
+
+        $observed = array_replace($this->compatibility(), ['observation' => 'Corrección posterior en la ficha']);
+        $first_id = $this->postJson('/api/article', $this->article_payload([
+            'sku' => '00077201',
+            'vehicle_compatibilities' => [$observed],
+        ]))->assertCreated()->json('model.id');
+        $second_id = $this->postJson('/api/article', $this->article_payload([
+            'name' => 'Repuesto pendiente del segundo lote',
+            'provider_code' => '00077202',
+        ]))->assertCreated()->json('model.id');
+        $response = $this->post(
+            '/api/vehicle-compatibility-imports',
+            ['file' => $this->excel_upload()],
+            ['Accept' => 'application/json']
+        )->assertStatus(202);
+        $id = $response->json('id');
+
+        // Simula la marca del último lote que otro worker alcanzó a confirmar.
+        DB::table('vehicle_compatibility_imports')->where('id', $id)
+            ->update(['status' => 'processing', 'processed' => 1, 'imported' => 1]);
+        $this->app->call([Queue::pushed(ImportVehicleCompatibility::class)->first(), 'handle']);
+
+        $this->getJson("/api/vehicle-compatibility-imports/{$id}")->assertOk()
+            ->assertJsonPath('status', 'completed')->assertJsonPath('processed', 3)
+            ->assertJsonPath('imported', 2)->assertJsonPath('errors.0.row', 3);
+        $this->getJson("/api/article/{$first_id}/vehicle-compatibilities")->assertOk()
+            ->assertExactJson(['vehicle_compatibilities' => [$observed]]);
+        $this->assertDatabaseHas('article_vehicle_compatibilities', ['article_id' => $second_id, 'year_from' => 2011]);
+    }
+
     /** Las rutas nuevas sólo ven artículos e importaciones del dueño autenticado. */
     public function test_foreign_records_are_not_visible_to_the_current_owner(): void
     {

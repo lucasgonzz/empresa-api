@@ -268,9 +268,15 @@ class VehicleCompatibilityHelper
         }
 
         $connection = config('queue.default');
+        $connection = $connection === 'sync' ? 'database' : $connection;
+        $job = (new ImportVehicleCompatibility($import->id))->onConnection($connection);
+        $retry_after = config("queue.connections.{$connection}.retry_after");
+        if ($retry_after !== null) {
+            $job->timeout = min($job->timeout, max(1, (int) $retry_after - 10));
+        }
+
         try {
-            Bus::dispatch((new ImportVehicleCompatibility($import->id))
-                ->onConnection($connection === 'sync' ? 'database' : $connection));
+            Bus::dispatch($job);
         } catch (Throwable $error) {
             report($error);
             self::finish_import($import, 'failed', 'No pudimos poner la importación en cola.');
@@ -294,8 +300,15 @@ class VehicleCompatibilityHelper
             return;
         }
 
-        $import->update(['status' => 'processing']);
+        VehicleCompatibilityImport::whereKey($import->id)->where('status', 'queued')
+            ->update(['status' => 'processing']);
+        $import->refresh();
+        if ($import->status !== 'processing') {
+            return;
+        }
+
         $already_processed = $import->processed;
+        $next_position = $already_processed;
         $batch = [];
         try {
             foreach ((new Workbook())->rows(Storage::disk('local')->path($import->file_path)) as $row_number => $row) {
@@ -305,7 +318,10 @@ class VehicleCompatibilityHelper
                 }
                 $batch[$row_number] = $row;
                 if (count($batch) === 100) {
-                    self::process_batch($import, $batch);
+                    if (!self::process_batch($import->id, $next_position, $batch)) {
+                        return;
+                    }
+                    $next_position += count($batch);
                     $batch = [];
                 }
             }
@@ -314,24 +330,35 @@ class VehicleCompatibilityHelper
             return;
         }
 
-        self::process_batch($import, $batch);
+        if ($batch !== [] && !self::process_batch($import->id, $next_position, $batch)) {
+            return;
+        }
         self::finish_import($import, 'completed');
     }
 
     /**
      * Registra el resultado por fila y conserva el punto de reanudación en la misma transacción.
-     * @param VehicleCompatibilityImport $import
+     * @param int $import_id
+     * @param int $expected_processed
      * @param array $batch
+     * @return bool Puede seguir leyendo la planilla.
      */
-    private static function process_batch(VehicleCompatibilityImport $import, array $batch): void
+    private static function process_batch(int $import_id, int $expected_processed, array $batch): bool
     {
-        if ($batch === []) {
-            return;
-        }
+        return DB::transaction(function () use ($import_id, $expected_processed, $batch) {
+            // El bloqueo acompaña al lote, no a la vida del worker. Un reintento o duplicado ve
+            // el avance confirmado y nunca pisa una fila cuyo lote ya fue escrito.
+            $import = VehicleCompatibilityImport::whereKey($import_id)->lockForUpdate()->firstOrFail();
+            if ($import->status !== 'processing') {
+                return false;
+            }
+            if ($import->processed > $expected_processed) {
+                return true;
+            }
+            if ($import->processed < $expected_processed) {
+                throw new RuntimeException('La importación perdió su punto de avance.');
+            }
 
-        DB::transaction(function () use ($import, $batch) {
-            // En cada reintento se lee el último avance confirmado.
-            $import->refresh();
             $errors = $import->errors ?? [];
             $successful = 0;
 
@@ -351,6 +378,7 @@ class VehicleCompatibilityHelper
                 'imported' => $import->imported + $successful,
                 'errors' => $errors,
             ]);
+            return true;
         }, 3);
     }
 
@@ -367,12 +395,19 @@ class VehicleCompatibilityHelper
         ?string $message = null,
         ?int $row = null
     ): void {
-        $errors = $import->errors ?? [];
-        if ($message !== null) {
-            $errors[] = ['row' => $row, 'message' => $message];
-        }
-        $import->update(['status' => $status, 'errors' => $errors]);
-        self::remove_import_file($import);
+        $finished = DB::transaction(function () use ($import, $status, $message, $row) {
+            $current = VehicleCompatibilityImport::whereKey($import->id)->lockForUpdate()->firstOrFail();
+            if (!in_array($current->status, ['completed', 'failed'], true)) {
+                $errors = $current->errors ?? [];
+                if ($message !== null) {
+                    $errors[] = ['row' => $row, 'message' => $message];
+                }
+                $current->update(['status' => $status, 'errors' => $errors]);
+            }
+            return $current;
+        });
+        self::remove_import_file($finished);
+        $import->refresh();
     }
 
     /** Borra el privado de una importación terminal. Conserva el nombre si el disco no permite borrarlo. */
