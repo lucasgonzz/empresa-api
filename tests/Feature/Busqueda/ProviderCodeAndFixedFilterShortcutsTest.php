@@ -368,6 +368,7 @@ class ProviderCodeAndFixedFilterShortcutsTest extends BusquedaTestCase
         $this->getJson($other_model)->assertOk()->assertJsonPath('model.columns.0.shortcut', '*');
 
         $employee = $this->make_user('Empleado búsqueda', $this->owner);
+        $this->app['auth']->forgetGuards();
         $this->actingAs($employee, 'web');
         $this->getJson(self::PREFERENCES)->assertOk()->assertJsonPath('model.columns.0.shortcut', '*');
         $this->putJson(self::PREFERENCES, ['columns' => [$this->fixed_filter('category_id', 0, '*')]])->assertOk();
@@ -375,6 +376,7 @@ class ProviderCodeAndFixedFilterShortcutsTest extends BusquedaTestCase
             ->assertJsonPath('model.columns.0.key', 'category_id')
             ->assertJsonPath('model.columns.0.shortcut', '*');
 
+        $this->app['auth']->forgetGuards();
         $this->actingAs($this->owner, 'web');
         $this->getJson(self::PREFERENCES)->assertOk()
             ->assertJsonPath('model.columns.0.key', 'provider_id')
