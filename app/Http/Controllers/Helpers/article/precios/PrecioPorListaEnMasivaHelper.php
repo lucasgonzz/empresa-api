@@ -287,13 +287,29 @@ class PrecioPorListaEnMasivaHelper
         }
 
         $owner_id = !is_null($owner) ? (int) $owner->id : (int) $model->user_id;
-        $clave    = 'precio-final-con-listas:' . $owner_id;
+
+        return self::es_cuenta_con_precio_final_y_listas($owner_id, $owner, $memoria);
+    }
+
+    /**
+     * Si la cuenta del dueño trabaja con listas por artículo Y tiene la lista «Precio final»: el contexto
+     * en el que el precio manual global se comporta como el de la ficha. Se resuelve una vez por dueño
+     * y corrida (memoria de la corrida).
+     *
+     * @param  int                    $owner_id
+     * @param  \App\Models\User|null  $owner
+     * @param  \ArrayObject|null      $memoria  Memoria de ESTA corrida.
+     * @return bool
+     */
+    protected static function es_cuenta_con_precio_final_y_listas($owner_id, $owner = null, $memoria = null)
+    {
+        $clave = 'precio-final-con-listas:' . (int) $owner_id;
 
         if (!is_null($memoria) && $memoria->offsetExists($clave)) {
             return (bool) $memoria[$clave];
         }
 
-        $usuario = $owner instanceof User ? $owner : User::find($owner_id);
+        $usuario = $owner instanceof User ? $owner : User::find((int) $owner_id);
 
         $es_el_contexto = !is_null($usuario)
             && MargenesPorListaIaHelper::aplica($usuario)
@@ -304,6 +320,67 @@ class PrecioPorListaEnMasivaHelper
         }
 
         return $es_el_contexto;
+    }
+
+    /**
+     * Ordena el formulario de la masiva para el contexto de «Precio final» con otras listas: los ítems
+     * del precio global (`set_price`, `increment_price`, `decrement_price`) van DESPUÉS de los del margen
+     * del artículo (`*_percentage_gain`), respetando el orden relativo del resto. Así, cargado el margen
+     * y el precio manual de la lista, gana el precio manual como promete la ayuda de la pantalla y el
+     * resultado no depende del orden en que se mandaron las tarjetas (mismo patrón que el costo bruto,
+     * MasiveUpdateHelper::ordenar_formulario_para_costo_bruto). Sin ambos tipos de ítem, o fuera del
+     * contexto, devuelve el formulario tal cual.
+     *
+     * @param  array                  $update_form  Ítems del `update_form`.
+     * @param  \App\Models\User|null  $owner        Dueño de la masiva.
+     * @param  \ArrayObject|null      $memoria      Memoria de ESTA corrida.
+     * @return array
+     */
+    public static function ordenar_formulario($update_form, $owner = null, $memoria = null)
+    {
+        if (!is_array($update_form) || is_null($owner)) {
+            return $update_form;
+        }
+
+        $de_precio = [];
+        $resto     = [];
+        $hay_margen = false;
+
+        foreach ($update_form as $form) {
+            $clave = is_array($form) && isset($form['key']) ? $form['key'] : null;
+
+            if (in_array($clave, self::CLAVES_DE_PRECIO_GLOBAL, true)) {
+                $de_precio[] = $form;
+            } else {
+                $resto[] = $form;
+                $hay_margen = $hay_margen || (is_string($clave) && in_array($clave, ['set_percentage_gain', 'increment_percentage_gain', 'decrement_percentage_gain'], true));
+            }
+        }
+
+        if (!count($de_precio) || !$hay_margen || !self::es_cuenta_con_precio_final_y_listas((int) $owner->id, $owner, $memoria)) {
+            return $update_form;
+        }
+
+        return array_merge($resto, $de_precio);
+    }
+
+    /**
+     * El margen del artículo ANTES de la masiva, para el cambio de precio que lo vacía: si la misma
+     * corrida ya registró un cambio de `percentage_gain` en este artículo, vale su `old` (el estado de
+     * antes de la masiva) y no el valor intermedio que dejó esa tarjeta. Sin ese cambio, el cambio queda
+     * como vino.
+     *
+     * @param  array $change           El cambio que acaba de devolver apply_form_change().
+     * @param  array $cambios_previos  Los cambios del artículo ya registrados en esta corrida, por prop_key.
+     * @return array
+     */
+    public static function con_margen_de_antes_de_la_masiva(array $change, array $cambios_previos)
+    {
+        if (array_key_exists('margen_anterior', $change) && isset($cambios_previos['percentage_gain']) && array_key_exists('old', $cambios_previos['percentage_gain'])) {
+            $change['margen_anterior'] = $cambios_previos['percentage_gain']['old'];
+        }
+
+        return $change;
     }
 
     /**

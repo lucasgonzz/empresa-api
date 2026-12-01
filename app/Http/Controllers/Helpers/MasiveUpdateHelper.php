@@ -729,6 +729,14 @@ class MasiveUpdateHelper
         $memoria_de_la_corrida = CatalogoPorListaHelper::nueva_memoria_de_corrida();
 
         /*
+         * «Precio final» con otras listas (misión precios-masivos-listas, ronda 3): el precio manual de la
+         * lista va DESPUÉS del margen del artículo, así gana el precio manual en cualquier orden de envío.
+         */
+        if ($model_name == 'article') {
+            $update_form = PrecioPorListaEnMasivaHelper::ordenar_formulario($update_form, $user_del_comercio, $memoria_de_la_corrida);
+        }
+
+        /*
          * Articulos que ya tienen sus cambios guardados y a los que les falta el precio (mision
          * recalculo-precios-motor-rapido, 28/9/2026). Ver recalcular_precios_de_la_masiva(): el
          * setFinalPrice() por articulo paso a correr en tandas con el motor en bloque.
@@ -789,6 +797,8 @@ class MasiveUpdateHelper
             foreach ($update_form as $form) {
                 $change = self::apply_form_change($model, $form, $user_del_comercio, $masive_update->employee_id, $memoria_de_la_corrida);
                 if ($change) {
+                    // Si el precio vació el margen, `margen_anterior` es el de ANTES de la masiva (no el de otra tarjeta).
+                    $change = PrecioPorListaEnMasivaHelper::con_margen_de_antes_de_la_masiva($change, $article_changes);
                     $model_had_changes = true;
                     $changes_count++;
                     $change_payload = [
