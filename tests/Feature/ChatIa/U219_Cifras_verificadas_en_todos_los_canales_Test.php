@@ -330,23 +330,43 @@ class U219_Cifras_verificadas_en_todos_los_canales_Test extends TestCase
     // ---------------------------------------------------------------------
 
     /**
-     * 🔴 R2.3: «El Bolso Zeta sale $46.023» sin stock al lado y sin consulta: reintento y aviso, en WhatsApp y en el panel.
+     * 🔴 R3.2 (cambia el R2.3: decisión de Lucas 1/12): «El Bolso Zeta sale $46.023» suelto y sin consulta llega intacto, sin reintento.
      *
      * @test
      */
-    public function un_precio_suelto_sin_consulta_se_reintenta_y_se_cambia_por_el_aviso_en_whatsapp()
+    public function un_precio_suelto_sin_consulta_llega_intacto_en_whatsapp()
     {
-        $this->afirmar_aviso_tras_un_solo_reintento('El Bolso Zeta ZT-QB109 sale $46.023.', AiMessage::CANAL_WHATSAPP, '46.023');
+        $this->afirmar_intacto_sin_reintento('El Bolso Zeta ZT-QB109 sale $46.023.', AiMessage::CANAL_WHATSAPP);
     }
 
     /**
-     * 🔴 R2.3: lo mismo en el panel del sistema.
+     * 🔴 R3.2: lo mismo en el panel del sistema.
      *
      * @test
      */
-    public function un_precio_suelto_sin_consulta_se_reintenta_y_se_cambia_por_el_aviso_en_el_panel()
+    public function un_precio_suelto_sin_consulta_llega_intacto_en_el_panel()
     {
-        $this->afirmar_aviso_tras_un_solo_reintento('El Bolso Zeta ZT-QB109 sale $46.023.', null, '46.023');
+        $this->afirmar_intacto_sin_reintento('El Bolso Zeta ZT-QB109 sale $46.023.', null);
+    }
+
+    /**
+     * 🔴 R3.3: «en efectivo» no saltea el stock: reintento y aviso en lugar de la cifra, en el panel.
+     *
+     * @test
+     */
+    public function un_stock_con_en_efectivo_sin_consulta_se_reintenta_y_se_cambia_por_el_aviso()
+    {
+        $this->afirmar_aviso_tras_un_solo_reintento('Hay 10 unidades del bolso, a $18.856 en efectivo.', null, '10 unidades');
+    }
+
+    /**
+     * 🔴 R3.3: «la caja de 6 … hay 10 unidades» tampoco saltea el stock (WhatsApp).
+     *
+     * @test
+     */
+    public function un_stock_en_la_caja_de_6_sin_consulta_se_reintenta_y_se_cambia_por_el_aviso()
+    {
+        $this->afirmar_aviso_tras_un_solo_reintento('En la caja de 6 hay 10 unidades a $18.856.', AiMessage::CANAL_WHATSAPP, '10 unidades');
     }
 
     /**

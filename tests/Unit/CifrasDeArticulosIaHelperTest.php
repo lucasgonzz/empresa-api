@@ -165,18 +165,18 @@ class CifrasDeArticulosIaHelperTest extends TestCase
     }
 
     /**
-     * 🔴 R2.3: un precio suelto de un artículo (sin stock al lado) sin respaldo se detecta; con respaldo no.
+     * 🔴 R3.2 (decisión de Lucas 1/12, cambia el R2.3 de la ronda anterior): un precio suelto (sin stock en la oración) queda SIN
+     * verificar; el que va junto a un stock sin respaldo sigue marcándose.
      *
      * @test
      */
-    public function un_precio_suelto_de_un_articulo_sin_respaldo_se_detecta()
+    public function un_precio_suelto_queda_sin_verificar_y_el_que_va_con_un_stock_se_detecta()
     {
-        $this->assertSame(['precio:46023'], $this->resumen(
-            CifrasDeArticulosIaHelper::sin_respaldo('El Bolso Zeta ZT-QB109 sale $46.023.', [2, 31282.35])
-        ));
+        $this->assertSame([], CifrasDeArticulosIaHelper::sin_respaldo('El Bolso Zeta ZT-QB109 sale $46.023.', [2, 31282.35]));
+        $this->assertSame([], CifrasDeArticulosIaHelper::sin_respaldo('El precio de venta es $46.023 cada una.', []));
 
-        $this->assertSame(['precio:46023'], $this->resumen(
-            CifrasDeArticulosIaHelper::sin_respaldo('El precio de venta es $46.023 cada una.', [])
+        $this->assertSame(['stock:10', 'precio:18856'], $this->resumen(
+            CifrasDeArticulosIaHelper::sin_respaldo('Hay 10 unidades del bolso, a $18.856 de venta.', [2, 31282.35])
         ));
 
         $this->assertSame([], CifrasDeArticulosIaHelper::sin_respaldo('El Bolso Zeta ZT-QB109 sale $31.282.', self::CIFRAS_DEL_BOLSO));
@@ -191,8 +191,10 @@ class CifrasDeArticulosIaHelperTest extends TestCase
     {
         $this->assertSame([], CifrasDeArticulosIaHelper::sin_respaldo('La botella sale $10.500.', [6, 63000]));
 
+        // R3: suelto no se verifica; junto a un stock (consultado, 5) sí.
+        $this->assertSame([], CifrasDeArticulosIaHelper::sin_respaldo('La botella sale $10.600.', [6, 63000]));
         $this->assertSame(['precio:10600'], $this->resumen(
-            CifrasDeArticulosIaHelper::sin_respaldo('La botella sale $10.600.', [6, 63000])
+            CifrasDeArticulosIaHelper::sin_respaldo('Hay 5 unidades, la botella sale $10.600.', [5, 6, 63000])
         ));
     }
 
@@ -222,9 +224,15 @@ class CifrasDeArticulosIaHelperTest extends TestCase
         $this->assertSame([], CifrasDeArticulosIaHelper::sin_respaldo('Del cierre de la caja salieron $15.000.', []));
         $this->assertSame([], CifrasDeArticulosIaHelper::sin_respaldo('El precio promedio de venta del mes fue $1.200.', []));
 
-        // La caja de un ARTÍCULO sigue siendo precio de artículo.
-        $this->assertSame(['precio:46023'], $this->resumen(CifrasDeArticulosIaHelper::sin_respaldo('La caja de 6 sale $46.023.', [6])));
-        $this->assertSame(['precio:46023'], $this->resumen(CifrasDeArticulosIaHelper::sin_respaldo('Sale $46.023 la caja.', [6])));
+        // R3.2: el precio de la caja de un artículo, suelto, tampoco se verifica.
+        $this->assertSame([], CifrasDeArticulosIaHelper::sin_respaldo('La caja de 6 sale $46.023.', [6]));
+        $this->assertSame([], CifrasDeArticulosIaHelper::sin_respaldo('Sale $46.023 la caja.', [6]));
+
+        // R3.3: el stock NUNCA se saltea, ni con «efectivo», «transferencia», «promedio» ni «la caja de 6 … hay».
+        $this->assertSame(['stock:10', 'precio:18856'], $this->resumen(CifrasDeArticulosIaHelper::sin_respaldo('Hay 10 unidades del bolso, a $18.856 en efectivo.', [2, 31282.35])));
+        $this->assertSame(['stock:10', 'precio:18856'], $this->resumen(CifrasDeArticulosIaHelper::sin_respaldo('En la caja de 6 hay 10 unidades a $18.856.', [2, 31282.35])));
+        $this->assertSame(['stock:10', 'precio:18856'], $this->resumen(CifrasDeArticulosIaHelper::sin_respaldo('Con transferencia hay 10 unidades, a $18.856 de venta.', [2, 31282.35])));
+        $this->assertSame(['stock:10', 'precio:18856'], $this->resumen(CifrasDeArticulosIaHelper::sin_respaldo('El precio promedio es $18.856 y hay 10 unidades.', [2, 31282.35])));
     }
 
     /**
@@ -255,6 +263,7 @@ class CifrasDeArticulosIaHelperTest extends TestCase
         $real = CifrasDeArticulosIaHelper::sin_respaldo('Hay *10 unidades*, a $18.856 de venta.', [2, 31282.35]);
 
         $this->assertSame(['stock:10', 'precio:18856'], $this->resumen($real));
-        $this->assertSame(['precio:46023'], $this->resumen(CifrasDeArticulosIaHelper::sin_respaldo('El Bolso Zeta ZT-QB109 sale $46.023.', [2, 31282.35])));
+        // R3.2: un precio suelto inventado queda sin verificar (decisión de Lucas, opción A).
+        $this->assertSame([], CifrasDeArticulosIaHelper::sin_respaldo('El Bolso Zeta ZT-QB109 sale $46.023.', [2, 31282.35]));
     }
 }
