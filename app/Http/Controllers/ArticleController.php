@@ -586,6 +586,7 @@ class ArticleController extends Controller
         if ($vehicle_rows !== null) {
             abort_unless((string) $request->route('article') === (string) $request->id, 404);
             $model = VehicleCompatibilityHelper::owned_article((int) $request->id, $this->userId(), true);
+            VehicleCompatibilityHelper::check_revision($model, $request);
         } else {
             $model = Article::find($request->id);
         }
@@ -806,7 +807,12 @@ class ArticleController extends Controller
             PruebaHitosHelper::emitir('prueba.articulo_actualizado', ['id' => (int) $model->id]);
         });
 
-        return response()->json(['model' => $this->fullModel('Article', $model->id)], 200);
+        $response = ['model' => $this->fullModel('Article', $model->id)];
+        if ($vehicle_rows !== null && $request->exists('vehicle_compatibilities_revision')) {
+            $response['vehicle_compatibilities_revision'] = VehicleCompatibilityHelper::current_revision($model);
+        }
+
+        return response()->json($response, 200);
     }
 
     /**

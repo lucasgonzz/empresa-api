@@ -47,19 +47,19 @@ class VehicleCompatibilityTest extends EmpresaTestCase
             'vehicle_compatibilities' => [$row],
         ]))->assertCreated()->json('model.id');
 
-        $this->getJson("/api/article/{$id}/vehicle-compatibilities")
-            ->assertOk()->assertExactJson(['vehicle_compatibilities' => [$row]]);
+        $this->assertSame([$row], $this->getJson("/api/article/{$id}/vehicle-compatibilities")
+            ->assertOk()->json('vehicle_compatibilities'));
 
         $this->putJson("/api/article/{$id}", $this->article_payload(['id' => $id]))->assertOk();
-        $this->getJson("/api/article/{$id}/vehicle-compatibilities")
-            ->assertOk()->assertExactJson(['vehicle_compatibilities' => [$row]]);
+        $this->assertSame([$row], $this->getJson("/api/article/{$id}/vehicle-compatibilities")
+            ->assertOk()->json('vehicle_compatibilities'));
 
         $this->putJson("/api/article/{$id}", $this->article_payload([
             'id' => $id,
             'vehicle_compatibilities' => [],
         ]))->assertOk();
-        $this->getJson("/api/article/{$id}/vehicle-compatibilities")
-            ->assertOk()->assertExactJson(['vehicle_compatibilities' => []]);
+        $this->assertSame([], $this->getJson("/api/article/{$id}/vehicle-compatibilities")
+            ->assertOk()->json('vehicle_compatibilities'));
     }
 
     /** Un rango invertido devuelve 422 antes de cambiar los datos de la ficha. */
@@ -139,9 +139,55 @@ class VehicleCompatibilityTest extends EmpresaTestCase
         $this->getJson("/api/vehicle-compatibility-imports/{$id}")->assertOk()
             ->assertJsonPath('status', 'completed')->assertJsonPath('processed', 3)
             ->assertJsonPath('imported', 2)->assertJsonPath('errors.0.row', 3);
-        $this->getJson("/api/article/{$first_id}/vehicle-compatibilities")->assertOk()
-            ->assertExactJson(['vehicle_compatibilities' => [$observed]]);
+        $this->assertSame([$observed], $this->getJson("/api/article/{$first_id}/vehicle-compatibilities")
+            ->assertOk()->json('vehicle_compatibilities'));
         $this->assertDatabaseHas('article_vehicle_compatibilities', ['article_id' => $second_id, 'year_from' => 2011]);
+    }
+
+    /** Una revisión antigua no puede sobreescribir filas que se agregaron desde Excel. */
+    public function test_stale_article_revision_preserves_the_imported_rows(): void
+    {
+        $this->enable_extension();
+        Queue::fake([ImportVehicleCompatibility::class]);
+        Storage::fake('local');
+
+        $original = array_replace($this->compatibility(), ['model' => 'Fiesta']);
+        $imported = array_replace($this->compatibility(), ['observation' => 'Motor 2.0']);
+        $id = $this->postJson('/api/article', $this->article_payload([
+            'sku' => '00077201',
+            'vehicle_compatibilities' => [$original],
+        ]))->assertCreated()->json('model.id');
+        $detail = "/api/article/{$id}/vehicle-compatibilities";
+        $article = "/api/article/{$id}";
+        $old_revision = $this->getJson($detail)->assertOk()->json('revision');
+        $this->assertIsString($old_revision);
+
+        $this->post('/api/vehicle-compatibility-imports', ['file' => $this->excel_upload()], ['Accept' => 'application/json'])
+            ->assertStatus(202);
+        $this->app->call([Queue::pushed(ImportVehicleCompatibility::class)->first(), 'handle']);
+
+        $this->putJson($article, $this->article_payload([
+            'id' => $id,
+            'name' => 'Edición con revisión anterior',
+            'vehicle_compatibilities' => [$original],
+            'vehicle_compatibilities_revision' => $old_revision,
+        ]))->assertStatus(409);
+        $this->assertDatabaseHas('articles', ['id' => $id, 'name' => 'Repuesto prueba de compatibilidad']);
+        $fresh = $this->getJson($detail)->assertOk();
+        $this->assertSame([$original, $imported], $fresh->json('vehicle_compatibilities'));
+        $this->assertNotSame($old_revision, $fresh->json('revision'));
+
+        $edited = array_replace($imported, ['observation' => 'Motor 2.0 turbo']);
+        $updated = $this->putJson($article, $this->article_payload([
+            'id' => $id,
+            'sku' => '00077201',
+            'vehicle_compatibilities' => [$original, $edited],
+            'vehicle_compatibilities_revision' => $fresh->json('revision'),
+        ]))->assertOk();
+        $after = $this->getJson($detail)->assertOk();
+        $this->assertEqualsCanonicalizing([$original, $edited], $after->json('vehicle_compatibilities'));
+        $this->assertNotSame($fresh->json('revision'), $after->json('revision'));
+        $this->assertSame($after->json('revision'), $updated->json('vehicle_compatibilities_revision'));
     }
 
     /** Las rutas nuevas sólo ven artículos e importaciones del dueño autenticado. */

@@ -54,23 +54,84 @@ class VehicleCompatibilityHelper
     }
 
     /**
-     * Proyecta sólo los campos del formulario. Verifica el dueño en cada enlace del catálogo.
+     * Proyecta el formulario y la revisión de las mismas filas en una sola lectura.
      * @param int $article_id
      * @param int $owner_id
      * @return array
      */
-    public static function article_rows(int $article_id, int $owner_id): array
+    public static function article_detail(int $article_id, int $owner_id): array
     {
         self::owned_article($article_id, $owner_id);
 
-        return ArticleVehicleCompatibility::query()->from('article_vehicle_compatibilities as c')
+        $rows = ArticleVehicleCompatibility::query()->from('article_vehicle_compatibilities as c')
             ->join('vehicle_models as m', function ($join) {
                 $join->on('m.id', '=', 'c.vehicle_model_id')->on('m.user_id', '=', 'c.user_id');
             })->join('vehicle_brands as b', function ($join) {
                 $join->on('b.id', '=', 'm.vehicle_brand_id')->on('b.user_id', '=', 'm.user_id');
             })->where('c.user_id', $owner_id)->where('c.article_id', $article_id)
-            ->orderBy('c.id')->get(['b.name as brand', 'm.name as model', 'c.year_from', 'c.year_to', 'c.observation'])
+            ->orderBy('c.id')
+            ->get(['b.name as brand', 'm.name as model', 'c.vehicle_model_id', 'c.year_from', 'c.year_to', 'c.observation'])
             ->toArray();
+
+        $revision = self::revision($rows);
+        foreach ($rows as &$row) {
+            unset($row['vehicle_model_id']);
+        }
+        unset($row);
+
+        return ['vehicle_compatibilities' => $rows, 'revision' => $revision];
+    }
+
+    /**
+     * Calcula una revisión independiente del orden de carga y de los IDs de las filas reemplazadas.
+     * El ID del modelo identifica canónicamente a la marca y al modelo. La observación también cuenta.
+     * @param array $rows
+     * @return string
+     */
+    private static function revision(array $rows): string
+    {
+        $content = [];
+        foreach ($rows as $row) {
+            $content[] = [
+                (int) $row['vehicle_model_id'], (int) $row['year_from'], (int) $row['year_to'], $row['observation'],
+            ];
+        }
+        sort($content, SORT_REGULAR);
+
+        return hash('sha256', json_encode($content, JSON_THROW_ON_ERROR));
+    }
+
+    /**
+     * Lee la revisión bajo el bloqueo del artículo aunque la transacción ya tenga una foto anterior.
+     * @param Article $article
+     * @return string
+     */
+    public static function current_revision(Article $article): string
+    {
+        $rows = ArticleVehicleCompatibility::where('user_id', $article->user_id)
+            ->where('article_id', $article->id)->lockForUpdate()
+            ->get(['vehicle_model_id', 'year_from', 'year_to', 'observation'])->toArray();
+
+        return self::revision($rows);
+    }
+
+    /**
+     * Protege las filas de cambios hechos desde otra ficha o por una importación.
+     * @param Article $article Artículo bloqueado por quien lo va a guardar.
+     * @param Request $request
+     */
+    public static function check_revision(Article $article, Request $request): void
+    {
+        if (!$request->exists('vehicle_compatibilities_revision')) {
+            return;
+        }
+        $expected = $request->input('vehicle_compatibilities_revision');
+
+        abort_unless(
+            is_string($expected) && hash_equals(self::current_revision($article), $expected),
+            409,
+            'Las compatibilidades cambiaron mientras editabas. Volvé a cargar el artículo antes de guardar.'
+        );
     }
 
     /**

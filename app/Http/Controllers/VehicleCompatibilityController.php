@@ -19,9 +19,7 @@ class VehicleCompatibilityController extends Controller
     {
         VehicleCompatibilityHelper::authorize('article.index');
 
-        return response()->json([
-            'vehicle_compatibilities' => VehicleCompatibilityHelper::article_rows($id, $this->userId()),
-        ]);
+        return response()->json(VehicleCompatibilityHelper::article_detail($id, $this->userId()));
     }
 
     /**

@@ -162,6 +162,15 @@ class VehicleCompatibilityImport
         if ($article === null) {
             throw new InvalidArgumentException('El artículo dejó de estar disponible.');
         }
+
+        // La selección pudo usar una lectura anterior. Revisamos el código actual antes de escribir.
+        $internal_changed = $internal !== null && $article->getRawOriginal('sku') !== $internal;
+        $supplier_changed = $supplier !== null && $article->getRawOriginal('provider_code') !== $supplier
+            && self::provider_pivot_query($owner_id, $supplier)->where('pivot.article_id', $article->id)
+                ->sharedLock()->first(['pivot.id']) === null;
+        if ($internal_changed || $supplier_changed) {
+            throw new InvalidArgumentException('El código del artículo cambió durante la importación. Revisá la fila.');
+        }
         return $article;
     }
 
@@ -177,15 +186,26 @@ class VehicleCompatibilityImport
             ->whereRaw('BINARY provider_code = ?', [$code])->limit(2)->pluck('id')->all();
 
         // El DISTINCT va antes de LIMIT: dos proveedores del mismo artículo no deben ocultar un segundo artículo.
-        $from_pivot = DB::table('article_provider as pivot')
+        $from_pivot = self::provider_pivot_query($owner_id, $code)
+            ->distinct()->limit(2)->pluck('pivot.article_id')->all();
+
+        return array_values(array_unique(array_merge($from_main_provider, $from_pivot)));
+    }
+
+    /**
+     * Resuelve el código sólo en relaciones entre artículos y proveedores del dueño.
+     * @param int $owner_id
+     * @param string $code
+     * @return \Illuminate\Database\Query\Builder
+     */
+    private static function provider_pivot_query(int $owner_id, string $code)
+    {
+        return DB::table('article_provider as pivot')
             ->join('articles as article', 'article.id', '=', 'pivot.article_id')
             ->join('providers as supplier', 'supplier.id', '=', 'pivot.provider_id')
             ->where('article.user_id', $owner_id)->where('supplier.user_id', $owner_id)
             ->whereNull('article.deleted_at')->whereNull('supplier.deleted_at')
-            ->where('pivot.provider_code', $code)->whereRaw('BINARY pivot.provider_code = ?', [$code])
-            ->distinct()->limit(2)->pluck('pivot.article_id')->all();
-
-        return array_values(array_unique(array_merge($from_main_provider, $from_pivot)));
+            ->where('pivot.provider_code', $code)->whereRaw('BINARY pivot.provider_code = ?', [$code]);
     }
 
     /**
