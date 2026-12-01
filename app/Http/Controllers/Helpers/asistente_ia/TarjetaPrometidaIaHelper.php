@@ -666,9 +666,12 @@ class TarjetaPrometidaIaHelper
      * mensaje y con el pedido de la persona (clase_del_pedido) es del servicio.
      *
      * @param  string  $texto  El texto final, saneado (lo que leería la persona).
+     * @param  bool  $cuenta_pasar_de  true (por defecto) si «pasó de A a B» solo cuenta como carga dada por hecha: es el
+     *                                 caso del plan (respuesta a la aclaración de un pedido de carga de stock, por
+     *                                 WhatsApp). El servicio pasa false en todo lo demás (ver tipo_de_carga_de_la_oracion()).
      * @return string  '' | 'hecho' | 'quedo' | 'promesa'
      */
-    public static function afirma_una_carga_hecha($texto)
+    public static function afirma_una_carga_hecha($texto, $cuenta_pasar_de = true)
     {
         $oraciones = self::oraciones_sin_renglones_de_lista(self::sin_lo_que_va_entre_comillas($texto));
 
@@ -681,7 +684,7 @@ class TarjetaPrometidaIaHelper
 
             $anterior = $indice > 0 ? self::normalizar($oraciones[$indice - 1]) : '';
 
-            $tipo = self::tipo_de_carga_de_la_oracion($oracion, $anterior);
+            $tipo = self::tipo_de_carga_de_la_oracion($oracion, $anterior, $cuenta_pasar_de);
 
             if ($tipo === 'hecho') {
 
@@ -1587,9 +1590,10 @@ class TarjetaPrometidaIaHelper
      *
      * @param  string  $oracion   La oración tal cual.
      * @param  string  $anterior  La oración de antes, normalizada ('' si es la primera).
+     * @param  bool  $cuenta_pasar_de  Si «pasó de A a B» solo (sin «quedó» ni otro verbo de carga) cuenta como 'quedo'.
      * @return string
      */
-    protected static function tipo_de_carga_de_la_oracion($oracion, $anterior)
+    protected static function tipo_de_carga_de_la_oracion($oracion, $anterior, $cuenta_pasar_de = true)
     {
         $minuscula   = mb_strtolower(trim((string) $oracion), 'UTF-8');
         $normalizada = self::normalizar($oracion);
@@ -1621,6 +1625,24 @@ class TarjetaPrometidaIaHelper
         }
 
         if (self::oracion_afirma_que_quedo($minuscula, $normalizada)) {
+
+            return 'quedo';
+        }
+
+        /*
+         * Misión asistente-diario-20261201 (P1): «El DESCONFIADO VERMUT pasó de 0 a 6 unidades.» cuenta lo que
+         * quedó cargado sin decir «quedó». Sólo la afirmación (no la pregunta) y sin plata: «El precio pasó de
+         * $100 a $120 en la última lista» es otra cosa.
+         *
+         * 🔴 Revisión 1 (ronda 2): SÓLO en el caso del plan ($cuenta_pasar_de). En una consulta («El costo del Fernet
+         * pasó de 8500 a 9200 con la última lista», «El ticket promedio pasó de 3500 a 4200») la misma frase es la
+         * respuesta correcta y no hay carga que verificar. Si la oración además afirma la carga («Quedó cargado: …
+         * pasó de 0 a 6»), ya la contó oracion_afirma_que_quedo() más arriba, sin esta regla.
+         */
+        if ($cuenta_pasar_de
+            && ! self::es_pregunta($oracion)
+            && strpos($normalizada, '$') === false
+            && preg_match('/\bpaso de \d+(?:[.,]\d+)? a \d+(?:[.,]\d+)?\b/u', $normalizada)) {
 
             return 'quedo';
         }
@@ -2007,15 +2029,16 @@ class TarjetaPrometidaIaHelper
      *
      * @param  string  $texto
      * @param  string  $aviso
+     * @param  bool  $cuenta_pasar_de  El mismo criterio con el que se detectó la carga (ver afirma_una_carga_hecha()).
      * @return string
      */
-    public static function sin_las_cargas_dadas_por_hechas($texto, $aviso)
+    public static function sin_las_cargas_dadas_por_hechas($texto, $aviso, $cuenta_pasar_de = true)
     {
-        return VeracidadDelTurnoIaHelper::reemplazar_oraciones($texto, function ($oracion, $indice, array $todas) {
+        return VeracidadDelTurnoIaHelper::reemplazar_oraciones($texto, function ($oracion, $indice, array $todas) use ($cuenta_pasar_de) {
 
             $anterior = $indice > 0 ? self::normalizar($todas[$indice - 1]) : '';
 
-            return in_array(self::tipo_de_carga_de_la_oracion($oracion, $anterior), ['hecho', 'quedo', 'promesa', 'cierre'], true) ? '' : null;
+            return in_array(self::tipo_de_carga_de_la_oracion($oracion, $anterior, $cuenta_pasar_de), ['hecho', 'quedo', 'promesa', 'cierre'], true) ? '' : null;
         }, $aviso);
     }
 

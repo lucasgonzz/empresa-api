@@ -75,18 +75,31 @@ class BusquedaPorPalabrasIaHelper
         $nombre = array_values($columnas)[0];
 
         // Si la frase entera es un código («CR-FB109», «FB 202»), también se busca sin guiones ni espacios.
-        $compacto_de_la_frase = self::compacto($texto);
+        // Misión asistente-diario-20261201 (P2): un número dictado partido («58 786») también cuenta como código junto.
+        $compacto_de_la_frase = self::compacto_de_la_frase($texto);
 
-        return $query->where(function ($sub) use ($texto, $palabras, $columnas, $nombre, $compacto_de_la_frase) {
+        // El número partido unido, sólo si la frase ES eso: habilita además la igualdad con el código propio (sku).
+        $numero_partido = self::numero_partido($texto);
+
+        // La columna del código propio (sku) con el prefijo de tabla de provider_code; null si no se busca en artículos.
+        $columna_sku = self::columna_sku($columnas);
+
+        return $query->where(function ($sub) use ($texto, $palabras, $columnas, $nombre, $compacto_de_la_frase, $numero_partido, $columna_sku) {
 
             // La frase entera, como siempre, y en forma compacta si es un código.
-            $sub->where(function ($frase) use ($texto, $columnas, $compacto_de_la_frase) {
+            $sub->where(function ($frase) use ($texto, $columnas, $compacto_de_la_frase, $numero_partido, $columna_sku) {
 
                 self::alguna_columna($frase, $texto, $columnas);
 
                 if (!is_null($compacto_de_la_frase)) {
 
                     self::alguna_columna_compacta($frase, $compacto_de_la_frase, $columnas);
+                }
+
+                // El código propio se compara por igualdad con el número unido («58786»), nunca por LIKE.
+                if (!is_null($numero_partido) && !is_null($columna_sku)) {
+
+                    $frase->orWhere($columna_sku, '=', $numero_partido);
                 }
             });
 
@@ -160,7 +173,7 @@ class BusquedaPorPalabrasIaHelper
         }
 
         // Un código dicho sin guiones («QB202») también cuenta como la frase entera: el exacto primero.
-        $compacto = self::compacto($texto);
+        $compacto = self::compacto_de_la_frase($texto);
 
         if (!is_null($compacto)) {
 
@@ -169,6 +182,16 @@ class BusquedaPorPalabrasIaHelper
                 $condiciones[] = self::sql_compacto($columna) . ' LIKE ?';
                 $bindings[] = '%' . addcslashes($compacto, '%_\\') . '%';
             }
+        }
+
+        // Misión asistente-diario-20261201 (P2): el código propio igual al número partido unido también es la frase.
+        $numero_partido = self::numero_partido($texto);
+        $columna_sku    = self::columna_sku($columnas);
+
+        if (!is_null($numero_partido) && !is_null($columna_sku)) {
+
+            $condiciones[] = $columna_sku . ' = ?';
+            $bindings[] = $numero_partido;
         }
 
         return $query->orderByRaw('CASE WHEN (' . implode(' OR ', $condiciones) . ') THEN 0 ELSE 1 END', $bindings);
@@ -189,11 +212,22 @@ class BusquedaPorPalabrasIaHelper
         $frase = self::normalizar($texto);
 
         // Si la frase es un código, también vale el código compacto con borde de dígito (P4 de asistente-diario-20261130).
-        $compacto = self::compacto($texto);
+        // Misión asistente-diario-20261201 (P2): también el número dictado partido («58 786» → «58786»).
+        $compacto = self::compacto_de_la_frase($texto);
+
+        $numero_partido = self::numero_partido($texto);
 
         $con_la_frase = [];
 
         foreach ($candidatos as $candidato) {
+
+            // El código propio (sku) del candidato, si lo trae, igual al número partido unido.
+            if (!is_null($numero_partido) && isset($candidato->sku) && self::sin_separadores(self::normalizar((string) $candidato->sku)) === $numero_partido) {
+
+                $con_la_frase[] = $candidato;
+
+                continue;
+            }
 
             foreach ($columnas as $columna) {
 
@@ -301,6 +335,70 @@ class BusquedaPorPalabrasIaHelper
         $compacto = self::sin_separadores(self::normalizar($texto));
 
         return preg_match('/^[a-z]{1,4}\d{2,}[a-z]{0,3}$/', $compacto) === 1 ? $compacto : null;
+    }
+
+    /**
+     * El número dictado PARTIDO como un solo código: «58 786» → «58786», «58.786» → «58786», «12 345 678» →
+     * «12345678». Sólo si el texto entero son grupos de dígitos (el primero de 1 a 6, los siguientes de 3 en 3,
+     * separados por espacio o punto) y quedan entre 4 y 13 dígitos; si no, null: «2 10», «60 x 60», «x 5 lts»,
+     * «1/2 3/4», «2.5», «2 1000», «58786» (un solo grupo: ya se busca plano) y «pintura 58 786» no son un código.
+     *
+     * Misión asistente-diario-20261201 (P2): Ferre Total dictó «costo real de 58 786» y el artículo tenía el
+     * código «58786» o «58-786»; la búsqueda sólo miraba la frase con su espacio.
+     *
+     * @param  string  $texto
+     * @return string|null
+     */
+    public static function numero_partido($texto)
+    {
+        $normalizado = self::normalizar($texto);
+
+        if (!preg_match('/^\d{1,6}(?:[ .]\d{3}){1,3}$/', $normalizado)) {
+
+            return null;
+        }
+
+        $digitos = (string) preg_replace('/\D+/', '', $normalizado);
+
+        $largo = strlen($digitos);
+
+        return ($largo >= 4 && $largo <= 13) ? $digitos : null;
+    }
+
+    /**
+     * El código compacto de la FRASE ENTERA: el de siempre (`compacto()`, un código con letras) o, si no lo es,
+     * el número dictado partido (`numero_partido()`). Sólo para la frase entera: las palabras sueltas siguen
+     * usando `compacto()` (un «25» o un «10» suelto nunca va a los códigos).
+     *
+     * @param  string  $texto
+     * @return string|null
+     */
+    protected static function compacto_de_la_frase($texto)
+    {
+        $compacto = self::compacto($texto);
+
+        return is_null($compacto) ? self::numero_partido($texto) : $compacto;
+    }
+
+    /**
+     * La columna del código propio (`sku`) de artículos, con el prefijo de tabla de `provider_code`
+     * ('articles.provider_code' → 'articles.sku'). null si la búsqueda no incluye los códigos de artículos
+     * (clientes, proveedores, etc.): ahí no existe esa columna.
+     *
+     * @param  array<int, string>  $columnas
+     * @return string|null
+     */
+    protected static function columna_sku(array $columnas)
+    {
+        foreach ($columnas as $columna) {
+
+            if ($columna === 'provider_code' || substr((string) $columna, -14) === '.provider_code') {
+
+                return substr($columna, 0, -13) . 'sku';
+            }
+        }
+
+        return null;
     }
 
     /**
