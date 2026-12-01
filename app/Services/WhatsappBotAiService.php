@@ -670,7 +670,12 @@ RULE;
             ]);
 
             $texto_del_modelo = $this->extract_text($body);
-            $resultado        = $this->split_markers($texto_del_modelo);
+            // Regla de venta (misión agente-regla-de-venta): con regla cargada el sistema saca del texto la marca
+            // [CONSULTA:regla de venta] ANTES de las marcas de seguimiento (así no deriva); sin regla, el texto es el de siempre.
+            $venta = $this->sales_rule_text($config) !== ''
+                ? $this->quitar_marca_de_venta($texto_del_modelo)
+                : ['texto' => $texto_del_modelo, 'marco' => false, 'otra_marca' => false];
+            $resultado        = $this->split_markers($venta['texto']);
 
             // ¿El modelo escribió la marca de consulta de cotizar envío? Se mira en el texto crudo porque
             // `split_markers` descarta la consulta cuando también hay un [PEDIDO:…] (el pedido gana).
@@ -701,6 +706,10 @@ RULE;
             // Regla de envío del comercio (misión asistente-diario-20261128-envio): la agrega el SISTEMA, literal y
             // DESPUÉS del filtro (así no se filtra), cuando el cliente pregunta por envío. El modelo no habla de costos.
             $resultado = $this->agregar_regla_de_envio($resultado, $config, $history, $modelo_marco_envio);
+
+            // Regla de venta del comercio (misión agente-regla-de-venta): la agrega el SISTEMA, literal, después del
+            // bloque de envío, cuando el modelo marcó que el cliente preguntó cómo se vende.
+            $resultado = $this->agregar_regla_de_venta($resultado, $config, $history, $venta['marco'], $venta['otra_marca']);
 
             if ($resultado['body'] === '') {
                 // El modelo contestó, pero la respuesta entera eran marcadores ([FOTO:...] y/o una marca de
@@ -1545,8 +1554,29 @@ RULE;
             $blocks[] = self::SHIPPING_RULE_ASK_MARKER;
         }
 
+        // Con regla de venta cargada, una línea más (la última): el modelo marca la consulta y el sistema agrega la regla.
+        // Sin regla, el prompt es idéntico al de antes.
+        if ($this->sales_rule_text($config) !== '') {
+            $blocks[] = self::SALES_RULE_ASK_MARKER;
+        }
+
         return implode("\n\n", $blocks);
     }
+
+    /**
+     * Línea que se suma al prompt cuando el comercio cargó regla de venta: el modelo no responde sobre cómo se vende,
+     * marca la consulta y el sistema agrega la regla tal cual.
+     */
+    private const SALES_RULE_ASK_MARKER = 'Si el cliente pregunta cómo vendemos un producto (por unidad, por caja o bulto, cantidades mínimas o compra mínima), no le digas que sí, que no ni que lo consultás, y no escribas nada sobre eso: terminá con [CONSULTA:regla de venta] (puede ir además de otra marca) y el sistema le pasa nuestra regla de venta.';
+
+    /** Encabezado fijo del bloque que el sistema agrega con la regla de venta. */
+    private const SALES_RULE_BLOCK_HEADER = 'Nuestra regla de venta:';
+
+    /** Cuántos mensajes salientes recientes se miran para no repetir el bloque de regla de venta. */
+    private const SALES_RULE_BLOCK_LOOKBACK = 10;
+
+    /** Marca [CONSULTA:regla de venta] con la misma tolerancia que las marcas de seguimiento (mayúsculas, letras separadas, markdown, cierre faltante). */
+    private const SALES_RULE_MARKER_PATTERN = '/\s*[*_`]*\[\s*C\s*O\s*N\s*S\s*U\s*L\s*T\s*A\s*:\s*regla\s+de\s+venta[^\[\]\n]*\]*[*_`]*/iu';
 
     /**
      * Línea que se suma al prompt cuando el negocio cargó una regla de envío: le pide al modelo que ante cualquier
@@ -1619,6 +1649,155 @@ RULE;
         $resultado['body'] = trim($resultado['body']) === '' ? $bloque : rtrim($resultado['body']) . "\n\n" . $bloque;
 
         return $resultado;
+    }
+
+    /**
+     * La regla de venta que cargó el dueño, recortada ('' si no hay).
+     *
+     * @param WhatsappBotConfig $config Configuración del agente.
+     *
+     * @return string
+     */
+    private function sales_rule_text(WhatsappBotConfig $config): string
+    {
+        return trim((string) $config->sales_rule);
+    }
+
+    /**
+     * Saca del texto del modelo la marca [CONSULTA:regla de venta] (en cualquiera de sus variantes toleradas) y avisa
+     * si estaba y si quedó otra marca [PEDIDO]/[CONSULTA] explícita. Se corre ANTES de `split_markers`: así la marca
+     * de venta no ocupa el lugar del seguimiento ni deriva.
+     *
+     * @param string $texto Texto crudo del modelo.
+     *
+     * @return array{texto: string, marco: bool, otra_marca: bool}
+     */
+    private function quitar_marca_de_venta(string $texto): array
+    {
+        // Texto sin las marcas de venta; si la expresión falla (null) se deja el texto tal cual y no se marca nada.
+        $sin_marca = preg_replace(self::SALES_RULE_MARKER_PATTERN, '', $texto);
+
+        if ($sin_marca === null) {
+            return ['texto' => $texto, 'marco' => false, 'otra_marca' => false];
+        }
+
+        // Si no sacó nada, el texto queda exactamente como vino.
+        if ($sin_marca === $texto) {
+            return ['texto' => $texto, 'marco' => false, 'otra_marca' => false];
+        }
+
+        $sin_marca = trim($sin_marca);
+
+        return [
+            'texto'      => $sin_marca,
+            'marco'      => true,
+            'otra_marca' => (bool) preg_match(self::FOLLOW_UP_MARKER_PATTERN, $sin_marca),
+        ];
+    }
+
+    /**
+     * Con regla de venta cargada y la marca del modelo, deja la respuesta terminando en «Nuestra regla de venta:» más
+     * la regla tal cual. Se agrega si el cuerpo quedó vacío (nunca silencio) o si el bloque no salió en los últimos
+     * mensajes salientes. Si el bloque se agregó y la única consulta pendiente era la red de seguridad «lo consulto y
+     * te confirmo», se descarta: el bloque ya contesta y derivar sería un aviso de más.
+     *
+     * @param array{body: string, bar_code: string, follow_up: string, follow_up_note: string} $resultado
+     * @param WhatsappBotConfig $config Configuración del agente.
+     * @param \Illuminate\Support\Collection<int, WhatsappChatMessage> $history Historial del turno.
+     * @param bool $modelo_marco_venta true si el modelo escribió [CONSULTA:regla de venta].
+     * @param bool $hubo_otra_marca true si además quedó una marca [PEDIDO]/[CONSULTA] explícita.
+     *
+     * @return array{body: string, bar_code: string, follow_up: string, follow_up_note: string}
+     */
+    private function agregar_regla_de_venta(array $resultado, WhatsappBotConfig $config, $history, bool $modelo_marco_venta, bool $hubo_otra_marca): array
+    {
+        $regla = $this->sales_rule_text($config);
+
+        if ($regla === '' || ! $modelo_marco_venta) {
+            return $resultado;
+        }
+
+        $bloque = self::SALES_RULE_BLOCK_HEADER . "\n" . $regla;
+
+        // ¿El bloque ya salió en los últimos mensajes salientes del chat?
+        $ya_salio = false;
+        $vistos   = 0;
+        for ($index = $history->count() - 1; $index >= 0 && $vistos < self::SALES_RULE_BLOCK_LOOKBACK; $index--) {
+            $message = $history->get($index);
+
+            if ($message->direction !== 'out') {
+                continue;
+            }
+
+            $vistos++;
+            if (strpos((string) $message->body, $bloque) !== false) {
+                $ya_salio = true;
+                break;
+            }
+        }
+
+        $cuerpo_vacio = trim($resultado['body']) === '';
+
+        // Ya salió y hay texto para el cliente: no se repite.
+        if ($ya_salio && ! $cuerpo_vacio) {
+            return $resultado;
+        }
+
+        // Se evalúa sobre el texto del modelo, antes de sumarle el bloque.
+        $promesa_generica = $this->consulta_promise_is_generic((string) $resultado['body']);
+
+        $resultado['body'] = $cuerpo_vacio ? $bloque : rtrim($resultado['body']) . "\n\n" . $bloque;
+
+        // Sólo la consulta de la red de seguridad (nota vacía) y de promesa genérica se descarta; si la promesa
+        // nombra otro tema («lo del Rosé lo consulto…») se conserva: ante la duda, derivar.
+        if (! $hubo_otra_marca && $promesa_generica && $resultado['follow_up'] === 'consulta' && (string) $resultado['follow_up_note'] === '') {
+            $resultado['follow_up']      = '';
+            $resultado['follow_up_note'] = '';
+        }
+
+        return $resultado;
+    }
+
+    /**
+     * ¿La promesa «lo consulto y te confirmo» es genérica, o sea que el texto del modelo no dice nada más? Es genérica
+     * SÓLO si TODO el cuerpo (todas las oraciones, no sólo las que prometen) tiene al menos una promesa de
+     * `CONSULTA_PROMISE_PATTERN` no condicional y, tras sacar de todo el cuerpo el verbo prometido, el «y te
+     * confirmo/aviso/respondo» y unas pocas palabras vacías, no queda ninguna palabra con contenido. Cualquier otra
+     * frase («Del Rosé no tengo precio.», «Dale,», «con el encargado») la vuelve no genérica: ante la duda, derivar.
+     *
+     * @param string $cuerpo Texto del modelo, sin marcas.
+     *
+     * @return bool true sólo si hay promesa y no queda nada más con contenido; sin promesa devuelve false.
+     */
+    private function consulta_promise_is_generic(string $cuerpo): bool
+    {
+        // Verbos prometidos, tomados del mismo patrón de detección (sólo la alternativa de verbos).
+        $verbos = '(consulto|consultar(?:l[oae])?|consultamos|averiguo|averiguar(?:l[oae])?|averiguamos|verifico|verificar(?:l[oae])?|chequeo|chequear(?:l[oae])?)';
+
+        // Hace falta al menos una promesa no condicional en alguna oración.
+        $hay_promesa = false;
+        foreach ((array) preg_split('/(?<=[.!?\n])\s+/u', $cuerpo) as $oracion) {
+            if (preg_match(self::CONSULTA_PROMISE_PATTERN, $oracion) && ! preg_match(self::CONSULTA_CONDITIONAL_PATTERN, $oracion)) {
+                $hay_promesa = true;
+                break;
+            }
+        }
+
+        if (! $hay_promesa) {
+            return false;
+        }
+
+        // Palabras vacías que no cambian de qué trata la promesa.
+        $palabras_vacias = ['lo', 'la', 'eso', 'ya', 'te', 'me', 'voy', 'a', 'un', 'momento', 'entonces', 'igual', 'y', 'que', 'tambien', 'también', 'dejame', 'déjame', 'mismo'];
+
+        // Se saca de TODO el cuerpo la frase prometida: el verbo y el «y te confirmo/aviso/respondo».
+        $resto = preg_replace('/\b' . $verbos . '\b/iu', ' ', $cuerpo);
+        $resto = preg_replace('/\by\s+te\s+(confirmo|confirmamos|aviso|avisamos|respondo)\b/iu', ' ', (string) $resto);
+
+        // Palabras (letras y números) que quedan, sin las vacías.
+        preg_match_all('/[\p{L}\p{N}]+/u', mb_strtolower((string) $resto, 'UTF-8'), $palabras);
+
+        return count(array_diff($palabras[0], $palabras_vacias)) === 0;
     }
 
     /**

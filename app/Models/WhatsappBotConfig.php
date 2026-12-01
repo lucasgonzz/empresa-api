@@ -73,6 +73,9 @@ class WhatsappBotConfig extends Model
         'derivar_cotizacion_envio' => 'boolean',
         // Nota: `shipping_rule` (texto libre, nullable) es la regla de envío que escribe el dueño y el agente copia
         // tal cual (misión asistente-diario-20261128-envio). Es texto, así que no lleva cast; null = sin regla.
+        // Nota: `sales_rule` (texto libre, nullable) es la regla de venta del comercio (ej. «vinos sólo por caja cerrada»);
+        // el sistema la copia tal cual cuando el cliente pregunta cómo se vende (misión agente-regla-de-venta).
+        // Sin cast; null = sin regla.
     ];
 
     /*
