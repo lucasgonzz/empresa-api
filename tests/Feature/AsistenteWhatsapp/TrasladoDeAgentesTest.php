@@ -197,6 +197,36 @@ class TrasladoDeAgentesTest extends AsistenteWhatsappTestCase
         });
     }
 
+    /** El dueño vuelve al hilo exacto que Admin marcó, aunque ya tenga otro nombre. */
+    public function test_el_listado_de_soporte_identifica_el_hilo_del_primer_recorrido(): void
+    {
+        $bienvenida = [
+            'uuid' => (string) Str::uuid(),
+            'origen' => 'whatsapp',
+            'status' => 'open',
+            'name' => 'Consultas de ferretería',
+            'last_message_at' => now()->toIso8601String(),
+            'primer_recorrido' => true,
+        ];
+        $otro = [
+            'uuid' => (string) Str::uuid(),
+            'origen' => 'whatsapp',
+            'status' => 'open',
+            'name' => 'Otra consulta',
+            'last_message_at' => now()->subHour()->toIso8601String(),
+        ];
+        Http::fake([self::INBOUND . '/agentes/soporte*' => Http::response(['models' => [$otro, $bienvenida]])]);
+
+        $this->getJson('/api/support-ticket')->assertOk()->assertJsonCount(0, 'models');
+        $modelos = $this->getJson('/api/support-ticket?agentes=1')->assertOk()
+            ->assertJsonCount(2, 'models')
+            ->assertJsonPath('models.0.uuid', $bienvenida['uuid'])
+            ->assertJsonPath('models.0.primer_recorrido', true)
+            ->assertJsonPath('models.1.uuid', $otro['uuid'])
+            ->json('models');
+        $this->assertArrayNotHasKey('primer_recorrido', $modelos[1]);
+    }
+
     public function test_soporte_importa_sin_duplicar_y_espera_confirmacion_de_admin_para_marcar_traslado(): void
     {
         $ticket_uuid = (string) Str::uuid();
