@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Helpers;
 
 use App\Http\Controllers\Helpers\article\ArticlePricesHelper;
+use App\Services\Compras\CodigosDeProveedor;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Facades\DB;
@@ -269,11 +270,13 @@ class VenderSearchHelper
      *        relacion pesada para decidir el matching.
      * @param string $query_value Criterio de texto original (se vuelve a separar en palabras, igual
      *        que `search_nombre`).
+     * @param string $normalized_code Criterio completo para código de proveedor, vacío si está deshabilitado.
+     * @param int|null $provider_id Proveedor elegido en Compras, si corresponde.
      * @return \Illuminate\Support\Collection Coleccion de objetos `{article_id, variant_id}`
      *         (`variant_id` es `null` para una fila de articulo sin variante), en el mismo orden en
      *         que hoy los arma `expand_variants()`.
      */
-    public static function match_descriptors($articles, $query_value)
+    public static function match_descriptors($articles, $query_value, string $normalized_code = '', $provider_id = null)
     {
         // Sin la extension de variantes, no hay nada que decidir: un descriptor por articulo, sin
         // filtrar nada (mismo comportamiento que la version anterior de expand_variants).
@@ -337,6 +340,14 @@ class VenderSearchHelper
             // Palabras restantes: las que el articulo no cubre y por lo tanto tiene que cubrir cada
             // variante (en su descripcion o, con la extension, en su propio codigo de barras).
             $remaining_keywords = array_diff($keywords, $article_keywords->toArray());
+
+            // Un código de proveedor normalizado cubre la búsqueda completa a nivel de artículo.
+            // La regla de barra exacta de variante conserva prioridad más abajo.
+            $normalized_match = $remaining_keywords && $normalized_code !== ''
+                && CodigosDeProveedor::matches_normalized($article, $normalized_code, $provider_id);
+            if ($normalized_match) {
+                $remaining_keywords = [];
+            }
 
             // Solo las variantes disponibles (oculta = false) se ofrecen para vender.
             // Portado del modulo de variantes de develop en el merge develop -> refractor.
@@ -417,7 +428,7 @@ class VenderSearchHelper
                 // Si no tiene variantes disponibles, y al menos una keyword matcheo (o no hay criterio
                 // de texto), agregar el articulo. "Matcheo" incluye, como siempre, el codigo de barras
                 // de alguna de sus variantes (ocultas incluidas) con la extension de codigo de barras.
-                $matcheo_algo = $article_keywords->isNotEmpty();
+                $matcheo_algo = $normalized_match || $article_keywords->isNotEmpty();
 
                 if (!$matcheo_algo && $search_bar_code_en_vender) {
                     foreach ($article->article_variants as $variant) {
