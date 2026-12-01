@@ -52,6 +52,12 @@ class ReferenciaALoAnteriorIaHelper
      */
     const MENSAJES_DEL_ASISTENTE_A_MIRAR = 3;
 
+    /** Cómo empieza el aviso automático de sin stock de UN artículo (AvisosDelDuenoIaHelper::texto_de_stock). */
+    const PREFIJO_AVISO_SIN_STOCK = '📦 Se quedó sin stock *';
+
+    /** Hasta cuántos minutos después de un aviso de sin stock un pedido de carga sin nombre se toma como sobre ese artículo. */
+    const MINUTOS_DEL_ULTIMO_AVISO = 5;
+
     /** Cuántos artículos nombrados se le pasan al modelo como mucho. */
     const MAX_ARTICULOS = 10;
 
@@ -79,9 +85,15 @@ class ReferenciaALoAnteriorIaHelper
                                 ->orderBy('id', 'DESC')
                                 ->first();
 
-            if (is_null($pedido) || !self::usa_una_referencia($pedido->contenido)) {
+            if (is_null($pedido)) {
 
                 return null;
+            }
+
+            // Misión asistente-diario-20261201 (P5): sin referencia («agregale 4 unidades»), el último aviso de sin stock es el candidato.
+            if (!self::usa_una_referencia($pedido->contenido)) {
+
+                return self::nota_del_ultimo_aviso($conversation, $pedido);
             }
 
             /*
@@ -177,6 +189,99 @@ class ReferenciaALoAnteriorIaHelper
 
             return null;
         }
+    }
+
+    /**
+     * La nota del ÚLTIMO AVISO de sin stock (misión asistente-diario-20261201, P5).
+     *
+     * 🔴 EL CASO REAL (Truvari, WhatsApp): tres avisos «se quedó sin stock» y, 30 segundos después del último,
+     * «Agrégale 4 unidades en stock». El asistente preguntó cuál de los tres y repitió la pregunta. Si el pedido
+     * es de carga (con cantidad), no nombra ningún artículo y llegó hasta MINUTOS_DEL_ULTIMO_AVISO minutos después del
+     * aviso singular más nuevo que la persona tiene delante, la nota le pide al modelo que proponga ESE artículo en
+     * una línea. Sin esas condiciones, null (como siempre). Protegido por el try de nota().
+     *
+     * @param  \App\Models\AiConversation  $conversation
+     * @param  \App\Models\AiMessage  $pedido  El último mensaje de la persona.
+     * @return string|null
+     */
+    protected static function nota_del_ultimo_aviso(AiConversation $conversation, AiMessage $pedido)
+    {
+        if (!CargaSinPropuestaIaHelper::es_pedido_de_carga((string) $pedido->contenido) || is_null($pedido->created_at)) {
+
+            return null;
+        }
+
+        // Si el pedido ya nombra un artículo, no hay nada que proponer.
+        if (count(self::articulos_nombrados((int) $conversation->user_id, (string) $pedido->contenido))) {
+
+            return null;
+        }
+
+        // Los mensajes del asistente que la persona tiene delante (desde su mensaje anterior), del más nuevo al más viejo.
+        $anterior_de_la_persona = AiMessage::where('ai_conversation_id', $conversation->id)
+                                            ->where('rol', 'user')
+                                            ->where('id', '<', $pedido->id)
+                                            ->orderBy('id', 'DESC')
+                                            ->value('id');
+
+        $recientes = AiMessage::where('ai_conversation_id', $conversation->id)
+                                ->where('rol', 'assistant')
+                                ->where('estado', 'listo')
+                                ->where('id', '<', $pedido->id)
+                                ->when(!is_null($anterior_de_la_persona), function ($query) use ($anterior_de_la_persona) {
+                                    $query->where('id', '>', (int) $anterior_de_la_persona);
+                                })
+                                ->orderBy('id', 'DESC')
+                                ->limit(self::MENSAJES_DEL_ASISTENTE_A_MIRAR)
+                                ->get();
+
+        foreach ($recientes as $mensaje) {
+
+            $contenido = trim((string) $mensaje->contenido);
+
+            if (mb_strpos($contenido, self::PREFIJO_AVISO_SIN_STOCK) !== 0) {
+
+                continue;
+            }
+
+            // El más nuevo de los avisos: si es viejo, no hay candidato (los anteriores son más viejos todavía).
+            if (is_null($mensaje->created_at) || $mensaje->created_at->lt($pedido->created_at->copy()->subMinutes(self::MINUTOS_DEL_ULTIMO_AVISO))) {
+
+                return null;
+            }
+
+            $fin = mb_strpos($contenido, '*', mb_strlen(self::PREFIJO_AVISO_SIN_STOCK));
+
+            if ($fin === false) {
+
+                return null;
+            }
+
+            $nombre = trim(mb_substr($contenido, mb_strlen(self::PREFIJO_AVISO_SIN_STOCK), $fin - mb_strlen(self::PREFIJO_AVISO_SIN_STOCK)));
+
+            // El id del artículo del aviso: el que se llama como está entre asteriscos.
+            $id = null;
+
+            foreach (self::articulos_nombrados((int) $conversation->user_id, $contenido) as $articulo) {
+
+                if (mb_strtolower($articulo['nombre']) === mb_strtolower($nombre)) {
+
+                    $id = (int) $articulo['id'];
+                }
+            }
+
+            if (is_null($id) || $nombre === '') {
+
+                return null;
+            }
+
+            $segundos = abs($pedido->created_at->diffInSeconds($mensaje->created_at));
+
+            return '[Referencia del sistema: este pedido llegó ' . $segundos . ' s después de tu aviso de sin stock de «' . $nombre . '» (articulo_id ' . $id . '), el último que mandaste. '
+                . 'Si no nombra otro artículo, preguntale en UNA línea si va a ése; no le listes los otros avisos.]';
+        }
+
+        return null;
     }
 
     /**
