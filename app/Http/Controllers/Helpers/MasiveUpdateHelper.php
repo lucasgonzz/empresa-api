@@ -745,6 +745,14 @@ class MasiveUpdateHelper
         $cambios_de_precio_pendientes = [];
 
         /*
+         * Cuántas operaciones sobre `price` se contaron por artículo de la tanda pendiente
+         * ([article_id => cantidad]). El historial del artículo guarda UN cambio por campo (la última
+         * operación pisa a la anterior) pero `$changes_count` suma una vez por operación: si el
+         * recálculo deshace el precio hay que descontar todas, no una.
+         */
+        $operaciones_de_precio_pendientes = [];
+
+        /*
          * Avisos de la corrida: cuantos articulos tuvieron un Precio manual que no persistio
          * (`precio_manual_descartado`) y cuantos lo conservaron pero el comercio trabaja con listas de
          * precio que ese precio no mueve (`precio_manual_sin_efecto_en_listas`).
@@ -790,6 +798,11 @@ class MasiveUpdateHelper
                     ];
                     if ($model_name == 'article') {
                         $article_changes[$change['prop_key']] = $change_payload;
+
+                        // Una operación más sobre el precio de este artículo.
+                        if ($change['prop_key'] === 'price') {
+                            $operaciones_de_precio_pendientes[(int) $model->id] = (isset($operaciones_de_precio_pendientes[(int) $model->id]) ? $operaciones_de_precio_pendientes[(int) $model->id] : 0) + 1;
+                        }
                     } else {
                         $model_changes[$change['prop_key']] = $change_payload;
                     }
@@ -873,11 +886,13 @@ class MasiveUpdateHelper
                     $memoria_de_la_corrida,
                     $affected_count,
                     $changes_count,
-                    $avisos
+                    $avisos,
+                    $operaciones_de_precio_pendientes
                 );
 
                 $pendientes_de_precio = [];
                 $cambios_de_precio_pendientes = [];
+                $operaciones_de_precio_pendientes = [];
             }
 
             /*
@@ -908,7 +923,8 @@ class MasiveUpdateHelper
             $memoria_de_la_corrida,
             $affected_count,
             $changes_count,
-            $avisos
+            $avisos,
+            $operaciones_de_precio_pendientes
         );
 
         // Sólo viajan los avisos que ocurrieron.
@@ -943,9 +959,10 @@ class MasiveUpdateHelper
      * @param  int                      $affected_count       Contador de afectados (por referencia).
      * @param  int                      $changes_count        Contador de cambios (por referencia).
      * @param  array                    $avisos               Contadores de avisos (por referencia).
+     * @param  array                    $operaciones_de_precio [article_id => operaciones sobre `price` contadas]; al descartar se descuentan todas (mínimo 1).
      * @return void
      */
-    protected static function conciliar_precio_manual_persistido(MasiveUpdate $masive_update, array $cambios_pendientes, $owner, $memoria, &$affected_count, &$changes_count, array &$avisos)
+    protected static function conciliar_precio_manual_persistido(MasiveUpdate $masive_update, array $cambios_pendientes, $owner, $memoria, &$affected_count, &$changes_count, array &$avisos, array $operaciones_de_precio = [])
     {
         if (count($cambios_pendientes) === 0) {
             return;
@@ -990,7 +1007,7 @@ class MasiveUpdateHelper
 
             // No persistió: fuera del historial y de los contadores.
             unset($article_changes['price']);
-            $changes_count--;
+            $changes_count -= isset($operaciones_de_precio[$article_id]) ? max(1, (int) $operaciones_de_precio[$article_id]) : 1;
             $avisos['precio_manual_descartado']++;
 
             if (count($article_changes) === 0) {
