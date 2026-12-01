@@ -1826,8 +1826,8 @@ class AsistenteIaService
 
             /*
              * Misión asistente-diario-20261130 (P1): el stock y los precios de artículos que el texto afirma tienen
-             * que salir de una consulta de ESTE turno (o de lo que escribió la persona). Sólo por WhatsApp, el canal
-             * del caso real: el test 107 del panel fija que una cifra suelta se deja. Si no, se reintenta una
+             * que salir de una consulta de ESTE turno (o de lo que escribió la persona). En TODOS los canales (panel,
+             * app y WhatsApp; ronda R2, decisión de Lucas 30/11/2026). Si no, se reintenta una
              * vez pidiendo la consulta; si el reintento tampoco, lo cambia la guarda de después del bucle.
              */
             if (! $cerrando
@@ -1835,8 +1835,8 @@ class AsistenteIaService
                 && $iterations < $max_iterations
                 && ($this->ahora() - $inicio_del_loop) <= self::PRESUPUESTO_SEGUNDOS) {
 
-                $cifras_permitidas   = $es_whatsapp ? $this->cifras_permitidas($conversation, $assistant_message, $confirmacion_determinista) : [];
-                $cifras_sin_respaldo = $es_whatsapp ? \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::sin_respaldo($final_text, $cifras_permitidas, $cifras_permitidas, $this->stocks_del_turno) : [];
+                $cifras_permitidas   = $this->cifras_permitidas($conversation, $assistant_message, $confirmacion_determinista);
+                $cifras_sin_respaldo = \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::sin_respaldo($final_text, $cifras_permitidas, $cifras_permitidas, $this->stocks_del_turno);
 
                 if (count($cifras_sin_respaldo)) {
 
@@ -2217,8 +2217,8 @@ class AsistenteIaService
             $final_text = $this->texto_veraz($final_text, $tools, $conversation, $assistant_message, $herramientas_pedidas, $guarda_de_envio, ! is_null($texto_antes_del_reintento));
 
             // P1 de asistente-diario-20261130: lo que sigue sin respaldo en una consulta del turno no se manda; va el aviso.
-            $cifras_permitidas   = $es_whatsapp ? $this->cifras_permitidas($conversation, $assistant_message, $confirmacion_determinista) : [];
-            $cifras_sin_respaldo = $es_whatsapp ? \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::sin_respaldo($final_text, $cifras_permitidas, $cifras_permitidas, $this->stocks_del_turno) : [];
+            $cifras_permitidas   = $this->cifras_permitidas($conversation, $assistant_message, $confirmacion_determinista);
+            $cifras_sin_respaldo = \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::sin_respaldo($final_text, $cifras_permitidas, $cifras_permitidas, $this->stocks_del_turno);
 
             if (count($cifras_sin_respaldo)) {
 

@@ -82,7 +82,7 @@ class P141_Mensajes_que_llegan_juntos_Test extends TestCase
         AiMessage::create($base + ['rol' => 'user', 'contenido' => 'Perfecto, excelente', 'estado' => 'listo']);
         $primero = AiMessage::create($base + ['rol' => 'assistant', 'estado' => 'pendiente', 'acciones_habilitadas' => true]);
 
-        AiMessage::create($base + ['rol' => 'user', 'contenido' => 'Bueno, ahora vamos con otro. Decime el precio por botella de La Linda Malbec', 'estado' => 'listo']);
+        AiMessage::create($base + ['rol' => 'user', 'contenido' => 'Bueno, ahora vamos con otro. Decime el precio por botella de La Linda Malbec, de $47.000 la caja de 6', 'estado' => 'listo']);
         $segundo = AiMessage::create($base + ['rol' => 'assistant', 'estado' => 'pendiente', 'acciones_habilitadas' => true]);
 
         return [$conversation, $primero, $segundo];

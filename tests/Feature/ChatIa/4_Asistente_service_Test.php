@@ -100,7 +100,7 @@ class Asistente_service_Test extends TestCase
                 'model'       => 'claude-modelo-fake',
                 'stop_reason' => 'end_turn',
                 'content'     => [
-                    ['type' => 'text', 'text' => 'Tenés 12 unidades de tornillos.'],
+                    ['type' => 'text', 'text' => 'Los tornillos están en el estante del fondo.'],
                 ],
                 'usage'       => ['input_tokens' => 500, 'output_tokens' => 30],
             ], 200),
@@ -110,7 +110,7 @@ class Asistente_service_Test extends TestCase
 
         $texto = $this->service->responder($conversation, $assistant);
 
-        $this->assertEquals('Tenés 12 unidades de tornillos.', $texto);
+        $this->assertEquals('Los tornillos están en el estante del fondo.', $texto);
 
         $filas = AiTokenUsage::where('ai_conversation_id', $conversation->id)->get();
 

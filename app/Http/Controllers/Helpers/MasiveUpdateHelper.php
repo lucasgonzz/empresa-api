@@ -11,6 +11,7 @@ use App\Http\Controllers\Helpers\article\ArticlePricesHelper;
 use App\Http\Controllers\Helpers\article\ArticleProviderDiscountHelper;
 use App\Http\Controllers\Helpers\article\StockMinimoMaximoEnMasivaHelper;
 use App\Http\Controllers\Helpers\article\precios\PrecioFinalEnMasivaHelper;
+use App\Http\Controllers\Helpers\article\precios\PrecioPorListaEnMasivaHelper;
 use App\Http\Controllers\Helpers\article\precios\RecalculoDePreciosEnLote;
 use App\Http\Controllers\Helpers\combo\ComboCalculadoHelper;
 use App\Http\Controllers\Stock\StockMovementController;
@@ -647,6 +648,17 @@ class MasiveUpdateHelper
         $non_article_items = $aplicado['otros'];
 
         $criteria['used_filters_resolved'] = $used_filters;
+
+        /*
+         * Avisos de la corrida (misión soporte-t204-m53, ticket #204): lo que la masiva NO pudo
+         * aplicar aunque lo intentó (por ejemplo, un Precio manual que el margen o las listas de
+         * precio reemplazaron al recalcular). Se guardan en el criterio, junto a lo demás de la
+         * corrida, para que notify_result() los cuente en el modal «Resultado». Sólo van si hubo.
+         */
+        if (!empty($aplicado['avisos'])) {
+            $criteria['avisos'] = $aplicado['avisos'];
+        }
+
         $masive_update->criteria_json = json_encode($criteria);
         $masive_update->non_article_items_json = count($non_article_items)
             ? json_encode($non_article_items)
@@ -717,11 +729,44 @@ class MasiveUpdateHelper
         $memoria_de_la_corrida = CatalogoPorListaHelper::nueva_memoria_de_corrida();
 
         /*
+         * «Precio final» con otras listas (misión precios-masivos-listas, ronda 3): el precio manual de la
+         * lista va DESPUÉS del margen del artículo, así gana el precio manual en cualquier orden de envío.
+         */
+        if ($model_name == 'article') {
+            $update_form = PrecioPorListaEnMasivaHelper::ordenar_formulario($update_form, $user_del_comercio, $memoria_de_la_corrida);
+        }
+
+        /*
          * Articulos que ya tienen sus cambios guardados y a los que les falta el precio (mision
          * recalculo-precios-motor-rapido, 28/9/2026). Ver recalcular_precios_de_la_masiva(): el
          * setFinalPrice() por articulo paso a correr en tandas con el motor en bloque.
          */
         $pendientes_de_precio = [];
+
+        /*
+         * Cambios de `price` de los articulos de la tanda pendiente (mision soporte-t204-m53, ticket
+         * #204): [article_id => todos los cambios del articulo, tal como se guardaron en el historial].
+         * apply_form_change() guarda el precio y lo informa como cambio, pero el recalculo de la tanda
+         * puede deshacerlo (el margen lo anula, las listas lo ignoran). Despues de cada recalculo se
+         * relee la base y se concilia lo informado con lo que quedo (ver
+         * conciliar_precio_manual_persistido()). Se vacia junto con $pendientes_de_precio.
+         */
+        $cambios_de_precio_pendientes = [];
+
+        /*
+         * Cuántas operaciones sobre `price` se contaron por artículo de la tanda pendiente
+         * ([article_id => cantidad]). El historial del artículo guarda UN cambio por campo (la última
+         * operación pisa a la anterior) pero `$changes_count` suma una vez por operación: si el
+         * recálculo deshace el precio hay que descontar todas, no una.
+         */
+        $operaciones_de_precio_pendientes = [];
+
+        /*
+         * Avisos de la corrida: cuantos articulos tuvieron un Precio manual que no persistio
+         * (`precio_manual_descartado`) y cuantos lo conservaron pero el comercio trabaja con listas de
+         * precio que ese precio no mueve (`precio_manual_sin_efecto_en_listas`).
+         */
+        $avisos = ['precio_manual_descartado' => 0, 'precio_manual_sin_efecto_en_listas' => 0];
 
         $tamanio_de_tanda = RecalculoDePreciosEnLote::tamanio_de_lote();
 
@@ -752,6 +797,8 @@ class MasiveUpdateHelper
             foreach ($update_form as $form) {
                 $change = self::apply_form_change($model, $form, $user_del_comercio, $masive_update->employee_id, $memoria_de_la_corrida);
                 if ($change) {
+                    // Si el precio vació el margen, `margen_anterior` es el de ANTES de la masiva (no el de otra tarjeta).
+                    $change = PrecioPorListaEnMasivaHelper::con_margen_de_antes_de_la_masiva($change, $article_changes);
                     $model_had_changes = true;
                     $changes_count++;
                     $change_payload = [
@@ -760,8 +807,24 @@ class MasiveUpdateHelper
                         'operation' => $change['operation'],
                         'form_key' => $change['form_key'],
                     ];
+                    /*
+                     * Margen / precio manual por lista (misión precios-masivos-listas): el cambio trae
+                     * cómo estaba la fila del pivote para poder revertirla. El historial lo ignora.
+                     */
+                    if (isset($change['pivot_anterior'])) {
+                        $change_payload['pivot_anterior'] = $change['pivot_anterior'];
+                    }
+                    // Precio manual de «Precio final» con otras listas: el margen que se vació, para la reversión.
+                    if (array_key_exists('margen_anterior', $change)) {
+                        $change_payload['margen_anterior'] = $change['margen_anterior'];
+                    }
                     if ($model_name == 'article') {
                         $article_changes[$change['prop_key']] = $change_payload;
+
+                        // Una operación más sobre el precio de este artículo.
+                        if ($change['prop_key'] === 'price') {
+                            $operaciones_de_precio_pendientes[(int) $model->id] = (isset($operaciones_de_precio_pendientes[(int) $model->id]) ? $operaciones_de_precio_pendientes[(int) $model->id] : 0) + 1;
+                        }
                     } else {
                         $model_changes[$change['prop_key']] = $change_payload;
                     }
@@ -815,6 +878,11 @@ class MasiveUpdateHelper
                     $masive_update->articles()->attach($model->id, [
                         'changes_json' => json_encode($article_changes),
                     ]);
+
+                    // Si tocó el precio, se recuerda para conciliarlo después del recálculo.
+                    if (isset($article_changes['price'])) {
+                        $cambios_de_precio_pendientes[(int) $model->id] = $article_changes;
+                    }
                 } else {
                     $non_article_items[] = [
                         'model_id' => $model->id,
@@ -833,7 +901,20 @@ class MasiveUpdateHelper
                     $masive_update->employee_id
                 );
 
+                self::conciliar_precio_manual_persistido(
+                    $masive_update,
+                    $cambios_de_precio_pendientes,
+                    $user_del_comercio,
+                    $memoria_de_la_corrida,
+                    $affected_count,
+                    $changes_count,
+                    $avisos,
+                    $operaciones_de_precio_pendientes
+                );
+
                 $pendientes_de_precio = [];
+                $cambios_de_precio_pendientes = [];
+                $operaciones_de_precio_pendientes = [];
             }
 
             /*
@@ -857,7 +938,109 @@ class MasiveUpdateHelper
             $masive_update->employee_id
         );
 
-        return ['afectados' => $affected_count, 'cambios' => $changes_count, 'otros' => $non_article_items];
+        self::conciliar_precio_manual_persistido(
+            $masive_update,
+            $cambios_de_precio_pendientes,
+            $user_del_comercio,
+            $memoria_de_la_corrida,
+            $affected_count,
+            $changes_count,
+            $avisos,
+            $operaciones_de_precio_pendientes
+        );
+
+        // Sólo viajan los avisos que ocurrieron.
+        $avisos = array_filter($avisos, function ($cantidad) {
+            return $cantidad > 0;
+        });
+
+        return ['afectados' => $affected_count, 'cambios' => $changes_count, 'otros' => $non_article_items, 'avisos' => $avisos];
+    }
+
+    /**
+     * Concilia los cambios de `price` que la masiva informó con lo que quedó guardado DESPUÉS del
+     * recálculo de la tanda (misión soporte-t204-m53, ticket #204, 3DTisk: «Precio manual» informaba
+     * 43 cambios y los artículos seguían igual).
+     *
+     * apply_form_change() guarda `articles.price` y devuelve el cambio, pero setFinalPrice() puede
+     * deshacerlo: pone `price` en null cuando el margen manda y, con listas de precio, ignora el
+     * manual. Se relee `articles.price` de los artículos de la tanda (una consulta) y, por artículo:
+     *
+     *  - quedó en el valor nuevo: el cambio es real y queda. Si el comercio trabaja con listas de
+     *    precio (sin lista «Precio final»), ese precio no mueve ninguna lista: se cuenta en el aviso
+     *    `precio_manual_sin_efecto_en_listas`.
+     *  - quedó en null o en el valor de antes: NO persistió. Se saca del historial de la masiva
+     *    (si era lo único que tenía el artículo, el artículo sale del historial), se descuenta de
+     *    los contadores y se cuenta en el aviso `precio_manual_descartado`.
+     *  - quedó en otro valor: se audita el valor real que quedó guardado.
+     *
+     * @param  \App\Models\MasiveUpdate $masive_update       La masiva en curso.
+     * @param  array                    $cambios_pendientes   [article_id => cambios del artículo], con 'price'.
+     * @param  \App\Models\User|null    $owner                Dueño del comercio.
+     * @param  \ArrayObject|null         $memoria              Memoria de la corrida (comercio resuelto una vez).
+     * @param  int                      $affected_count       Contador de afectados (por referencia).
+     * @param  int                      $changes_count        Contador de cambios (por referencia).
+     * @param  array                    $avisos               Contadores de avisos (por referencia).
+     * @param  array                    $operaciones_de_precio [article_id => operaciones sobre `price` contadas]; al descartar se descuentan todas (mínimo 1).
+     * @return void
+     */
+    protected static function conciliar_precio_manual_persistido(MasiveUpdate $masive_update, array $cambios_pendientes, $owner, $memoria, &$affected_count, &$changes_count, array &$avisos, array $operaciones_de_precio = [])
+    {
+        if (count($cambios_pendientes) === 0) {
+            return;
+        }
+
+        // Tolerancia: `articles.price` guarda 2 decimales.
+        $tolerancia = 0.005;
+
+        // El precio que quedó guardado de cada artículo de la tanda: una sola consulta.
+        $precios_guardados = DB::table('articles')
+            ->whereIn('id', array_keys($cambios_pendientes))
+            ->pluck('price', 'id');
+
+        // Si el comercio calcula todo con listas de precio, el precio manual no las mueve.
+        $comercio = PrecioFinalEnMasivaHelper::comercio($owner, $memoria);
+
+        foreach ($cambios_pendientes as $article_id => $article_changes) {
+
+            $persistido = $precios_guardados->has($article_id) ? $precios_guardados->get($article_id) : null;
+            $viejo = $article_changes['price']['old'];
+            $nuevo = $article_changes['price']['new'];
+
+            // Quedó en el valor nuevo: el cambio es real.
+            if (!is_null($persistido) && !is_null($nuevo) && abs((float) $persistido - (float) $nuevo) < $tolerancia) {
+                if (!empty($comercio['listas_de_precio'])) {
+                    $avisos['precio_manual_sin_efecto_en_listas']++;
+                }
+                continue;
+            }
+
+            $no_persistio = is_null($persistido)
+                || (!is_null($viejo) && abs((float) $persistido - (float) $viejo) < $tolerancia);
+
+            // Quedó en otro valor (lo calculó el sistema): se audita lo que de verdad quedó.
+            if (!$no_persistio) {
+                $article_changes['price']['new'] = $persistido;
+                $masive_update->articles()->updateExistingPivot($article_id, [
+                    'changes_json' => json_encode($article_changes),
+                ]);
+                continue;
+            }
+
+            // No persistió: fuera del historial y de los contadores.
+            unset($article_changes['price']);
+            $changes_count -= isset($operaciones_de_precio[$article_id]) ? max(1, (int) $operaciones_de_precio[$article_id]) : 1;
+            $avisos['precio_manual_descartado']++;
+
+            if (count($article_changes) === 0) {
+                $masive_update->articles()->detach($article_id);
+                $affected_count--;
+            } else {
+                $masive_update->articles()->updateExistingPivot($article_id, [
+                    'changes_json' => json_encode($article_changes),
+                ]);
+            }
+        }
     }
 
     /**
@@ -1367,6 +1550,33 @@ class MasiveUpdateHelper
         }
 
         /*
+         * "Margen de ganancia / precio manual de la lista X" (misión precios-masivos-listas,
+         * 1/12/2026): `{increment|decrement|set}_{percentage_gain|price}_lista_{id}` vive en el pivote
+         * `article_price_type`, no en `articles`. Rama propia y antes de las genéricas (darían "Unknown
+         * column"). Valida negocio y lista, escribe sólo el pivote (el motor recalcula el precio en la
+         * tanda) y deja `pivot_anterior` para la reversión. Detalle en PrecioPorListaEnMasivaHelper.
+         */
+        if (PrecioPorListaEnMasivaHelper::es_clave_de_masiva($form['key'])) {
+            return PrecioPorListaEnMasivaHelper::aplicar_en_masiva($model, $form, $owner, $memoria_de_la_corrida);
+        }
+
+        /*
+         * «Precio manual» de la lista «Precio final» con otras listas (misión precios-masivos-listas, ronda 2):
+         * la SPA le arma a esa lista las tarjetas con las claves globales `set_price` / `increment_price` /
+         * `decrement_price`. Sólo en una cuenta con listas por artículo Y con la lista «Precio final», fijar
+         * el precio vacía el margen del artículo (como la ficha) y un % sólo toca a los que ya tienen precio
+         * manual. Fuera de ese contexto no interviene y siguen las ramas genéricas de siempre. Si da false,
+         * que la resuelva la rama genérica. Detalle en PrecioPorListaEnMasivaHelper.
+         */
+        if (PrecioPorListaEnMasivaHelper::es_precio_global_con_precio_final($model, $form, $owner, $memoria_de_la_corrida)) {
+            $cambio_de_precio = PrecioPorListaEnMasivaHelper::aplicar_precio_global_con_precio_final($model, $form, $memoria_de_la_corrida);
+
+            if ($cambio_de_precio !== false) {
+                return $cambio_de_precio;
+            }
+        }
+
+        /*
          * "Precio final sube/baja X %" (misión asistente-masiva-precio-manual, 10/10/2026): no es una
          * columna sino el precio que se cobra, así que tiene su propia rama. La palanca se decide por
          * artículo, con el comercio: en uno de precio manual sube ese precio; donde el margen no mueve
@@ -1634,6 +1844,9 @@ class MasiveUpdateHelper
 
             $revert_changes = [];
 
+            // Listas cuyo pivote ya se restauró en ESTE artículo (ver la rama de abajo).
+            $listas_restauradas = [];
+
             foreach ($changes as $prop_key => $change) {
                 /*
                  * array_key_exists y no isset (tanda correctivos 2408, ítem 6): isset da false
@@ -1658,6 +1871,26 @@ class MasiveUpdateHelper
 
                     if (!is_null($revertido)) {
                         $revert_changes[$prop_key] = $revertido;
+                    }
+                    continue;
+                }
+
+                /*
+                 * Espejo de la rama por lista de apply_form_change() (misión precios-masivos-listas):
+                 * se restaura el `pivot_anterior` de la fila. Con margen Y precio manual de la MISMA lista
+                 * en una masiva, vale el del PRIMER cambio registrado (el estado de antes de la masiva) y
+                 * los demás de esa lista se saltean, o quedaría el estado intermedio.
+                 */
+                if (PrecioPorListaEnMasivaHelper::es_prop_key($prop_key)) {
+                    $lista_id = PrecioPorListaEnMasivaHelper::lista_del_prop_key($prop_key);
+
+                    if (!isset($listas_restauradas[$lista_id])) {
+                        $listas_restauradas[$lista_id] = true;
+                        $revertido = PrecioPorListaEnMasivaHelper::revertir_en_masiva($model, $prop_key, $change, $user_del_comercio, $memoria_de_la_corrida);
+
+                        if (!is_null($revertido)) {
+                            $revert_changes[$prop_key] = $revertido;
+                        }
                     }
                     continue;
                 }
@@ -1709,6 +1942,8 @@ class MasiveUpdateHelper
                 }
 
                 $model->{$prop_key} = $change['old'];
+                // Si ese cambio de precio vació el margen del artículo, vuelve también el margen.
+                PrecioPorListaEnMasivaHelper::restaurar_margen_anterior($model, $prop_key, $change);
                 $revert_changes[$prop_key] = [
                     'old' => $old_before_revert,
                     'new' => $change['old'],
@@ -2118,6 +2353,13 @@ class MasiveUpdateHelper
                 $parrafos[] = ($es_de_articulos ? 'Artículos' : 'Registros') . ' alcanzados: ' . $alcanzados;
             }
 
+            // Lo que la masiva intentó y no pudo aplicar, con qué hacer (ticket #204).
+            if (!$is_revert) {
+                foreach (self::parrafos_de_avisos($masive_update) as $parrafo_de_aviso) {
+                    $parrafos[] = $parrafo_de_aviso;
+                }
+            }
+
             $parrafos[] = 'Registros afectados: ' . (int) $masive_update->affected_count;
             $parrafos[] = 'Cambios aplicados: ' . (int) $masive_update->changes_count;
 
@@ -2127,6 +2369,22 @@ class MasiveUpdateHelper
                     'parrafos' => $parrafos,
                 ],
             ];
+
+            /*
+             * Qué cambió y en cuáles artículos (misión precios-masivos-listas): sólo en la actualización
+             * de artículos; "Resultado" queda como está. Si falla armarlo, el aviso sale igual.
+             */
+            if ($es_de_articulos && !$is_revert) {
+                try {
+                    $secciones = $sin_cambios
+                        ? PrecioPorListaEnMasivaHelper::seccion_de_lo_que_se_pidio($masive_update)
+                        : PrecioPorListaEnMasivaHelper::secciones_de_lo_que_cambio($masive_update);
+
+                    $info_to_show = array_merge($info_to_show, $secciones);
+                } catch (\Throwable $e) {
+                    Log::warning('MasiveUpdateHelper: no se pudo armar el detalle del aviso de la masiva ' . $masive_update->id . ': ' . $e->getMessage());
+                }
+            }
 
             $entendido_button = [
                 'btn_text' => 'Entendido',
@@ -2223,5 +2481,41 @@ class MasiveUpdateHelper
         }
 
         return 'Alcanzó a ' . $alcanzados . ' ' . $plural . ', pero ninguno cambió: ya tenían esos valores o el cambio no se les aplica.';
+    }
+
+    /**
+     * Los párrafos del modal «Resultado» para los avisos que dejó la corrida en `criteria_json['avisos']`:
+     * qué pasó y qué puede hacer la persona (misión soporte-t204-m53, ticket #204).
+     *
+     * @param \App\Models\MasiveUpdate $masive_update
+     * @return array Lista de textos (vacía si no hubo avisos).
+     */
+    protected static function parrafos_de_avisos(MasiveUpdate $masive_update)
+    {
+        $criteria = json_decode($masive_update->criteria_json, true);
+
+        if (!is_array($criteria) || empty($criteria['avisos']) || !is_array($criteria['avisos'])) {
+            return [];
+        }
+
+        $avisos = $criteria['avisos'];
+        $parrafos = [];
+
+        $descartados = isset($avisos['precio_manual_descartado']) ? (int) $avisos['precio_manual_descartado'] : 0;
+        $sin_efecto = isset($avisos['precio_manual_sin_efecto_en_listas']) ? (int) $avisos['precio_manual_sin_efecto_en_listas'] : 0;
+
+        if ($descartados > 0) {
+            $parrafos[] = 'El Precio manual no se aplicó a ' . $descartados . ($descartados === 1 ? ' artículo' : ' artículos')
+                . ': su precio se calcula con el margen de ganancia o con las listas de precio, y ese cálculo reemplaza al precio manual. '
+                . 'Para cambiarles el precio usá «Precio final», o ajustá el margen, el costo o la lista de precio desde el Listado.';
+        }
+
+        if ($sin_efecto > 0) {
+            $parrafos[] = 'En ' . $sin_efecto . ($sin_efecto === 1 ? ' artículo' : ' artículos')
+                . ' se guardó el Precio manual, pero tu comercio trabaja con listas de precio y ese precio no modifica ninguna lista: '
+                . 'las listas siguen con los mismos valores. Para cambiar lo que cobrás en cada lista, ajustá el costo o el porcentaje de la lista desde el Listado.';
+        }
+
+        return $parrafos;
     }
 }

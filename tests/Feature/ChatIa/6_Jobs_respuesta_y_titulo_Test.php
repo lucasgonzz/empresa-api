@@ -127,7 +127,7 @@ class Jobs_respuesta_y_titulo_Test extends TestCase
                 'model'       => 'deepseek-modelo-fake',
                 'stop_reason' => 'end_turn',
                 'content'     => [
-                    ['type' => 'text', 'text' => 'Tenés 12 unidades de tornillos.'],
+                    ['type' => 'text', 'text' => 'Los tornillos están en el estante del fondo.'],
                 ],
                 'usage'       => ['input_tokens' => 500, 'output_tokens' => 30],
             ], 200),
@@ -145,7 +145,7 @@ class Jobs_respuesta_y_titulo_Test extends TestCase
         $assistant->refresh();
 
         $this->assertEquals('listo', $assistant->estado);
-        $this->assertEquals('Tenés 12 unidades de tornillos.', $assistant->contenido);
+        $this->assertEquals('Los tornillos están en el estante del fondo.', $assistant->contenido);
         $this->assertNull($assistant->error_mensaje);
         $publicada_at = $assistant->respuesta_publicada_at;
         $this->assertNotNull($publicada_at);

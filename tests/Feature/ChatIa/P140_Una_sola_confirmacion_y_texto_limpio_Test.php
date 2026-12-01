@@ -498,7 +498,7 @@ class P140_Una_sola_confirmacion_y_texto_limpio_Test extends TestCase
 
         $this->assertTrue(AnotacionPrometidaIaHelper::pide_o_pregunta_algo('Quiero que me borres la imagen del Killka'));
 
-        list($conversation, $assistant) = $this->conversacion([], 'Bueno, entonces si ya lo anotaste y ya lo comprendiste, decime cuál es el precio por botella del gran enemigo');
+        list($conversation, $assistant) = $this->conversacion([], 'Bueno, entonces si ya lo anotaste y ya lo comprendiste, decime cuál es el precio por botella del gran enemigo, que la caja de 6 está a $274.000');
 
         $dispara = new \ReflectionMethod(AsistenteIaService::class, 'dispara_la_guarda_de_veracidad');
         $dispara->setAccessible(true);
@@ -519,7 +519,7 @@ class P140_Una_sola_confirmacion_y_texto_limpio_Test extends TestCase
             $this->end_turn('Gran Enemigo Gualtallary: la caja de 6 está a $274.000, así que la botella sale $45.666,67.'),
         ]);
 
-        list($conversation, $assistant) = $this->conversacion([], 'Bueno, entonces si ya lo anotaste y ya lo comprendiste, decime cuál es el precio por botella del gran enemigo');
+        list($conversation, $assistant) = $this->conversacion([], 'Bueno, entonces si ya lo anotaste y ya lo comprendiste, decime cuál es el precio por botella del gran enemigo, que la caja de 6 está a $274.000');
 
         $texto = (new AsistenteIaService())->responder($conversation, $assistant);
 
