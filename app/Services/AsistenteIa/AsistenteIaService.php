@@ -5377,6 +5377,11 @@ CONFIRMACION;
             return false;
         }
 
+        /* Un «No, dejá» a la aclaración no es una respuesta que lleve a una carga: no se verifica nada. */
+        if (preg_match('/^no(?:\s|$)/', \App\Http\Controllers\Helpers\asistente_ia\VeracidadDelTurnoIaHelper::normalizar($this->pedido_de_la_persona($conversation, $assistant_message)))) {
+            return false;
+        }
+
         /* El mensaje de la persona al que contestó esa respuesta anterior. */
         $pedido_anterior = (string) AiMessage::where('ai_conversation_id', $conversation->id)
                                              ->where('rol', 'user')
