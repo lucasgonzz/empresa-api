@@ -34,7 +34,7 @@ use Illuminate\Support\Facades\Notification;
  * lo que devuelve el sistema: si un test queda en rojo, se corrige el codigo.
  *
  * IMPORTANTE (PHP 7.4): sin match, str_contains, nullsafe, argumentos nombrados, union types,
- * promocion de constructor, readonly, enum ni atributos.
+ * promocion de constructor, enum ni atributos.
  *
  * @group costeo-precios
  */
