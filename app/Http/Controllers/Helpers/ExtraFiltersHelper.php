@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Helpers;
 
+use App\Models\Address;
 use App\Models\Iva;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Facades\DB;
@@ -21,6 +22,12 @@ use Illuminate\Support\Str;
  */
 class ExtraFiltersHelper
 {
+    /** Columnas que muestran los selectores fijos cuando la entidad no tiene nombre. */
+    private const SHORTCUT_RELATION_LABEL_COLUMNS = [
+        Address::class => 'street',
+        Iva::class => 'percentage',
+    ];
+
     /**
      * Aplica los filtros extra (AND) sobre una query ya armada. Lo usan el buscador general y los
      * buscadores de modal, para que los filtros fijos que configura el usuario se comporten igual
@@ -327,9 +334,9 @@ class ExtraFiltersHelper
             return;
         }
 
-        // IVA no tiene nombre. El selector muestra el porcentaje como texto de la opción.
+        // Las excepciones usan la etiqueta visible declarada por el selector.
         $related_model = $relation->getRelated();
-        $label_column = $related_model instanceof Iva ? 'percentage' : 'name';
+        $label_column = self::SHORTCUT_RELATION_LABEL_COLUMNS[get_class($related_model)] ?? 'name';
         if (!Schema::hasColumn($related_model->getTable(), $label_column)) {
             return;
         }
