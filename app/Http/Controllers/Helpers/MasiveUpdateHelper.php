@@ -804,6 +804,10 @@ class MasiveUpdateHelper
                     if (isset($change['pivot_anterior'])) {
                         $change_payload['pivot_anterior'] = $change['pivot_anterior'];
                     }
+                    // Precio manual de «Precio final» con otras listas: el margen que se vació, para la reversión.
+                    if (array_key_exists('margen_anterior', $change)) {
+                        $change_payload['margen_anterior'] = $change['margen_anterior'];
+                    }
                     if ($model_name == 'article') {
                         $article_changes[$change['prop_key']] = $change_payload;
 
@@ -1547,6 +1551,22 @@ class MasiveUpdateHelper
         }
 
         /*
+         * «Precio manual» de la lista «Precio final» con otras listas (misión precios-masivos-listas, ronda 2):
+         * la SPA le arma a esa lista las tarjetas con las claves globales `set_price` / `increment_price` /
+         * `decrement_price`. Sólo en una cuenta con listas por artículo Y con la lista «Precio final», fijar
+         * el precio vacía el margen del artículo (como la ficha) y un % sólo toca a los que ya tienen precio
+         * manual. Fuera de ese contexto no interviene y siguen las ramas genéricas de siempre. Si da false,
+         * que la resuelva la rama genérica. Detalle en PrecioPorListaEnMasivaHelper.
+         */
+        if (PrecioPorListaEnMasivaHelper::es_precio_global_con_precio_final($model, $form, $owner, $memoria_de_la_corrida)) {
+            $cambio_de_precio = PrecioPorListaEnMasivaHelper::aplicar_precio_global_con_precio_final($model, $form, $memoria_de_la_corrida);
+
+            if ($cambio_de_precio !== false) {
+                return $cambio_de_precio;
+            }
+        }
+
+        /*
          * "Precio final sube/baja X %" (misión asistente-masiva-precio-manual, 10/10/2026): no es una
          * columna sino el precio que se cobra, así que tiene su propia rama. La palanca se decide por
          * artículo, con el comercio: en uno de precio manual sube ese precio; donde el margen no mueve
@@ -1912,6 +1932,8 @@ class MasiveUpdateHelper
                 }
 
                 $model->{$prop_key} = $change['old'];
+                // Si ese cambio de precio vació el margen del artículo, vuelve también el margen.
+                PrecioPorListaEnMasivaHelper::restaurar_margen_anterior($model, $prop_key, $change);
                 $revert_changes[$prop_key] = [
                     'old' => $old_before_revert,
                     'new' => $change['old'],
