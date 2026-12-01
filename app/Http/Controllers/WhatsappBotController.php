@@ -284,7 +284,7 @@ class WhatsappBotController extends Controller
      * omitidos se ignoran (nunca se borra ni se persiste una máscara). `is_active` sí lo edita el dueño. Los campos de
      * configuración funcional del agente (agent_personality, agent_skills,
      * ai_enabled_default, auto_send_sale_pdf, ai_vision_enabled, chat_simulation_enabled,
-     * derivar_cotizacion_envio, agent_objective, agent_objective_detail, shipping_rule; grupo 137, Prompt 07, más las misiones
+     * derivar_cotizacion_envio, agent_objective, agent_objective_detail, shipping_rule, sales_rule; grupo 137, Prompt 07, más las misiones
      * personalizacion-agente-whatsapp y objetivo-agente-whatsapp) se editan desde
      * la pantalla de Configuración del módulo WhatsApp, solo visible para el dueño. Ambas
      * pantallas pegan al mismo endpoint pero cada una manda solo sus propios campos: cada campo
@@ -359,6 +359,9 @@ class WhatsappBotController extends Controller
             'agent_objective_detail'   => 'sometimes|nullable|string|max:1000',
             // Regla de envío del comercio (misión asistente-diario-20261128-envio): texto libre, el agente la copia tal cual.
             'shipping_rule'            => 'sometimes|nullable|string|max:2000',
+            // Regla de venta del comercio (misión agente-regla-de-venta): texto libre, el sistema lo copia tal cual
+            // cuando el cliente pregunta cómo se vende. Mismo patrón de validación que la regla de envío.
+            'sales_rule'               => 'sometimes|nullable|string|max:2000',
         ]);
 
         // Se arranca vacío y se agrega cada campo solo si vino en el request.
@@ -445,6 +448,12 @@ class WhatsappBotController extends Controller
         if ($request->has('shipping_rule')) {
             $regla_de_envio = trim((string) $request->shipping_rule);
             $data['shipping_rule'] = $regla_de_envio === '' ? null : $regla_de_envio;
+        }
+
+        // Regla de venta: propio `has()` (la pantalla de Conexión no la manda y no se debe pisar). Vacío = sin regla.
+        if ($request->has('sales_rule')) {
+            $regla_de_venta = trim((string) $request->sales_rule);
+            $data['sales_rule'] = $regla_de_venta === '' ? null : $regla_de_venta;
         }
 
         if ($request->has('agent_objective_detail')) {

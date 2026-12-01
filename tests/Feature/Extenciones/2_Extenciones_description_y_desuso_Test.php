@@ -117,15 +117,16 @@ class Extenciones_description_y_desuso_Test extends TestCase
      * (96 en total) y pasan a en desuso las seis extensiones de IA que reemplaza (`asistente_ia`,
      * `escaneo_factura_compra`, `sugerencias_inteligentes`, `sugerencias_compras`, y las dos que ya estaban
      * en el padrón: `whatsapp` y `whatsapp_ia`): 12 + 6 = 18.
+     * Se agrega `compatibilidad_vehiculos` como extensión vigente, con 97 entradas en total.
      *
      * @test
      * @return void
      */
-    public function el_padron_tiene_las_96_extensiones_y_las_18_en_desuso_las_12_anteriores_mas_las_6_que_reemplaza_agentes_ia()
+    public function el_padron_tiene_las_97_extensiones_y_las_18_en_desuso_las_12_anteriores_mas_las_6_que_reemplaza_agentes_ia()
     {
         $padron = ExtencionEmpresaDescriptionSeeder::padron();
 
-        $this->assertCount(96, $padron, 'El padrón no tiene las 91 de la misión 53 más agentes_ia y las 4 de IA que faltaban.');
+        $this->assertCount(97, $padron, 'El padrón suma compatibilidad_vehiculos a las 96 extensiones anteriores.');
 
         $slugs = [];
         $en_desuso = 0;
@@ -141,7 +142,8 @@ class Extenciones_description_y_desuso_Test extends TestCase
             }
         }
 
-        $this->assertCount(96, array_unique($slugs), 'Hay slugs repetidos en el padrón.');
+        $this->assertContains('compatibilidad_vehiculos', $slugs);
+        $this->assertCount(97, array_unique($slugs), 'Hay slugs repetidos en el padrón.');
         $this->assertEquals(18, $en_desuso, 'Las marcadas en desuso no son 18: las 12 anteriores (11 de la misión 53 más article_price_range) más las 6 que reemplaza agentes_ia.');
     }
 

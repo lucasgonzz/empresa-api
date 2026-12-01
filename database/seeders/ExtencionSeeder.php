@@ -16,6 +16,10 @@ class ExtencionSeeder extends Seeder
     {
         $extencions = [
             [
+                'name' => ExtencionCompatibilidadVehiculosSeeder::NAME,
+                'slug' => \App\Http\Controllers\Helpers\VehicleCompatibilityHelper::EXTENSION,
+            ],
+            [
                 // 1
                 'name' => 'Presupuestos',
                 'slug' => 'budgets',

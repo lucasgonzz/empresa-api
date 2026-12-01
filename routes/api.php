@@ -398,6 +398,16 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
     Route::put('article/change-provider', 'ArticleController@change_provider');
     Route::get('article/change-provider/preview/{id}/{provider_id}', 'ArticleController@change_provider_preview');
 
+    // Ficha e importador propios de compatibilidades para tiendas de repuestos.
+    Route::middleware(['recursos.articulos', 'check_extencion_empresa:compatibilidad_vehiculos'])->group(function () {
+        Route::get('article/{id}/vehicle-compatibilities', 'VehicleCompatibilityController@compatibilities')
+            ->where('id', '[0-9]{1,18}');
+        Route::post('vehicle-compatibility-imports', 'VehicleCompatibilityController@create_import')
+            ->middleware('throttle:6,1,vehicle-compatibility-upload');
+        Route::get('vehicle-compatibility-imports/{id}', 'VehicleCompatibilityController@import_status')
+            ->where('id', '[0-9]{1,18}');
+    });
+
     Route::resource('article', 'ArticleController')->except(['index'])->middleware('recursos.articulos');
     Route::get('article/index/from-status', 'ArticleController@index');
     Route::get('article/index/eliminados', 'ArticleController@index_deleted');
