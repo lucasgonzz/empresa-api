@@ -21,7 +21,7 @@ namespace App\Http\Controllers\Helpers\asistente_ia;
  *   - stock: «hay 10 unidades», «tiene 2 cajas», «stock: 5», «5 en stock» (una cantidad con su unidad Y
  *     una señal de stock en la misma oración);
  *   - precio: «$18.856» en una oración que habla del precio de un artículo («sale», «de venta», «cada
- *     una», «la caja»…) Y que además da un stock; un precio suelto no se verifica (ver afirmaciones()).
+ *     una», «la caja»…) Y que además da un stock; un precio suelto no se verifica (ronda R3, decisión de Lucas del 1/12).
  *   Se ignoran las oraciones que hablan de lo dicho antes («el que te pasé») y las que no son cifras de un
  *   artículo (ventas, saldos, gastos).
  *
@@ -133,10 +133,10 @@ class CifrasDeArticulosIaHelper
             }
 
             /*
-             * El precio sólo se mira en la oración que además da un stock («hay 10 unidades, a $18.856 de venta»:
-             * el caso real). Un precio suelto («la botella sale $45.666,67 de los $274.000 la caja de 6») lo calcula
-             * el modelo con datos de antes de este turno y los tests 107/P140/P141 fijan que no se toca: decisión
-             * del Programador, ver ## Pendientes de la misión.
+             * Ronda R3 (decisión de Lucas, 1/12/2026, opción A): el precio de un artículo sólo se verifica en la oración que
+             * además da un stock («hay 10 unidades, a $18.856 de venta»: el caso real), como en P1. Un precio suelto («el
+             * bolso sale $46.023») no se verifica: lo calcula el modelo con datos de antes del turno y los montos de caja,
+             * promedios o márgenes se confundirían con precios de artículos.
              */
             if (count($stocks)) {
 

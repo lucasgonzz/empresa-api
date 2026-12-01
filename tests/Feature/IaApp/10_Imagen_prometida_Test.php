@@ -591,7 +591,7 @@ class Imagen_prometida_Test extends IaAppTestCase
         $this->dueno->agente_pensamiento = 'agil';
         $this->dueno->save();
 
-        $texto = 'La imagen la puse en marcha con el chaleco a $27.680,42.';
+        $texto = 'La imagen la puse en marcha con el chaleco de polar azul.';
 
         Http::fake([
             'api.deepseek.com/*' => Http::sequence()->push($this->end_turn($texto), 200)->push($this->end_turn('Otra cosa.'), 200),
