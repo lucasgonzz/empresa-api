@@ -555,13 +555,13 @@ class SaleWhatsappSenderService
         $chat = $this->buscar_chat_del_cliente($client, $owner_id, $phone);
 
         if (is_null($chat)) {
-            $chat = WhatsappChat::create([
+            // El chat que nace por un comprobante respeta el modo inicial del negocio; si ya existía no se toca su modo.
+            $chat = WhatsappChat::create(array_merge([
                 'user_id' => $owner_id,
                 'phone' => $phone,
                 'client_id' => ! is_null($client) ? $client->id : null,
-                'ai_enabled' => (bool) $config->ai_enabled_default,
                 'unread_count' => 0,
-            ]);
+            ], WhatsappChat::atributos_de_modo_inicial($config)));
         } elseif (is_null($chat->client_id) && ! is_null($client)) {
             // El chat existía (ej: el cliente ya había escrito antes) pero todavía no estaba vinculado.
             $chat->client_id = $client->id;

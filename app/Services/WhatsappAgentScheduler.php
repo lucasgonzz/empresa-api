@@ -71,7 +71,15 @@ class WhatsappAgentScheduler
             return;
         }
 
-        $token = DB::transaction(function () use ($chat, $config) {
+        // Demora del turno: los chats de prueba responden al toque. Se calcula ANTES de la transacción porque la hora
+        // prevista de arranque (la que muestra la viñeta «Esperando N s») se guarda junto con el token.
+        $delay = $chat->is_test ? 0 : (int) $config->ai_reply_delay_seconds;
+
+        // Fecha prevista ÚNICA: es la que se guarda en la espera y la misma que recibe `delay()`, así la latencia de
+        // publicar el aviso no se suma a la demora configurada.
+        $run_at = now()->addSeconds($delay);
+
+        $token = DB::transaction(function () use ($chat, $config, $run_at) {
             $current = WhatsappChat::whereKey($chat->id)->lockForUpdate()->first();
             if (! $current || ! $current->can_generate_ai($config)) {
                 return null;
@@ -80,18 +88,35 @@ class WhatsappAgentScheduler
             // El cliente siguió escribiendo: el borrador anterior ya no responde al turno completo.
             WhatsappChatHelper::discard_pending_ai_messages($current);
 
-            return $this->bump_token((int) $current->id);
+            $token = $this->bump_token((int) $current->id);
+
+            // 🔴 TOKEN Y ESPERA SE GUARDAN JUNTOS, EN LA MISMA TRANSACCIÓN (también con demora 0: la espera se
+            // publica igual, con 0 segundos, antes de que arranque el job). Cada entrante bumpea el token y vuelve a
+            // marcar, así que la cuenta regresiva se reinicia sola. El UPDATE compara el token, por lo que un turno
+            // viejo nunca pisa el estado de uno nuevo.
+            if ($token > 0) {
+                WhatsappChat::marcar_progreso_ia(
+                    (int) $current->id,
+                    WhatsappChat::PROGRESS_ESPERANDO,
+                    $run_at,
+                    $token
+                );
+            }
+
+            return $token;
         });
         if ($token === null) {
             return;
         }
 
-        $delay = $chat->is_test ? 0 : (int) $config->ai_reply_delay_seconds;
+        // La transacción ya está confirmada: recién ahora se avisa en vivo (antes de despachar el job, así la viñeta
+        // aparece aunque la cola tarde en arrancar).
+        $this->publicar_progreso((int) $chat->id);
 
         $pending_dispatch = GenerateWhatsappAiReplyJob::dispatch((int) $chat->id, $token);
 
         if ($delay > 0) {
-            $pending_dispatch->delay(now()->addSeconds($delay));
+            $pending_dispatch->delay($run_at);
 
             Log::channel('daily')->debug('WhatsappAgentScheduler: respuesta del agente reprogramada.', [
                 'chat_id'       => $chat->id,
@@ -120,9 +145,31 @@ class WhatsappAgentScheduler
     {
         $this->bump_token($chat_id);
 
+        // El turno entero murió (modo manual, eco del celular): la viñeta de espera/generación se apaga sin
+        // condición de token. Quien llama emite después su propio broadcast con el chat ya limpio.
+        WhatsappChat::limpiar_progreso_ia_de($chat_id);
+
         Log::channel('daily')->debug('WhatsappAgentScheduler: respuesta automática cancelada.', [
             'chat_id' => $chat_id,
         ]);
+    }
+
+    /**
+     * Emite el `WhatsappChatUpdated` de un chat sin mensaje, con el chat releído de la base: es el aviso en vivo de
+     * que cambió el progreso del agente (espera iniciada, generación iniciada o viñeta apagada). Nunca rompe el
+     * flujo: `broadcast_update` ya traga los fallos del canal.
+     *
+     * @param int $chat_id
+     *
+     * @return void
+     */
+    public function publicar_progreso(int $chat_id): void
+    {
+        $fresco = WhatsappChat::find($chat_id);
+
+        if (! is_null($fresco)) {
+            WhatsappChatHelper::broadcast_update((int) $fresco->user_id, $fresco);
+        }
     }
 
     /**
