@@ -19,6 +19,7 @@ use App\Services\WhatsappInboundMediaService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 
 class WhatsappBotController extends Controller
 {
@@ -336,6 +337,9 @@ class WhatsappBotController extends Controller
             'agent_personality'        => 'sometimes|nullable|string|max:5000',
             'agent_personality_template' => 'sometimes|nullable|string|in:amigable,profesional,cordial',
             'ai_enabled_default'       => 'sometimes|boolean',
+            // Modo con el que nacen las conversaciones NUEVAS (misión whatsapp-progreso-modo-inicial): lista cerrada,
+            // o null = el comportamiento de siempre (`ai_enabled_default`, chat legacy).
+            'ai_mode_default'          => 'sometimes|nullable|in:automatic,semi_automatic,manual',
             'auto_send_sale_pdf'       => 'sometimes|boolean',
             // Techos elegidos: 10 min para la espera de respuesta y 1 h para la de
             // confirmación. Más que eso y el problema real pasa a ser la ventana de 24 h de
@@ -383,6 +387,30 @@ class WhatsappBotController extends Controller
         // Si los chats nuevos nacen con la respuesta automática de IA prendida.
         if ($request->has('ai_enabled_default')) {
             $data['ai_enabled_default'] = (bool) $request->ai_enabled_default;
+        }
+
+        // Modo inicial de las conversaciones nuevas (misión whatsapp-progreso-modo-inicial). Sólo si la migración ya
+        // corrió: sin la columna no se escribe nada (y el booleano de arriba sigue funcionando como siempre).
+        if (Schema::hasColumn('whatsapp_bot_configs', 'ai_mode_default')) {
+            $modo_inicial = $request->input('ai_mode_default');
+
+            if ($request->has('ai_mode_default')) {
+                // El campo explícito manda, aunque venga también `ai_enabled_default`. Con un modo elegido el booleano
+                // viejo se sincroniza (true sólo en Automático) para que una versión anterior de la API lea algo
+                // coherente: manual y semiautomático no responden solos. Con null sólo se limpia el modo y el
+                // booleano no se toca.
+                $data['ai_mode_default'] = $modo_inicial === '' ? null : $modo_inicial;
+
+                if (! is_null($data['ai_mode_default'])) {
+                    $data['ai_enabled_default'] = $data['ai_mode_default'] === WhatsappChat::MODE_AUTOMATIC;
+                }
+            } elseif (isset($data['ai_enabled_default']) && ! is_null($config_previa) && ! is_null($config_previa->ai_mode_default)
+                && (bool) $config_previa->ai_enabled_default !== $data['ai_enabled_default']) {
+                // Cliente legado (la SPA anterior) que manda SÓLO el booleano y lo CAMBIÓ: está eligiendo el
+                // comportamiento de antes, así que se limpia el modo explícito. Si reenvía el mismo valor que ya
+                // estaba guardado (guardó otro ajuste y el booleano viaja de relleno) el modo elegido se conserva.
+                $data['ai_mode_default'] = null;
+            }
         }
 
         // Si se envía el comprobante PDF de la venta automáticamente por WhatsApp.

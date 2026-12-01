@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -29,6 +30,23 @@ class WhatsappChat extends Model
     const MODE_AUTOMATIC = 'automatic';
     const MODE_SEMI_AUTOMATIC = 'semi_automatic';
     const MODE_MANUAL = 'manual';
+
+    /**
+     * Estados del progreso de la respuesta del agente (misión whatsapp-progreso-modo-inicial), guardados en
+     * `ai_progress_state`: 'esperando' = el cliente escribió y falta la demora configurada; 'generando' = el job
+     * ya arrancó y está armando la respuesta.
+     */
+    const PROGRESS_ESPERANDO = 'esperando';
+    const PROGRESS_GENERANDO = 'generando';
+
+    /**
+     * Segundos de gracia después de los cuales un estado de progreso huérfano (el worker murió y nadie lo limpió)
+     * deja de mostrarse solo: en 'esperando' se cuentan desde la hora prevista de arranque y en 'generando' desde
+     * que arrancó (la llamada al modelo corta a los 60 s, así que 180 s ya es de sobra).
+     */
+    const PROGRESS_TTL_ESPERANDO = 120;
+    const PROGRESS_TTL_GENERANDO = 180;
+
     const TEST_PHONE_PREFIX = 'test-';
     const TRIAL_TEST_PHONE = 'test-trial';
 
@@ -39,9 +57,16 @@ class WhatsappChat extends Model
      */
     private static $follow_up_available = null;
 
+    /**
+     * Resultado memoizado de `progreso_disponible()`: sólo se guarda el `true` (ver ese método).
+     *
+     * @var bool|null
+     */
+    private static $progreso_disponible = null;
+
     protected $guarded = [];
 
-    protected $appends = ['is_test', 'ai_mode'];
+    protected $appends = ['is_test', 'ai_mode', 'ai_progress', 'ai_progress_remaining'];
 
     protected $casts = [
         'ai_enabled' => 'boolean',
@@ -49,6 +74,8 @@ class WhatsappChat extends Model
         'last_inbound_at' => 'datetime',
         'follow_up_at' => 'datetime',
         'ai_schedule_token' => 'integer',
+        'ai_progress_at' => 'datetime',
+        'ai_progress_token' => 'integer',
     ];
 
     public function getIsTestAttribute(): bool
@@ -64,6 +91,214 @@ class WhatsappChat extends Model
     public static function configured_ai_mode_available(): bool
     {
         return Schema::hasColumn('whatsapp_chats', 'configured_ai_mode');
+    }
+
+    /**
+     * Atributos con los que nace un chat NUEVO según el modo inicial que eligió el negocio
+     * (`whatsapp_bot_configs.ai_mode_default`). Es el único lugar de la regla: los cinco sitios que dan de alta un
+     * chat real (entrante, «Nuevo chat», eco del celular, comprobante de venta y recordatorio de cobro) la usan, y
+     * únicamente en la rama de ALTA; un chat que ya existe conserva el modo que tiene.
+     *
+     *  - Sin modo inicial (columna ausente, NULL o un valor fuera de la lista cerrada) se conserva el comportamiento
+     *    de siempre: `ai_enabled` sale de `ai_enabled_default` (true si el negocio no tiene configuración) y el chat
+     *    queda en modo legacy (`configured_ai_mode = null`).
+     *  - Con modo inicial, `ai_enabled` es true sólo en Automático (la misma regla que `save_ai_mode`) y el modo
+     *    explícito se guarda en `configured_ai_mode` si esa columna existe.
+     *
+     * Los chats de prueba, la demo sembrada y la simulación del agente NO pasan por acá.
+     *
+     * @param  WhatsappBotConfig|null  $config  Configuración del bot del dueño, o null si todavía no tiene.
+     * @return array  Atributos para `fill()`/`create()`: siempre `ai_enabled`, y `configured_ai_mode` si hay modo.
+     */
+    public static function atributos_de_modo_inicial(?WhatsappBotConfig $config): array
+    {
+        $modo = is_null($config) ? null : $config->ai_mode_default;
+
+        if (! in_array($modo, [self::MODE_AUTOMATIC, self::MODE_SEMI_AUTOMATIC, self::MODE_MANUAL], true)) {
+            return ['ai_enabled' => is_null($config) ? true : (bool) $config->ai_enabled_default];
+        }
+
+        $atributos = ['ai_enabled' => $modo === self::MODE_AUTOMATIC];
+
+        if (self::configured_ai_mode_available()) {
+            $atributos['configured_ai_mode'] = $modo;
+        }
+
+        return $atributos;
+    }
+
+    /**
+     * Indica si las tres columnas del progreso del agente existen en la base. Se pregunta antes de escribirlas o
+     * leerlas para que una instalación a mitad de migración (o un job encolado antes del despliegue) siga
+     * funcionando sin la viñeta en lugar de romper.
+     *
+     * Sólo se memoiza el `true`: una respuesta `false` puede cambiar cuando se corre la migración con el proceso
+     * (worker) ya levantado, así que se vuelve a preguntar.
+     *
+     * @return bool
+     */
+    public static function progreso_disponible(): bool
+    {
+        if (self::$progreso_disponible === true) {
+            return true;
+        }
+
+        if (Schema::hasColumn('whatsapp_chats', 'ai_progress_state')
+            && Schema::hasColumn('whatsapp_chats', 'ai_progress_at')
+            && Schema::hasColumn('whatsapp_chats', 'ai_progress_token')) {
+            self::$progreso_disponible = true;
+        }
+
+        return self::$progreso_disponible === true;
+    }
+
+    /**
+     * Estado de progreso VIGENTE de la respuesta del agente: 'esperando', 'generando' o null.
+     *
+     * Para que cuente tienen que cumplirse las tres cosas:
+     *  1. hay un estado guardado;
+     *  2. el token con el que se guardó (`ai_progress_token`) es el token vigente del chat (`ai_schedule_token`): un
+     *     estado que dejó un turno anterior nunca se muestra como si fuera el de ahora;
+     *  3. no venció su TTL (un worker caído no deja la viñeta colgada para siempre).
+     *
+     * Sin las columnas (migración pendiente) devuelve null.
+     *
+     * @return string|null
+     */
+    public function getAiProgressAttribute()
+    {
+        $estado = isset($this->attributes['ai_progress_state']) ? $this->attributes['ai_progress_state'] : null;
+        $token = isset($this->attributes['ai_progress_token']) ? (int) $this->attributes['ai_progress_token'] : 0;
+        $hora = $this->ai_progress_at;
+
+        if (! in_array($estado, [self::PROGRESS_ESPERANDO, self::PROGRESS_GENERANDO], true) || is_null($hora)) {
+            return null;
+        }
+
+        if ($token <= 0 || $token !== (int) $this->ai_schedule_token) {
+            return null;
+        }
+
+        $limite = $hora->copy()->addSeconds($estado === self::PROGRESS_ESPERANDO ? self::PROGRESS_TTL_ESPERANDO : self::PROGRESS_TTL_GENERANDO);
+
+        return now()->lte($limite) ? $estado : null;
+    }
+
+    /**
+     * Segundos que faltan para que arranque la generación, calculados en el servidor para no depender del reloj del
+     * navegador. Sólo existe mientras el progreso vigente es 'esperando' (si la hora prevista ya pasó, 0); en
+     * 'generando' o sin progreso es null.
+     *
+     * @return int|null
+     */
+    public function getAiProgressRemainingAttribute()
+    {
+        if ($this->ai_progress !== self::PROGRESS_ESPERANDO) {
+            return null;
+        }
+
+        return max(0, (int) ($this->ai_progress_at->getTimestamp() - now()->getTimestamp()));
+    }
+
+    /**
+     * Guarda el progreso del agente SÓLO si el token del turno sigue siendo el vigente del chat. La comparación va
+     * en el mismo UPDATE (no en un SELECT previo), así que un turno viejo no puede pisar el estado de uno nuevo ni
+     * revivir uno ya cancelado.
+     *
+     * Query builder y no Eloquent, igual que `bump_token()` del scheduler: un cambio de progreso no es una
+     * modificación del chat que la interfaz tenga que ver (no toca `updated_at`).
+     *
+     * @param  int  $chat_id
+     * @param  string  $estado  PROGRESS_ESPERANDO | PROGRESS_GENERANDO.
+     * @param  Carbon  $hora  Esperando: hora prevista de arranque. Generando: hora de arranque.
+     * @param  int  $token  `ai_schedule_token` del turno que escribe.
+     * @return bool  true si se escribió; false si el token ya no es el vigente, el chat no existe, o las columnas
+     *               todavía no están (en ese caso el llamador decide si sigue sin viñeta).
+     */
+    public static function marcar_progreso_ia(int $chat_id, string $estado, Carbon $hora, int $token): bool
+    {
+        if (! self::progreso_disponible()) {
+            return false;
+        }
+
+        return DB::table('whatsapp_chats')
+            ->where('id', $chat_id)
+            ->where('ai_schedule_token', $token)
+            ->update([
+                'ai_progress_state' => $estado,
+                'ai_progress_at' => $hora,
+                'ai_progress_token' => $token,
+            ]) > 0;
+    }
+
+    /**
+     * Apaga el progreso del agente de un chat por id.
+     *
+     * Con `$token` sólo se limpia un estado que sea de ESE turno o de uno anterior (`ai_progress_token <= token`),
+     * todo en el mismo UPDATE: el final de un turno viejo nunca borra la espera ni la generación de un turno
+     * posterior. Sin token se limpia sea cual sea (cancelación: el turno entero murió).
+     *
+     * @param  int  $chat_id
+     * @param  int|null  $token  Token del turno que termina, o null para limpiar incondicionalmente.
+     * @return bool  true si había un estado y se apagó.
+     */
+    public static function limpiar_progreso_ia_de(int $chat_id, ?int $token = null): bool
+    {
+        if (! self::progreso_disponible()) {
+            return false;
+        }
+
+        $consulta = DB::table('whatsapp_chats')
+            ->where('id', $chat_id)
+            ->whereNotNull('ai_progress_state');
+
+        if (! is_null($token)) {
+            $consulta->where('ai_progress_token', '<=', $token);
+        }
+
+        return $consulta->update([
+            'ai_progress_state' => null,
+            'ai_progress_at' => null,
+            'ai_progress_token' => null,
+        ]) > 0;
+    }
+
+    /**
+     * Versión de instancia de `limpiar_progreso_ia_de()`: apaga el progreso en la base y deja este modelo reflejando
+     * lo que realmente quedó guardado, sin marcarlo como modificado. Así el broadcast que se emite a continuación con
+     * esta misma instancia (por ejemplo el del mensaje saliente) ya viaja con `ai_progress = null`.
+     *
+     * @param  int|null  $token  Ver `limpiar_progreso_ia_de()`.
+     * @return bool  true si había un estado y se apagó.
+     */
+    public function limpiar_progreso_ia(?int $token = null): bool
+    {
+        $limpio = self::limpiar_progreso_ia_de((int) $this->id, $token);
+
+        if (! self::progreso_disponible()) {
+            return $limpio;
+        }
+
+        // Se relee lo que quedó en la base: si el estado era de un turno más nuevo no se limpió, y la instancia no
+        // tiene que mentir diciendo lo contrario (ni conservar un estado que otro ya apagó). Se relee también el token
+        // vigente, que es contra el que se evalúa `ai_progress` y el que viaja en el broadcast.
+        $fila = DB::table('whatsapp_chats')
+            ->select('ai_schedule_token', 'ai_progress_state', 'ai_progress_at', 'ai_progress_token')
+            ->where('id', $this->id)
+            ->first();
+
+        if (! is_null($fila)) {
+            $columnas = ['ai_schedule_token', 'ai_progress_state', 'ai_progress_at', 'ai_progress_token'];
+
+            $this->forceFill([
+                'ai_schedule_token' => $fila->ai_schedule_token,
+                'ai_progress_state' => $fila->ai_progress_state,
+                'ai_progress_at' => $fila->ai_progress_at,
+                'ai_progress_token' => $fila->ai_progress_token,
+            ])->syncOriginalAttributes($columnas);
+        }
+
+        return $limpio;
     }
 
     public static function crear_de_prueba(

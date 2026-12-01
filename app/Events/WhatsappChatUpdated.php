@@ -94,6 +94,13 @@ class WhatsappChatUpdated implements ShouldBroadcastNow
                 'follow_up' => $this->chat->follow_up,
                 'follow_up_note' => $this->chat->follow_up_note,
                 'follow_up_at' => $this->chat->follow_up_at,
+                // Progreso de la respuesta del agente (misión whatsapp-progreso-modo-inicial): 'esperando' |
+                // 'generando' | null, con los segundos que faltan (sólo en 'esperando', calculados en el servidor) y el
+                // token del turno, para que el front descarte un aviso viejo que llega fuera de orden. Viajan SIEMPRE,
+                // también en null: es la forma en que la viñeta se entera de que hay que apagarse.
+                'ai_progress' => $this->chat->ai_progress,
+                'ai_progress_remaining' => $this->chat->ai_progress_remaining,
+                'ai_schedule_token' => (int) $this->chat->ai_schedule_token,
             ],
         ];
     }
