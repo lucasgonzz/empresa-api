@@ -987,23 +987,19 @@ class SaleController extends Controller
         }
 
         /*
-         * Método de pago obligatorio, lado edición (tanda 2, 18/9/2026). En el update el cobro se
-         * rehace desde cero —`attachSelectedPaymentMethods()` hace detach y vuelve a adjuntar lo
-         * que traiga el PUT—, así que un PUT de una venta de contado con el select en el
-         * placeholder la dejaría cobrada con nada. Mismo 422 y misma regla que en store(), ANTES
-         * de la transacción. Solo opina si el PUT habla del cobro (la SPA manda las dos claves
-         * siempre); "de contado" se mira sobre lo que la venta va a tener después del update. Ver
-         * PaymentMethodHelper.
+         * Método de pago obligatorio, lado edición (tanda 2, 18/9/2026). Al actualizar una
+         * venta de contado se rehace el cobro. Si falta un medio válido, el 422 evita que quede
+         * cobrada con nada. El modo anterior conserva el chequeo temprano; el selector nuevo
+         * se valida bajo candado porque una edición puede cambiar el modo de cobro guardado.
          */
-        // Se valida según la configuración del dueño de la venta protegida por el candado.
+        // La preferencia pertenece al dueño de la venta.
         $account_as_payment = (bool) optional($sale_a_actualizar->user)->cuenta_corriente_como_medio_de_pago;
-        $error_metodo_de_pago = PaymentMethodHelper::validar_venta_actualizada($request, $sale_a_actualizar, $account_as_payment);
-
-        if (!is_null($error_metodo_de_pago)) {
-
-            Log::info('update sale id '.$id.': rechazado por metodo de pago.');
-
-            return response()->json($error_metodo_de_pago, 422);
+        if (!$account_as_payment) {
+            $error_metodo_de_pago = PaymentMethodHelper::validar_venta_actualizada($request, $sale_a_actualizar);
+            if (!is_null($error_metodo_de_pago)) {
+                Log::info('update sale id '.$id.': rechazado sin metodo de pago.');
+                return response()->json($error_metodo_de_pago, 422);
+            }
         }
 
         /*
@@ -1098,12 +1094,14 @@ class SaleController extends Controller
              */
             CuentaCorrienteLock::bloquear('client', [$model->client_id, $request->client_id]);
 
-            // Un cobro concurrente pudo dejar imputaciones antes de tomar el candado de la cuenta.
             if ($account_as_payment) {
-                $conversion_error = PaymentMethodHelper::validar_conversion_de_cuenta_corriente($request, $model);
-                if (!is_null($conversion_error)) {
+                // El PUT puede omitir la decisión. Se toma la de la venta bloqueada y se revisan
+                // las imputaciones que hayan quedado antes de tomar el candado de la cuenta.
+                $payment_error = PaymentMethodHelper::validar_venta_actualizada($request, $model, true)
+                    ?? PaymentMethodHelper::validar_conversion_de_cuenta_corriente($request, $model);
+                if (!is_null($payment_error)) {
                     DB::rollBack();
-                    return response()->json($conversion_error, 422);
+                    return response()->json($payment_error, 422);
                 }
             }
 
