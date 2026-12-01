@@ -23,7 +23,7 @@ use Tests\TestCase;
  * de respuestas (agotada, contesta 500: una llamada de más queda grabada y el conteo la ve). Artículo
  * sintético: «Bolso Zeta ZT-QB109», stock 2, precio 31282,35.
  *
- * IMPORTANTE (PHP 7.4): sin match, str_contains, ?->, argumentos nombrados, union types ni enum.
+ * IMPORTANTE (PHP 7.4): sin match, str_contains, nullsafe, argumentos nombrados, union types ni enum.
  *
  * @group chat-ia
  */
