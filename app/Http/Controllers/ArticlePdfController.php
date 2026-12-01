@@ -2,8 +2,10 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Controllers\Helpers\ArticleOfferCashPriceHelper;
 use App\Models\ArticlePdf;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 
 /**
  * ABM de plantillas de diseño para el PDF de ofertas de artículos.
@@ -25,6 +27,29 @@ class ArticlePdfController extends Controller
             'motrar_fecha_impresion' => 'boolean',
             'mostrar_precio_efectivo' => 'boolean',
         ];
+    }
+
+    /**
+     * Valida el descuento vinculado del request y devuelve el id normalizado (null = sin vínculo).
+     *
+     * Razón fuerte para validar en el backend (misión de soporte t173-m52): un descuento ajeno,
+     * borrado, de cliente o con porcentaje fuera de rango tiene que dar un 422 con un texto que diga
+     * el problema y qué hacer, no un «Server Error» ni un cartel sin recuadro sin avisar.
+     *
+     * @param \Illuminate\Http\Request $request
+     * @return int|null
+     * @throws \Illuminate\Validation\ValidationException  Con el mensaje en `errors.discount_id`.
+     */
+    protected function validated_discount_id(Request $request)
+    {
+        $discount_id = ArticleOfferCashPriceHelper::normalize_discount_id($request->input('discount_id'));
+        $problem = ArticleOfferCashPriceHelper::linked_discount_problem($discount_id, $this->userId());
+
+        if (!is_null($problem)) {
+            throw ValidationException::withMessages(['discount_id' => [$problem]]);
+        }
+
+        return $discount_id;
     }
 
     /**
@@ -51,6 +76,7 @@ class ArticlePdfController extends Controller
     public function store(Request $request)
     {
         $request->validate($this->rules_article_pdf());
+        $discount_id = $this->validated_discount_id($request);
 
         $model = ArticlePdf::create([
             'nombre' => $request->nombre,
@@ -60,6 +86,8 @@ class ArticlePdfController extends Controller
             'motrar_fecha_impresion' => $request->boolean('motrar_fecha_impresion'),
             // Formato "pagando en efectivo o transferencia": apagado si el campo no viene.
             'mostrar_precio_efectivo' => $request->boolean('mostrar_precio_efectivo'),
+            // Descuento general vinculado al recuadro de efectivo: null si el campo no viene.
+            'discount_id' => $discount_id,
             'user_id' => $this->userId(),
         ]);
 
@@ -91,6 +119,7 @@ class ArticlePdfController extends Controller
         $model = ArticlePdf::where('user_id', $this->userId())->where('id', $id)->firstOrFail();
 
         $request->validate($this->rules_article_pdf());
+        $discount_id = $request->has('discount_id') ? $this->validated_discount_id($request) : null;
 
         $model->nombre = $request->nombre;
         $model->titulo = $request->titulo;
@@ -103,6 +132,10 @@ class ArticlePdfController extends Controller
          */
         if ($request->has('mostrar_precio_efectivo')) {
             $model->mostrar_precio_efectivo = $request->boolean('mostrar_precio_efectivo');
+        }
+        // Mismo criterio: un SPA viejo que no manda `discount_id` no puede borrar el vínculo.
+        if ($request->has('discount_id')) {
+            $model->discount_id = $discount_id;
         }
         $model->save();
 
