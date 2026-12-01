@@ -688,8 +688,13 @@ class Progreso_del_agente_en_el_chat_Test extends TestCase
         $pos_generando = $this->posicion_del_evento(function ($evento) {
             return array_key_exists('ai_progress', $evento['payload']['chat']) && $evento['payload']['chat']['ai_progress'] === 'generando';
         });
-        $pos_apagado = $this->posicion_del_evento(function ($evento) {
-            return array_key_exists('ai_progress', $evento['payload']['chat']) && is_null($evento['payload']['chat']['ai_progress']);
+        // El evento del entrante precede a la programación. El apagado tiene que corresponder al turno vigente.
+        $pos_apagado = $this->posicion_del_evento(function ($evento) use ($token) {
+            $chat_del_evento = $evento['payload']['chat'];
+
+            return $chat_del_evento['ai_schedule_token'] === $token
+                && array_key_exists('ai_progress', $chat_del_evento)
+                && is_null($chat_del_evento['ai_progress']);
         });
         $this->assertNotNull($pos_generando);
         $this->assertNotNull($pos_apagado, 'Tiene que salir un evento que apague la viñeta.');
@@ -1092,6 +1097,8 @@ class Progreso_del_agente_en_el_chat_Test extends TestCase
             'password'     => Hash::make('secret'),
         ]);
         $this->otorgar_agentes_ia($otro);
+        // Sanctum conserva el usuario del pedido anterior en el mismo proceso de pruebas.
+        $this->app['auth']->forgetGuards();
         $this->actingAs($otro, 'web');
 
         $this->getJson('api/whatsapp-chats/' . $chat->id)->assertStatus(404);

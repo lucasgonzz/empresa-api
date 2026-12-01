@@ -382,6 +382,8 @@ class Modo_inicial_de_chats_nuevos_Test extends TestCase
             ->assertJsonValidationErrors('ai_mode_default');
         $this->assertSame('manual', $this->fila_de_config()->ai_mode_default, 'Un valor inválido no pisa el guardado.');
 
+        // Cada petición real resuelve su usuario. La prueba reutiliza la aplicación y el guard de Sanctum.
+        $this->app['auth']->forgetGuards();
         $this->actingAs($this->empleado, 'web');
         $this->putJson('api/whatsapp-bot/config', ['ai_mode_default' => 'automatic'])->assertStatus(403);
         $this->assertSame('manual', $this->fila_de_config()->ai_mode_default, 'El empleado no puede cambiar el modo inicial.');
