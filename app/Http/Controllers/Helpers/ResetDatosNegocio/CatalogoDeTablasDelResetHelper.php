@@ -37,6 +37,8 @@ class CatalogoDeTablasDelResetHelper
      * @var array<int, string>
      */
     const TABLAS_A_VACIAR = [
+        // Detiene los lotes de compatibilidad antes de vaciar los artículos y su catálogo.
+        'vehicle_compatibility_imports',
         'acopio_article_deliveries', 'acopio_article_delivery_article', 'address_article', 'address_article_variant',
         'advises', 'afip_errors', 'afip_observations', 'afip_tickets', 'agente_consolidacion_estados',
         'agente_consolidacion_hallazgos', 'agente_consolidacion_memorias', 'agente_consolidaciones', 'ai_archivos',
@@ -55,7 +57,7 @@ class CatalogoDeTablasDelResetHelper
         'article_provider', 'article_provider_order', 'article_purchases', 'article_recipe', 'article_recipe_route',
         'article_sale', 'article_sale_modification_antes_de_actualizar', 'article_sale_modification_despues_de_actualizar',
         'article_sale_tax', 'article_size', 'article_surchage_blancos', 'article_surchages', 'article_tag',
-        'article_tienda_nube_order', 'article_variants', 'articles', 'articles_pre_imports', 'audit_logs',
+        'article_tienda_nube_order', 'article_variants', 'article_vehicle_compatibilities', 'articles', 'articles_pre_imports', 'audit_logs',
         'background_processes', 'bodegas', 'brands', 'budget_combo', 'budget_discount', 'budget_observations',
         'budget_order_production_status', 'budget_product_article_stocks', 'budget_product_deliveries',
         'budget_products', 'budget_promocion_vinoteca', 'budget_service', 'budget_surchage', 'budgets',
@@ -112,6 +114,7 @@ class CatalogoDeTablasDelResetHelper
         // quedaría con ids colgados, así que se vacía. Lo único que apunta a ella es el asistente de IA (lectura).
         // La columna demanda_no_satisfecha_* de purchase_suggestion_articles no necesita ajuste: la tabla ya se vacía.
         'unmet_demands',
+        'vehicle_models', 'vehicle_brands',
         'views',
         'whatsapp_chat_messages', 'whatsapp_chats',
     ];
@@ -255,6 +258,7 @@ class CatalogoDeTablasDelResetHelper
      */
     const CARPETAS_DE_ARCHIVOS = [
         'vender-items', 'provider_order_scans', 'asistente_imagenes', 'whatsapp', 'imported_files',
+        'vehicle-compatibility-imports',
     ];
 
     /**

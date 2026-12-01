@@ -132,6 +132,12 @@ class ExtencionEmpresaDescriptionSeeder extends Seeder
     {
         return [
             [
+                'slug' => \App\Http\Controllers\Helpers\VehicleCompatibilityHelper::EXTENSION,
+                'modulo' => 'Artículos y Tienda Online',
+                'en_desuso' => false,
+                'description' => ExtencionCompatibilidadVehiculosSeeder::DESCRIPTION,
+            ],
+            [
                 'slug'        => 'check_article_stock_en_vender',
                 'modulo'      => 'VENDER',
                 'en_desuso'   => false,
