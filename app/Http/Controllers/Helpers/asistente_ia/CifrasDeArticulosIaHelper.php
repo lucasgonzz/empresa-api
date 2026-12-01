@@ -56,7 +56,7 @@ class CifrasDeArticulosIaHelper
      * de venta» es el precio de un artículo y no tiene que quedar ignorado, por eso no cuenta cuando
      * viene después de «de ».
      */
-    const AJENAS = '/\b(vendiste|vendió|vendieron|(?<!de )ventas?|facturaste|facturó|facturación|cobraste|cobrado|recaudaste|saldo|debe|deben|debés|debes|adeudan|deuda|cuenta corriente|gastos?|pagaste|pagos?|ganancia|comisión)\b/iu';
+    const AJENAS = '/\b(vendiste|vendió|vendieron|(?<!de )ventas?|facturaste|facturó|facturación|cobraste|cobrado|recaudaste|saldo|debe|deuda|cuenta corriente|gastos?|pagaste|pagos?|ganancia|comisión)\b/iu';
 
     /** Una cantidad en formato argentino (punto de miles, coma decimal) o con punto decimal. */
     const NUMERO = '\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?';
