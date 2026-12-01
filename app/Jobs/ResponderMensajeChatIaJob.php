@@ -227,39 +227,24 @@ class ResponderMensajeChatIaJob implements ShouldQueue
         try {
             /*
              * Misión asistente-diario-20261201 (P4a): si el dueño sólo saluda («Buenas») y lo guardado de una tarea
-             * ya termina en una pregunta, el turno entrega lo guardado SOLO y no llama al modelo (que la volvía a
-             * escribir entera). Sólo se miran los pendientes cuando el mensaje es una cortesía.
+             * ya termina en una pregunta, se entrega lo guardado SOLO, sin llamar al modelo (la volvía a escribir).
              */
-            $pendientes_del_saludo = [];
-
             $texto_del_pedido = is_null($pedido) ? '' : (string) $pedido->contenido;
+            $pendientes_del_saludo = SaludoOAcuseIaHelper::es_saludo_o_acuse($texto_del_pedido)
+                ? EntregaDeResultadosDeTareasIaHelper::pendientes($conversation, $message) : [];
+            $solo_lo_guardado = EntregaDeResultadosDeTareasIaHelper::alcanza_con_lo_guardado($pendientes_del_saludo, $texto_del_pedido);
 
-            if (SaludoOAcuseIaHelper::es_saludo_o_acuse($texto_del_pedido)) {
-
-                $pendientes_del_saludo = EntregaDeResultadosDeTareasIaHelper::pendientes($conversation, $message);
+            if ($solo_lo_guardado) {
+                Log::info('ResponderMensajeChatIaJob: un saludo se contesta sólo con lo guardado de la tarea, sin llamar al modelo.', ['ai_message_id' => $message->id]);
             }
 
-            if (EntregaDeResultadosDeTareasIaHelper::alcanza_con_lo_guardado($pendientes_del_saludo, $texto_del_pedido)) {
+            $texto = $solo_lo_guardado ? '' : $service->responder($conversation, $message);
 
-                Log::info('ResponderMensajeChatIaJob: un saludo se contesta sólo con lo guardado de la tarea, sin llamar al modelo.', [
-                    'ai_message_id' => $message->id,
-                    'resultados'    => count($pendientes_del_saludo),
-                ]);
-
-                $texto = '';
-                $a_entregar = $pendientes_del_saludo;
-
-            } else {
-
-                $texto = $service->responder($conversation, $message);
-
-                /*
-                 * Enmienda 1 de agente-tareas-programadas (E1): si al dueño sólo le llegó la plantilla de una tarea, el
-                 * resultado va al principio de ESTA respuesta, así el historial y lo que lee el admin son lo mismo.
-                 */
-                $a_entregar = $service->resultados_a_entregar();
-            }
-
+            /*
+             * Enmienda 1 de agente-tareas-programadas (E1): si al dueño sólo le llegó la plantilla de una tarea, el
+             * resultado va al principio de ESTA respuesta, así el historial y lo que lee el admin son lo mismo.
+             */
+            $a_entregar = $solo_lo_guardado ? $pendientes_del_saludo : $service->resultados_a_entregar();
             $entrega = EntregaDeResultadosDeTareasIaHelper::armar($a_entregar, $texto);
             $texto = $entrega['texto'];
             $a_entregar = $entrega['entregadas']; // sólo los que entraron en el mensaje: esos se marcan mostrados
