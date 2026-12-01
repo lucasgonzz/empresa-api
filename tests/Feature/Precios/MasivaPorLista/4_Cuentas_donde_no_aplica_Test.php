@@ -19,8 +19,8 @@ use Illuminate\Support\Facades\DB;
  *
  * Hoy las claves por lista caen en la rama genérica y la masiva falla con "Unknown column".
  *
- * IMPORTANTE (PHP 7.4): no usar match, str_contains, nullsafe (?->), argumentos nombrados, union
- * types, promoción de constructor, readonly, enum ni #[...].
+ * IMPORTANTE (PHP 7.4): no usar sintaxis ni funciones de PHP 8 ni de PHP 8.1 (expresiones de
+ * comparación nuevas, operador de acceso seguro, argumentos nombrados, tipos unión, etc.).
  *
  * @group precios-masivos-listas
  */

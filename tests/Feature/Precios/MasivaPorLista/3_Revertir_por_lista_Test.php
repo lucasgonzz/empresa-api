@@ -14,8 +14,8 @@ namespace Tests\Feature\Precios\MasivaPorLista;
  * Hoy la masiva misma ya falla con "Unknown column", y la reversión tampoco tiene rama para estas
  * claves.
  *
- * IMPORTANTE (PHP 7.4): no usar match, str_contains, nullsafe (?->), argumentos nombrados, union
- * types, promoción de constructor, readonly, enum ni #[...].
+ * IMPORTANTE (PHP 7.4): no usar sintaxis ni funciones de PHP 8 ni de PHP 8.1 (expresiones de
+ * comparación nuevas, operador de acceso seguro, argumentos nombrados, tipos unión, etc.).
  *
  * @group precios-masivos-listas
  */

@@ -33,8 +33,8 @@ use Tests\Feature\Precios\RecalculoEnLote\RecalculoEnLoteTestCase;
  * cada test): el artículo cambiado queda en `pendientes_de_precio` y lo recalcula el motor de
  * siempre; este helper NO calcula precios.
  *
- * IMPORTANTE (PHP 7.4): no usar match, str_contains, nullsafe (?->), argumentos nombrados, union
- * types, promoción de constructor, readonly, enum ni #[...].
+ * IMPORTANTE (PHP 7.4): no usar sintaxis ni funciones de PHP 8 ni de PHP 8.1 (expresiones de
+ * comparación nuevas, operador de acceso seguro, argumentos nombrados, tipos unión, etc.).
  */
 abstract class MasivaPorListaTestCase extends RecalculoEnLoteTestCase
 {
