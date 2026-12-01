@@ -1743,15 +1743,60 @@ RULE;
             return $resultado;
         }
 
+        // Se evalúa sobre el texto del modelo, antes de sumarle el bloque.
+        $promesa_generica = $this->consulta_promise_is_generic((string) $resultado['body']);
+
         $resultado['body'] = $cuerpo_vacio ? $bloque : rtrim($resultado['body']) . "\n\n" . $bloque;
 
-        // Sólo la consulta de la red de seguridad (nota vacía) se descarta; cualquier otra marca queda como está.
-        if (! $hubo_otra_marca && $resultado['follow_up'] === 'consulta' && (string) $resultado['follow_up_note'] === '') {
+        // Sólo la consulta de la red de seguridad (nota vacía) y de promesa genérica se descarta; si la promesa
+        // nombra otro tema («lo del Rosé lo consulto…») se conserva: ante la duda, derivar.
+        if (! $hubo_otra_marca && $promesa_generica && $resultado['follow_up'] === 'consulta' && (string) $resultado['follow_up_note'] === '') {
             $resultado['follow_up']      = '';
             $resultado['follow_up_note'] = '';
         }
 
         return $resultado;
+    }
+
+    /**
+     * ¿La promesa «lo consulto y te confirmo» del cuerpo es genérica, o sea no nombra ningún tema propio? Toma las
+     * oraciones que matchean `CONSULTA_PROMISE_PATTERN` (y no son condicionales, igual que `promises_consulta`),
+     * les saca el verbo prometido y el «y te confirmo/aviso/respondo» y unas pocas palabras vacías; si en alguna
+     * queda una palabra con contenido («Rosé», «Malbec») la promesa es de otro tema y devuelve false.
+     *
+     * @param string $cuerpo Texto del modelo, sin marcas.
+     *
+     * @return bool true si ninguna promesa deja palabras con contenido (o no hay promesa).
+     */
+    private function consulta_promise_is_generic(string $cuerpo): bool
+    {
+        $oraciones = preg_split('/(?<=[.!?\n])\s+/u', $cuerpo);
+
+        if ($oraciones === false) {
+            return false;
+        }
+
+        // Palabras vacías que no cambian de qué trata la promesa.
+        $palabras_vacias = ['lo', 'la', 'eso', 'ya', 'te', 'me', 'voy', 'a', 'un', 'momento', 'entonces', 'igual', 'y', 'que', 'tambien', 'también', 'dejame', 'déjame', 'mismo'];
+
+        foreach ($oraciones as $oracion) {
+            if (! preg_match(self::CONSULTA_PROMISE_PATTERN, $oracion) || preg_match(self::CONSULTA_CONDITIONAL_PATTERN, $oracion)) {
+                continue;
+            }
+
+            // Se saca la frase prometida: el verbo y el «y te confirmo/aviso/respondo».
+            $resto = preg_replace('/\b(consulto|consultar(?:l[oae])?|consultamos|averiguo|averiguar(?:l[oae])?|averiguamos|verifico|verificar(?:l[oae])?|chequeo|chequear(?:l[oae])?)\b/iu', ' ', $oracion);
+            $resto = preg_replace('/\by\s+te\s+(confirmo|confirmamos|aviso|avisamos|respondo)\b/iu', ' ', (string) $resto);
+
+            // Palabras (letras y números) que quedan, sin las vacías.
+            preg_match_all('/[\p{L}\p{N}]+/u', mb_strtolower((string) $resto, 'UTF-8'), $palabras);
+
+            if (count(array_diff($palabras[0], $palabras_vacias)) > 0) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
