@@ -397,9 +397,11 @@ class SaleController extends Controller
          */
         $client_de_la_venta = $request->client_id ? Client::withTrashed()->find($request->client_id) : null;
 
-        $price_type_id = PriceTypeHelper::resolver_price_type_id_para_guardar($request->price_type_id, $client_de_la_venta, $this->user());
+        // Las preferencias de Vender y las listas pertenecen al mismo dueño.
+        $owner = $this->user();
+        $price_type_id = PriceTypeHelper::resolver_price_type_id_para_guardar($request->price_type_id, $client_de_la_venta, $owner);
 
-        if (is_null($price_type_id) && PriceTypeHelper::requiere_lista_de_precios($this->user())) {
+        if (is_null($price_type_id) && PriceTypeHelper::requiere_lista_de_precios($owner)) {
 
             Log::info('store sale: rechazada sin lista de precios (user_id '.$this->userId().', client_id '.$request->client_id.').');
 
@@ -419,11 +421,13 @@ class SaleController extends Controller
          * válido, y por qué un request que no habla del cobro no se rechaza— vive en el docblock
          * de PaymentMethodHelper.
          */
-        $error_metodo_de_pago = PaymentMethodHelper::validar_venta_nueva($request);
+        // La preferencia es del comercio, también cuando vende un empleado.
+        $account_as_payment = (bool) optional($owner)->cuenta_corriente_como_medio_de_pago;
+        $error_metodo_de_pago = PaymentMethodHelper::validar_venta_nueva($request, $account_as_payment);
 
         if (!is_null($error_metodo_de_pago)) {
 
-            Log::info('store sale: rechazada sin metodo de pago (user_id '.$this->userId().', client_id '.$request->client_id.').');
+            Log::info('store sale: rechazada por metodo de pago (user_id '.$this->userId().', client_id '.$request->client_id.').');
 
             return response()->json($error_metodo_de_pago, 422);
         }
@@ -991,11 +995,13 @@ class SaleController extends Controller
          * siempre); "de contado" se mira sobre lo que la venta va a tener después del update. Ver
          * PaymentMethodHelper.
          */
-        $error_metodo_de_pago = PaymentMethodHelper::validar_venta_actualizada($request, $sale_a_actualizar);
+        // Se valida según la configuración del dueño de la venta protegida por el candado.
+        $account_as_payment = (bool) optional($sale_a_actualizar->user)->cuenta_corriente_como_medio_de_pago;
+        $error_metodo_de_pago = PaymentMethodHelper::validar_venta_actualizada($request, $sale_a_actualizar, $account_as_payment);
 
         if (!is_null($error_metodo_de_pago)) {
 
-            Log::info('update sale id '.$id.': rechazado sin metodo de pago.');
+            Log::info('update sale id '.$id.': rechazado por metodo de pago.');
 
             return response()->json($error_metodo_de_pago, 422);
         }
@@ -1393,7 +1399,8 @@ class SaleController extends Controller
             }
 
             $model->updated_at                          = Carbon::now();
-            
+
+            SaleHelper::clear_previous_payments_for_current_account($model, $account_as_payment);
             $model->save();
 
             /*
