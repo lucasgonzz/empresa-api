@@ -229,6 +229,18 @@ class EjecucionPorTandasHelper
                     $aplicado = MasiveUpdateHelper::aplicar_modelos($masiva, $modelos);
                     $masiva->affected_count += $aplicado['afectados'];
                     $masiva->changes_count += $aplicado['cambios'];
+                    // Avisos de esta tanda (ej. Precio manual que el recálculo deshizo), sumados contador
+                    // a contador en el criterio. Va en la misma transacción que el cursor y la generación:
+                    // una entrega repetida de la tanda ya confirmada sale antes y no los duplica.
+                    if (!empty($aplicado['avisos'])) {
+                        if (!isset($criterio['avisos']) || !is_array($criterio['avisos'])) {
+                            $criterio['avisos'] = [];
+                        }
+                        foreach ($aplicado['avisos'] as $clave_de_aviso => $cantidad_de_aviso) {
+                            $criterio['avisos'][$clave_de_aviso] = (isset($criterio['avisos'][$clave_de_aviso]) ? (int) $criterio['avisos'][$clave_de_aviso] : 0)
+                                + (int) $cantidad_de_aviso;
+                        }
+                    }
                 }
                 $estado['cursor'] += count($ids);
                 $estado['generacion']++;
