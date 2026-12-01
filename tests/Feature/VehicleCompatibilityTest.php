@@ -112,7 +112,7 @@ class VehicleCompatibilityTest extends EmpresaTestCase
     {
         $this->enable_extension();
         $article = Article::query()->where('user_id', auth()->id())->firstOrFail();
-        $article->update(['user_id' => 987654321]);
+        DB::table('articles')->where('id', $article->id)->update(['user_id' => 987654321]);
         $this->getJson("/api/article/{$article->id}/vehicle-compatibilities")->assertNotFound();
         $this->getJson('/api/vehicle-compatibility-imports/987654321')->assertNotFound();
     }
@@ -120,9 +120,13 @@ class VehicleCompatibilityTest extends EmpresaTestCase
     /** Asigna la extensión únicamente al comerciante ficticio del test. */
     private function enable_extension(): void
     {
-        $extension = ExtencionEmpresa::firstOrCreate([
-            'slug' => 'compatibilidad_vehiculos',
-        ], ['name' => 'Compatibilidad de vehículos']);
+        $extension = ExtencionEmpresa::where('slug', 'compatibilidad_vehiculos')->first();
+        if ($extension === null) {
+            $extension = new ExtencionEmpresa();
+            $extension->slug = 'compatibilidad_vehiculos';
+            $extension->name = 'Compatibilidad de vehículos';
+            $extension->save();
+        }
 
         auth()->user()->extencions()->syncWithoutDetaching([$extension->id]);
     }
