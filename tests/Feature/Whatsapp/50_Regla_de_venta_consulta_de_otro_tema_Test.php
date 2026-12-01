@@ -187,4 +187,46 @@ class Regla_de_venta_consulta_de_otro_tema_Test extends TestCase
         $this->assertStringEndsWith("Nuestra regla de venta:\n" . self::REGLA, $respuesta->body);
         $this->assertSame('consulta', $respuesta->ai_follow_up);
     }
+
+    /**
+     * (5) «Del Rosé no tengo precio. Lo consulto y te confirmo.»: la otra oración nombra el tema, se conserva.
+     *
+     * @group whatsapp
+     * @test
+     */
+    public function test_oracion_con_dato_mas_promesa_generica_conserva_la_consulta()
+    {
+        $respuesta = $this->responder_con('¿Se vende por caja? ¿Y el Rosé?', "Del Rosé no tengo precio. Lo consulto y te confirmo.\n[CONSULTA:regla de venta]");
+
+        $this->assertStringEndsWith("Nuestra regla de venta:\n" . self::REGLA, $respuesta->body);
+        $this->assertSame('consulta', $respuesta->ai_follow_up, 'La consulta no puede perderse.');
+    }
+
+    /**
+     * (6) «No tengo el Rosé en la lista. Lo consulto y te confirmo.»: se conserva.
+     *
+     * @group whatsapp
+     * @test
+     */
+    public function test_no_tengo_el_producto_mas_promesa_generica_conserva_la_consulta()
+    {
+        $respuesta = $this->responder_con('¿Se vende por caja? ¿Y el Rosé?', "No tengo el Rosé en la lista. Lo consulto y te confirmo.\n[CONSULTA:regla de venta]");
+
+        $this->assertStringEndsWith("Nuestra regla de venta:\n" . self::REGLA, $respuesta->body);
+        $this->assertSame('consulta', $respuesta->ai_follow_up, 'La consulta no puede perderse.');
+    }
+
+    /**
+     * (7) «Dale, lo consulto y te confirmo.»: cualquier palabra con contenido conserva la consulta (ante la duda, derivar).
+     *
+     * @group whatsapp
+     * @test
+     */
+    public function test_saludo_mas_promesa_conserva_la_consulta()
+    {
+        $respuesta = $this->responder_con('¿Se vende por caja?', "Dale, lo consulto y te confirmo.\n[CONSULTA:regla de venta]");
+
+        $this->assertStringEndsWith("Nuestra regla de venta:\n" . self::REGLA, $respuesta->body);
+        $this->assertSame('consulta', $respuesta->ai_follow_up, 'La consulta no puede perderse.');
+    }
 }
