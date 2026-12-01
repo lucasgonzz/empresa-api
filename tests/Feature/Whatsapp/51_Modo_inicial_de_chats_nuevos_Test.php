@@ -46,7 +46,7 @@ use Tests\TestCase;
  * 🔴 Con `Queue::fake()` la demora de 30 s del agente queda observable (con `QUEUE_CONNECTION=sync` correría inline) y
  * todo `Http::fake([...])` lleva stub `'*'` al final: en Laravel 8 una request sin stub sale a la red de verdad.
  *
- * PHP 7.4 (nada de `?->`, `match` ni `str_contains`).
+ * Compatible con PHP 7.4.
  */
 class Modo_inicial_de_chats_nuevos_Test extends TestCase
 {

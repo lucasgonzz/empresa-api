@@ -49,7 +49,7 @@ use Tests\TestCase;
  * job se corre A MANO (`correr_job`) con el token que se quiera probar. Todo `Http::fake([...])` lleva stub `'*'` al
  * final: en Laravel 8 una request sin stub sale a la red de verdad. El reloj queda fijo (`Carbon::setTestNow`).
  *
- * PHP 7.4 (nada de `?->`, `match` ni `str_contains`).
+ * Compatible con PHP 7.4.
  */
 class Progreso_del_agente_en_el_chat_Test extends TestCase
 {
