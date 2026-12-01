@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Jobs\ImportVehicleCompatibility;
 use App\Models\Article;
 use App\Models\ExtencionEmpresa;
+use App\Models\User;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
@@ -34,7 +35,7 @@ class VehicleCompatibilityTest extends EmpresaTestCase
         $this->getJson("/api/article/{$id}/vehicle-compatibilities")->assertForbidden();
         $this->postJson('/api/vehicle-compatibility-imports', [])->assertForbidden();
         $this->assertDatabaseMissing('article_vehicle_compatibilities', ['article_id' => $id]);
-        $response->assertJsonMissingPath('model.vehicle_compatibilities');
+        $this->assertArrayNotHasKey('vehicle_compatibilities', $response->json('model'));
     }
 
     /** Guarda el catálogo compartido, conserva el campo omitido y permite vaciar las filas. */
@@ -97,10 +98,10 @@ class VehicleCompatibilityTest extends EmpresaTestCase
         $this->app->call([$job, 'handle']);
         $this->app->call([$job, 'handle']);
 
-        $this->getJson("/api/vehicle-compatibility-imports/{$id}")->assertOk()
+        $status = $this->getJson("/api/vehicle-compatibility-imports/{$id}")->assertOk()
             ->assertJsonPath('status', 'completed')->assertJsonPath('processed', 3)
-            ->assertJsonPath('imported', 2)->assertJsonPath('errors.0.row', 3)
-            ->assertJsonMissingPath('file_path');
+            ->assertJsonPath('imported', 2)->assertJsonPath('errors.0.row', 3);
+        $this->assertArrayNotHasKey('file_path', $status->json());
         $this->assertDatabaseHas('article_vehicle_compatibilities', ['article_id' => $first_id, 'year_from' => 2010]);
         $this->assertDatabaseHas('article_vehicle_compatibilities', ['article_id' => $second_id, 'year_from' => 2011]);
         $this->assertSame(1, DB::table('vehicle_brands')->where('user_id', auth()->id())->where('normalized_name', 'ford')->count());
@@ -112,7 +113,8 @@ class VehicleCompatibilityTest extends EmpresaTestCase
     {
         $this->enable_extension();
         $article = Article::query()->where('user_id', auth()->id())->firstOrFail();
-        DB::table('articles')->where('id', $article->id)->update(['user_id' => 987654321]);
+        $foreign_owner = User::factory()->create();
+        DB::table('articles')->where('id', $article->id)->update(['user_id' => $foreign_owner->id]);
         $this->getJson("/api/article/{$article->id}/vehicle-compatibilities")->assertNotFound();
         $this->getJson('/api/vehicle-compatibility-imports/987654321')->assertNotFound();
     }
