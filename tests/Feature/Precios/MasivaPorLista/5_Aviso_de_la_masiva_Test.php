@@ -69,7 +69,8 @@ class Aviso_de_la_masiva_Test extends MasivaPorListaTestCase
     }
 
     /**
-     * "#número nombre" de un artículo, el renglón con el que lo lista el aviso.
+     * "#número nombre" de un artículo, el renglón con el que lo lista el aviso. Sin número (null o
+     * vacío) el renglón es sólo el nombre.
      *
      * @param  \App\Models\Article $articulo
      * @return string
@@ -77,6 +78,10 @@ class Aviso_de_la_masiva_Test extends MasivaPorListaTestCase
     protected function renglon($articulo)
     {
         $fila = DB::table('articles')->where('id', $articulo->id)->first();
+
+        if ($fila->num === null || trim((string) $fila->num) === '') {
+            return $fila->name;
+        }
 
         return '#' . $fila->num . ' ' . $fila->name;
     }
