@@ -6,6 +6,7 @@ use App\Http\Controllers\Pdf\ArticleOfferSheetPdf;
 use App\Models\ArticlePdf;
 use App\Models\CurrentAcountPaymentMethod;
 use App\Models\CurrentAcountPaymentMethodDiscount;
+use App\Models\Discount;
 use App\Models\Iva;
 use App\Models\PriceType;
 use App\Models\User;
@@ -160,6 +161,24 @@ abstract class CartelPrecioEfectivoTestCase extends TestCase
             'position'   => 1,
             'user_id'    => $dueno->id,
         ));
+    }
+
+    /**
+     * Un descuento de la pantalla "Descuentos" (soporte-t173-m52). Por defecto es GENERAL (sin cliente).
+     *
+     * @param  \App\Models\User  $dueno
+     * @param  float|int          $porcentaje
+     * @param  array              $atributos  Pisa los valores por defecto (ej. `client_id`).
+     * @return \App\Models\Discount
+     */
+    protected function crear_descuento($dueno, $porcentaje, array $atributos = array())
+    {
+        return Discount::create(array_merge(array(
+            'num'        => 1,
+            'name'       => 'zz Contado',
+            'percentage' => $porcentaje,
+            'user_id'    => $dueno->id,
+        ), $atributos));
     }
 
     /**

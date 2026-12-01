@@ -74,6 +74,13 @@ class Kernel extends HttpKernel
              * el acceso maestro, el de soporte y `api/admin-sync/*`.
              */
             \App\Http\Middleware\BloqueoPorActualizacion::class,
+            /**
+             * Bloqueo administrativo del sistema (misión cobranza-sincronia-y-bloqueo, 30/11/2026): si el admin
+             * bloqueó al dueño, cierra la sesión (del dueño y de sus empleados) y contesta el 403
+             * `sistema_bloqueado`. Va al final, después de BloqueoPorActualizacion, por el mismo motivo (necesita la
+             * sesión de Sanctum); saltea el acceso maestro, el de soporte y `api/admin-sync/*`.
+             */
+            \App\Http\Middleware\SistemaBloqueado::class,
         ],
     ];
 
