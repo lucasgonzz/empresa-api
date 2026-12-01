@@ -57,6 +57,8 @@ class User extends Authenticatable
         'email_verified_at' => 'datetime',
         'current_acount_consulta' => 'array',
         'vender_exigir_eleccion_medio_pago' => 'boolean',
+        'recargos_en_precios_personalizados' => 'boolean',
+        'cuenta_corriente_como_medio_de_pago' => 'boolean',
         // Bloqueo administrativo del sistema y marcas de cobro de la mensualidad (misión cobranza-sincronia-y-bloqueo).
         // Las tres marcas `mensualidad_tiene_*` NO llevan cast a propósito: son nullable (null = el admin todavía no
         // decidió, se cobra por conteo vivo) y el cast `boolean` convertiría null en false. Las lee MensualidadHelper.
