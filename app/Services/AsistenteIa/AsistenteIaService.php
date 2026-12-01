@@ -958,7 +958,9 @@ class AsistenteIaService
          * mensaje: «Sí, tal cual…», «Si, no me preguntes tantas veces»—.
          */
         $confirma_en_whatsapp = $assistant_message->confirma_por_texto() && $con_acciones && is_null($confirmacion_determinista)
-            && $this->empieza_con_un_si($this->pedido_de_la_persona($conversation, $assistant_message));
+            && ($this->empieza_con_un_si($this->pedido_de_la_persona($conversation, $assistant_message))
+                // Misión asistente-diario-20261201 (P1): también si contesta con el nombre una aclaración de carga.
+                || $this->responde_a_una_aclaracion_de_carga($conversation, $assistant_message));
 
         /* Las herramientas que el modelo pidió en este turno, en orden: rastro para el log de la guarda. */
         $herramientas_pedidas = [];
@@ -5290,7 +5292,10 @@ CONFIRMACION;
 
             $anterior = $this->respuesta_anterior_del_asistente($conversation, $assistant_message);
 
-            if (is_null($anterior) || ! CargaSinPropuestaIaHelper::termina_pidiendo_confirmar((string) $anterior->contenido)) {
+            // Misión asistente-diario-20261201 (P1): la aclaración de un pedido de carga también cuenta.
+            if (is_null($anterior)
+                || (! CargaSinPropuestaIaHelper::termina_pidiendo_confirmar((string) $anterior->contenido)
+                    && ! $this->responde_a_una_aclaracion_de_carga($conversation, $assistant_message))) {
                 return '';
             }
         }
@@ -5352,6 +5357,34 @@ CONFIRMACION;
         }
 
         return '';
+    }
+
+    /**
+     * true si el mensaje de la persona contesta una ACLARACIÓN del asistente a un pedido de carga
+     * («Sumale 6 unidades» → «¿Las 6 van a X?» → «Si» / «X»). Misión asistente-diario-20261201 (P1): D1 sólo
+     * dejaba correr la guarda de la carga dada por hecha si la respuesta anterior pedía confirmar; la
+     * aclaración también lleva a una carga, y ahí el «Quedó cargado» sin acción es la misma mentira.
+     *
+     * @param  AiConversation  $conversation
+     * @param  AiMessage  $assistant_message
+     * @return bool
+     */
+    protected function responde_a_una_aclaracion_de_carga(AiConversation $conversation, AiMessage $assistant_message): bool
+    {
+        $anterior = $this->respuesta_anterior_del_asistente($conversation, $assistant_message);
+
+        if (is_null($anterior)) {
+            return false;
+        }
+
+        /* El mensaje de la persona al que contestó esa respuesta anterior. */
+        $pedido_anterior = (string) AiMessage::where('ai_conversation_id', $conversation->id)
+                                             ->where('rol', 'user')
+                                             ->where('id', '<', $anterior->id)
+                                             ->orderBy('id', 'DESC')
+                                             ->value('contenido');
+
+        return CargaSinPropuestaIaHelper::aclara_una_carga_pedida((string) $anterior->contenido, $pedido_anterior);
     }
 
     /**

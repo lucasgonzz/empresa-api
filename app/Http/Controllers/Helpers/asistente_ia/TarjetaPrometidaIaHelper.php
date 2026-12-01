@@ -1625,6 +1625,18 @@ class TarjetaPrometidaIaHelper
             return 'quedo';
         }
 
+        /*
+         * Misión asistente-diario-20261201 (P1): «El DESCONFIADO VERMUT pasó de 0 a 6 unidades.» cuenta lo que
+         * quedó cargado sin decir «quedó». Sólo la afirmación (no la pregunta) y sin plata: «El precio pasó de
+         * $100 a $120 en la última lista» es otra cosa.
+         */
+        if (! self::es_pregunta($oracion)
+            && strpos($normalizada, '$') === false
+            && preg_match('/\bpaso de \d+(?:[.,]\d+)? a \d+(?:[.,]\d+)?\b/u', $normalizada)) {
+
+            return 'quedo';
+        }
+
         if (self::oracion_promete_una_carga($minuscula, $normalizada, $anterior)) {
 
             return 'promesa';
