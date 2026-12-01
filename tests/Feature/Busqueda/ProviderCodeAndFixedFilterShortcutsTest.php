@@ -2,9 +2,11 @@
 
 namespace Tests\Feature\Busqueda;
 
+use App\Models\Address;
 use App\Models\Article;
 use App\Models\ArticleVariant;
 use App\Models\Category;
+use App\Models\Client;
 use App\Models\ExtencionEmpresa;
 use App\Models\Iva;
 use App\Models\Provider;
@@ -347,6 +349,32 @@ class ProviderCodeAndFixedFilterShortcutsTest extends BusquedaTestCase
             $response = $this->postJson($route, ['query_value' => '', 'extra_filters' => $filters])->assertOk();
             $this->assertSame([$target->id], $this->ids($response, 'vender'));
         }
+    }
+
+    /** El atajo de sucursal busca por la etiqueta que muestra Vender al elegir un cliente. */
+    public function test_branch_shortcut_filters_clients_by_visible_street_label(): void
+    {
+        // Las dos sucursales y sus clientes pertenecen al mismo comercio.
+        $center = Address::create(['street' => 'Belgrano Centro', 'user_id' => $this->owner->id]);
+        $north = Address::create(['street' => 'Belgrano Norte', 'user_id' => $this->owner->id]);
+        $client = Client::create([
+            'name' => 'Cliente del centro',
+            'address_id' => $center->id,
+            'user_id' => $this->owner->id,
+        ]);
+        Client::create([
+            'name' => 'Cliente del norte',
+            'address_id' => $north->id,
+            'user_id' => $this->owner->id,
+        ]);
+
+        $response = $this->postJson('/api/global-search/client', $this->payload_global_search([
+            'query_value' => 'cliente',
+            'props' => ['name'],
+            'extra_filters' => [['key' => 'address_id', 'operator' => 'relation_contains', 'value' => 'CENTRO']],
+        ]))->assertOk()->assertJsonPath('models.total', 1);
+
+        $this->assertSame([$client->id], $this->ids($response));
     }
 
     /** Devuelve la configuración regular de un filtro fijo con un atajo opcional. */
