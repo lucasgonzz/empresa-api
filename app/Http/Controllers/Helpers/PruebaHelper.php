@@ -692,6 +692,18 @@ class PruebaHelper
     }
 
     /**
+     * El canal que viaja en `datos.canal` de los hitos del agente: `whatsapp` si el mensaje es de WhatsApp y
+     * `sistema` para todo lo demás (panel, `mcp`, `app`, sin dato).
+     *
+     * @param string|null $canal El `canal` del AiMessage.
+     * @return string 'whatsapp' | 'sistema'
+     */
+    public static function canal_para_el_hito($canal)
+    {
+        return (string) $canal === 'whatsapp' ? 'whatsapp' : 'sistema';
+    }
+
+    /**
      * Lo que el negocio TIENE de verdad, independiente de los hitos (que sólo dicen qué hizo por primera vez):
      * `{articulos}` = artículos activos y sin borrar del dueño, sin contar los de la semilla de ejemplo. El
      * admin lo usa para no pedirle «cargá artículos» a quien ya los cargó por otro camino.

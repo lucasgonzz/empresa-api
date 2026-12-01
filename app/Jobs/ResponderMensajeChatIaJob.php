@@ -6,6 +6,7 @@ use App\Events\ChatIaMensajeActualizado;
 use App\Exceptions\AsistenteIaException;
 use App\Http\Controllers\AdminSync\AsistenteController;
 use App\Http\Controllers\Helpers\UserHelper;
+use App\Http\Controllers\Helpers\PruebaHelper;
 use App\Http\Controllers\Helpers\PruebaHitosHelper;
 use App\Http\Controllers\Helpers\asistente_ia\AccionesIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ArchivosAdjuntosIaHelper;
@@ -164,12 +165,6 @@ class ResponderMensajeChatIaJob implements ShouldQueue
          */
         $owner = User::find($conversation->user_id);
 
-        // Hito de la prueba gratuita (C2, misión prueba-experiencia-empresa): el negocio le habló al agente,
-        // por el chat del sistema o por WhatsApp. Cero costo fuera de una prueba.
-        if ($owner) {
-            PruebaHitosHelper::emitir('prueba.agente', ['id' => (int) $message->id], (int) $owner->id);
-        }
-
         if (!$owner || !UserHelper::hasExtencion('agentes_ia', $owner)) {
             $this->marcar_error(
                 $message,
@@ -293,6 +288,22 @@ class ResponderMensajeChatIaJob implements ShouldQueue
             }
 
             $message->save();
+
+            /*
+             * Hito de la prueba gratuita (C2, misión prueba-experiencia-empresa; movido acá por
+             * seguimiento-implementacion-contextual, CA31): `prueba.agente` es una consulta EFECTIVA al agente.
+             * Antes salía al arrancar el job, así que contaba un turno sin extensión `agentes_ia` o que terminaba
+             * en error. Ahora sólo llega acá el turno que pasó la guarda de la extensión, tuvo credenciales, no
+             * fue la respuesta fija de un audio sin transcribir y se guardó `listo`; y un turno cortado (`listo`
+             * pero con el detalle técnico en `error_mensaje`) tampoco cuenta. El `catch` de abajo cubre los que
+             * fallan, que nunca llegan a esta línea. Cero costo fuera de una prueba.
+             */
+            if (is_null($message->error_mensaje)) {
+                PruebaHitosHelper::emitir('prueba.agente', [
+                    'id'    => (int) $message->id,
+                    'canal' => PruebaHelper::canal_para_el_hito($message->canal),
+                ], (int) $owner->id);
+            }
 
             /* Guardada la respuesta, esos resultados quedan mostrados (si el turno falla, no se marcan). */
             EntregaDeResultadosDeTareasIaHelper::marcar_mostradas($a_entregar);
