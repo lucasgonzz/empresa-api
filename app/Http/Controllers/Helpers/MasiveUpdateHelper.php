@@ -11,6 +11,7 @@ use App\Http\Controllers\Helpers\article\ArticlePricesHelper;
 use App\Http\Controllers\Helpers\article\ArticleProviderDiscountHelper;
 use App\Http\Controllers\Helpers\article\StockMinimoMaximoEnMasivaHelper;
 use App\Http\Controllers\Helpers\article\precios\PrecioFinalEnMasivaHelper;
+use App\Http\Controllers\Helpers\article\precios\PrecioPorListaEnMasivaHelper;
 use App\Http\Controllers\Helpers\article\precios\RecalculoDePreciosEnLote;
 use App\Http\Controllers\Helpers\combo\ComboCalculadoHelper;
 use App\Http\Controllers\Stock\StockMovementController;
@@ -728,6 +729,14 @@ class MasiveUpdateHelper
         $memoria_de_la_corrida = CatalogoPorListaHelper::nueva_memoria_de_corrida();
 
         /*
+         * «Precio final» con otras listas (misión precios-masivos-listas, ronda 3): el precio manual de la
+         * lista va DESPUÉS del margen del artículo, así gana el precio manual en cualquier orden de envío.
+         */
+        if ($model_name == 'article') {
+            $update_form = PrecioPorListaEnMasivaHelper::ordenar_formulario($update_form, $user_del_comercio, $memoria_de_la_corrida);
+        }
+
+        /*
          * Articulos que ya tienen sus cambios guardados y a los que les falta el precio (mision
          * recalculo-precios-motor-rapido, 28/9/2026). Ver recalcular_precios_de_la_masiva(): el
          * setFinalPrice() por articulo paso a correr en tandas con el motor en bloque.
@@ -788,6 +797,8 @@ class MasiveUpdateHelper
             foreach ($update_form as $form) {
                 $change = self::apply_form_change($model, $form, $user_del_comercio, $masive_update->employee_id, $memoria_de_la_corrida);
                 if ($change) {
+                    // Si el precio vació el margen, `margen_anterior` es el de ANTES de la masiva (no el de otra tarjeta).
+                    $change = PrecioPorListaEnMasivaHelper::con_margen_de_antes_de_la_masiva($change, $article_changes);
                     $model_had_changes = true;
                     $changes_count++;
                     $change_payload = [
@@ -796,6 +807,17 @@ class MasiveUpdateHelper
                         'operation' => $change['operation'],
                         'form_key' => $change['form_key'],
                     ];
+                    /*
+                     * Margen / precio manual por lista (misión precios-masivos-listas): el cambio trae
+                     * cómo estaba la fila del pivote para poder revertirla. El historial lo ignora.
+                     */
+                    if (isset($change['pivot_anterior'])) {
+                        $change_payload['pivot_anterior'] = $change['pivot_anterior'];
+                    }
+                    // Precio manual de «Precio final» con otras listas: el margen que se vació, para la reversión.
+                    if (array_key_exists('margen_anterior', $change)) {
+                        $change_payload['margen_anterior'] = $change['margen_anterior'];
+                    }
                     if ($model_name == 'article') {
                         $article_changes[$change['prop_key']] = $change_payload;
 
@@ -1528,6 +1550,33 @@ class MasiveUpdateHelper
         }
 
         /*
+         * "Margen de ganancia / precio manual de la lista X" (misión precios-masivos-listas,
+         * 1/12/2026): `{increment|decrement|set}_{percentage_gain|price}_lista_{id}` vive en el pivote
+         * `article_price_type`, no en `articles`. Rama propia y antes de las genéricas (darían "Unknown
+         * column"). Valida negocio y lista, escribe sólo el pivote (el motor recalcula el precio en la
+         * tanda) y deja `pivot_anterior` para la reversión. Detalle en PrecioPorListaEnMasivaHelper.
+         */
+        if (PrecioPorListaEnMasivaHelper::es_clave_de_masiva($form['key'])) {
+            return PrecioPorListaEnMasivaHelper::aplicar_en_masiva($model, $form, $owner, $memoria_de_la_corrida);
+        }
+
+        /*
+         * «Precio manual» de la lista «Precio final» con otras listas (misión precios-masivos-listas, ronda 2):
+         * la SPA le arma a esa lista las tarjetas con las claves globales `set_price` / `increment_price` /
+         * `decrement_price`. Sólo en una cuenta con listas por artículo Y con la lista «Precio final», fijar
+         * el precio vacía el margen del artículo (como la ficha) y un % sólo toca a los que ya tienen precio
+         * manual. Fuera de ese contexto no interviene y siguen las ramas genéricas de siempre. Si da false,
+         * que la resuelva la rama genérica. Detalle en PrecioPorListaEnMasivaHelper.
+         */
+        if (PrecioPorListaEnMasivaHelper::es_precio_global_con_precio_final($model, $form, $owner, $memoria_de_la_corrida)) {
+            $cambio_de_precio = PrecioPorListaEnMasivaHelper::aplicar_precio_global_con_precio_final($model, $form, $memoria_de_la_corrida);
+
+            if ($cambio_de_precio !== false) {
+                return $cambio_de_precio;
+            }
+        }
+
+        /*
          * "Precio final sube/baja X %" (misión asistente-masiva-precio-manual, 10/10/2026): no es una
          * columna sino el precio que se cobra, así que tiene su propia rama. La palanca se decide por
          * artículo, con el comercio: en uno de precio manual sube ese precio; donde el margen no mueve
@@ -1795,6 +1844,9 @@ class MasiveUpdateHelper
 
             $revert_changes = [];
 
+            // Listas cuyo pivote ya se restauró en ESTE artículo (ver la rama de abajo).
+            $listas_restauradas = [];
+
             foreach ($changes as $prop_key => $change) {
                 /*
                  * array_key_exists y no isset (tanda correctivos 2408, ítem 6): isset da false
@@ -1819,6 +1871,26 @@ class MasiveUpdateHelper
 
                     if (!is_null($revertido)) {
                         $revert_changes[$prop_key] = $revertido;
+                    }
+                    continue;
+                }
+
+                /*
+                 * Espejo de la rama por lista de apply_form_change() (misión precios-masivos-listas):
+                 * se restaura el `pivot_anterior` de la fila. Con margen Y precio manual de la MISMA lista
+                 * en una masiva, vale el del PRIMER cambio registrado (el estado de antes de la masiva) y
+                 * los demás de esa lista se saltean, o quedaría el estado intermedio.
+                 */
+                if (PrecioPorListaEnMasivaHelper::es_prop_key($prop_key)) {
+                    $lista_id = PrecioPorListaEnMasivaHelper::lista_del_prop_key($prop_key);
+
+                    if (!isset($listas_restauradas[$lista_id])) {
+                        $listas_restauradas[$lista_id] = true;
+                        $revertido = PrecioPorListaEnMasivaHelper::revertir_en_masiva($model, $prop_key, $change, $user_del_comercio, $memoria_de_la_corrida);
+
+                        if (!is_null($revertido)) {
+                            $revert_changes[$prop_key] = $revertido;
+                        }
                     }
                     continue;
                 }
@@ -1870,6 +1942,8 @@ class MasiveUpdateHelper
                 }
 
                 $model->{$prop_key} = $change['old'];
+                // Si ese cambio de precio vació el margen del artículo, vuelve también el margen.
+                PrecioPorListaEnMasivaHelper::restaurar_margen_anterior($model, $prop_key, $change);
                 $revert_changes[$prop_key] = [
                     'old' => $old_before_revert,
                     'new' => $change['old'],
@@ -2295,6 +2369,22 @@ class MasiveUpdateHelper
                     'parrafos' => $parrafos,
                 ],
             ];
+
+            /*
+             * Qué cambió y en cuáles artículos (misión precios-masivos-listas): sólo en la actualización
+             * de artículos; "Resultado" queda como está. Si falla armarlo, el aviso sale igual.
+             */
+            if ($es_de_articulos && !$is_revert) {
+                try {
+                    $secciones = $sin_cambios
+                        ? PrecioPorListaEnMasivaHelper::seccion_de_lo_que_se_pidio($masive_update)
+                        : PrecioPorListaEnMasivaHelper::secciones_de_lo_que_cambio($masive_update);
+
+                    $info_to_show = array_merge($info_to_show, $secciones);
+                } catch (\Throwable $e) {
+                    Log::warning('MasiveUpdateHelper: no se pudo armar el detalle del aviso de la masiva ' . $masive_update->id . ': ' . $e->getMessage());
+                }
+            }
 
             $entendido_button = [
                 'btn_text' => 'Entendido',
