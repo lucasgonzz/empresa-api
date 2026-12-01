@@ -585,10 +585,13 @@ class PrecioPorListaEnMasivaHelper
             return [];
         }
 
-        // Los primeros 10 por número (orden determinístico), con "#número nombre".
+        // Los primeros 10 (orden determinístico): primero los que tienen número, de menor a mayor,
+        // y después los que no lo tienen (la columna admite null), desempatando siempre por id.
+        // Con número el renglón es "#número nombre"; sin número, sólo el nombre.
         $articulos = DB::table('masive_update_article as m')
                         ->join('articles as a', 'a.id', '=', 'm.article_id')
                         ->where('m.masive_update_id', $masive_update->id)
+                        ->orderByRaw('a.num IS NULL')
                         ->orderBy('a.num')
                         ->orderBy('a.id')
                         ->limit(self::ARTICULOS_EN_EL_AVISO)
@@ -597,7 +600,10 @@ class PrecioPorListaEnMasivaHelper
         $renglones = [];
 
         foreach ($articulos as $articulo) {
-            $renglones[] = '#' . $articulo->num . ' ' . $articulo->name;
+            // Sin número (null o vacío) no se arma el "# " con el numeral vacío.
+            $tiene_numero = $articulo->num !== null && trim((string) $articulo->num) !== '';
+
+            $renglones[] = $tiene_numero ? '#' . $articulo->num . ' ' . $articulo->name : $articulo->name;
         }
 
         if ($total > self::ARTICULOS_EN_EL_AVISO) {
