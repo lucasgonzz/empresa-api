@@ -53,8 +53,7 @@ use Illuminate\Support\Facades\Log;
  * de toda masiva de artículos (MasiveUpdateHelper::notify_result()), que se agregan después de la
  * sección "Resultado" sin tocarla.
  *
- * IMPORTANTE (PHP 7.4): no usar match, str_contains, nullsafe (?->), argumentos nombrados, union
- * types, promoción de constructor, readonly, enum ni #[...].
+ * IMPORTANTE: el código es de PHP 7.4 (nada de la sintaxis nueva de PHP 8).
  */
 class PrecioPorListaEnMasivaHelper
 {
