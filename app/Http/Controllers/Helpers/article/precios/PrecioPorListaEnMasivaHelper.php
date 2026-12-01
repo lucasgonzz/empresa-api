@@ -49,6 +49,13 @@ use Illuminate\Support\Facades\Log;
  *
  * La reversión restaura el `pivot_anterior` que cada cambio dejó en el historial (changes_json).
  *
+ * LA LISTA «PRECIO FINAL» CON OTRAS LISTAS (ronda 2 de la misión). Esa lista no usa las claves por
+ * lista: sus tarjetas mandan las globales `set_price`, `increment_price` y `decrement_price`. Para que
+ * el «Precio manual» de esa lista haga lo mismo que la ficha (que al fijarlo VACÍA el margen del
+ * artículo, ArticlePriceTypeHelper::write_through_precio_final()), este helper también atiende esas
+ * tres claves, SÓLO cuando el negocio carga el precio por lista Y tiene la lista «Precio final»
+ * (ver es_precio_global_con_precio_final()). Fuera de ese contexto no interviene.
+ *
  * Además arma las secciones "Qué cambió", "Artículos actualizados" y "Qué se pidió" del aviso final
  * de toda masiva de artículos (MasiveUpdateHelper::notify_result()), que se agregan después de la
  * sección "Resultado" sin tocarla.
@@ -65,6 +72,9 @@ class PrecioPorListaEnMasivaHelper
 
     /** Tolerancia para decir que dos números son el mismo (el pivote guarda dos decimales). */
     const TOLERANCIA = 0.005;
+
+    /** Claves globales del precio manual del artículo, que son las tarjetas de la lista «Precio final». */
+    const CLAVES_DE_PRECIO_GLOBAL = ['set_price', 'increment_price', 'decrement_price'];
 
     /** Cuántos artículos se listan por nombre en el aviso. */
     const ARTICULOS_EN_EL_AVISO = 10;
@@ -241,6 +251,136 @@ class PrecioPorListaEnMasivaHelper
         ]);
 
         return self::cambio($clave, 'price_lista_' . $price_type_id, $precio_manual, $nuevo, $operacion, $pivot_anterior);
+    }
+
+    // =========================================================================================
+    // «Precio manual» de la lista «Precio final» (claves globales) cuando hay otras listas
+    // =========================================================================================
+
+    /**
+     * Si esta clave del `update_form` es el «Precio manual» de la lista «Precio final» de un negocio
+     * con otras listas: una de las tres claves globales del precio, con un valor utilizable, sobre un
+     * artículo, y el dueño carga el precio por lista en el artículo (MargenesPorListaIaHelper::aplica())
+     * y tiene la lista «Precio final». Un "Setear" con valor cero o negativo no entra: sigue por la
+     * rama de siempre.
+     *
+     * Se resuelve una vez por dueño y corrida (memoria de la corrida).
+     *
+     * @param  mixed                  $model    El modelo de la masiva (sólo un artículo entra).
+     * @param  array                  $form     Un ítem del `update_form`.
+     * @param  \App\Models\User|null  $owner    Dueño de la masiva (en la cola no hay sesión).
+     * @param  \ArrayObject|null      $memoria  Memoria de ESTA corrida.
+     * @return bool
+     */
+    public static function es_precio_global_con_precio_final($model, array $form, $owner = null, $memoria = null)
+    {
+        if (!($model instanceof Article) || !isset($form['key']) || !in_array($form['key'], self::CLAVES_DE_PRECIO_GLOBAL, true)) {
+            return false;
+        }
+
+        if (!isset($form['value']) || !is_numeric($form['value'])) {
+            return false;
+        }
+
+        if ($form['key'] === 'set_price' && (float) $form['value'] <= 0) {
+            return false;
+        }
+
+        $owner_id = !is_null($owner) ? (int) $owner->id : (int) $model->user_id;
+        $clave    = 'precio-final-con-listas:' . $owner_id;
+
+        if (!is_null($memoria) && $memoria->offsetExists($clave)) {
+            return (bool) $memoria[$clave];
+        }
+
+        $usuario = $owner instanceof User ? $owner : User::find($owner_id);
+
+        $es_el_contexto = !is_null($usuario)
+            && MargenesPorListaIaHelper::aplica($usuario)
+            && PriceTypeHelper::tiene_lista_precio_final($usuario);
+
+        if (!is_null($memoria)) {
+            $memoria[$clave] = $es_el_contexto;
+        }
+
+        return $es_el_contexto;
+    }
+
+    /**
+     * Aplica el «Precio manual» global a UN artículo en el contexto de es_precio_global_con_precio_final().
+     *
+     *  - "Setear X": `price` = X y `percentage_gain` queda vacío, como la ficha al fijar el precio
+     *    manual de «Precio final». El cambio es sobre `price` (para el historial, los contadores y la
+     *    conciliación) y trae `margen_anterior` para que la reversión devuelva también el margen.
+     *    Si el margen igual lo seguiría mandando (el proveedor tiene el suyo), no se escribe nada acá
+     *    y sigue la rama de siempre, que lo descarta y lo avisa.
+     *  - "Aumentar / Disminuir %": sólo en los artículos que ya tienen precio manual (precio > 0 y el
+     *    margen no manda), como el precio manual de las otras listas; los demás no cambian y no se
+     *    les vacía nada.
+     *
+     * @param  \App\Models\Article  $model
+     * @param  array                $form     Ítem del `update_form` ya validado por es_precio_global_con_precio_final().
+     * @param  \ArrayObject|null    $memoria  Memoria de ESTA corrida.
+     * @return array|null|false El cambio con la forma de siempre más `margen_anterior`; null si no hay
+     *                          nada que cambiar; false si la resuelve la rama genérica de siempre.
+     */
+    public static function aplicar_precio_global_con_precio_final($model, array $form, $memoria = null)
+    {
+        if ($form['key'] !== 'set_price') {
+            // Aumentar / disminuir: sólo sobre un precio manual que existe y que el margen no anula.
+            if (is_null($model->price) || (float) $model->price <= 0 || PrecioFinalEnMasivaHelper::manda_el_margen($model, $memoria)) {
+                return null;
+            }
+
+            return false;
+        }
+
+        $nuevo         = (float) $form['value'];
+        $precio_antes  = $model->price;
+        $margen_antes  = $model->percentage_gain;
+        $sin_margen    = is_null($margen_antes) || (float) $margen_antes == 0.0;
+
+        // Ya tenía ese precio manual y ningún margen: nada que cambiar.
+        if (!is_null($precio_antes) && $sin_margen && abs((float) $precio_antes - $nuevo) < self::TOLERANCIA) {
+            return null;
+        }
+
+        // Sin margen propio, ¿lo seguiría mandando el del proveedor? Entonces el precio no persistiría.
+        $model->percentage_gain = null;
+
+        if (PrecioFinalEnMasivaHelper::manda_el_margen($model, $memoria)) {
+            $model->percentage_gain = $margen_antes;
+
+            return false;
+        }
+
+        $model->price = $nuevo;
+        $model->save();
+
+        return [
+            'prop_key'        => 'price',
+            'old_value'       => $precio_antes,
+            'new_value'       => $model->price,
+            'operation'       => 'set',
+            'form_key'        => $form['key'],
+            'margen_anterior' => $margen_antes,
+        ];
+    }
+
+    /**
+     * Contraparte de la reversión: si el cambio de `price` vació el margen (trae `margen_anterior`),
+     * lo devuelve al artículo (sin guardar: lo guarda quien revierte). No hace nada en otro caso.
+     *
+     * @param  \App\Models\Article $model
+     * @param  string               $prop_key  La propiedad que se está revirtiendo.
+     * @param  array                $change    El cambio guardado en el historial.
+     * @return void
+     */
+    public static function restaurar_margen_anterior($model, $prop_key, array $change)
+    {
+        if ($prop_key === 'price' && array_key_exists('margen_anterior', $change)) {
+            $model->percentage_gain = $change['margen_anterior'];
+        }
     }
 
     // =========================================================================================
