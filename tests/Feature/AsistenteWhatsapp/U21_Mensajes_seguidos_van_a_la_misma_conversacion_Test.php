@@ -5,6 +5,7 @@ namespace Tests\Feature\AsistenteWhatsapp;
 use App\Http\Controllers\Helpers\asistente_ia\AsistenteCanalHelper;
 use App\Http\Controllers\Helpers\asistente_ia\HiloPorTemaIaHelper;
 use App\Models\AiConversation;
+use App\Models\AiMessage;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
@@ -141,6 +142,45 @@ class U21_Mensajes_seguidos_van_a_la_misma_conversacion_Test extends AsistenteWh
 
         $this->assertNotSame((int) $compra->id, (int) $respuesta->json('ai_conversation_id'));
         $this->assertSame(1, $this->llamadas_al_modelo());
+    }
+
+    /**
+     * La hora de la respuesta de WhatsApp se registra cuando queda lista para enviarse.
+     *
+     * @group asistente-hilos
+     * @test
+     */
+    public function la_respuesta_de_whatsapp_tiene_su_propia_hora()
+    {
+        $turno = $this->mandar(['texto' => 'Cuánto vendimos hoy'])->assertStatus(202);
+        $respuesta = AiMessage::findOrFail($turno->json('ai_message_id'));
+        $this->assertNull($respuesta->respuesta_publicada_at);
+
+        $this->travel(2)->minutes();
+        try {
+            $respuesta->update(['estado' => 'listo', 'contenido' => 'Este es el total de hoy.']);
+            $this->assertSame(now()->timestamp, $respuesta->fresh()->respuesta_publicada_at->timestamp);
+            $this->assertNull($respuesta->fresh()->demora_respuesta_seg);
+        } finally {
+            $this->travelBack();
+        }
+    }
+
+    /**
+     * Un aviso intercalado no termina la tanda si la respuesta a la lista sigue pendiente.
+     *
+     * @group asistente-hilos
+     * @test
+     */
+    public function un_aviso_no_interrumpe_una_tanda_que_sigue_sin_respuesta()
+    {
+        $lista = $this->la_lista(Carbon::now()->subSeconds(14));
+        $this->mensaje($lista, 'assistant', 'listo', ['contenido' => 'Recordatorio: llamar al proveedor.']);
+
+        $respuesta = $this->mandar(['texto' => 'Preparame el presupuesto con los productos de esa lista'])->assertStatus(202);
+
+        $this->assertSame((int) $lista->id, (int) $respuesta->json('ai_conversation_id'));
+        $this->assertSame(0, $this->llamadas_al_modelo());
     }
 
     /**

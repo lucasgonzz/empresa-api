@@ -518,7 +518,7 @@ class Hilo_por_tema_Test extends AsistenteWhatsappTestCase
      */
     public function una_respuesta_ilegible_no_corta()
     {
-        $ilegibles = ['nuevamente seguimos', 'no sé, tal vez sea nueva', '{"decision":"nueva"}', ''];
+        $ilegibles = ['nuevamente seguimos', 'nueva, pero no estoy seguro', 'no sé, tal vez sea nueva', '{"decision":"nueva"}', ''];
 
         foreach ($ilegibles as $ilegible) {
 
