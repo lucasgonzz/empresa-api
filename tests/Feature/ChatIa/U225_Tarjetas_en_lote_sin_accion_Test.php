@@ -37,8 +37,7 @@ use Tests\EmpresaTestCase;
  *
  * 🔴 Sin red: Http::fake con una secuencia que, agotada, contesta un 500 (una llamada de más queda grabada).
  *
- * IMPORTANTE (PHP 7.4): sin match, str_contains, ?->, argumentos nombrados, union types, promoción de constructor,
- * readonly, enum ni #[...].
+ * IMPORTANTE: sintaxis de PHP 7.4 estricto (nada de lo propio de PHP 8).
  *
  * @group chat-ia
  */

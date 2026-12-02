@@ -45,8 +45,7 @@ use Tests\EmpresaTestCase;
  *
  * 🔴 Sin red: la clave de Anthropic va en null y la cola se falsea donde se encola.
  *
- * IMPORTANTE (PHP 7.4): sin match, str_contains, ?->, argumentos nombrados, union types, promoción de constructor,
- * readonly, enum ni #[...].
+ * IMPORTANTE: sintaxis de PHP 7.4 estricto (nada de lo propio de PHP 8).
  *
  * @group chat-ia
  */

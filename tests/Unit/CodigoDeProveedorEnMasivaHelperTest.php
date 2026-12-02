@@ -11,7 +11,7 @@ use PHPUnit\Framework\TestCase;
  * `CodigoDeProveedorEnMasivaHelper::transformar($codigo, $operacion, $prefijo)` es la ÚNICA cuenta: la usan la
  * vista previa de la tarjeta y la cola al aplicar. Si esto está bien, lo que la persona ve es lo que se guarda.
  *
- * IMPORTANTE (PHP 7.4): sin match, str_contains, ?->, argumentos nombrados, union types.
+ * IMPORTANTE: sintaxis de PHP 7.4 estricto (nada de lo propio de PHP 8).
  *
  * @group chat-ia
  */

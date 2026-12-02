@@ -17,7 +17,7 @@ use Tests\EmpresaTestCase;
  * con código de barras propio («15342») el de proveedor no se veía y el modelo concluyó que «el código de proveedor
  * no aparece en la búsqueda». Ahora la fila trae también `codigo_de_proveedor`, AL FINAL y sólo si lo tiene.
  *
- * IMPORTANTE (PHP 7.4): sin match, str_contains, ?->, argumentos nombrados, union types.
+ * IMPORTANTE: sintaxis de PHP 7.4 estricto (nada de lo propio de PHP 8).
  *
  * @group chat-ia
  */
