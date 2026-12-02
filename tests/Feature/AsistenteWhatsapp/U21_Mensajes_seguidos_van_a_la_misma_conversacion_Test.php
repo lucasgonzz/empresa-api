@@ -5,6 +5,7 @@ namespace Tests\Feature\AsistenteWhatsapp;
 use App\Http\Controllers\Helpers\asistente_ia\AsistenteCanalHelper;
 use App\Http\Controllers\Helpers\asistente_ia\HiloPorTemaIaHelper;
 use App\Models\AiConversation;
+use App\Models\AiMessage;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
@@ -17,7 +18,7 @@ use Illuminate\Support\Facades\Queue;
  * abrió la conv 63: la decisión de tema (HiloPorTemaIaHelper) contestó «nueva». La 63 pidió los productos y la 62 el
  * cliente; el presupuesto nunca se armó.
  *
- * Se protege: un mensaje dentro de la ventana de ráfaga sigue en la conversación vigente SIN preguntarle al modelo,
+ * Se protege: los mensajes de una tanda que sigue sin respuesta conservan la conversación SIN preguntarle al modelo,
  * fuera de la ventana el corte por tema sigue andando, y la conversación de la ráfaga que se usa adentro de la
  * transacción (contra la carrera de dos requests casi juntos).
  *
@@ -74,7 +75,7 @@ class U21_Mensajes_seguidos_van_a_la_misma_conversacion_Test extends AsistenteWh
     }
 
     /**
-     * La conv 62: la lista pegada, con título y su respuesta.
+     * La conv 62: la lista pegada, con título y la respuesta todavía en curso.
      */
     protected function la_lista($hace)
     {
@@ -83,7 +84,7 @@ class U21_Mensajes_seguidos_van_a_la_misma_conversacion_Test extends AsistenteWh
         $conversacion->save();
 
         $this->mensaje($conversacion, 'user', 'listo', ['contenido' => "50 DISCO DE CORTE DE 115mm TYROLIT\n10 ACEITE LUBRICANTE WD-40\n500 REMACHES 5X16mm FISCHER"]);
-        $this->mensaje($conversacion, 'assistant', 'listo', ['contenido' => 'Voy a armar la carga con esta lista. ¿Es una compra o un ajuste de stock?']);
+        $this->mensaje($conversacion, 'assistant', 'pendiente');
 
         return $conversacion;
     }
@@ -123,6 +124,63 @@ class U21_Mensajes_seguidos_van_a_la_misma_conversacion_Test extends AsistenteWh
 
         $this->assertNotSame((int) $lista->id, (int) $respuesta->json('ai_conversation_id'));
         $this->assertSame(1, $this->llamadas_al_modelo());
+    }
+
+    /**
+     * La respuesta lista da paso a evaluar otro pedido aunque hayan pasado pocos segundos.
+     *
+     * @group asistente-hilos
+     * @test
+     */
+    public function tras_la_respuesta_una_tarea_distinta_no_hereda_la_rafaga()
+    {
+        $compra = $this->conversacion_whatsapp(Carbon::now()->subSeconds(30));
+        $this->mensaje($compra, 'user', 'listo', ['contenido' => 'Cargá la compra con la factura']);
+        $this->mensaje($compra, 'assistant', 'listo', ['contenido' => 'La compra quedó registrada.']);
+
+        $respuesta = $this->mandar(['texto' => 'Preparame un presupuesto de tornillos fix 5x50 100u'])->assertStatus(202);
+
+        $this->assertNotSame((int) $compra->id, (int) $respuesta->json('ai_conversation_id'));
+        $this->assertSame(1, $this->llamadas_al_modelo());
+    }
+
+    /**
+     * La hora de la respuesta de WhatsApp se registra cuando queda lista para enviarse.
+     *
+     * @group asistente-hilos
+     * @test
+     */
+    public function la_respuesta_de_whatsapp_tiene_su_propia_hora()
+    {
+        $turno = $this->mandar(['texto' => 'Cuánto vendimos hoy'])->assertStatus(202);
+        $respuesta = AiMessage::findOrFail($turno->json('ai_message_id'));
+        $this->assertNull($respuesta->respuesta_publicada_at);
+
+        $this->travel(2)->minutes();
+        try {
+            $respuesta->update(['estado' => 'listo', 'contenido' => 'Este es el total de hoy.']);
+            $this->assertSame(now()->timestamp, $respuesta->fresh()->respuesta_publicada_at->timestamp);
+            $this->assertNull($respuesta->fresh()->demora_respuesta_seg);
+        } finally {
+            $this->travelBack();
+        }
+    }
+
+    /**
+     * Un aviso intercalado no termina la tanda si la respuesta a la lista sigue pendiente.
+     *
+     * @group asistente-hilos
+     * @test
+     */
+    public function un_aviso_no_interrumpe_una_tanda_que_sigue_sin_respuesta()
+    {
+        $lista = $this->la_lista(Carbon::now()->subSeconds(14));
+        $this->mensaje($lista, 'assistant', 'listo', ['contenido' => 'Recordatorio: llamar al proveedor.']);
+
+        $respuesta = $this->mandar(['texto' => 'Preparame el presupuesto con los productos de esa lista'])->assertStatus(202);
+
+        $this->assertSame((int) $lista->id, (int) $respuesta->json('ai_conversation_id'));
+        $this->assertSame(0, $this->llamadas_al_modelo());
     }
 
     /**

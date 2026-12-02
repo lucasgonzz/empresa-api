@@ -5,10 +5,8 @@ namespace App\Http\Controllers\Helpers\asistente_ia;
 use App\Http\Controllers\Helpers\AiTokenUsageHelper;
 use App\Models\AiConversation;
 use App\Models\AiMessage;
-use App\Models\AiMessageAction;
 use App\Models\AiMessageImagen;
 use App\Models\User;
-use Carbon\Carbon;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -36,33 +34,14 @@ use Illuminate\Support\Facades\Log;
  * comportamiento de hoy: se sigue en la conversación vigente. Cortar de más rompe una tarea en dos
  * hilos; no cortar solo deja la conversación un poco más larga, que es exactamente donde estamos.
  *
- * 🔴 Y ANTES DE GASTAR UNA SOLA LLAMADA HAY GUARDAS DURAS (ver `motivo_para_no_cortar()`). La más
- * importante es la tarjeta en `propuesta`: cortar ahí rompería la confirmación por texto, porque
- * el "dale" caería en un hilo nuevo y ConfirmacionPorTextoIaHelper::rechazo() exige que la tarjeta
- * sea de la MISMA conversación. En la conversación real de Lucas hay varios "Si" sueltos que
- * confirman una carga propuesta cuatro mensajes antes.
+ * Las confirmaciones explícitas y los mensajes que completan una tanda conservan su hilo.
+ * Una propuesta sin confirmar no impide clasificar un pedido independiente: queda disponible en
+ * su conversación para cuando la persona vuelva a ese tema.
  *
  * PHP 7.4: sin match, sin str_contains, sin argumentos nombrados, sin union types.
  */
 class HiloPorTemaIaHelper
 {
-    /**
-     * Largo mínimo del mensaje, en caracteres, para que valga la pena preguntarle a la IA si es
-     * otro tema.
-     *
-     * El umbral sale de la conversación real de demo3, no de la intuición: los mensajes que NO
-     * dicen nada del tema y que cortar habría roto son "Dale" (4), "Si" (2), "Y?" (2), "Listo"
-     * (5), "Gracias" (7), "Ya terminó" (10) y "De florida" (10). El más largo de esa familia tiene
-     * 10 caracteres. Con 15 quedan todos afuera con margen, y del otro lado siguen entrando los
-     * pedidos cortos que SÍ son un tema nuevo: "Hacé un presupuesto" (19), "Cuánto vendí hoy?"
-     * (17), "Aumentá los costos" (18).
-     *
-     * El sesgo es deliberado y va para el mismo lado que todo este helper: ante la duda no se
-     * corta. Un tema nuevo que no se corta se corta en el mensaje siguiente; un "dale" que corta
-     * deja una carga sin confirmar y al dueño sin entender por qué.
-     */
-    const LARGO_MINIMO_TEXTO = 15;
-
     /** Cuántos mensajes de la conversación vigente se le muestran al modelo para que compare. */
     const MENSAJES_DE_CONTEXTO = 6;
 
@@ -98,17 +77,19 @@ class HiloPorTemaIaHelper
      * default del parseo ya es no cortar, pero decírselo baja los cortes falsos en vez de
      * taparlos después.
      */
-    const PROMPT = 'Un comerciante le habla a su asistente por WhatsApp, siempre desde la misma '
-        . 'conversación de WhatsApp, así que ahí se le mezclan tareas que no tienen nada que ver '
-        . 'entre sí.' . "\n\n"
-        . 'Tu única tarea es decidir si el MENSAJE NUEVO sigue el tema de la conversación que '
-        . 'viene, o si arranca una tarea distinta.' . "\n\n"
-        . 'Respondé UNA sola palabra, sin comillas, sin punto y sin nada más:' . "\n"
-        . '- sigue: el mensaje continúa, corrige, confirma, responde, agradece o pregunta algo '
-        . 'sobre lo que se viene hablando.' . "\n"
-        . '- nueva: el mensaje arranca una tarea o una consulta que no tiene relación con lo '
-        . 'anterior.' . "\n\n"
-        . 'Ante la duda, respondé sigue.';
+    const PROMPT = 'Un comerciante escribe a su asistente por WhatsApp y hace varios pedidos en el mismo chat.'
+        . "\n\n" . 'Clasificá el mensaje nuevo por el objetivo concreto que pide ahora. Guiate por lo que acaba de '
+        . 'pedir el comerciante y lo que respondió el asistente: el título puede ser de una tarea más antigua.'
+        . "\n\n" . 'Respondé UNA sola palabra:'
+        . "\n" . '- sigue: aporta datos, responde, confirma, cancela o corrige el mismo pedido, pide verificar '
+        . 'el resultado o usa los productos o datos que acaba de pasar para terminar la tarea.'
+        . "\n" . '- nueva: introduce otro pedido que se puede atender por separado, aunque sea breve, '
+        . 'haya una propuesta esperando confirmación o sea del mismo rubro.'
+        . "\n\n" . 'Ejemplos de nueva: después de corregir códigos de proveedor pregunta el precio de un tanque; '
+        . 'después de consultar un precio dice «Cargar compra»; después de cargar una compra pide un presupuesto; '
+        . 'después de preparar un presupuesto pide otro para otros productos. Si agrega un renglón al mismo '
+        . 'presupuesto, confirma una propuesta o manda el cliente para la lista que acaba de pasar, sigue.'
+        . "\n" . 'Si no hay un pedido independiente claro, respondé sigue.';
 
     /**
      * true si este mensaje arranca otra tarea y hay que abrirle conversación nueva.
@@ -189,51 +170,19 @@ class HiloPorTemaIaHelper
             return 'el mensaje no trae texto';
         }
 
-        /* GUARDA 3 del plan, segunda mitad — ver el comentario de LARGO_MINIMO_TEXTO. */
-        if (mb_strlen($texto) < self::LARGO_MINIMO_TEXTO) {
+        // Un gesto breve o una confirmación explícita no aportan un objetivo nuevo al clasificador.
+        if (!preg_match('/[\p{L}\p{N}]+[^\p{L}\p{N}]+[\p{L}\p{N}]+/u', $texto)
+            || ConfirmacionDeterministaIaHelper::es_afirmacion($texto)
+            || ConfirmacionDeterministaIaHelper::es_si_para_envio($texto)
+            || ConfirmacionDeterministaIaHelper::es_si_a_todo($texto)) {
 
-            return 'el mensaje tiene menos de ' . self::LARGO_MINIMO_TEXTO . ' caracteres';
+            return 'el mensaje es una confirmación o no identifica un pedido';
         }
 
-        /*
-         * 🔴 GUARDA DE LA RÁFAGA (misión asistente-diario-20261119, rama B, A6; Ferre Total conv 62 y 63). Pablo
-         * pegó una lista de 37 renglones (11:15:51) y 14 segundos después mandó el audio «¿Me podés preparar un
-         * presupuesto para Fideicomiso El Cantón con estos productos?» (11:16:05). La respuesta a la lista todavía
-         * se estaba escribiendo, el modelo de esta decisión vio solo la lista contra un pedido de presupuesto y
-         * contestó «nueva»: el audio abrió la conv 63, que pidió «los productos» (estaban en la 62), y la 62 pidió el
-         * cliente (estaba en la 63). Nunca se armó el presupuesto.
-         *
-         * Mensajes que llegan a pocos minutos del anterior del dueño son una misma tanda: no se cortan, sin gastar
-         * la llamada. Ver AsistenteCanalHelper::es_de_la_rafaga().
-         */
+        // Si el asistente sigue contestando, conservamos la lista, la foto y su aclaración juntas.
         if (AsistenteCanalHelper::es_de_la_rafaga($vigente)) {
 
-            return 'el dueño escribió en esta conversación hace menos de ' . AsistenteCanalHelper::SEGUNDOS_DE_LA_RAFAGA . ' segundos';
-        }
-
-        /*
-         * 🔴 GUARDA 1 del plan, LA MÁS IMPORTANTE DE TODAS — hay una tarjeta esperando el "dale".
-         *
-         * Cortar acá rompe la confirmación por texto: el "dale" caería en un hilo nuevo y
-         * ConfirmacionPorTextoIaHelper::rechazo() no encontraría la tarjeta, porque su primera
-         * guarda exige que sea de la MISMA conversación. En la conversación real de Lucas hay
-         * varios "Si" sueltos que confirman una carga propuesta cuatro mensajes antes.
-         *
-         * Va después de las de texto y no antes porque las otras dos no tocan la base y esta sí:
-         * el orden es el de costo creciente, y el resultado es el mismo.
-         *
-         * `estado` se compara contra la COLUMNA y el vencimiento se filtra por created_at: el
-         * accessor de AiMessageAction lee una propuesta vencida como 'vencida' pero en la base
-         * sigue diciendo 'propuesta', así que un where sobre el modelo no lo vería.
-         */
-        $hay_propuesta = AiMessageAction::where('ai_conversation_id', $vigente->id)
-                                        ->where('estado', AiMessageAction::ESTADO_PROPUESTA)
-                                        ->where('created_at', '>', Carbon::now()->subHours(AiMessageAction::HORAS_VENCIMIENTO))
-                                        ->exists();
-
-        if ($hay_propuesta) {
-
-            return 'hay una tarjeta en propuesta esperando confirmación';
+            return 'la tanda reciente del dueño todavía no tiene respuesta';
         }
 
         /*
@@ -406,10 +355,7 @@ class HiloPorTemaIaHelper
     /**
      * true si la respuesta del modelo es la palabra `nueva`, y nada más.
      *
-     * 🔴 Se mira la PRIMERA PALABRA y se exige que sea exacta. Con un `strpos(...) === 0` un
-     * "nuevamente sigue" cortaría la conversación, que es el error caro; con la palabra entera,
-     * cualquier cosa que el modelo escriba de más —una explicación, una disculpa, un JSON— no
-     * corta nada. Una respuesta ilegible se comporta igual que una falla: no corta.
+     * Se tolera puntuación exterior. Una respuesta con más palabras conserva el hilo.
      *
      * @param  string  $respuesta
      * @return bool
@@ -425,13 +371,6 @@ class HiloPorTemaIaHelper
          */
         $limpia = (string) preg_replace('/[^\p{L}\s]+/u', ' ', $limpia);
 
-        $palabras = preg_split('/\s+/u', trim($limpia));
-
-        if (!is_array($palabras) || !count($palabras)) {
-
-            return false;
-        }
-
-        return $palabras[0] === self::RESPUESTA_NUEVA;
+        return trim($limpia) === self::RESPUESTA_NUEVA;
     }
 }

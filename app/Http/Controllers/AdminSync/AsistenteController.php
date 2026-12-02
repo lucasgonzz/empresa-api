@@ -267,12 +267,12 @@ class AsistenteController extends Controller
              * 🔴 Misión asistente-diario-20261119 (rama B, A6): la elección de afuera corre SIN el candado, así que
              * dos mensajes del dueño que entran casi juntos podían decidir «nueva» los dos (ninguno veía todavía la
              * conversación del otro) y quedar en dos hilos. Acá, con el dueño ya bloqueado, si la elección dio
-             * «nueva» pero hay una conversación vigente donde el dueño escribió hace segundos, el mensaje entra ahí
+             * «nueva» pero ya se está respondiendo una tanda reciente del dueño, el mensaje entra ahí
              * (AsistenteCanalHelper::SEGUNDOS_DE_LA_RAFAGA).
              *
              * Revisión independiente (19/11/2026), punto 2: EN LOS DOS SENTIDOS. Si el mensaje 1 abrió B («nueva») y el
              * 2 eligió afuera A («sigue», antes de que B existiera), también quedaban partidos. Con el candado, la
-             * conversación de la ráfaga —la vigente con actividad más reciente del dueño en este canal— gana sobre lo
+             * conversación de la ráfaga —la vigente con una tanda reciente que todavía no tiene respuesta— gana sobre lo
              * que se eligió afuera, salvo que lo elegido sea la que CITÓ el admin (la intención explícita del dueño
              * manda siempre).
              */
