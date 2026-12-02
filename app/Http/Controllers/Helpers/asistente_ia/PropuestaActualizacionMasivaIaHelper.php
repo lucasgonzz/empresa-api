@@ -9,6 +9,7 @@ use App\Http\Controllers\Helpers\article\CodigoDeProveedorEnMasivaHelper;
 use App\Http\Controllers\Helpers\article\PermisoStockPorSucursalHelper;
 use App\Http\Controllers\Helpers\article\StockMinimoMaximoEnMasivaHelper;
 use App\Http\Controllers\Helpers\article\precios\PrecioFinalEnMasivaHelper;
+use App\Http\Controllers\Helpers\masivas\EjecucionPorTandasHelper;
 use App\Models\Address;
 use App\Models\AiMessage;
 use App\Models\AiMessageAction;
@@ -25,7 +26,7 @@ use Illuminate\Support\Facades\Schema;
  * de tal categoría y cuyo precio no se actualizó desde tal fecha → ponele el margen en 40 %".
  *
  * Se encola por MasiveUpdateHelper::encolar_actualizacion(), el MISMO camino que `PUT update/article`
- * del listado: mismo guard de filtros efectivos, mismo tope de 3000, misma `criteria_json` con
+ * del listado: mismo guard de filtros efectivos, mismo tope (EjecucionPorTandasHelper::MAXIMO_ARTICULOS), misma `criteria_json` con
  * `resolved_models_id`, mismo historial de actualizaciones masivas y misma reversión. Lo que este
  * helper agrega es la traducción del lenguaje de la IA (filtros por FiltroDeArticulosIaHelper,
  * cambios por traducir_cambios()) al `update_form` que ya consume MasiveUpdateHelper::apply_form_change.
@@ -50,8 +51,24 @@ class PropuestaActualizacionMasivaIaHelper
      */
     const PERMISO = 'article.update';
 
-    /** Mismo tope que UpdateController / MasiveUpdateHelper::process_update. */
-    const TOPE = 3000;
+    /**
+     * Tope de artículos de una actualización masiva: es EL MISMO número que el techo del motor
+     * (EjecucionPorTandasHelper::MAXIMO_ARTICULOS, 50.000), sin repetirlo, para que una tarjeta
+     * aceptada nunca rebote después al encolarse. Un proveedor entero cabe en UNA tarjeta y UNA
+     * masiva; por encima se rechaza explicando cómo dividirlo (texto_de_tope_excedido()).
+     */
+    const TOPE = EjecucionPorTandasHelper::MAXIMO_ARTICULOS;
+
+    /**
+     * Tope aparte para el cambio de código de proveedor: calcula y lista el código de cada
+     * artículo dentro del request, guarda todos los ids en la tarjeta y su respuesta trae
+     * `excluidos` sin recorte. Escalarlo a 50.000 es otra misión; por eso conserva su límite
+     * anterior de 3.000 artículos por vez.
+     */
+    const TOPE_CODIGO_DE_PROVEEDOR = 3000;
+
+    /** Cuántos artículos lee por vez el análisis de precio (memoria acotada aunque sean 50.000). */
+    const ANALISIS_TANDA = 1000;
 
     const TITULO = 'Actualización masiva de artículos';
 
@@ -183,6 +200,18 @@ class PropuestaActualizacionMasivaIaHelper
     const TODAS_LAS_SUCURSALES = ['todas', 'todos', 'todas las sucursales', 'todos los depositos', 'todas las sucursales y depositos', 'cada sucursal', 'en todas', 'en todas las sucursales'];
 
     /**
+     * Texto de rechazo cuando el filtro alcanza más artículos que el tope. Lo comparte el renombre masivo.
+     *
+     * @param int $total Cantidad de artículos que alcanza el filtro.
+     * @return string Mensaje que guía al modelo a dividir el pedido con un filtro más angosto.
+     */
+    public static function texto_de_tope_excedido($total)
+    {
+        return 'Son ' . number_format($total, 0, ',', '.') . ' artículos y una actualización masiva alcanza hasta '
+            . number_format(self::TOPE, 0, ',', '.') . '. Dividila con un filtro más angosto (por ejemplo, además del proveedor, por categoría o por marca) y armá una tarjeta por cada parte: se procesan de a dos por vez.';
+    }
+
+    /**
      * Herramienta proponer_actualizacion_masiva.
      *
      * @param  ContextoDeCargaIa  $contexto
@@ -262,10 +291,17 @@ class PropuestaActualizacionMasivaIaHelper
             return RespuestaDeCargaIa::error('Ningún artículo cumple ese filtro. Revisá el filtro con la persona.');
         }
 
-        if ($total >= self::TOPE) {
+        if ($total > self::TOPE) {
+
+            return RespuestaDeCargaIa::error(self::texto_de_tope_excedido($total));
+        }
+
+        // El código de proveedor conserva su límite propio (ver TOPE_CODIGO_DE_PROVEEDOR); va ANTES de calcular nada.
+        if ($es_de_codigo_de_proveedor && $total > self::TOPE_CODIGO_DE_PROVEEDOR) {
 
             return RespuestaDeCargaIa::error(
-                'Son ' . $total . ' artículos y el tope de una actualización masiva es ' . self::TOPE . ': acotá el filtro.'
+                'Son ' . number_format($total, 0, ',', '.') . ' artículos y el cambio de código de proveedor alcanza hasta '
+                . number_format(self::TOPE_CODIGO_DE_PROVEEDOR, 0, ',', '.') . ' por vez: acotá el filtro (por ejemplo por categoría o por marca).'
             );
         }
 
@@ -630,17 +666,24 @@ class PropuestaActualizacionMasivaIaHelper
     /**
      * Los alcanzados con las columnas que miran la palanca y "por debajo de su costo" (con el
      * prefijo: el filtro puede joinear) y su proveedor, que trae el dólar con el que se cotiza el
-     * costo. Una consulta más la del proveedor; nada de withAll().
+     * costo. Nada de withAll().
+     *
+     * 🔴 POR TANDAS: devuelve una LazyCollection que lee de a ANALISIS_TANDA artículos ordenados por
+     * id (lazyById) y suelta cada tanda al terminarla. Antes era un `get()` de todos los alcanzados:
+     * con el techo de 50.000 serían cerca de 100 MB de modelos en el request del asistente/MCP
+     * (memory_limit de 128 MB en producción). Se puede recorrer más de una vez (cada recorrido vuelve a leer).
      *
      * @param  ContextoDeCargaIa  $contexto
      * @param  array  $traducido
-     * @return \Illuminate\Support\Collection
+     * @return \Illuminate\Support\LazyCollection
      */
     protected static function articulos_para_analizar(ContextoDeCargaIa $contexto, array $traducido)
     {
         return FiltroDeArticulosIaHelper::query($contexto->owner_id, $traducido['filter_form'], $traducido['imagen'])
+                                    // El filtro puede dejar un orderBy propio: se pagina por id, así que se descarta.
+                                    ->reorder()
                                     ->with('provider')
-                                    ->get([
+                                    ->select([
                                         'articles.id',
                                         'articles.cost',
                                         'articles.price',
@@ -651,7 +694,8 @@ class PropuestaActualizacionMasivaIaHelper
                                         'articles.costo_real',
                                         'articles.unidades_individuales',
                                         'articles.cost_in_dollars',
-                                    ]);
+                                    ])
+                                    ->lazyById(self::ANALISIS_TANDA, 'articles.id', 'id');
     }
 
     /**
@@ -662,7 +706,7 @@ class PropuestaActualizacionMasivaIaHelper
      *    dice. Si la tarjeta trae más cambios, error: el precio va en su tarjeta.
      *  - Algunos no → renglón de atención.
      *
-     * @param  \Illuminate\Support\Collection  $articulos
+     * @param  iterable  $articulos  Los alcanzados (se recorren una vez, por tandas; el total se cuenta al pasar).
      * @param  string  $operacion
      * @param  array  $comercio  PrecioFinalEnMasivaHelper::comercio().
      * @param  int  $cantidad_de_cambios
@@ -670,12 +714,14 @@ class PropuestaActualizacionMasivaIaHelper
      */
     protected static function analizar_precio_manual($articulos, $operacion, array $comercio, $cantidad_de_cambios)
     {
-        $total = count($articulos);
+        $total = 0;
         $es_setear = $operacion === 'setear';
 
         $mueve = 0;
 
         foreach ($articulos as $articulo) {
+
+            $total++;
 
             if (PrecioFinalEnMasivaHelper::el_precio_manual_lo_mueve($articulo, $es_setear, $comercio)) {
 
@@ -750,7 +796,7 @@ class PropuestaActualizacionMasivaIaHelper
      *    proveedor, y (con listas de precio) los que tienen el precio de alguna lista fijado a mano,
      *    que esa lista no cambia (una consulta).
      *
-     * @param  \Illuminate\Support\Collection  $articulos
+     * @param  iterable  $articulos  Los alcanzados (por tandas; PrecioFinalEnMasivaHelper::clasificar() sólo itera y cuenta).
      * @param  string  $operacion
      * @param  float  $porcentaje
      * @param  bool  $redondear
@@ -760,7 +806,6 @@ class PropuestaActualizacionMasivaIaHelper
      */
     protected static function analizar_precio_final($articulos, $operacion, $porcentaje, $redondear, array $comercio, $owner = null)
     {
-        $total = count($articulos);
         $sube = $operacion === 'subir_porcentaje';
         $con_listas = !empty($comercio['listas_de_precio']);
 
@@ -773,6 +818,9 @@ class PropuestaActualizacionMasivaIaHelper
         $en_cero = $conteo[PrecioFinalEnMasivaHelper::PRECIO_MANUAL_EN_CERO];
 
         if ($margen + $manual + $costo === 0) {
+
+            // El total sólo hace falta para este rechazo: se cuenta acá (otra pasada por tandas, caso poco frecuente).
+            $total = $articulos instanceof \Illuminate\Support\LazyCollection ? $articulos->count() : count($articulos);
 
             return RespuestaDeCargaIa::error(self::texto_sin_precio_que_mover($total, $sin_precio, $en_cero, $sube, $con_listas));
         }

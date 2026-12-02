@@ -253,7 +253,12 @@ class Tools_Test extends McpTestCase
      */
     public function proponer_gasto_deja_la_tarjeta_y_confirmar_carga_pendiente_la_ejecuta()
     {
-        $this->assertEquals(ConfianzaDelAgenteIaHelper::RESUELTO, ConfianzaDelAgenteIaHelper::con_default($this->dueno), 'Este test corre con el default.');
+        // Misión mcp-masiva-un-pedido: el default pasó a "directo" (ConfianzaDelAgenteIaHelper::POR_DEFECTO),
+        // donde el gasto se auto-confirma. Este test es del flujo en "resuelto": se fija explícito.
+        $this->dueno->agente_confianza = ConfianzaDelAgenteIaHelper::RESUELTO;
+        $this->dueno->save();
+
+        $this->assertEquals(ConfianzaDelAgenteIaHelper::RESUELTO, ConfianzaDelAgenteIaHelper::con_default($this->dueno), 'Este test corre en modo resuelto.');
 
         $flete = $this->subcategoria('Flete MCP');
 
@@ -522,6 +527,11 @@ class Tools_Test extends McpTestCase
      */
     public function cancelar_carga_pendiente_deja_su_par_y_cancela_la_tarjeta()
     {
+        // Misión mcp-masiva-un-pedido: en "directo" (el default) el gasto se auto-confirma y no hay nada que
+        // cancelar; el flujo de este test es el de "resuelto", así que se fija explícito.
+        $this->dueno->agente_confianza = ConfianzaDelAgenteIaHelper::RESUELTO;
+        $this->dueno->save();
+
         $flete = $this->subcategoria('Flete a cancelar MCP');
 
         $sesion = $this->inicializar();
