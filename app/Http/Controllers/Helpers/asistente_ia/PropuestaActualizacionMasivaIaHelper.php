@@ -9,6 +9,7 @@ use App\Http\Controllers\Helpers\article\CodigoDeProveedorEnMasivaHelper;
 use App\Http\Controllers\Helpers\article\PermisoStockPorSucursalHelper;
 use App\Http\Controllers\Helpers\article\StockMinimoMaximoEnMasivaHelper;
 use App\Http\Controllers\Helpers\article\precios\PrecioFinalEnMasivaHelper;
+use App\Http\Controllers\Helpers\masivas\EjecucionPorTandasHelper;
 use App\Models\Address;
 use App\Models\AiMessage;
 use App\Models\AiMessageAction;
@@ -25,7 +26,7 @@ use Illuminate\Support\Facades\Schema;
  * de tal categoría y cuyo precio no se actualizó desde tal fecha → ponele el margen en 40 %".
  *
  * Se encola por MasiveUpdateHelper::encolar_actualizacion(), el MISMO camino que `PUT update/article`
- * del listado: mismo guard de filtros efectivos, mismo tope de 3000, misma `criteria_json` con
+ * del listado: mismo guard de filtros efectivos, mismo tope (EjecucionPorTandasHelper::MAXIMO_ARTICULOS), misma `criteria_json` con
  * `resolved_models_id`, mismo historial de actualizaciones masivas y misma reversión. Lo que este
  * helper agrega es la traducción del lenguaje de la IA (filtros por FiltroDeArticulosIaHelper,
  * cambios por traducir_cambios()) al `update_form` que ya consume MasiveUpdateHelper::apply_form_change.
@@ -50,8 +51,21 @@ class PropuestaActualizacionMasivaIaHelper
      */
     const PERMISO = 'article.update';
 
-    /** Mismo tope que UpdateController / MasiveUpdateHelper::process_update. */
-    const TOPE = 3000;
+    /**
+     * Tope de artículos de una actualización masiva: es EL MISMO número que el techo del motor
+     * (EjecucionPorTandasHelper::MAXIMO_ARTICULOS, 50.000), sin repetirlo, para que una tarjeta
+     * aceptada nunca rebote después al encolarse. Un proveedor entero cabe en UNA tarjeta y UNA
+     * masiva; por encima se rechaza explicando cómo dividirlo (texto_de_tope_excedido()).
+     */
+    const TOPE = EjecucionPorTandasHelper::MAXIMO_ARTICULOS;
+
+    /**
+     * Tope aparte para el cambio de código de proveedor: calcula y lista el código de cada
+     * artículo dentro del request, guarda todos los ids en la tarjeta y su respuesta trae
+     * `excluidos` sin recorte. Escalarlo a 50.000 es otra misión; por eso conserva su límite
+     * anterior de 3.000 artículos por vez.
+     */
+    const TOPE_CODIGO_DE_PROVEEDOR = 3000;
 
     const TITULO = 'Actualización masiva de artículos';
 
@@ -183,6 +197,18 @@ class PropuestaActualizacionMasivaIaHelper
     const TODAS_LAS_SUCURSALES = ['todas', 'todos', 'todas las sucursales', 'todos los depositos', 'todas las sucursales y depositos', 'cada sucursal', 'en todas', 'en todas las sucursales'];
 
     /**
+     * Texto de rechazo cuando el filtro alcanza más artículos que el tope. Lo comparte el renombre masivo.
+     *
+     * @param int $total Cantidad de artículos que alcanza el filtro.
+     * @return string Mensaje que guía al modelo a dividir el pedido con un filtro más angosto.
+     */
+    public static function texto_de_tope_excedido($total)
+    {
+        return 'Son ' . number_format($total, 0, ',', '.') . ' artículos y una actualización masiva alcanza hasta '
+            . number_format(self::TOPE, 0, ',', '.') . '. Dividila con un filtro más angosto (por ejemplo, además del proveedor, por categoría o por marca) y armá una tarjeta por cada parte: se procesan de a dos por vez.';
+    }
+
+    /**
      * Herramienta proponer_actualizacion_masiva.
      *
      * @param  ContextoDeCargaIa  $contexto
@@ -262,10 +288,17 @@ class PropuestaActualizacionMasivaIaHelper
             return RespuestaDeCargaIa::error('Ningún artículo cumple ese filtro. Revisá el filtro con la persona.');
         }
 
-        if ($total >= self::TOPE) {
+        if ($total > self::TOPE) {
+
+            return RespuestaDeCargaIa::error(self::texto_de_tope_excedido($total));
+        }
+
+        // El código de proveedor conserva su límite propio (ver TOPE_CODIGO_DE_PROVEEDOR); va ANTES de calcular nada.
+        if ($es_de_codigo_de_proveedor && $total > self::TOPE_CODIGO_DE_PROVEEDOR) {
 
             return RespuestaDeCargaIa::error(
-                'Son ' . $total . ' artículos y el tope de una actualización masiva es ' . self::TOPE . ': acotá el filtro.'
+                'Son ' . number_format($total, 0, ',', '.') . ' artículos y el cambio de código de proveedor alcanza hasta '
+                . number_format(self::TOPE_CODIGO_DE_PROVEEDOR, 0, ',', '.') . ' por vez: acotá el filtro (por ejemplo por categoría o por marca).'
             );
         }
 
