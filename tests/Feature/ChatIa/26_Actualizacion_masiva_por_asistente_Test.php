@@ -35,8 +35,8 @@ use Tests\TestCase;
  * asistente (PropuestaActualizacionMasivaIaHelper, plan §4.2, contrato §1.5).
  *
  * Lo que protege: que proponer deje la tarjeta con los renglones del contrato y NUNCA la
- * auto-confirme, ni con el dueño en "resuelto"; que sin artículos alcanzados o con 3000 o más vuelva
- * como error; que confirmar encole ProcessMasiveUpdateJob por el MISMO camino que la pantalla (la
+ * auto-confirme, ni con el dueño en "resuelto"; que sin artículos alcanzados, sin filtro o sin cambios vuelva
+ * como error (el techo de 50.000 vive en U228); que confirmar encole ProcessMasiveUpdateJob por el MISMO camino que la pantalla (la
  * misma criteria_json con resolved_models_id, el registro visible en pendiente) y que el job, corrido
  * a mano, cambie a los alcanzados y a nadie más; que un empleado sin article.update no pueda ni
  * proponer ni confirmar; y que el endpoint PUT update/article de la pantalla siga respondiendo igual.
@@ -312,7 +312,7 @@ class Actualizacion_masiva_por_asistente_Test extends TestCase
      * @group chat-ia
      * @test
      */
-    public function sin_articulos_alcanzados_sin_filtro_o_con_3000_o_mas_vuelve_como_error()
+    public function sin_articulos_alcanzados_sin_filtro_o_sin_cambios_vuelve_como_error()
     {
         list($conversation, $assistant) = $this->conversacion();
         $contexto = ContextoDeCargaIa::de_la_conversacion($conversation);
@@ -339,8 +339,9 @@ class Actualizacion_masiva_por_asistente_Test extends TestCase
         $this->assertStringContainsString('No conozco el campo "color"', $cambio_raro['error']);
 
         /*
-         * El tope: 3000 artículos de la pinturería, sembrados por insert directo (sin observers ni
-         * precios) porque lo único que se mide es el conteo. Con 2999 sigue pasando; con 3000, no.
+         * Misión mcp-masiva-un-pedido: el tope de 3000 desapareció (el techo ahora es el del motor,
+         * 50.000, y vive en U228). 3000 artículos de la pinturería, sembrados por insert directo (sin
+         * observers ni precios), AHORA generan tarjeta: con 2999 y con 3000.
          */
         $filas = [];
 
@@ -365,9 +366,9 @@ class Actualizacion_masiva_por_asistente_Test extends TestCase
 
         DB::table('articles')->insert([['name' => 'zz-p26 tope 2999', 'user_id' => $this->comercio->id, 'provider_id' => $this->pinturas->id, 'status' => 'active']]);
 
-        $tope = PropuestaActualizacionMasivaIaHelper::proponer($contexto, $assistant, $input);
-        $this->assertTrue(RespuestaDeCargaIa::es_negativa($tope));
-        $this->assertSame('Son 3000 artículos y el tope de una actualización masiva es 3000: acotá el filtro.', $tope['error']);
+        $tres_mil = PropuestaActualizacionMasivaIaHelper::proponer($contexto, $assistant, $input);
+        $this->assertTrue($tres_mil['ok'], '3000 artículos tienen que poder actualizarse: ' . json_encode($tres_mil));
+        $this->assertSame(3000, $tres_mil['articulos_alcanzados']);
     }
 
     /**

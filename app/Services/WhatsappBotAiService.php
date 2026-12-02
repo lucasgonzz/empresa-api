@@ -593,16 +593,47 @@ RULE;
 
             // Productos de los que ya se venía hablando (ticket 172): «¿me pasás la foto?» no trae el producto
             // por sí solo. Van DESPUÉS de la búsqueda actual, sin repetidos, hasta CARRIED_MAX en total.
-            $carried_articles = [];
+            //
+            // Misión agente-cierre-referencial-articulos-acordados: además se recuperan los productos que ya se le
+            // OFRECIERON al cliente en cualquier respuesta anterior (aunque hayan sido varios turnos atrás), cada uno
+            // en su sección: con stock («acordados») y sin stock. Así «1 de cada uno» o «los dos» no depende de que la
+            // búsqueda de la última frase vuelva a traerlos.
+            $agreed_articles   = [];
+            $sold_out_articles = [];
+            $carried_articles  = [];
             if ($chat->exists) {
+                $agreed_articles = WhatsappTurnCatalogHelper::agreed_articles($history, (int) $chat->user_id);
+                // Modo estricto: igual que los arrastrados, sólo lo que es mix o combo (consistencia con el ticket 190).
+                if ($strict_mode) {
+                    $agreed_articles = WhatsappAgentPromosHelper::keep_strict_articles($agreed_articles, $promos_layer['free_words']);
+                }
+                list($agreed_articles, $sold_out_articles) = WhatsappTurnCatalogHelper::split_sold_out($agreed_articles);
+
+                // Ids acordados (con y sin stock): salen de la búsqueda dibujada y de los arrastrados para que cada
+                // producto aparezca una sola vez, en su sección.
+                $agreed_ids = array_map('intval', array_merge(
+                    array_column(array_map(function ($article) {
+                        return (array) $article;
+                    }, $agreed_articles), 'id'),
+                    array_column(array_map(function ($article) {
+                        return (array) $article;
+                    }, $sold_out_articles), 'id')
+                ));
+
+                // Búsqueda a dibujar: la completa menos lo que ya vive en la sección de acordados.
+                $articles = array_values(array_filter($articles, function ($article) use ($agreed_ids) {
+                    return ! in_array((int) $this->article_field($article, 'id', 0), $agreed_ids, true);
+                }));
+
                 $carried_articles = WhatsappTurnCatalogHelper::carried_articles(
                     WhatsappTurnCatalogHelper::previous_catalog_article_ids($history),
-                    array_map('intval', array_column(array_map(function ($article) {
+                    array_merge($agreed_ids, array_map('intval', array_column(array_map(function ($article) {
                         return (array) $article;
-                    }, $articles), 'id')),
+                    }, $articles), 'id'))),
                     (int) $chat->user_id
                 );
-                $carried_articles = array_slice($carried_articles, 0, max(0, WhatsappTurnCatalogHelper::CARRIED_MAX - count($articles)));
+                // Tope total del catálogo: búsqueda + acordados (con y sin stock) + arrastrados <= CARRIED_MAX.
+                $carried_articles = array_slice($carried_articles, 0, max(0, WhatsappTurnCatalogHelper::CARRIED_MAX - count($articles) - count($agreed_articles) - count($sold_out_articles)));
                 // Modo estricto: tampoco se arrastran los productos del turno anterior que no son mix ni combo.
                 if ($strict_mode) {
                     $carried_articles = WhatsappAgentPromosHelper::keep_strict_articles($carried_articles, $promos_layer['free_words']);
@@ -610,7 +641,7 @@ RULE;
             }
 
             // Todo lo que ve el modelo este turno y cuáles de esos artículos tienen foto (un solo criterio).
-            $catalog_articles = array_merge($articles, $carried_articles);
+            $catalog_articles = array_merge($articles, $agreed_articles, $sold_out_articles, $carried_articles);
             $catalog_ids      = array_values(array_filter(array_map(function ($article) {
                 return (int) $this->article_field($article, 'id', 0);
             }, $catalog_articles)));
@@ -619,7 +650,7 @@ RULE;
             $system_prompt = $this->build_system_prompt($config, count(self::human_replies_texts($history)) > 0);
             // El `$config` viaja hasta el armado del payload porque ahí se decide si las
             // imágenes entrantes van como bloques de visión o como texto (`ai_vision_enabled`).
-            $messages = $this->build_messages_payload($history, $articles, $owner_user, $config, $carried_articles, $photo_urls, $promos_layer['block'], $strict_mode);
+            $messages = $this->build_messages_payload($history, $articles, $owner_user, $config, $carried_articles, $photo_urls, $promos_layer['block'], $strict_mode, $agreed_articles, $sold_out_articles);
 
             /*
              * Si el payload terminó llevando una foto (visión prendida y el cliente mandó una), se
@@ -1898,10 +1929,14 @@ RULE;
      *                                        promos del turno (ticket 190); vacía = sin capa (payload de siempre).
      * @param bool                                                     $strict En modo estricto, sin artículos ni
      *                                        arrastrados no se manda `CATALOG_EMPTY` (contradiría «no ofrezcas otro producto»).
+     * @param array                                                    $agreed_articles Productos ya ofrecidos al cliente
+     *                                        en la conversación y con stock (misión agente-cierre-referencial), con su propia sección.
+     * @param array                                                    $sold_out_articles Productos de la conversación sin stock
+     *                                        (sección aparte, marcados AGOTADO).
      *
      * @return array<int, array{role: string, content: string|array}>
      */
-    private function build_messages_payload($history_messages, array $articles, $owner_user = null, $config = null, array $carried_articles = [], array $photo_urls = [], string $promos_block = '', bool $strict = false): array
+    private function build_messages_payload($history_messages, array $articles, $owner_user = null, $config = null, array $carried_articles = [], array $photo_urls = [], string $promos_block = '', bool $strict = false, array $agreed_articles = [], array $sold_out_articles = []): array
     {
         // Con el interruptor apagado (el default) no se lee un solo archivo del disco y el
         // payload sale idéntico al de antes de esta misión: la imagen entra como el texto de su
@@ -1958,8 +1993,8 @@ RULE;
         // Bloque final del turno: catálogo de artículos (salvo estricto sin nada que mostrar) y, después,
         // la nota de promos y combos. Se unen sólo los que no están vacíos.
         $catalog_block = '';
-        if (! ($strict && empty($articles) && empty($carried_articles))) {
-            $catalog_block = $this->build_catalog_block($articles, $owner_user, $carried_articles, $photo_urls);
+        if (! ($strict && empty($articles) && empty($carried_articles) && empty($agreed_articles) && empty($sold_out_articles))) {
+            $catalog_block = $this->build_catalog_block($articles, $owner_user, $carried_articles, $photo_urls, $agreed_articles, $sold_out_articles);
         }
         if ($promos_block !== '') {
             $catalog_block = $catalog_block === '' ? $promos_block : $catalog_block . "\n\n" . $promos_block;
@@ -2184,18 +2219,36 @@ RULE;
      * @param \App\Models\User|null $owner_user Dueño del bot, para el link a su tienda online.
      * @param array                 $carried_articles Productos del turno anterior (van bajo su propio encabezado).
      * @param array<int,string>     $photo_urls id => URL de los artículos con foto cargada.
+     * @param array                 $agreed_articles Productos ya ofrecidos al cliente con stock (sección propia, antes de los arrastrados).
+     * @param array                 $sold_out_articles Productos de la conversación sin stock (sección propia, cada línea marcada AGOTADO).
      *
      * @return string
      */
-    private function build_catalog_block(array $articles, $owner_user = null, array $carried_articles = [], array $photo_urls = []): string
+    private function build_catalog_block(array $articles, $owner_user = null, array $carried_articles = [], array $photo_urls = [], array $agreed_articles = [], array $sold_out_articles = []): string
     {
-        if (empty($articles) && empty($carried_articles)) {
+        if (empty($articles) && empty($carried_articles) && empty($agreed_articles) && empty($sold_out_articles)) {
             return self::CATALOG_EMPTY;
         }
 
         $lines = [];
         foreach ($articles as $article) {
             $lines[] = $this->format_article_line($article, $owner_user, $photo_urls);
+        }
+
+        // Productos que ya se le ofrecieron al cliente (con stock), en su propia sección.
+        if (! empty($agreed_articles)) {
+            $lines[] = WhatsappTurnCatalogHelper::AGREED_HEADER;
+            foreach ($agreed_articles as $article) {
+                $lines[] = $this->format_article_line($article, $owner_user, $photo_urls);
+            }
+        }
+
+        // Productos de la conversación sin stock: no se ofrecen ni se anotan; cada línea lleva el sufijo AGOTADO.
+        if (! empty($sold_out_articles)) {
+            $lines[] = WhatsappTurnCatalogHelper::SOLD_OUT_HEADER;
+            foreach ($sold_out_articles as $article) {
+                $lines[] = $this->format_article_line($article, $owner_user, $photo_urls) . WhatsappTurnCatalogHelper::SOLD_OUT_SUFFIX;
+            }
         }
 
         // Con productos arrastrados el bloque abre igual con el encabezado normal (no con CATALOG_EMPTY).

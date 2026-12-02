@@ -138,10 +138,18 @@ class AiMessage extends Model
     protected static function booted()
     {
         static::updating(function (AiMessage $message) {
-            if ($message->rol !== 'assistant' || $message->canal !== self::CANAL_SISTEMA
+            if ($message->rol !== 'assistant'
                 || !$message->isDirty('estado') || $message->getOriginal('estado') !== 'pendiente'
                 || !in_array($message->estado, ['listo', 'error'], true)
                 || !ColumnasDeLaAppIaHelper::hay_columna('ai_messages', 'respuesta_publicada_at')) {
+                return;
+            }
+
+            // En todos los canales la hora visible se toma cuando termina la respuesta.
+            $publicada_at = now();
+            $message->respuesta_publicada_at = $publicada_at;
+
+            if ($message->canal !== self::CANAL_SISTEMA) {
                 return;
             }
 
@@ -151,9 +159,6 @@ class AiMessage extends Model
                 ->where('id', '<', $message->id)
                 ->latest('id')
                 ->first(['created_at']);
-
-            $publicada_at = now();
-            $message->respuesta_publicada_at = $publicada_at;
 
             if ($pedido && $pedido->created_at
                 && ColumnasDeLaAppIaHelper::hay_columna('ai_messages', 'demora_respuesta_seg')) {

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Helpers;
 
 use App\Models\Article;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * Catálogo de UN turno del agente de WhatsApp (misión ft-agente-fotos-alternativas-t172, ticket 172).
@@ -32,6 +33,24 @@ class WhatsappTurnCatalogHelper
      * Texto exacto fijado por los tests de la misión.
      */
     const CARRIED_HEADER = '[Nota interna del sistema, el cliente no la ve] Productos de los que ya se venía hablando en esta conversación:';
+
+    /** Tope de productos ya ofrecidos (con y sin stock) que entran a un turno: CARRIED_MAX − RAG_LIMIT (16 − 8). */
+    const AGREED_MAX = 8;
+
+    /**
+     * Línea que abre el bloque de productos ya ofrecidos al cliente en la conversación (misión
+     * agente-cierre-referencial-articulos-acordados). Texto exacto fijado por los tests de la misión.
+     */
+    const AGREED_HEADER = '[Nota interna del sistema, el cliente no la ve] Productos que ya se le ofrecieron al cliente en esta conversación, el más reciente primero. Si el cliente se refiere a ellos sin nombrarlos (por ejemplo «los dos», «ese», «1 de cada uno» o «anotame»), son estos: si de varios parecidos eligió uno, usá el que eligió y no otro.';
+
+    /**
+     * Línea que abre el bloque de productos de la conversación que están sin stock.
+     * Texto exacto fijado por los tests de la misión.
+     */
+    const SOLD_OUT_HEADER = '[Nota interna del sistema, el cliente no la ve] Productos de esta conversación que están SIN STOCK: no los ofrezcas ni los sumes a un pedido, aunque el cliente diga «los dos», «ese» o «1 de cada uno»; si los pide, decile que no hay stock y ofrecele los que sí tienen.';
+
+    /** Sufijo de la línea de un producto sin stock en la sección SOLD_OUT_HEADER. */
+    const SOLD_OUT_SUFFIX = ' | AGOTADO';
 
     /**
      * URL pública de la foto de cada artículo del dueño que tiene una usable.
@@ -142,6 +161,211 @@ class WhatsappTurnCatalogHelper
         }
 
         return $ordered;
+    }
+
+    /**
+     * Productos que YA SE LE OFRECIERON al cliente en la conversación (misión
+     * agente-cierre-referencial-articulos-acordados).
+     *
+     * Candidatos: la unión de `ai_catalog_article_ids` de todos los mensajes salientes del historial. Un
+     * candidato cuenta como «ofrecido» sólo si el texto de algún saliente lo nombra o lo cotiza
+     * (`mentions_article`): el catálogo de un turno trae 8 productos de búsqueda que el agente quizá ni
+     * nombró, y esos no son «acordados». Orden: por el saliente más reciente que lo menciona; dentro del
+     * mismo saliente, por la posición de la primera mención (empate: id). Sin repetidos y como mucho
+     * `AGREED_MAX`. Sólo activos, sin borrar y del dueño (mismo criterio que `carried_articles`).
+     *
+     * @param \Illuminate\Support\Collection<int, WhatsappChatMessage> $history_messages Historial en orden cronológico.
+     * @param int                                                      $owner_id         Dueño del catálogo.
+     * @return array<int,object> Filas stdClass (id, name, final_price, stock, bar_code, slug, online).
+     */
+    public static function agreed_articles($history_messages, int $owner_id): array
+    {
+        // Salientes del más nuevo al más viejo, y unión de ids candidatos de todos ellos.
+        $outgoing      = [];
+        $candidate_ids = [];
+
+        foreach ($history_messages->reverse() as $message) {
+            if ($message->direction !== 'out') {
+                continue;
+            }
+
+            $outgoing[] = $message;
+
+            foreach ((array) $message->ai_catalog_article_ids as $candidate_id) {
+                $candidate_id = (int) $candidate_id;
+                if ($candidate_id > 0) {
+                    $candidate_ids[$candidate_id] = $candidate_id;
+                }
+            }
+        }
+
+        // Sin salientes con ids no hay nada que recuperar (y no se hace ninguna query).
+        if (empty($candidate_ids)) {
+            return [];
+        }
+
+        $rows = DB::table('articles')
+            ->select('id', 'name', 'final_price', 'stock', 'bar_code', 'slug', 'online')
+            ->where('user_id', $owner_id)
+            ->where('status', 'active')
+            ->whereNull('deleted_at')
+            ->whereIn('id', array_values($candidate_ids))
+            ->get();
+
+        // Filas candidatas por id.
+        $by_id = [];
+        foreach ($rows as $row) {
+            $by_id[(int) $row->id] = $row;
+        }
+
+        // Ids ya ubicados (para no repetir) y resultado en orden.
+        $placed = [];
+        $result = [];
+
+        foreach ($outgoing as $message) {
+            // Candidatos que este saliente menciona y todavía no se ubicaron: id => posición de la primera mención.
+            $mentioned = [];
+            $body      = (string) $message->body;
+
+            foreach ($by_id as $id => $row) {
+                if (isset($placed[$id])) {
+                    continue;
+                }
+
+                $position = self::mention_position($body, $row);
+                if (! is_null($position)) {
+                    $mentioned[$id] = $position;
+                }
+            }
+
+            // Por posición en el texto; empate, por id.
+            uksort($mentioned, function ($id_a, $id_b) use ($mentioned) {
+                if ($mentioned[$id_a] !== $mentioned[$id_b]) {
+                    return $mentioned[$id_a] <=> $mentioned[$id_b];
+                }
+
+                return $id_a <=> $id_b;
+            });
+
+            foreach ($mentioned as $id => $position) {
+                $placed[$id] = true;
+                $result[]    = $by_id[$id];
+
+                if (count($result) >= self::AGREED_MAX) {
+                    return $result;
+                }
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * ¿El texto nombra o cotiza el artículo?
+     *
+     * Verdadero si trae (a) el precio con `$` delante en el formato del catálogo, o (b) el nombre completo
+     * normalizado (si tiene 8 caracteres o más). Ver `mention_position` para el detalle.
+     *
+     * @param string       $body    Texto de un mensaje del agente.
+     * @param array|object $article Artículo con `name` y `final_price`.
+     * @return bool
+     */
+    public static function mentions_article(string $body, $article): bool
+    {
+        return ! is_null(self::mention_position($body, $article));
+    }
+
+    /**
+     * Posición (en caracteres) de la primera mención del artículo en el texto, o null si no se lo menciona.
+     *
+     * (a) Precio: `$` + opcional espacio + el número como lo escribe el catálogo (`number_format(…, 2, ',', '.')`)
+     *     sin dígito pegado después; si los decimales son `,00` también vale sin decimales (`$61.000`), siempre que
+     *     no siga `,50` ni otro dígito. Precio null o 0: no se busca por precio.
+     * (b) Nombre: minúsculas, sin tildes, todo lo no alfanumérico como espacio, espacios colapsados; tiene que
+     *     aparecer entre bordes de palabra en el texto normalizado igual, y sólo si mide 8 o más caracteres.
+     *
+     * @param string       $body    Texto de un mensaje del agente.
+     * @param array|object $article Artículo con `name` y `final_price`.
+     * @return int|null
+     */
+    protected static function mention_position(string $body, $article)
+    {
+        // Mejor posición encontrada (la menor) entre los dos criterios.
+        $best = null;
+
+        $price = is_array($article) ? (isset($article['final_price']) ? $article['final_price'] : null) : (isset($article->final_price) ? $article->final_price : null);
+        $name  = is_array($article) ? (isset($article['name']) ? $article['name'] : '') : (isset($article->name) ? $article->name : '');
+
+        // (a) Por precio.
+        if (! is_null($price) && $price !== '' && (float) $price != 0.0) {
+            $formatted = number_format((float) $price, 2, ',', '.');
+            $patterns  = ['/\$\s?' . preg_quote($formatted, '/') . '(?!\d)/u'];
+
+            // Con decimales ,00 también se acepta escrito sin decimales («$61.000»).
+            if (substr($formatted, -3) === ',00') {
+                $patterns[] = '/\$\s?' . preg_quote(substr($formatted, 0, -3), '/') . '(?![\d.,]\d)/u';
+            }
+
+            foreach ($patterns as $pattern) {
+                if (preg_match($pattern, $body, $matches, PREG_OFFSET_CAPTURE)) {
+                    $position = (int) $matches[0][1];
+                    $best     = is_null($best) ? $position : min($best, $position);
+                }
+            }
+        }
+
+        // (b) Por nombre completo normalizado (en el texto normalizado; la posición sirve sólo para ordenar).
+        $normalized_name = self::normalize_text((string) $name);
+        if (strlen($normalized_name) >= 8) {
+            $found = strpos(' ' . self::normalize_text($body) . ' ', ' ' . $normalized_name . ' ');
+            if ($found !== false) {
+                $best = is_null($best) ? (int) $found : min($best, (int) $found);
+            }
+        }
+
+        return $best;
+    }
+
+    /**
+     * Normaliza un texto para comparar nombres: minúsculas, sin tildes, lo no alfanumérico como espacio y
+     * espacios colapsados.
+     *
+     * @param string $text Texto libre.
+     * @return string
+     */
+    protected static function normalize_text(string $text): string
+    {
+        $ascii = strtolower(Str::ascii($text));
+
+        return trim((string) preg_replace('/[^a-z0-9]+/', ' ', $ascii));
+    }
+
+    /**
+     * Separa los artículos en [con stock o sin dato de stock, sin stock], conservando el orden.
+     *
+     * Sin stock = `stock` no null, no vacío y menor o igual a cero. Stock null o '' = sin dato = disponible
+     * (igual que la búsqueda de hoy).
+     *
+     * @param array<int,array|object> $rows Artículos con `stock`.
+     * @return array{0: array<int,array|object>, 1: array<int,array|object>}
+     */
+    public static function split_sold_out(array $rows): array
+    {
+        // Disponibles (o sin dato) y agotados, en el orden recibido.
+        $available = [];
+        $sold_out  = [];
+
+        foreach ($rows as $row) {
+            $stock = is_array($row) ? (isset($row['stock']) ? $row['stock'] : null) : (isset($row->stock) ? $row->stock : null);
+
+            if (! is_null($stock) && $stock !== '' && (float) $stock <= 0) {
+                $sold_out[] = $row;
+            } else {
+                $available[] = $row;
+            }
+        }
+
+        return [$available, $sold_out];
     }
 
     /**
