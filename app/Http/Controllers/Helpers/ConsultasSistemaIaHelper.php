@@ -116,7 +116,7 @@ class ConsultasSistemaIaHelper
 
             $extras = self::stock_y_tienda($owner_id, [$articulo], $con_costo);
 
-            return [array_merge($fila, $extras[(int) $articulo->id])];
+            return [self::con_codigo_de_proveedor(array_merge($fila, $extras[(int) $articulo->id]), $articulo)];
         }
 
         $busqueda = trim($busqueda);
@@ -150,7 +150,7 @@ class ConsultasSistemaIaHelper
         // Aplanamos a un array simple y legible para Claude.
         $result = [];
         foreach ($articles as $article) {
-            $result[] = array_merge([
+            $result[] = self::con_codigo_de_proveedor(array_merge([
                 'id'            => (int) $article->id,
                 'nombre'        => (string) $article->name,
                 'codigo'        => (string) ($article->bar_code ?? $article->provider_code ?? ''),
@@ -158,10 +158,33 @@ class ConsultasSistemaIaHelper
                 // B3 (13/11/2026): NULL no es 0. Ver stock_y_tienda().
                 'stock'         => $article->stock !== null ? (float) $article->stock : null,
                 'tiene_imagen'  => isset($con_imagen[(int) $article->id]),
-            ], $extras[(int) $article->id]);
+            ], $extras[(int) $article->id]), $article);
         }
 
         return $result;
+    }
+
+    /**
+     * Suma AL FINAL de la fila de un artículo su `codigo_de_proveedor` (misión asistente-diario-20261202, P2), sólo
+     * si lo tiene y es distinto del `codigo` de la fila. En Ferre Total (conversación 101, mensaje 906) el artículo
+     * «0130110» se encontraba buscando «130110», pero la fila traía `bar_code ?? provider_code`: con código de barras
+     * propio el de proveedor no se veía y el modelo concluyó que «no aparece en la búsqueda». Una fila de un
+     * artículo sin código de proveedor queda idéntica a como era.
+     *
+     * @param  array  $fila  La fila ya armada.
+     * @param  \App\Models\Article  $articulo  Con `provider_code` leído.
+     * @return array
+     */
+    protected static function con_codigo_de_proveedor(array $fila, $articulo)
+    {
+        $codigo_de_proveedor = trim((string) $articulo->provider_code);
+
+        if ($codigo_de_proveedor !== '' && $codigo_de_proveedor !== $fila['codigo']) {
+
+            $fila['codigo_de_proveedor'] = $codigo_de_proveedor;
+        }
+
+        return $fila;
     }
 
     /**
