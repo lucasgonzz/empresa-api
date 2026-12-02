@@ -183,20 +183,37 @@ class Hilo_por_tema_Test extends AsistenteWhatsappTestCase
     }
 
     /**
-     * El umbral de largo es una decisión con motivo escrito (ver el comentario de la constante):
-     * sale de los mensajes reales de demo3 que cortar habría roto. Si alguien lo baja, que sea a
-     * propósito.
+     * Las propuestas pendientes de una edición no retienen una consulta independiente.
      *
      * @group asistente-hilos
      * @test
      */
-    public function el_umbral_de_largo_esta_escrito_como_constante()
+    public function el_precio_del_tanque_abre_otro_hilo_aunque_queden_propuestas()
     {
-        $this->assertEquals(
-            15,
-            HiloPorTemaIaHelper::LARGO_MINIMO_TEXTO,
-            'El umbral cubre "Ya terminó" y "De florida" (10), los más largos de la familia de mensajes que no dicen el tema.'
-        );
+        $codigos = $this->conversacion_con_historia('Quitar cero inicial códigos proveedor romboidal');
+        $propuesta = $this->tarjeta_propuesta($codigos);
+        $this->responde('nueva');
+
+        $respuesta = $this->mandar(['texto' => 'Me decis el precio del tanque tricapa de 750 litros'])->assertStatus(202);
+
+        $this->assertNotSame((int) $codigos->id, (int) $respuesta->json('ai_conversation_id'));
+        $this->assertSame(AiMessageAction::ESTADO_PROPUESTA, $propuesta->fresh()->estado);
+    }
+
+    /**
+     * Un pedido autónomo cuenta aunque tenga menos de quince caracteres.
+     *
+     * @group asistente-hilos
+     * @test
+     */
+    public function cargar_compra_es_otro_hilo_aunque_el_pedido_sea_corto()
+    {
+        $precio = $this->conversacion_con_historia('Precio del tanque');
+        $this->responde('nueva');
+
+        $respuesta = $this->mandar(['texto' => 'Cargar compra'])->assertStatus(202);
+
+        $this->assertNotSame((int) $precio->id, (int) $respuesta->json('ai_conversation_id'));
     }
 
     /**
@@ -248,7 +265,7 @@ class Hilo_por_tema_Test extends AsistenteWhatsappTestCase
      * @group asistente-hilos
      * @test
      */
-    public function una_tarjeta_en_propuesta_impide_el_corte_y_ni_pregunta()
+    public function una_confirmacion_de_tarjeta_sigue_en_su_conversacion_y_ni_pregunta()
     {
         $vigente = $this->conversacion_con_historia();
 
@@ -256,12 +273,12 @@ class Hilo_por_tema_Test extends AsistenteWhatsappTestCase
 
         $this->responde('nueva');
 
-        $respuesta = $this->mandar(['texto' => 'Aprovechá y aumentá los costos de la lista de Pablo'])->assertStatus(202);
+        $respuesta = $this->mandar(['texto' => 'Sí, por favor, confirmá'])->assertStatus(202);
 
         $this->assertEquals(
             (int) $vigente->id,
             (int) $respuesta->json('ai_conversation_id'),
-            'Con una carga esperando confirmación no se parte la conversación, diga lo que diga la IA.'
+            'La confirmación tiene que llegar al mismo hilo que la propuesta.'
         );
 
         Http::assertNothingSent();
@@ -289,7 +306,7 @@ class Hilo_por_tema_Test extends AsistenteWhatsappTestCase
     }
 
     /**
-     * "Dale", "Si", "Y?", "Ya terminó": los mensajes que de verdad aparecen en la conversación de
+     * "Dale", "Si", "Y?": los mensajes que de verdad aparecen en la conversación de
      * Lucas y que no dicen nada del tema.
      *
      * @group asistente-hilos
@@ -301,7 +318,7 @@ class Hilo_por_tema_Test extends AsistenteWhatsappTestCase
 
         $this->responde('nueva');
 
-        foreach (['Dale', 'Si', 'Y?', 'Ya terminó', 'De florida'] as $corto) {
+        foreach (['Dale', 'Si', 'Y?'] as $corto) {
 
             $respuesta = $this->mandar(['texto' => $corto])->assertStatus(202);
 
@@ -313,45 +330,6 @@ class Hilo_por_tema_Test extends AsistenteWhatsappTestCase
         }
 
         Http::assertNothingSent();
-    }
-
-    /**
-     * El borde exacto del umbral, en los dos sentidos: 14 caracteres no pregunta, 15 sí.
-     *
-     * @group asistente-hilos
-     * @test
-     */
-    public function el_borde_del_umbral_se_respeta_en_los_dos_sentidos()
-    {
-        $vigente = $this->conversacion_con_historia();
-
-        $this->responde('nueva');
-
-        $catorce = 'Dale, confirmá';
-
-        $this->assertEquals(14, mb_strlen($catorce));
-
-        $respuesta = $this->mandar(['texto' => $catorce])->assertStatus(202);
-
-        $this->assertEquals((int) $vigente->id, (int) $respuesta->json('ai_conversation_id'));
-
-        Http::assertNothingSent();
-
-        /*
-         * Misión asistente-diario-20261119 (rama B, A6): un mensaje a segundos del anterior es parte de la misma
-         * ráfaga y no se corta (AsistenteCanalHelper::SEGUNDOS_DE_LA_RAFAGA). Este test mide el UMBRAL DE LARGO, no
-         * la ráfaga: el segundo mensaje se manda como si el dueño hubiera hecho una pausa, igual que el primero
-         * (la conversación del fixture habló hace 4 minutos).
-         */
-        AiConversation::where('id', $vigente->id)->update(['last_message_at' => Carbon::now()->subMinutes(4)]);
-
-        $quince = 'Hacé una compra';
-
-        $this->assertEquals(15, mb_strlen($quince));
-
-        $respuesta = $this->mandar(['texto' => $quince])->assertStatus(202);
-
-        $this->assertNotEquals((int) $vigente->id, (int) $respuesta->json('ai_conversation_id'));
     }
 
     /**
