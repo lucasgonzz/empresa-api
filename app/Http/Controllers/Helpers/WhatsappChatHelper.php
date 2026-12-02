@@ -134,8 +134,9 @@ class WhatsappChatHelper
             $chat = new WhatsappChat();
             $chat->user_id = $user_id;
             $chat->phone = $phone;
-            // Nace con la respuesta automática según lo que definió el dueño para chats nuevos.
-            $chat->ai_enabled = (bool) $config->ai_enabled_default;
+            // Nace en el modo que definió el dueño para chats nuevos (modo inicial, o `ai_enabled_default` si no
+            // eligió ninguno). Sólo acá, en el alta: un chat que ya existe conserva el suyo.
+            $chat->fill(WhatsappChat::atributos_de_modo_inicial($config));
             $chat->unread_count = 0;
             // Auto-vinculación: solo si hay un único cliente del owner cuyo teléfono matchea;
             // con 0 o más de 1 coincidencia se deja sin vincular (el usuario lo hace a mano).
@@ -1209,6 +1210,16 @@ class WhatsappChatHelper
         if (! is_null($sent_by_user_id) && in_array($source, ['manual', 'plantilla'], true) && trim((string) $wa_message_id) !== '') {
             $chat->clear_follow_up();
         }
+
+        // 🔴 CUALQUIER SALIENTE GUARDADO TERMINA EL TURNO DEL AGENTE (misión whatsapp-progreso-modo-inicial): el
+        // borrador que arma el agente, un envío manual, un medio, una plantilla, el comprobante, el recordatorio o la
+        // sugerencia. Es coherente con lo que ya hace el job, que se abstiene cuando el último mensaje es saliente o
+        // hay un borrador. Se limpia ANTES del `save()` y del broadcast para que el mismo evento que trae el mensaje
+        // ya lleve `ai_progress = null` y la viñeta no parpadee entre «Armando la respuesta…» y el mensaje.
+        //
+        // La limpieza compara el token del chat en el mismo UPDATE: si ya entró un entrante más nuevo, su espera no se
+        // toca.
+        $chat->limpiar_progreso_ia((int) $chat->ai_schedule_token);
 
         $chat->last_message_at = now();
         $chat->save();

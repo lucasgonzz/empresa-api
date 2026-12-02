@@ -168,6 +168,35 @@ class GenerateWhatsappAiReplyJob implements ShouldQueue
                 return;
             }
 
+            // 🔴 RECIÉN ACÁ EL AGENTE ESTÁ POR ARMAR LA RESPUESTA: pasaron todos los guards de arriba, así que se anuncia
+            // «generando» a la viñeta de la conversación. Antes no se anuncia nada: un worker que todavía no empezó
+            // (o que se va a abstener) no puede mostrar un spinner.
+            //
+            // El UPDATE compara el token, o sea que si el cliente escribió de nuevo entre el chequeo del principio y
+            // esta línea (token viejo) no se marca nada y se corta sin gastar la llamada al modelo. Si no se pudo
+            // marcar pero el token SIGUE vigente (instalación a mitad de migración, job encolado antes del
+            // despliegue), se genera igual y simplemente no hay viñeta: la respuesta nunca depende del progreso.
+            $marcado = WhatsappChat::marcar_progreso_ia($this->chat_id, WhatsappChat::PROGRESS_GENERANDO, now(), $this->schedule_token);
+            if (! $marcado && ! $scheduler->is_token_current($this->chat_id, $this->schedule_token)) {
+                return;
+            }
+
+            // 🔴 Re-chequeo entre la escritura de «generando» y el aviso/la llamada al modelo: una persona pudo
+            // contestar en ese hueco. Si ya no hay nada sin responder se sale SIN anunciar la generación; el
+            // `finally` apaga el estado recién escrito y avisa que la viñeta se fue. (`has_unanswered_inbound`
+            // consulta la base, no el `$chat` cargado al arrancar.)
+            if (! $this->has_unanswered_inbound($chat)) {
+                Log::channel('daily')->debug('GenerateWhatsappAiReplyJob: omitido (alguien respondió justo antes de generar).', [
+                    'chat_id' => $this->chat_id,
+                ]);
+
+                return;
+            }
+
+            if ($marcado) {
+                $scheduler->publicar_progreso($this->chat_id);
+            }
+
             // Se pide la variante con foto porque este es el ÚNICO consumidor que puede hacer
             // algo con el código de barras marcado. El texto que devuelve ya viene sin el
             // marcador: el recorte lo hace el service, que es el único que produce el texto, y
@@ -276,6 +305,38 @@ class GenerateWhatsappAiReplyJob implements ShouldQueue
             // como fallido sin reintentar nada. Todo lo caro (Anthropic, Kapso) ya tiene su
             // propio manejo de errores adentro de los services.
             Log::channel('daily')->error('GenerateWhatsappAiReplyJob: excepción al generar la respuesta del agente.', [
+                'chat_id' => $this->chat_id,
+                'error'   => $exception->getMessage(),
+            ]);
+        } finally {
+            // 🔴 SALGA POR DONDE SALGA (guard temprano, respuesta vacía, token que cambió, borrador humano,
+            // excepción o publicación del borrador) el turno termina y la viñeta se apaga.
+            $this->cerrar_progreso($scheduler);
+        }
+    }
+
+    /**
+     * Apaga la viñeta de progreso del turno de este job y avisa en vivo, si había algo que apagar.
+     *
+     * 🔴 La limpieza compara el token en el mismo UPDATE (`ai_progress_token <= token del job`): el final de un turno
+     * viejo no borra la espera ni la generación de un turno más nuevo. Y si el borrador ya limpió el estado dentro de
+     * `store_outbound_message()` (en el mismo evento que trae el mensaje) no hay nada que apagar, así que no se
+     * emite un evento de más.
+     *
+     * Nunca lanza: es el cierre de un `finally` y un fallo acá no puede tapar la excepción original ni romper el job.
+     *
+     * @param WhatsappAgentScheduler $scheduler
+     *
+     * @return void
+     */
+    private function cerrar_progreso(WhatsappAgentScheduler $scheduler): void
+    {
+        try {
+            if (WhatsappChat::limpiar_progreso_ia_de($this->chat_id, $this->schedule_token)) {
+                $scheduler->publicar_progreso($this->chat_id);
+            }
+        } catch (\Throwable $exception) {
+            Log::channel('daily')->warning('GenerateWhatsappAiReplyJob: no se pudo apagar el progreso del agente.', [
                 'chat_id' => $this->chat_id,
                 'error'   => $exception->getMessage(),
             ]);

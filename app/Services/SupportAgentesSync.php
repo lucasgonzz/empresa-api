@@ -71,20 +71,25 @@ class SupportAgentesSync
         ];
     }
 
+    /**
+     * Devuelve los IDs de hilos autorizados por Admin y cuáles llevan la bienvenida de la prueba.
+     *
+     * @return array<int, bool>
+     */
     public function actualizar_lista(User $persona): array
     {
         $respuesta = $this->consultar($persona, 'soporte');
         $this->guardar_referencias_erp($persona, $respuesta['ticket_numbers'] ?? []);
-        $ids = [];
+        $autorizados = [];
 
         foreach ($respuesta['models'] ?? [] as $modelo) {
             $ticket = $this->guardar_ticket($persona, $modelo);
             if ($ticket) {
-                $ids[] = $ticket->id;
+                $autorizados[$ticket->id] = ($modelo['primer_recorrido'] ?? false) === true;
             }
         }
 
-        return $ids;
+        return $autorizados;
     }
 
     public function actualizar_referencias_erp(User $persona): void

@@ -205,14 +205,15 @@ class WhatsappChatController extends Controller
         if (is_null($chat)) {
             $config = WhatsappBotConfig::where('user_id', $user_id)->first();
 
-            $chat = WhatsappChat::create([
+            // El chat nuevo nace en el modo inicial del negocio (o como siempre si no eligió ninguno); uno que ya
+            // existía se devuelve tal cual, sin tocar su modo.
+            $chat = WhatsappChat::create(array_merge([
                 'user_id' => $user_id,
                 'phone' => $phone,
                 'client_id' => $request->client_id ?: null,
                 'display_name' => $display_name !== '' ? $display_name : null,
-                'ai_enabled' => ! is_null($config) ? (bool) $config->ai_enabled_default : true,
                 'unread_count' => 0,
-            ]);
+            ], WhatsappChat::atributos_de_modo_inicial($config)));
         } elseif ($display_name !== '' && empty($chat->display_name)) {
             // 🔴 SOLO SI EL CHAT NO TENÍA NOMBRE. Este endpoint es idempotente por teléfono: lo
             // llaman los tres botones nuevos de la SPA y se lo come cada vez que el operador

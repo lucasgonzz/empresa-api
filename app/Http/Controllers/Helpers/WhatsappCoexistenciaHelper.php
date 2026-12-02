@@ -184,7 +184,9 @@ class WhatsappCoexistenciaHelper
             $chat = new WhatsappChat();
             $chat->user_id = $user_id;
             $chat->phone = $phone;
-            $chat->ai_enabled = (bool) $config->ai_enabled_default;
+            // Mismo modo inicial que un entrante real: el chat que nace por un eco del celular también respeta lo que
+            // eligió el dueño para las conversaciones nuevas.
+            $chat->fill(WhatsappChat::atributos_de_modo_inicial($config));
             $chat->unread_count = 0;
             $chat->client_id = WhatsappChatHelper::find_unique_matching_client_id($user_id, $phone);
             $chat->last_message_at = $momento;
@@ -231,6 +233,9 @@ class WhatsappCoexistenciaHelper
         WhatsappChatHelper::discard_pending_ai_messages($chat);
         // Además bumpea el token: frena un job de generación ya encolado o en curso (lo que el envío manual no hace).
         (new WhatsappAgentScheduler())->cancel((int) $chat->id);
+        // `cancel()` ya apagó el progreso en la base; se refleja en esta instancia para que el broadcast del eco (que
+        // se emite después de la transacción) ya viaje con `ai_progress = null` y el token vigente.
+        $chat->limpiar_progreso_ia();
         $chat->clear_follow_up();
         $chat->last_message_at = now();
         $chat->save();
