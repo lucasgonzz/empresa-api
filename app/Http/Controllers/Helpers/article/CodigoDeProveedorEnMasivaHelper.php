@@ -114,7 +114,8 @@ class CodigoDeProveedorEnMasivaHelper
 
         if ($operacion === self::OPERACION_QUITAR_CEROS) {
 
-            return ltrim($codigo, '0');
+            // Se recortan los espacios de después: «0 123» no queda como « 123».
+            return trim(ltrim($codigo, '0'));
         }
 
         if ($prefijo === '') {
@@ -128,7 +129,7 @@ class CodigoDeProveedorEnMasivaHelper
 
         if ($operacion === self::OPERACION_QUITAR_PREFIJO) {
 
-            return $empieza_igual ? mb_substr($codigo, $largo, null, 'UTF-8') : $codigo;
+            return $empieza_igual ? trim(mb_substr($codigo, $largo, null, 'UTF-8')) : $codigo;
         }
 
         if ($operacion === self::OPERACION_AGREGAR_PREFIJO) {
@@ -206,7 +207,14 @@ class CodigoDeProveedorEnMasivaHelper
         foreach ($articulos as $articulo) {
 
             $id = (int) $articulo->id;
-            $antes = self::codigo_efectivo($articulo->provider_code, isset($pivotes[$id]) ? $pivotes[$id] : null);
+            /*
+             * Lo que la persona ve en la ficha es el código del ARTÍCULO: si lo tiene, ése es el «antes» (aunque la
+             * fila de article_provider difiera; aplicar() cambia las dos por separado). Sin código en el artículo,
+             * el de la fila del proveedor.
+             */
+            $antes = trim((string) $articulo->provider_code) !== ''
+                ? trim((string) $articulo->provider_code)
+                : self::codigo_efectivo('', isset($pivotes[$id]) ? $pivotes[$id] : null);
             $despues = self::transformar($antes, $operacion, $prefijo);
 
             if ($despues === $antes) {

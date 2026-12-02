@@ -216,6 +216,12 @@ class TarjetaPrometidaIaHelper
     const FLECHA_DE_CAMBIO = '/(?:→|->)/u';
 
     /**
+     * Lo que anuncia una vista previa sin cambios, sobre texto normalizado: «así quedarían», «quedarían así»,
+     * «sin cambiar nada (todavía)», «todavía no cambié nada», «te muestro cómo…». Con esto la forma C no dispara.
+     */
+    const VISTA_PREVIA_SIN_CAMBIOS = '/\b(?:quedarian?|sin cambiar nada|todavia no (?:se )?(?:cambi\w*|toque|toco)|te muestro como)\b/u';
+
+    /**
      * Verbos en pasado (sin tildes): "dejé", "armé", "creé"… Varios se escriben igual que su subjuntivo.
      * Sin los genéricos ("pasé", "cargué", "puse"): "Pasé la tarjeta al cliente" o "el cargo por usar la
      * tarjeta" no hablan de una tarjeta del asistente (tercer chequeo, 10/10/2026).
@@ -659,11 +665,14 @@ class TarjetaPrometidaIaHelper
         // LOTE (formas B y C): sólo si el texto entero muestra al menos un renglón de cambio con flecha.
         $con_flecha = preg_match(self::FLECHA_DE_CAMBIO, (string) $texto) === 1;
 
+        // Ronda 2: un texto que anuncia que es una vista previa sin cambios no pide confirmar un lote ya armado.
+        $es_vista_previa = preg_match(self::VISTA_PREVIA_SIN_CAMBIOS, self::normalizar($texto)) === 1;
+
         foreach ($oraciones as $indice => $oracion) {
 
             $anterior = $indice > 0 ? self::sin_tarjetas_de_pago(self::normalizar($oraciones[$indice - 1])) : '';
 
-            if (self::oracion_afirma_una_tarjeta(self::normalizar($oracion), $anterior, mb_strtolower(trim((string) $oracion), 'UTF-8'), $con_flecha)) {
+            if (self::oracion_afirma_una_tarjeta(self::normalizar($oracion), $anterior, mb_strtolower(trim((string) $oracion), 'UTF-8'), $con_flecha, $es_vista_previa)) {
 
                 return true;
             }
@@ -1154,9 +1163,10 @@ class TarjetaPrometidaIaHelper
      * @param  string  $anterior  La oración de antes, normalizada ('' si es la primera).
      * @param  string  $oracion_con_tildes  La misma oración en minúscula CON tildes ('' si no se tiene).
      * @param  bool  $con_flecha  true si el texto entero trae un renglón de cambio con flecha (habilita las formas B y C del lote).
+     * @param  bool  $es_vista_previa  true si el texto entero anuncia una vista previa sin cambios (la forma C no dispara).
      * @return bool
      */
-    protected static function oracion_afirma_una_tarjeta($oracion, $anterior, $oracion_con_tildes = '', $con_flecha = false)
+    protected static function oracion_afirma_una_tarjeta($oracion, $anterior, $oracion_con_tildes = '', $con_flecha = false, $es_vista_previa = false)
     {
         if ($oracion === '') {
 
@@ -1175,7 +1185,7 @@ class TarjetaPrometidaIaHelper
         $oracion = self::sin_tarjetas_de_pago($oracion);
 
         // LOTE, formas B y C (asistente-diario-20261202): sólo si el texto muestra renglones de cambio con flecha.
-        if ($con_flecha && self::oracion_afirma_un_lote($oracion, $oracion_con_tildes)) {
+        if ($con_flecha && self::oracion_afirma_un_lote($oracion, $oracion_con_tildes, $anterior, $es_vista_previa)) {
 
             return true;
         }
@@ -1211,9 +1221,11 @@ class TarjetaPrometidaIaHelper
      *
      * @param  string  $normalizada  La oración normalizada (minúscula, sin tildes, sin «tarjetas» de pago).
      * @param  string  $con_tildes  La misma oración en minúscula CON tildes ('' si no se tiene).
+     * @param  string  $anterior  La oración de antes, normalizada: si es una pregunta («¿Te parecen bien?»), C no dispara.
+     * @param  bool  $es_vista_previa  true si el texto anuncia una vista previa sin cambios: C no dispara.
      * @return bool
      */
-    protected static function oracion_afirma_un_lote($normalizada, $con_tildes = '')
+    protected static function oracion_afirma_un_lote($normalizada, $con_tildes = '', $anterior = '', $es_vista_previa = false)
     {
         $cantidad = self::CANTIDAD_DE_LOTE;
 
@@ -1226,8 +1238,18 @@ class TarjetaPrometidaIaHelper
         // C: se mira con tildes («confirmá» es el pedido) y al comienzo de la oración.
         $minuscula = $con_tildes !== '' ? $con_tildes : trim($normalizada);
 
-        // Una promesa de armar en la misma oración: es una vista previa honesta.
-        if (preg_match('/\b(?:dejo|armo|preparo|te paso|voy a (?:dejar|armar|preparar))\b/u', $minuscula)) {
+        // Ronda 2: una vista previa que anuncia que no cambia nada, o que viene de una pregunta de conformidad.
+        if ($es_vista_previa || substr(rtrim($anterior), -1) === '?') {
+
+            return false;
+        }
+
+        /*
+         * Una promesa de armar en la misma oración, en cualquier forma («armo», «voy armando», «paso a armar», «te las
+         * dejo», «preparo»), o «tarjeta(s)» nombradas detrás: son las tarjetas como algo que viene DESPUÉS, una
+         * vista previa honesta.
+         */
+        if (preg_match('/\b(?:arm|dej|prepar)\w*|\btarjetas?\b|\bte paso\b/u', self::normalizar($minuscula))) {
 
             return false;
         }
