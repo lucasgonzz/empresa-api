@@ -387,7 +387,13 @@ class PropuestaRenombreMasivoIaHelper
         $dentro_de_otra_palabra = 0;
         $ejemplo_dentro = null;
 
-        foreach ($query->orderBy('articles.id')->get(['articles.id', 'articles.name']) as $articulo) {
+        /*
+         * Por tandas de 1000 ordenadas por id (lazyById): con el techo de 50.000 no se cargan todos los
+         * modelos de una vez en el request. reorder() descarta cualquier orden que traiga el filtro.
+         */
+        $articulos_lazy = $query->reorder()->select(['articles.id', 'articles.name'])->lazyById(1000, 'articles.id', 'id');
+
+        foreach ($articulos_lazy as $articulo) {
 
             $antes = (string) $articulo->name;
             $despues = RenombreEnMasivaHelper::reemplazar($antes, $criterio['buscar'], $criterio['reemplazo']);

@@ -67,6 +67,9 @@ class PropuestaActualizacionMasivaIaHelper
      */
     const TOPE_CODIGO_DE_PROVEEDOR = 3000;
 
+    /** Cuántos artículos lee por vez el análisis de precio (memoria acotada aunque sean 50.000). */
+    const ANALISIS_TANDA = 1000;
+
     const TITULO = 'Actualización masiva de artículos';
 
     const AVISO = 'Corre en segundo plano y recalcula el precio final de cada artículo. Queda en el historial de actualizaciones masivas y se puede revertir desde ahí.';
@@ -663,17 +666,24 @@ class PropuestaActualizacionMasivaIaHelper
     /**
      * Los alcanzados con las columnas que miran la palanca y "por debajo de su costo" (con el
      * prefijo: el filtro puede joinear) y su proveedor, que trae el dólar con el que se cotiza el
-     * costo. Una consulta más la del proveedor; nada de withAll().
+     * costo. Nada de withAll().
+     *
+     * 🔴 POR TANDAS: devuelve una LazyCollection que lee de a ANALISIS_TANDA artículos ordenados por
+     * id (lazyById) y suelta cada tanda al terminarla. Antes era un `get()` de todos los alcanzados:
+     * con el techo de 50.000 serían cerca de 100 MB de modelos en el request del asistente/MCP
+     * (memory_limit de 128 MB en producción). Se puede recorrer más de una vez (cada recorrido vuelve a leer).
      *
      * @param  ContextoDeCargaIa  $contexto
      * @param  array  $traducido
-     * @return \Illuminate\Support\Collection
+     * @return \Illuminate\Support\LazyCollection
      */
     protected static function articulos_para_analizar(ContextoDeCargaIa $contexto, array $traducido)
     {
         return FiltroDeArticulosIaHelper::query($contexto->owner_id, $traducido['filter_form'], $traducido['imagen'])
+                                    // El filtro puede dejar un orderBy propio: se pagina por id, así que se descarta.
+                                    ->reorder()
                                     ->with('provider')
-                                    ->get([
+                                    ->select([
                                         'articles.id',
                                         'articles.cost',
                                         'articles.price',
@@ -684,7 +694,8 @@ class PropuestaActualizacionMasivaIaHelper
                                         'articles.costo_real',
                                         'articles.unidades_individuales',
                                         'articles.cost_in_dollars',
-                                    ]);
+                                    ])
+                                    ->lazyById(self::ANALISIS_TANDA, 'articles.id', 'id');
     }
 
     /**
@@ -695,7 +706,7 @@ class PropuestaActualizacionMasivaIaHelper
      *    dice. Si la tarjeta trae más cambios, error: el precio va en su tarjeta.
      *  - Algunos no → renglón de atención.
      *
-     * @param  \Illuminate\Support\Collection  $articulos
+     * @param  iterable  $articulos  Los alcanzados (se recorren una vez, por tandas; el total se cuenta al pasar).
      * @param  string  $operacion
      * @param  array  $comercio  PrecioFinalEnMasivaHelper::comercio().
      * @param  int  $cantidad_de_cambios
@@ -703,12 +714,14 @@ class PropuestaActualizacionMasivaIaHelper
      */
     protected static function analizar_precio_manual($articulos, $operacion, array $comercio, $cantidad_de_cambios)
     {
-        $total = count($articulos);
+        $total = 0;
         $es_setear = $operacion === 'setear';
 
         $mueve = 0;
 
         foreach ($articulos as $articulo) {
+
+            $total++;
 
             if (PrecioFinalEnMasivaHelper::el_precio_manual_lo_mueve($articulo, $es_setear, $comercio)) {
 
@@ -783,7 +796,7 @@ class PropuestaActualizacionMasivaIaHelper
      *    proveedor, y (con listas de precio) los que tienen el precio de alguna lista fijado a mano,
      *    que esa lista no cambia (una consulta).
      *
-     * @param  \Illuminate\Support\Collection  $articulos
+     * @param  iterable  $articulos  Los alcanzados (por tandas; PrecioFinalEnMasivaHelper::clasificar() sólo itera y cuenta).
      * @param  string  $operacion
      * @param  float  $porcentaje
      * @param  bool  $redondear
@@ -793,7 +806,6 @@ class PropuestaActualizacionMasivaIaHelper
      */
     protected static function analizar_precio_final($articulos, $operacion, $porcentaje, $redondear, array $comercio, $owner = null)
     {
-        $total = count($articulos);
         $sube = $operacion === 'subir_porcentaje';
         $con_listas = !empty($comercio['listas_de_precio']);
 
@@ -806,6 +818,9 @@ class PropuestaActualizacionMasivaIaHelper
         $en_cero = $conteo[PrecioFinalEnMasivaHelper::PRECIO_MANUAL_EN_CERO];
 
         if ($margen + $manual + $costo === 0) {
+
+            // El total sólo hace falta para este rechazo: se cuenta acá (otra pasada por tandas, caso poco frecuente).
+            $total = $articulos instanceof \Illuminate\Support\LazyCollection ? $articulos->count() : count($articulos);
 
             return RespuestaDeCargaIa::error(self::texto_sin_precio_que_mover($total, $sin_precio, $en_cero, $sube, $con_listas));
         }
