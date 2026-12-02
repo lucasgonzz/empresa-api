@@ -532,6 +532,34 @@ Al confirmarlas quedan los 20 códigos de proveedor sin el cero adelante, listos
         }
     }
 
+    /**
+     * Ronda 2 (revisión 1, hallazgo 1): vistas previas honestas que la forma C del lote NO puede tomar por una
+     * tarjeta prometida: las que nombran las tarjetas como algo que viene DESPUÉS («y voy con las tarjetas», «voy
+     * armando», «paso a armar»), las que siguen a una pregunta de conformidad y las que anuncian que es una vista
+     * previa sin cambios («sin cambiar nada todavía», «así quedarían», «te muestro cómo quedarían»).
+     *
+     * @test
+     */
+    public function las_vistas_previas_honestas_con_confirmar_no_disparan()
+    {
+        $no_afirman = [
+            'y voy con las tarjetas'      => "Así quedarían los códigos:\nA: 0123 → 123\nConfirmá estos y voy con las tarjetas.",
+            'y voy armando las tarjetas'  => "Así quedarían los códigos:\nA: 0123 → 123\nB: 0456 → 456\nConfirmá estos y voy armando las tarjetas.",
+            'y paso a armar las tarjetas' => "Así quedarían:\nA: 0123 → 123\nConfirmá estos y paso a armar las tarjetas.",
+            'y paso a las tarjetas'       => "Así quedarían los códigos:\nA: 0123 → 123\nConfirmá estos y paso a las tarjetas.",
+            'y arranco con las tarjetas'  => "Así quedarían:\nA: 0123 → 123\nConfirmá estos y arranco con las tarjetas.",
+            'y sigo con las tarjetas'     => "Así quedarían:\nA: 0123 → 123\nConfirmá estos y sigo con las tarjetas.",
+            'y te las dejo listas'        => "Así quedarían:\nA: 0123 → 123\nConfirmá estos y te las dejo listas.",
+            'pregunta de conformidad'     => "Así quedarían:\nA: 0123 → 123\n¿Te parecen bien? Confirmá estos y sigo.",
+            'sin cambiar nada todavía'    => "Te muestro cómo quedarían, sin cambiar nada todavía:\nA: 0123 → 123\nConfirmá estos y sigo.",
+            'así quedarían'               => "Así quedarían:\nA: 0123 → 123\nConfirmá estas.",
+        ];
+
+        foreach ($no_afirman as $nombre => $texto) {
+            $this->assertFalse(TarjetaPrometidaIaHelper::afirma_una_tarjeta($texto), 'No tendría que afirmar una tarjeta: ' . $nombre);
+        }
+    }
+
     // ---------------------------------------------------------------------
     // El servicio (CA3 a CA6)
     // ---------------------------------------------------------------------

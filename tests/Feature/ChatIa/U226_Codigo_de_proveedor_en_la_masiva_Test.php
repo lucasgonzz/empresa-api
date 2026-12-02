@@ -609,6 +609,28 @@ class U226_Codigo_de_proveedor_en_la_masiva_Test extends EmpresaTestCase
         $this->assertStringContainsString('prefijo', $this->renglon($tarjeta, 'Cambio'));
     }
 
+    /**
+     * Ronda 2 (revisión 1, menor b): si el código del artículo y el de su fila de `article_provider` difieren, la
+     * tarjeta muestra el del ARTÍCULO (el que la persona ve en la ficha).
+     *
+     * @test
+     */
+    public function la_tarjeta_muestra_el_codigo_del_articulo_si_difiere_del_de_la_tabla()
+    {
+        list($proveedor, $articulos) = $this->proveedor_con_codigos('DIFIEREN P226', ['0123']);
+
+        DB::table('article_provider')->where('article_id', $articulos['0123']->id)->where('provider_id', $proveedor->id)->update(['provider_code' => '0999']);
+
+        list($conversation, $assistant) = $this->conversacion();
+
+        $r = $this->proponer($conversation, $assistant, $this->input('DIFIEREN P226'));
+        $this->assertTrue($r['ok'], json_encode($r, JSON_UNESCAPED_UNICODE));
+
+        $tarjeta = AiMessageAction::findOrFail($r['tarjeta_id']);
+
+        $this->assertSame('ART DIFIEREN P226 0123: 0123 → 123', $this->renglon($tarjeta, 'Ejemplo'));
+    }
+
     // ---------------------------------------------------------------------
     // CA12 — la cola es determinista
     // ---------------------------------------------------------------------

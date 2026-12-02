@@ -47,6 +47,17 @@ class CodigoDeProveedorEnMasivaHelperTest extends TestCase
     }
 
     /**
+     * Ronda 2 (revisión 1, menor a): un espacio entre los ceros y el resto no deja el código con un espacio adelante.
+     *
+     * @test
+     */
+    public function recorta_los_espacios_despues_de_transformar()
+    {
+        $this->assertSame('123', CodigoDeProveedorEnMasivaHelper::transformar('0 123', 'quitar_ceros_a_la_izquierda', ''));
+        $this->assertSame('123', CodigoDeProveedorEnMasivaHelper::transformar('RB- 123', 'quitar_prefijo', 'RB-'));
+    }
+
+    /**
      * @dataProvider casos_de_calculo
      * @test
      *
