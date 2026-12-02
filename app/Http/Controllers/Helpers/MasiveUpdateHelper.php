@@ -1601,6 +1601,17 @@ class MasiveUpdateHelper
             return \App\Http\Controllers\Helpers\article\RenombreEnMasivaHelper::aplicar($model, $form, $owner);
         }
 
+        /*
+         * "Sacale el cero de adelante a los códigos de ese proveedor" (misión asistente-diario-20261202, P2):
+         * `type: codigo_de_proveedor` no lo lee ninguna rama genérica, así que va antes que ellas. Cambia el código
+         * del artículo y el de su fila de `article_provider`, sólo de los ids que vio la persona en la tarjeta, sin
+         * dejar repetidos ni vacíos, y devuelve el cambio con `pivot_anterior` para la reversión. Detalle en
+         * CodigoDeProveedorEnMasivaHelper.
+         */
+        if (\App\Http\Controllers\Helpers\article\CodigoDeProveedorEnMasivaHelper::es_de_la_masiva($form)) {
+            return \App\Http\Controllers\Helpers\article\CodigoDeProveedorEnMasivaHelper::aplicar($model, $form, $owner, $memoria_de_la_corrida);
+        }
+
         if ($form['type'] == 'number' && strpos($form['key'], 'decrement') !== false && self::form_scalar_value_is_filled($form['value'])) {
             $prop_key = substr($form['key'], 10);
             $old_value = $model->{$prop_key};
@@ -1902,6 +1913,20 @@ class MasiveUpdateHelper
                  */
                 if (StockMinimoMaximoEnMasivaHelper::es_clave_de_masiva($prop_key)) {
                     $revertido = StockMinimoMaximoEnMasivaHelper::revertir_en_masiva($model, $prop_key, $change['old'], $user_del_comercio, $memoria_de_la_corrida);
+
+                    if (!is_null($revertido)) {
+                        $revert_changes[$prop_key] = $revertido;
+                    }
+                    continue;
+                }
+
+                /*
+                 * Espejo de la rama del código de proveedor de apply_form_change() (misión asistente-diario-20261202,
+                 * P2): devuelve el código del artículo y el de su fila de `article_provider` (`pivot_anterior`), esta
+                 * última sólo si hoy vale lo que dejó la masiva. Detalle en CodigoDeProveedorEnMasivaHelper::revertir().
+                 */
+                if (\App\Http\Controllers\Helpers\article\CodigoDeProveedorEnMasivaHelper::es_cambio_de_la_masiva($change)) {
+                    $revertido = \App\Http\Controllers\Helpers\article\CodigoDeProveedorEnMasivaHelper::revertir($model, $change);
 
                     if (!is_null($revertido)) {
                         $revert_changes[$prop_key] = $revertido;
