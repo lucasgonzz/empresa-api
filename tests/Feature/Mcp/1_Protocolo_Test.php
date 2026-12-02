@@ -355,10 +355,15 @@ class Protocolo_Test extends McpTestCase
 
         $otro = $this->otro_dueno(true);
 
+        // Misión mcp-masiva-un-pedido: la clave del otro dueño se crea ANTES de pasar a "otro cliente".
+        // Creada después, la auditoría de la clave repuebla el guard con el dueño de la suite y el ping
+        // entraba como él (200 en vez de 404). El comportamiento que se prueba no cambia.
+        $clave_del_otro = $this->clave_mcp($otro);
+
         // El otro dueño es otro cliente: ver McpTestCase::como_otro_cliente().
         $this->como_otro_cliente();
 
-        $respuesta = $this->rpc('ping', [], 1, $this->clave_mcp($otro), $sesion_del_dueno);
+        $respuesta = $this->rpc('ping', [], 1, $clave_del_otro, $sesion_del_dueno);
 
         $respuesta->assertStatus(404);
 
