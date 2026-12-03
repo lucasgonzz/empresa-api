@@ -68,6 +68,15 @@ class Seeders_de_lotes_Test extends LotesTestCase
         $this->assertArrayHasKey('lotes.index', $filas, 'El catalogo de permisos tiene que incluir lotes.index.');
         $this->assertEquals('Stock y depósitos', $filas['lotes.index']['grupo']);
 
+        /*
+         * Armado de la precondicion "base vieja" dentro de la transaccion del test (se revierte sola):
+         * una base sembrada con el ExtencionSeeder general (la de las particiones de la suite completa)
+         * ya trae la extension; este test parte de una base de produccion anterior a lotes.
+         */
+        ExtencionEmpresa::where('slug', 'lotes_vencimientos')->delete();
+        PermissionEmpresa::where('slug', 'lotes.index')->delete();
+        ConceptoStockMovement::where('name', 'Baja de lote')->delete();
+
         /* Standalone de la extension: dos corridas, una fila, con name, modulo y description. */
         $this->assertEquals(0, ExtencionEmpresa::where('slug', 'lotes_vencimientos')->count(), 'Precondicion: la base no tiene la extension.');
 
