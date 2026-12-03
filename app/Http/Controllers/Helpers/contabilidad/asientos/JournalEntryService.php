@@ -47,6 +47,8 @@ class JournalEntryService
         'delivery_notes'              => DeliveryNoteEntryGenerator::class,
         'fixed_asset_depreciation_runs' => \App\Http\Controllers\Helpers\contabilidad\asientos\generators\FixedAssetDepreciationEntryGenerator::class,
         'fixed_assets'                => \App\Http\Controllers\Helpers\contabilidad\asientos\generators\FixedAssetDisposalEntryGenerator::class,
+        'import_dispatches'           => \App\Http\Controllers\Helpers\contabilidad\asientos\generators\ImportDispatchEntryGenerator::class,
+        'import_dispatch_settlements' => \App\Http\Controllers\Helpers\contabilidad\asientos\generators\ImportDispatchSettlementEntryGenerator::class,
     ];
 
     /**

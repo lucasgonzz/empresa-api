@@ -162,6 +162,8 @@ class AccountingProcessor
             case 'cheques':
             case 'movimiento_entre_cajas':
             case 'delivery_notes':
+            case 'import_dispatches':
+            case 'import_dispatch_settlements':
                 $owner_id = DB::table($type)->where('id', $id)->value('user_id');
                 break;
 

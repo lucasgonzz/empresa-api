@@ -33,7 +33,20 @@ class ProviderOrderEntryGenerator
         }
 
         $number = PaymentRowsResolver::number_of($order);
-        $rate = PaymentRowsResolver::document_rate($order->moneda_id, null, $owner_id, $order->created_at);
+
+        // Importaciones (d3): la compra que genero un despacho se asienta en "Mercaderia en transito" (no en
+        // Mercaderias, que recibe la liquidacion) y con la cotizacion del despacho. Una compra sin `import_dispatch_id`
+        // sigue exactamente igual (mismo rol, misma cotizacion, mismo hash).
+        $dispatch_rate = null;
+        $inventory_role = 'inventory';
+
+        if (isset($order->import_dispatch_id) && !empty($order->import_dispatch_id)) {
+
+            $inventory_role = 'goods_in_transit';
+            $dispatch_rate = DB::table('import_dispatches')->where('id', $order->import_dispatch_id)->value('exchange_rate');
+        }
+
+        $rate = PaymentRowsResolver::document_rate($order->moneda_id, $dispatch_rate, $owner_id, $order->created_at);
 
         if (is_null($rate)) {
             throw new \DomainException('La compra N° '.$number.' está en dólares y no hay una cotización del dólar registrada a su fecha');
@@ -55,7 +68,7 @@ class ProviderOrderEntryGenerator
             }
 
         } else {
-            $draft->add_line('inventory', $total, 0);
+            $draft->add_line($inventory_role, $total, 0);
         }
         if ((int) $order->generate_current_acount === 1) {
 

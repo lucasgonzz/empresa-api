@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Helpers\contabilidad\asientos;
 
 use App\Http\Controllers\Helpers\fixed_assets\FixedAssetGate;
+use App\Http\Controllers\Helpers\import_dispatches\ImportDispatchGate;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -217,6 +218,25 @@ class AccountingReconciler
                 'date' => 'fixed_assets.disposed_at', 'soft_delete' => false,
                 'scope' => function ($q, $owner) {
                     $q->where('fixed_assets.user_id', $owner)->whereNotNull('fixed_assets.disposed_at');
+                },
+            ];
+        }
+
+        // Importaciones (d3): el registro de los gastos y la liquidacion de cada despacho. Solo para quien tiene la
+        // extension (el resto no suma ni una consulta).
+        if (ImportDispatchGate::owner_enabled($owner_id)) {
+
+            $sources['import_dispatches'] = [
+                'date' => 'import_dispatches.dispatch_date', 'soft_delete' => false,
+                'scope' => function ($q, $owner) {
+                    $q->where('import_dispatches.user_id', $owner);
+                },
+            ];
+
+            $sources['import_dispatch_settlements'] = [
+                'date' => 'import_dispatch_settlements.settled_at', 'soft_delete' => false,
+                'scope' => function ($q, $owner) {
+                    $q->where('import_dispatch_settlements.user_id', $owner);
                 },
             ];
         }
