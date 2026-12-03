@@ -56,6 +56,8 @@ class CatalogoDeTablasDelResetHelper
         'article_lot_address', 'article_lots',
         // Remitos y entregas (extension remitos_entregas): los remitos y sus renglones son datos de negocio.
         'delivery_notes', 'delivery_note_items',
+        // FCE MiPyME con seguimiento (extension fce_mipyme): el seguimiento y su historial son datos de negocio.
+        'fce_trackings', 'fce_tracking_events',
         // Contabilidad por partida doble (extension contabilidad): asientos, bandeja de eventos y la configuracion
         // (marcas de agua, cierre, numeracion) son datos de negocio; el plan de cuentas y sus roles se conservan abajo.
         'journal_entries', 'journal_entry_lines', 'accounting_events', 'accounting_settings',
