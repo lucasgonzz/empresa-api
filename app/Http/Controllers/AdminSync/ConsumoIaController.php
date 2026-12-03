@@ -249,10 +249,28 @@ class ConsumoIaController extends Controller
                     ? null
                     : (string) $nombres[$auth_user_id],
                 'llamadas' => (int) $fila->llamadas,
-            ] + $this->contadores($fila);
+            ] + $this->contadores($fila) + ['rol' => $this->rol_de($auth_user_id, $user_id)];
         }
 
         return $salida;
+    }
+
+    /**
+     * El rol de una persona dentro del negocio, para las filas de `personas[]` y `personas_modelos[]`
+     * (misión asistente-empleados, CA18). Sin consultas extra: se deduce de los dos ids.
+     *
+     * @param  int|null  $auth_user_id  Quien disparó el consumo (null = proceso automático).
+     * @param  int       $user_id       Dueño del negocio.
+     * @return string|null  'dueno' si es el dueño, 'empleado' si es otra persona, null si no hubo persona.
+     */
+    protected function rol_de($auth_user_id, $user_id)
+    {
+        if (is_null($auth_user_id)) {
+
+            return null;
+        }
+
+        return (int) $auth_user_id === (int) $user_id ? 'dueno' : 'empleado';
     }
 
     /**
@@ -303,7 +321,7 @@ class ConsumoIaController extends Controller
                 'proveedor' => (string) $fila->proveedor,
                 'modelo'    => (string) $fila->modelo,
                 'llamadas'  => (int) $fila->llamadas,
-            ] + $this->contadores($fila);
+            ] + $this->contadores($fila) + ['rol' => $this->rol_de($auth_user_id, $user_id)];
         }
 
         return $salida;

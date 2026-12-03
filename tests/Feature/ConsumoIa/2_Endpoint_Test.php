@@ -224,7 +224,7 @@ class Endpoint_Test extends TestCase
             [
                 'fecha', 'auth_user_id', 'nombre', 'llamadas',
                 'input_tokens', 'output_tokens',
-                'cache_creation_input_tokens', 'cache_read_input_tokens',
+                'cache_creation_input_tokens', 'cache_read_input_tokens', 'rol',
             ],
             array_keys($personas[0])
         );
