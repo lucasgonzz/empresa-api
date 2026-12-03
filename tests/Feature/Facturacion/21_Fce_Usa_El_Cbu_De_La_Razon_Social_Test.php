@@ -166,6 +166,24 @@ class Fce_Usa_El_Cbu_De_La_Razon_Social_Test extends EmpresaTestCase
         $this->assertSame(0, $this->transporte->emisiones);
     }
 
+    /** El formulario guarda el CBU y el alias por el endpoint real, y no los pisa si no vienen. */
+    public function test_el_endpoint_de_razon_social_guarda_cbu_y_alias()
+    {
+        $emisor = $this->emisor();
+        $this->putJson('api/afip-information/'.$emisor->id, [
+            'razon_social' => 'Emisor FCE', 'cuit' => '20111111112', 'punto_venta' => 9, 'afip_ticket_production' => 0,
+            'iva_condition_id' => $emisor->iva_condition_id,
+            'cbu' => self::CBU_PROPIO.' ', 'cbu_alias' => 'mi.alias',
+        ])->assertStatus(200);
+        $this->assertSame(self::CBU_PROPIO, $emisor->fresh()->cbu);
+        $this->assertSame('mi.alias', $emisor->fresh()->cbu_alias);
+        $this->putJson('api/afip-information/'.$emisor->id, [
+            'razon_social' => 'Emisor FCE', 'cuit' => '20111111112', 'punto_venta' => 9, 'afip_ticket_production' => 0,
+            'iva_condition_id' => $emisor->iva_condition_id,
+        ])->assertStatus(200);
+        $this->assertSame(self::CBU_PROPIO, $emisor->fresh()->cbu);
+    }
+
     /** CA3: el CBU de otro negocio no puede quedar escrito en el código. */
     public function test_el_cbu_fijo_no_esta_en_el_codigo()
     {
