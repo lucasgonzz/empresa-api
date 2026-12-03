@@ -11,10 +11,12 @@ use Illuminate\Support\Facades\DB;
  * Tablero consolidado de unidades de negocio (mision unidades-de-negocio, c1): ventas del periodo y saldos de cajas por
  * unidad, mas la deuda de clientes consolidada.
  *
- * El consolidado es la SUMA EN PHP de las filas (unidades + sin unidad): asi nunca puede divergir de lo que muestran
- * las filas. Las ventas salen de `ContabilidadRepository::ventas_brutas_por_sucursal()` (el mismo query que "Ventas
- * netas" del Estado de Resultados), de modo que el total coincide con Reportes. La unidad de una venta NO se graba: se
- * deduce de su sucursal al leer.
+ * Por unidad se muestran VENTAS BRUTAS (neto de IVA, sin descontar notas de credito), que salen de
+ * `ContabilidadRepository::ventas_brutas_por_sucursal()`. El consolidado suma esas filas en PHP (asi nunca diverge de
+ * ellas), resta en una fila propia las NOTAS DE CREDITO del periodo (`ContabilidadRepository::devoluciones`; no se
+ * reparten por unidad porque no tienen sucursal) y expone las "Ventas netas" = brutas - notas de credito, que es
+ * exactamente el renglon "Ventas netas" del Estado de Resultados para el mismo periodo. La unidad de una venta NO se
+ * graba: se deduce de su sucursal al leer.
  */
 class BusinessUnitDashboardHelper
 {
@@ -88,6 +90,10 @@ class BusinessUnitDashboardHelper
         }
 
         $consolidado = self::redondear($consolidado);
+
+        // Notas de credito del periodo (en pesos, sin repartir por unidad) y ventas netas = brutas - notas de credito.
+        $consolidado['notas_credito'] = round(ContabilidadRepository::devoluciones($owner_id, $desde, $hasta), 2);
+        $consolidado['ventas_netas'] = round($consolidado['ventas'] - $consolidado['notas_credito'], 2);
 
         // Deuda de clientes: solo consolidada (por unidad llega en c3).
         $consolidado['deuda_clientes_pesos'] = 0;
