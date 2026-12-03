@@ -15,7 +15,9 @@ use Illuminate\Support\Facades\DB;
 class CostOfSalesCalculator
 {
     /**
-     * Costo neto de una venta.
+     * Costo neto de una venta. La firma de lotes se suma CON SIGNO (consumo negativo, vuelta positiva): lo
+     * que una edicion o un renglon quitado devolvio al lote resta del consumo. Las devoluciones por nota de
+     * credito NO entran aca: las costea `for_credit_note` con el lote al que volvio la mercaderia.
      *
      * @param int $sale_id
      * @param int $owner_id
@@ -25,13 +27,34 @@ class CostOfSalesCalculator
     {
         $lines = self::lines('article_sale', 'sale_id', $sale_id, $owner_id);
 
-        if (count($lines) === 0) {
-            return 0.0;
-        }
+        // consumo neto = -suma(amount); costo = -suma(amount x costo del lote).
+        return self::combine($lines, self::lot_signature($sale_id, 'sale', -1));
+    }
 
-        $lots = self::lot_consumption($sale_id);
+    /**
+     * Costo neto de las lineas de una nota de credito de cliente. Si el articulo usa lotes, la mercaderia
+     * que volvio a un lote con costo se valua a ese costo; el resto, al del renglon.
+     *
+     * @param int $current_acount_id
+     * @param int $owner_id
+     * @return float
+     */
+    public static function for_credit_note($current_acount_id, $owner_id)
+    {
+        $lines = self::lines('article_current_acount', 'current_acount_id', $current_acount_id, $owner_id);
 
-        // Agrupa los renglones por articulo.
+        return self::combine($lines, self::lot_signature($current_acount_id, 'credit_note', 1));
+    }
+
+    /**
+     * Costo de los renglones, usando el costo de lote para la cantidad que la firma explica.
+     *
+     * @param \Illuminate\Support\Collection $lines  article_id, amount y net_cost de cada renglon.
+     * @param array $lots  article_id => ['qty' => unidades netas con costo de lote, 'cost' => importe].
+     * @return float
+     */
+    protected static function combine($lines, array $lots)
+    {
         $per_article = [];
 
         foreach ($lines as $line) {
@@ -66,24 +89,6 @@ class CostOfSalesCalculator
     }
 
     /**
-     * Costo neto de las lineas de una nota de credito de cliente.
-     *
-     * @param int $current_acount_id
-     * @param int $owner_id
-     * @return float
-     */
-    public static function for_credit_note($current_acount_id, $owner_id)
-    {
-        $total = 0.0;
-
-        foreach (self::lines('article_current_acount', 'current_acount_id', $current_acount_id, $owner_id) as $line) {
-            $total += (float) $line->net_cost;
-        }
-
-        return round($total, 2);
-    }
-
-    /**
      * Renglones de un pivot con su costo neto (misma formula que el reporte).
      *
      * @param string $table
@@ -106,25 +111,33 @@ class CostOfSalesCalculator
     }
 
     /**
-     * Consumo por lote de una venta: article_id => ['qty' => unidades con costo de lote, 'cost' => importe].
+     * Firma de lotes de un documento, por articulo, solo de lotes con costo.
      *
-     * @param int $sale_id
-     * @return array
+     * @param int $document_id
+     * @param string $kind  'sale' (movimientos de la venta que no son devolucion) o 'credit_note'.
+     * @param int $sign     -1 para consumo de venta (la firma de salida es negativa), 1 para devolucion.
+     * @return array  article_id => ['qty' => unidades netas, 'cost' => importe].
      */
-    protected static function lot_consumption($sale_id)
+    protected static function lot_signature($document_id, $kind, $sign)
     {
-        $records = DB::table('stock_movement_lots as l')
+        $query = DB::table('stock_movement_lots as l')
             ->join('stock_movements as s', 's.id', '=', 'l.stock_movement_id')
             ->join('article_lots as a', 'a.id', '=', 'l.article_lot_id')
-            ->where('s.sale_id', $sale_id)
-            ->whereNotNull('a.cost')
-            ->get(['s.article_id', 'l.amount', 'a.cost']);
+            ->whereNotNull('a.cost');
+
+        if ($kind === 'sale') {
+            $query->where('s.sale_id', $document_id)->whereNull('s.nota_credito_id');
+        } else {
+            $query->where('s.nota_credito_id', $document_id);
+        }
+
+        $records = $query->get(['s.article_id', 'l.amount', 'a.cost']);
 
         $result = [];
 
         foreach ($records as $record) {
 
-            $qty = abs((float) $record->amount);
+            $qty = $sign * (float) $record->amount;
             $key = (int) $record->article_id;
 
             if (!isset($result[$key])) {
