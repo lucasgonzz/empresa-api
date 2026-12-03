@@ -632,6 +632,9 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
     Route::get('price-type/{id}/habilitados-en-tienda', 'PriceTypeController@habilitados_en_tienda');
     Route::resource('price-type', 'PriceTypeController');
 
+    // Aviso de precio anterior vs nuevo al cargar una compra (misión aviso-precio-compras). Sólo lectura.
+    Route::post('provider-order/price-warnings', 'ProviderOrderPriceWarningController@index')
+        ->middleware('check_extencion_empresa:aviso_precio_compras');
     Route::resource('provider-order', 'ProviderOrderController');
     Route::post('provider-order/excel/import', 'ProviderOrderController@import_excel_articles');
     Route::get('provider-order/{id}/import-diff', 'ProviderOrderController@import_diff');

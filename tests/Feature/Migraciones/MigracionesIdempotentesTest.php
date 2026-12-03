@@ -91,6 +91,9 @@ class MigracionesIdempotentesTest extends TestCase
             '2026_12_05_200000_create_delivery_notes_table',
             '2026_12_05_200100_create_delivery_note_items_table',
             '2026_12_05_200200_add_uses_delivery_notes_to_sales_table',
+            // Mision aviso-precio-compras (f1): las dos con guarda hasColumn.
+            '2026_12_04_120000_add_update_cost_explicit_to_article_provider_order',
+            '2026_12_04_120100_add_umbral_aviso_precio_porcentaje_to_users_table',
         ];
 
         $casos = [];
