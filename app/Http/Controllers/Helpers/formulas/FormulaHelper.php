@@ -8,7 +8,6 @@ use App\Models\Recipe;
 use App\Models\RecipeRoute;
 use App\Models\RecipeRouteType;
 use App\Models\User;
-use App\Services\HistorialPreciosService;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
@@ -308,14 +307,10 @@ class FormulaHelper
             return $recipe;
         });
 
-        // Con la opcion prendida, el producto toma el costo de la formula en el acto (queda en el historial).
+        // Con la opcion prendida, el producto toma el costo de la formula en el acto (mismo camino que "Usar
+        // como costo"): el scope propio de setFinalPrice registra el cambio y propaga a las subrecetas.
         if ((int) $guardada->fresh()->cost_follows_formula === 1) {
-
-            $producto = $guardada->article_id;
-
-            HistorialPreciosService::ejecutar([$producto], null, 'formula', function () use ($guardada, $user_id) {
-                self::apply_unit_cost($guardada, $user_id);
-            }, ['record_cost_only_changes' => true]);
+            self::apply_unit_cost($guardada, $user_id);
         }
 
         return $guardada;
