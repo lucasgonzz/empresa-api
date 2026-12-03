@@ -120,10 +120,11 @@ class VatBookTxtWriter
     }
 
     /**
-     * Codigo de operacion del comprobante: '0' cuando tiene alicuotas; si no las tiene, 'X' para la
-     * exportacion, 'E' para lo exento y 'N' para lo no gravado.
+     * Codigo de operacion del comprobante: 'X' para la exportacion; '0' si tiene alguna alicuota mayor a cero; si
+     * no (sin alicuotas o solo la de 0%), 'E' cuando hay importe exento o solo la alicuota 0%, y 'N' cuando lo unico
+     * que hay es importe no gravado. Criterio a validar con una importacion real en Portal IVA.
      *
-     * @param array $row  Renglon del libro (rates, exento, no_gravado, export).
+     * @param array $row  Renglon del libro (alicuotas, exento, no_gravado, export).
      * @return string  Un caracter.
      */
     public static function operation_code(array $row)
@@ -132,15 +133,26 @@ class VatBookTxtWriter
             return 'X';
         }
 
-        if (count($row['alicuotas']) > 0) {
-            return '0';
+        $has_zero_rate = false;
+
+        foreach ($row['alicuotas'] as $rate) {
+
+            if ((string) $rate['codigo'] !== '0003') {
+                return '0';
+            }
+
+            $has_zero_rate = true;
         }
 
-        if (abs((float) $row['exento']) >= 0.005 && abs((float) $row['no_gravado']) < 0.005) {
+        if (abs((float) $row['exento']) >= 0.005) {
             return 'E';
         }
 
-        return 'N';
+        if (abs((float) $row['no_gravado']) >= 0.005) {
+            return 'N';
+        }
+
+        return $has_zero_rate ? 'E' : 'N';
     }
 
     /**

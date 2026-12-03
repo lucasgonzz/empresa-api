@@ -182,7 +182,17 @@ class VatSalesBookHelper
 
         $amounts = AfipImportesResolver::resolve_from_snapshot($ticket);
 
-        if (is_null($amounts)) {
+        if ($is_export) {
+
+            // La factura de exportacion (E) no guarda la foto de importes de WSFE: se informa sin ella, en pesos
+            // (total por la cotizacion del comprobante; en pesos, cotizacion 1), toda exenta y con la alicuota 0%.
+            $rate = (float) $ticket->moneda_cotizacion > 0 ? (float) $ticket->moneda_cotizacion : 1.0;
+
+            $total = round((float) $ticket->importe_total * $rate, 2);
+            $exempt = $total;
+            $rates = [['codigo' => '0003', 'neto' => 0.0, 'iva' => 0.0]];
+
+        } elseif (is_null($amounts)) {
 
             // Sin el snapshot de lo que se mando a ARCA no hay alicuotas: el libro lo muestra y el TXT se bloquea.
             $incomplete = true;
@@ -204,18 +214,6 @@ class VatSalesBookHelper
             $exempt = (float) $amounts['exento'];
             $not_taxed = (float) $amounts['neto_no_gravado'];
             $total = (float) $amounts['total'];
-
-            // Exportacion: se informa en pesos, como operacion exenta, con la alicuota 0%.
-            if ($is_export) {
-
-                $rate = (float) $ticket->moneda_cotizacion > 0 ? (float) $ticket->moneda_cotizacion : 1.0;
-
-                $exempt = round($total * $rate, 2);
-                $total = $exempt;
-                $not_taxed = 0.0;
-                $iva = 0.0;
-                $rates = [['codigo' => '0003', 'neto' => 0.0, 'iva' => 0.0]];
-            }
         }
 
         usort($rates, function ($a, $b) {
