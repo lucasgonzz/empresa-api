@@ -161,6 +161,7 @@ class AccountingProcessor
             case 'expenses':
             case 'cheques':
             case 'movimiento_entre_cajas':
+            case 'delivery_notes':
                 $owner_id = DB::table($type)->where('id', $id)->value('user_id');
                 break;
 
@@ -216,6 +217,7 @@ class AccountingProcessor
             'expenses'        => [['expense_current_acount_payment_method', 'expense_id']],
             'current_acounts' => [['current_acount_current_acount_payment_method', 'current_acount_id']],
             'provider_orders' => [['current_acounts', 'provider_order_id']],
+            'delivery_notes'  => [['delivery_note_items', 'delivery_note_id']],
         ];
 
         if (isset($children[$type])) {

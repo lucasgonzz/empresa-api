@@ -10,7 +10,8 @@ use Illuminate\Support\Facades\Log;
  * Observer de los documentos que generan asientos contables (mision contabilidad-nucleo, b1).
  *
  * Registrado en `AppServiceProvider` para Sale, AfipTicket, CurrentAcount, ProviderOrder,
- * ProviderOrderAfipTicket, Expense, Cheque, MovimientoCaja y MovimientoEntreCaja. NO arma
+ * ProviderOrderAfipTicket, Expense, Cheque, MovimientoCaja, MovimientoEntreCaja y DeliveryNote (solo la
+ * muestra asienta). NO arma
  * asientos: solo deja una fila en la bandeja `accounting_events` (outbox transaccional), y solo si
  * el dueño tiene la extension `contabilidad`.
  *
@@ -36,6 +37,7 @@ class AccountingSourceObserver
         'cheques'                     => ['estado_manual', 'cobrado_en', 'rechazado_en', 'caja_id', 'amount', 'tipo', 'endosado_a_provider_id', 'endosado_en_expense_id'],
         'movimiento_cajas'            => ['ingreso', 'egreso', 'caja_id', 'concepto_movimiento_caja_id', 'created_at'],
         'movimiento_entre_cajas'      => ['amount', 'from_caja_id', 'to_caja_id', 'created_at'],
+        'delivery_notes'              => ['type', 'annulled_at', 'created_at'],
     ];
 
     /**
@@ -152,6 +154,11 @@ class AccountingSourceObserver
             $from_document = $model->getAttribute('sale_id') || $model->getAttribute('provider_order_id');
 
             return $from_document && in_array($status, self::DEBT_STATUSES, true);
+        }
+
+        // Remitos (a3a): solo la muestra genera asiento; la entrega la asienta su venta.
+        if ($table === 'delivery_notes') {
+            return $model->getAttribute('type') !== 'sample';
         }
 
         if ($table === 'movimiento_cajas') {
