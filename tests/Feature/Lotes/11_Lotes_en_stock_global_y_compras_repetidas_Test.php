@@ -82,7 +82,8 @@ class Lotes_en_stock_global_y_compras_repetidas_Test extends LotesTestCase
 
         $this->activar_lotes($azucar, 1)->assertStatus(200);
 
-        $this->assertEquals(50.0, $this->saldo_sin_identificar($azucar, null), 'Activar siembra el global en address NULL.');
+        // Desde la ronda 3 la activacion pasa el stock global a la principal: el saldo nace ahi, no en address NULL.
+        $this->assertEquals(50.0, $this->saldo_sin_identificar($azucar, $principal->id), 'Activar siembra el global en la principal.');
 
         $this->postJson('api/stock-movement', [
             'model_id'      => $azucar->id,
