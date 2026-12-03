@@ -11,6 +11,7 @@ use App\Models\Caja;
 use App\Models\Client;
 use App\Models\CreditAccount;
 use App\Models\CurrentAcount;
+use App\Models\DeliveryNote;
 use App\Models\DepositMovement;
 use App\Models\Order;
 use App\Models\OrderProduction;
@@ -209,7 +210,7 @@ class PdfLinkHelper
      *
      * Cómo se resuelve cada tipo (verificado contra las migraciones el 10/10/2026):
      *   - Con `user_id` propio: sale, budget, credit_account, order, provider_order, road_map,
-     *     order_production, deposit_movement, resumen_caja, articles.
+     *     order_production, deposit_movement, delivery_note, resumen_caja, articles.
      *   - current_acount: su `user_id` (nullable desde 2021); si está en NULL, el de su cuenta
      *     corriente, y si tampoco, el del cliente o proveedor del movimiento.
      *   - afip_ticket (`afip_tickets` no tiene `user_id`): la venta del ticket, o la venta acreditada
@@ -310,6 +311,7 @@ class PdfLinkHelper
             'road_map'         => RoadMap::class,
             'order_production' => OrderProduction::class,
             'deposit_movement' => DepositMovement::class,
+            'delivery_note'    => DeliveryNote::class,
             'resumen_caja'     => ResumenCaja::class,
         ];
 
