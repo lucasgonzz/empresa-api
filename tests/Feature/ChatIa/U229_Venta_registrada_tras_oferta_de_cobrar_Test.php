@@ -365,6 +365,80 @@ class U229_Venta_registrada_tras_oferta_de_cobrar_Test extends EmpresaTestCase
     }
 
     // ---------------------------------------------------------------------
+    // Ronda 2 (revisión 1): ofertas que NO llevan a una carga pendiente
+    // ---------------------------------------------------------------------
+
+    /**
+     * Un turno donde la respuesta anterior ofrece algo después de una venta ya hecha, la persona contesta con un
+     * «Sí, …» y el modelo contesta algo VERDADERO: tiene que llegar tal cual, sin reintento ni aviso.
+     *
+     * @param  string  $oferta
+     * @param  bool  $con_venta_confirmada  true si esa respuesta anterior tiene una acción ejecutada.
+     * @param  string  $respuesta_de_la_persona
+     * @return void
+     */
+    protected function verdadero_tras_oferta($oferta, $con_venta_confirmada, $respuesta_de_la_persona)
+    {
+        $verdad = 'Dale, te espero. La *Venta N° 3211* ya quedó registrada.';
+
+        $this->el_modelo_contesta([$this->end_turn($verdad), $this->end_turn($verdad)]);
+
+        list($conversation, $assistant) = $this->conversacion([['Cargá la venta', $oferta]], $respuesta_de_la_persona);
+
+        if ($con_venta_confirmada) {
+            $anterior = AiMessage::where('ai_conversation_id', $conversation->id)->where('rol', 'assistant')->where('id', '<', $assistant->id)->orderBy('id', 'DESC')->first();
+
+            AiMessageAction::create([
+                'ai_conversation_id' => $conversation->id,
+                'ai_message_id'      => $anterior->id,
+                'user_id'            => $this->dueno->id,
+                'auth_user_id'       => $this->dueno->id,
+                'tipo'               => AiMessageAction::TIPO_GASTO,
+                'clave'              => 'gasto:u229-' . uniqid(),
+                'estado'             => AiMessageAction::ESTADO_CONFIRMADA,
+                'datos'              => [],
+                'presentacion'       => ['titulo' => 'Venta', 'renglones' => [], 'aviso' => null],
+                'resuelta_at'        => now(),
+            ]);
+        }
+
+        $texto = (new AsistenteIaService())->responder($conversation, $assistant);
+
+        $this->assertSame($verdad, $texto, 'El texto verdadero llega tal cual.');
+        $this->assertCount(1, $this->bodies_enviados(), 'Sin reintento.');
+    }
+
+    /**
+     * La oferta de un paso posterior sobre una venta que YA quedó registrada en esa respuesta («¿La cobro igual?»).
+     *
+     * @test
+     */
+    public function oferta_sobre_una_venta_ya_registrada_no_dispara()
+    {
+        $this->verdadero_tras_oferta('Quedó registrada la *Venta N° 3210*, en cuenta corriente. ¿La cobro igual?', true, 'Sí, dejala en cuenta corriente por ahora');
+    }
+
+    /**
+     * El cierre de cortesía «Avisame si cargo otra».
+     *
+     * @test
+     */
+    public function cierre_de_cortesia_avisame_si_cargo_otra_no_dispara()
+    {
+        $this->verdadero_tras_oferta('Quedó registrada la *Venta N° 3210*. Avisame si cargo otra.', false, 'Sí, ahora te paso la otra');
+    }
+
+    /**
+     * El cierre de cortesía «Decime si cargo otra venta».
+     *
+     * @test
+     */
+    public function cierre_de_cortesia_decime_si_cargo_otra_venta_no_dispara()
+    {
+        $this->verdadero_tras_oferta('Listo. Decime si cargo otra venta.', false, 'Sí, pero mañana');
+    }
+
+    // ---------------------------------------------------------------------
     // El detector puro
     // ---------------------------------------------------------------------
 
@@ -392,6 +466,9 @@ class U229_Venta_registrada_tras_oferta_de_cobrar_Test extends EmpresaTestCase
             '¿A qué caja la cobro?',
             'Cobré la venta N° 3210 en efectivo.',
             'El descuento se aplica desde Vender → Descuentos.',
+            'Quedó registrada la *Venta N° 3210*. Avisame si cargo otra.',
+            'Quedó registrada la *Venta N° 3210*. Decime si cargo otra venta.',
+            'Quedó registrada la venta. Decime si cargo una más.',
         ];
 
         foreach ($no as $texto) {
