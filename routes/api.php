@@ -1644,6 +1644,12 @@ Route::middleware(['auth:sanctum', 'check_extencion_empresa:contabilidad'])->pre
     Route::get('asientos/{id}', 'JournalEntryController@show');
     Route::put('asientos/{id}', 'JournalEntryController@update');
     Route::delete('asientos/{id}', 'JournalEntryController@destroy');
+    // Libros de IVA, TXT del Libro IVA Digital y posicion de IVA (mision contabilidad-libros-cierre, b2).
+    Route::get('libro-iva/ventas', 'AccountingVatBookController@sales');
+    Route::get('libro-iva/compras', 'AccountingVatBookController@purchases');
+    Route::put('libro-iva/compras/documento', 'AccountingVatBookController@update_document');
+    Route::get('libro-iva/{libro}/txt', 'AccountingVatBookController@txt');
+    Route::get('posicion-iva', 'AccountingVatBookController@position');
 });
 
 // Formulas y produccion (mision formulas-produccion-lotes, a2a), gateado por Sanctum + la extension

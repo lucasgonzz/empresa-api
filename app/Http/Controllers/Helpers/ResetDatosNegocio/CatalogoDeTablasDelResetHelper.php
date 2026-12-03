@@ -57,6 +57,8 @@ class CatalogoDeTablasDelResetHelper
         // Contabilidad por partida doble (extension contabilidad): asientos, bandeja de eventos y la configuracion
         // (marcas de agua, cierre, numeracion) son datos de negocio; el plan de cuentas y sus roles se conservan abajo.
         'journal_entries', 'journal_entry_lines', 'accounting_events', 'accounting_settings',
+        // Libros de IVA (b2): los datos fiscales que se completan en el libro de compras son datos contables del negocio.
+        'accounting_vat_book_documents',
         'article_price_ranges', 'article_price_type', 'article_price_type_monedas', 'article_prices', 'article_prices_list',
         'article_promocion_vinoteca', 'article_properties', 'article_property_article_property_value', 'article_property_value_article_variant',
         'article_provider', 'article_provider_order', 'article_purchases', 'article_recipe', 'article_recipe_route',
