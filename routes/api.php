@@ -1977,6 +1977,9 @@ Route::middleware('admin.api.key')
         // carga compras, gastos y pagos y no puede quedar abierto. Y el gate de la extensión
         // agentes_ia va a mano, porque admin-sync no pasa por auth:sanctum.
         Route::post('asistente/mensajes', 'AdminSync\\AsistenteController@mensajes');
+        // Misión asistente-empleados (3/12/2026): el turno de un EMPLEADO del comercio por WhatsApp. Ruta
+        // NUEVA a propósito: un empresa viejo contesta 404 y nunca corre el turno como el dueño.
+        Route::post('asistente/empleados/mensajes', 'AdminSync\\AsistenteController@mensajes_de_empleado');
         Route::get('asistente/disponibilidad', 'AdminSync\\AsistenteController@disponibilidad');
         Route::get('asistente/mensajes/{id}', 'AdminSync\\AsistenteController@mostrar_mensaje');
         Route::post('asistente/mensajes/{id}/liberar-entrega', 'AdminSync\\AsistenteController@liberar_entrega');

@@ -172,4 +172,28 @@ class PermisosIaHelper {
 
         return 'No tenés permiso para cargar '.$que.' desde tu usuario.';
     }
+
+    /**
+     * Texto que devuelve una herramienta de LECTURA cuando la persona no tiene el permiso de ver
+     * (misión asistente-empleados). El de carga es `mensaje_sin_permiso()`.
+     *
+     * @param  string  $que  Qué quería ver: "ventas", "clientes", "los costos ni los márgenes".
+     * @return string
+     */
+    static function mensaje_sin_permiso_de_lectura($que) {
+
+        return 'No tenés permiso para ver '.$que.' desde tu usuario. Pedíselo al dueño.';
+    }
+
+    /**
+     * Texto cuando la persona puede ver el módulo pero sólo lo de hoy (le falta el permiso de días
+     * anteriores).
+     *
+     * @param  string  $que  "ventas", "movimientos entre cajas".
+     * @return string
+     */
+    static function mensaje_sin_permiso_de_dias_anteriores($que) {
+
+        return 'No tenés permiso para ver '.$que.' de días anteriores desde tu usuario: sólo las de hoy.';
+    }
 }
