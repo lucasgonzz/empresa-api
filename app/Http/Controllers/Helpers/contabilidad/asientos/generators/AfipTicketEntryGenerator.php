@@ -53,25 +53,6 @@ class AfipTicketEntryGenerator
 
         $date = PaymentRowsResolver::date_of($ticket->afip_fecha_emision, $ticket->created_at);
 
-        // El IVA del comprobante viene en la moneda del comprobante (ARCA se informa con MonCotiz 1): se
-        // pasa a pesos con la cotizacion de la venta, o la registrada a la fecha de emision.
-        if ($is_credit_note) {
-            $origin_sale = !empty($ticket->sale_nota_credito_id) ? DB::table('sales')->where('id', $ticket->sale_nota_credito_id)->first() : null;
-            $currency_id = is_null($origin_sale)
-                ? DB::table('credit_accounts')->where('id', $parent->credit_account_id)->value('moneda_id')
-                : $origin_sale->moneda_id;
-            $document_rate = is_null($origin_sale) ? null : $origin_sale->valor_dolar;
-        } else {
-            $currency_id = $parent->moneda_id;
-            $document_rate = $parent->valor_dolar;
-        }
-
-        $rate = PaymentRowsResolver::document_rate($currency_id, $document_rate, $owner_id, $date);
-
-        if (is_null($rate)) {
-            throw new \DomainException('El comprobante N° '.$ticket->id.' está en dólares y no hay una cotización del dólar registrada a su fecha');
-        }
-
         $number = trim(
             (!empty($ticket->punto_venta) ? str_pad((string) $ticket->punto_venta, 4, '0', STR_PAD_LEFT).'-' : '')
             .str_pad((string) $ticket->cbte_numero, 8, '0', STR_PAD_LEFT)
@@ -84,7 +65,9 @@ class AfipTicketEntryGenerator
             trim($name.' '.$letter).' N° '.$number
         );
 
-        $iva = round((float) $ticket->importe_iva * $rate, 2);
+        // `importe_iva` ya esta en PESOS: la emision informa MonId PES con MonCotiz 1 y el calculador convierte
+        // antes de guardarlo (no volver a multiplicar por la cotizacion de la venta).
+        $iva = round((float) $ticket->importe_iva, 2);
 
         if ($is_credit_note) {
             $draft->add_line('vat_output', $iva, 0);
