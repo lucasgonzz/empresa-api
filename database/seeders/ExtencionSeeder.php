@@ -536,6 +536,13 @@ class ExtencionSeeder extends Seeder
                 'name' => 'Remitos y entregas',
                 'slug' => 'remitos_entregas',
             ],
+            [
+                // Misión aviso-precio-compras (f1). Va acá por la misma razón que la de arriba:
+                // UserSetupHelper/DemoSetupHelper corren SOLO este seeder. Queda APAGADA (no la
+                // asigna ningún setup). Para bases existentes: ExtencionAvisoPrecioComprasSeeder.
+                'name' => 'Aviso de precio en compras',
+                'slug' => 'aviso_precio_compras',
+            ],
 
         ];
         foreach ($extencions as $extencion) {
