@@ -39,6 +39,8 @@ class CatalogoDeTablasDelResetHelper
     const TABLAS_A_VACIAR = [
         // Detiene los lotes de compatibilidad antes de vaciar los artículos y su catálogo.
         'vehicle_compatibility_imports',
+        // Registro de uso de las claves de la API de datos (las claves se conservan: ver TABLAS_DE_CONFIGURACION).
+        'data_api_requests',
         'acopio_article_deliveries', 'acopio_article_delivery_article', 'address_article', 'address_article_variant',
         'advises', 'afip_errors', 'afip_observations', 'afip_tickets', 'agente_consolidacion_estados',
         'agente_consolidacion_hallazgos', 'agente_consolidacion_memorias', 'agente_consolidaciones', 'ai_archivos',
@@ -140,6 +142,8 @@ class CatalogoDeTablasDelResetHelper
     const TABLAS_DE_CONFIGURACION = [
         // Contabilidad: el plan de cuentas y "a que cuenta va cada operacion" son configuracion del dueño.
         'accounting_accounts', 'accounting_account_roles',
+        // API de datos para tableros: las claves son del dueño (configuracion, se conservan); su uso es dato.
+        'data_api_keys',
         'acceso_soporte_tokens', 'addresses', 'afip_information', 'afip_selected_payment_methods', 'afip_tipo_comprobantes',
         'agente_contexto_archivos', 'agente_contexto_revisiones', 'ai_conocimiento_del_negocio', 'article_pdf_observations', 'article_pdfs',
         'article_price_type_groups', 'article_property_types', 'article_property_values', 'article_ticket_designs',
