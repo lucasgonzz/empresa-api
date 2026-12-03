@@ -6,7 +6,7 @@ use App\Http\Controllers\Helpers\contabilidad\ContabilidadRepository;
 
 /**
  * Unidades de negocio (c1), CA5 a CA9 - el tablero consolidado: ventas por unidad exactas, "sin unidad" que suma, el
- * consolidado que coincide con "Ventas netas" de Reportes, saldos de cajas por moneda, deuda de clientes consolidada y
+ * consolidado de ventas brutas que coincide con ventas_brutas(), saldos de cajas por moneda, deuda de clientes consolidada y
  * validacion del periodo.
  *
  * Escenario base (plan §6): Fabrica 1.500.000 (05/11) + 490.000 (20/11) = 1.990.000; Local 530.000 (12/11); ruido que no
@@ -21,7 +21,7 @@ class Tablero_consolidado_Test extends UnidadesDeNegocioTestCase
 
     /**
      * CA5: ventas por unidad exactas, "sin unidad" en 0 y consolidado 2.520.000 igual a `ventas_brutas()` (lo que ve
-     * "Ventas netas" en Reportes); cada unidad leida por separado con el filtro de su sucursal da lo mismo.
+     * ventas_brutas(); con notas de credito las netas son de 7_Ronda_2_Test); cada unidad leida por separado con el filtro de su sucursal da lo mismo.
      *
      * @test
      */
@@ -52,7 +52,7 @@ class Tablero_consolidado_Test extends UnidadesDeNegocioTestCase
             ContabilidadRepository::ventas_brutas($duenio, self::NOV_DESDE, self::NOV_HASTA),
             $tablero['consolidado']['ventas'],
             self::CENTAVO,
-            'El consolidado es lo que ve "Ventas netas" del Estado de Resultados para el mismo periodo.'
+            'El consolidado de ventas (brutas) es ventas_brutas() del mismo periodo; con notas de credito las "Ventas netas" se miden en 7_Ronda_2_Test.'
         );
 
         $this->assertEqualsWithDelta(1990000, ContabilidadRepository::ventas_brutas($duenio, self::NOV_DESDE, self::NOV_HASTA, ['address_id' => $e['fabrica']]), self::CENTAVO, 'Fábrica leída sola.');
