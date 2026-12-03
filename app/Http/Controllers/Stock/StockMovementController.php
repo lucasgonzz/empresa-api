@@ -10,6 +10,7 @@ use App\Http\Controllers\Helpers\GlobalHelper;
 use App\Http\Controllers\Helpers\InventoryLinkageHelper;
 use App\Http\Controllers\Helpers\UserHelper;
 use App\Http\Controllers\Helpers\address\SucursalVigenteHelper;
+use App\Http\Controllers\Helpers\lotes\LoteStockHelper;
 use App\Http\Controllers\Stock\SetArticleStock\MaterializarGlobal;
 use App\Http\Controllers\Stock\SetArticleStock\SetArticleStock;
 use App\Http\Controllers\Stock\SetConcepto;
@@ -95,6 +96,8 @@ class StockMovementController extends Controller
             'to_address_id'         => $request->to_address_id,
             'article_variant_id'    => $request->article_variant_id,
             'observations'          => $request->observations,
+            // Lotes elegidos en el ajuste manual (extension lotes_vencimientos); null = reparto automatico.
+            'lots'                  => $request->lots,
             'concepto_stock_movement_id'            => $request->concepto_stock_movement_id,
             'concepto_stock_movement_name'          => Self::resolver_nombre_de_concepto($request),
         ];
@@ -220,6 +223,13 @@ class StockMovementController extends Controller
         $foto_antes = SetStockPorDeposito::foto($article->id, $stock_movement->article_variant_id);
 
         SetArticleStock::set_article_stock($stock_movement, $article, $set_updated_at, $this->user_id);
+
+        /*
+         * Lotes y vencimientos (mision lotes-formulas-remitos): reparte el movimiento entre los lotes
+         * del articulo. Con `usa_lotes = 0` (todos los articulos que no activaron la extension) el
+         * helper corta en su primera linea y no ejecuta ninguna consulta.
+         */
+        LoteStockHelper::aplicar($stock_movement, $article, $data);
 
         // Y la de DESPUES, sin releer articles.stock (lo lee SetStockResultante). Solo se asigna
         // al modelo: viaja en el save() de SetStockResultante.
