@@ -728,7 +728,7 @@ class ArticlePriceTypeMonedaHelper {
             return $des;
         }
 
-        $provider_percentage = ArticlePriceTypeHelper::provider_margin_preference($article, $price_type_id) === 1
+        $provider_percentage = ArticlePriceTypeHelper::provider_margin_preference($article, $entrada->price_type_id) === 1
             ? ArticlePriceTypeHelper::provider_margin_percentage($article) : null;
         $porcentaje = $provider_percentage ?? (float) $entrada->percentage;
 
