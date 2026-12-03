@@ -102,6 +102,9 @@ return [
         \App\Models\MostradorReporte::class             => 'Informe generado por el mostrador IA: derivado de los datos del negocio.',
         \App\Models\MostradorAcceso::class              => 'Acceso (token) al mostrador IA: efímero.',
         \App\Models\DolarCotizacionRegistro::class      => 'Cotización del dólar: la escribe un proceso automático, no un usuario.',
+        \App\Models\JournalEntry::class                 => 'Asientos contables: los genera solo la contabilidad desde los comprobantes (volumen alto). El asiento ya registra el empleado de los manuales y el comprobante de origen sí se audita.',
+        \App\Models\JournalEntryLine::class             => 'Renglones de los asientos contables: mismo motivo que JournalEntry.',
+        \App\Models\AccountingEvent::class              => 'Bandeja de eventos contables: una fila por cada cambio de un comprobante, la escribe un observer. Infraestructura de proceso.',
 
         /* ---- Catálogos globales de terceros (cambian por seeder, no por un usuario) ---- */
         \App\Models\MeliCategory::class                 => 'Catálogo de Mercado Libre.',
