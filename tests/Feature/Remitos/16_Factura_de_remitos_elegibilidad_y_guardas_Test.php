@@ -62,9 +62,11 @@ class Factura_de_remitos_elegibilidad_y_guardas_Test extends RemitosTestCase
      * @param array $remito_ids
      * @param string $fragmento
      * @param string $contexto
+     * @param array $tomados_por  [remito_id => contenedora_id] de los remitos que YA estaban facturados antes del
+     *                            pedido: tienen que seguir atados a la MISMA contenedora (no a null ni a otra).
      * @return void
      */
-    protected function assert_factura_rechazada($cliente, $remito_ids, $fragmento, $contexto)
+    protected function assert_factura_rechazada($cliente, $remito_ids, $fragmento, $contexto, $tomados_por = [])
     {
         $contenedoras = $this->cantidad_de_contenedoras();
         $comprobantes = $this->cantidad_de_comprobantes();
@@ -81,7 +83,9 @@ class Factura_de_remitos_elegibilidad_y_guardas_Test extends RemitosTestCase
 
         foreach ($remito_ids as $remito_id) {
 
-            if (!is_null(DB::table('delivery_notes')->where('id', $remito_id)->first())) {
+            if (isset($tomados_por[$remito_id])) {
+                $this->assertEquals($tomados_por[$remito_id], $this->contenedora_de_remito($remito_id), $contexto.': el remito '.$remito_id.' sigue en su misma factura.');
+            } elseif (!is_null(DB::table('delivery_notes')->where('id', $remito_id)->first())) {
                 $this->assertNull($this->contenedora_de_remito($remito_id), $contexto.': el remito '.$remito_id.' no queda tomado.');
             }
         }
@@ -103,7 +107,7 @@ class Factura_de_remitos_elegibilidad_y_guardas_Test extends RemitosTestCase
 
         $fragmento = 'El remito N° '.$e['r1']['num'].' ya está en la factura de remitos N° '.$factura['num'];
 
-        $this->assert_factura_rechazada($e['cliente'], [$e['r1']['id']], $fragmento, 'R1 de nuevo');
+        $this->assert_factura_rechazada($e['cliente'], [$e['r1']['id']], $fragmento, 'R1 de nuevo', [$e['r1']['id'] => $factura['id']]);
 
         $this->assertEquals($factura['id'], $this->contenedora_de_remito($e['r1']['id']), 'R1 sigue atado a su factura.');
 
