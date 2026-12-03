@@ -44,12 +44,15 @@ class Abm_existentes_conservan_la_unidad_Test extends UnidadesDeNegocioTestCase
 
         $this->putJson('api/caja/'.$caja->id, [
             'name'      => 'Caja Local renombrada',
+            'current_acount_payment_methods' => [],
+            'users'     => [],
             'moneda_id' => null,
         ])->assertStatus(200);
 
         $this->putJson('api/afip-information/'.$pv->id, [
             'razon_social' => 'Razon social nueva',
             'punto_venta'  => 3,
+            'afip_ticket_production' => 0,
             'description'  => 'PV 3',
         ])->assertStatus(200);
 
