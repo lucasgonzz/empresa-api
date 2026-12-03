@@ -99,7 +99,7 @@ class Sin_contabilidad_sin_extension_y_permisos_Test extends BienesDeUsoTestCase
     {
         $this->quitar_extension_contabilidad();
         $this->dar_extension_bienes();
-        $this->mover_reloj('2027-07-01');
+        $this->mover_reloj('2027-07-15');
 
         $bien = $this->crear_bien();
 
@@ -260,7 +260,7 @@ class Sin_contabilidad_sin_extension_y_permisos_Test extends BienesDeUsoTestCase
     public function test_permisos()
     {
         $this->dar_extension_bienes();
-        $this->mover_reloj('2027-02-01');
+        $this->mover_reloj('2027-02-15');
 
         $bien = $this->crear_bien();
         $rubro = (int) $bien['fixed_asset_category_id'];

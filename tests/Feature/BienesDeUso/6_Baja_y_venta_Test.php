@@ -22,7 +22,7 @@ class Baja_y_venta_Test extends BienesDeUsoTestCase
      */
     protected function escenario_con_seis_cuotas()
     {
-        $this->escenario_contable('2026-12-15', '2027-07-01');
+        $this->escenario_contable('2026-12-15', '2027-07-15');
 
         $bien = $this->crear_bien();
 
@@ -183,7 +183,7 @@ class Baja_y_venta_Test extends BienesDeUsoTestCase
      */
     public function test_baja_por_rotura()
     {
-        $this->escenario_contable('2026-12-15', '2027-04-01');
+        $this->escenario_contable('2026-12-15', '2027-04-10');
 
         $bien = $this->crear_bien();
 
