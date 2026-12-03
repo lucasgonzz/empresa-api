@@ -12,7 +12,8 @@ use Illuminate\Support\Facades\DB;
  * Deudores (clientes) o Proveedores (proveedores) llevan, por cada documento de la cuenta, el importe en
  * pesos y en moneda con referencia a la cuenta corriente. Cuando el saldo en moneda de la cuenta es CERO,
  * el saldo en pesos tiene que ser cero: lo que sobre o falte se asienta contra "Diferencias de cambio".
- * Si el saldo en moneda no es cero no se ajusta (queda para la revaluacion de cierre de b2).
+ * El ajuste se fecha en el ULTIMO momento en que el saldo en moneda llego a cero y no cambia por los
+ * movimientos posteriores. Si nunca llego a cero no se ajusta (queda para la revaluacion de cierre de b2).
  *
  * Se calcula sobre los renglones de los demas asientos (nunca sobre sus propios ajustes), asi es
  * idempotente y se regenera por hash cuando cambia algun documento, sin depender del orden en que se
@@ -41,7 +42,8 @@ class CreditAccountFxEntryGenerator
         $is_client = $account->model_name === 'client';
         $role = $is_client ? 'receivables' : 'payables';
 
-        $sums = DB::table('journal_entry_lines as l')
+        // Renglones de la cuenta en orden cronologico (fecha del asiento y despues su id), sin los ajustes.
+        $records = DB::table('journal_entry_lines as l')
             ->join('journal_entries as e', 'e.id', '=', 'l.journal_entry_id')
             ->where('e.user_id', $owner_id)
             ->where('l.role', $role)
@@ -49,18 +51,39 @@ class CreditAccountFxEntryGenerator
             ->where('l.reference_id', $account->id)
             ->whereNotNull('l.currency_amount')
             ->whereRaw("(e.source_type IS NULL OR e.source_type <> 'credit_account_fx')")
-            ->selectRaw('COALESCE(SUM(l.debit), 0) as debit, COALESCE(SUM(l.credit), 0) as credit, COALESCE(SUM(CASE WHEN l.debit > 0 THEN l.currency_amount ELSE -l.currency_amount END), 0) as currency, MAX(e.date) as last_date')
-            ->first();
+            ->orderBy('e.date')->orderBy('e.id')->orderBy('l.id')
+            ->get(['e.id as entry_id', 'e.date', 'l.debit', 'l.credit', 'l.currency_amount']);
 
         $sign = $is_client ? 1 : -1;
-        $currency_balance = $sign * (float) $sums->currency;
-        $pesos_balance = round($sign * ((float) $sums->debit - (float) $sums->credit), 2);
 
-        if (abs($currency_balance) > 0.005 || abs($pesos_balance) < 0.005 || empty($sums->last_date)) {
+        // ULTIMO punto (al cierre de un asiento) en que el saldo acumulado en moneda quedo en cero: el
+        // ajuste es el saldo en pesos de ese punto y se fecha ahi. Lo posterior no lo cambia.
+        $currency_balance = 0.0;
+        $pesos_balance = 0.0;
+        $point_pesos = null;
+        $point_date = null;
+        $count = count($records);
+
+        foreach ($records as $index => $record) {
+
+            $currency_balance += $sign * ((float) $record->debit > 0 ? (float) $record->currency_amount : -(float) $record->currency_amount);
+            $pesos_balance += $sign * ((float) $record->debit - (float) $record->credit);
+
+            $closes_entry = ($index === $count - 1) || ((int) $records[$index + 1]->entry_id !== (int) $record->entry_id);
+
+            if ($closes_entry && abs($currency_balance) < 0.005) {
+                $point_pesos = round($pesos_balance, 2);
+                $point_date = substr((string) $record->date, 0, 10);
+            }
+        }
+
+        if (is_null($point_pesos) || abs($point_pesos) < 0.005) {
             return null;
         }
 
-        $draft = new EntryDraft(substr((string) $sums->last_date, 0, 10), 'Ajuste por diferencia de cambio (cuenta corriente N° '.$account->id.')');
+        $pesos_balance = $point_pesos;
+
+        $draft = new EntryDraft($point_date, 'Ajuste por diferencia de cambio (cuenta corriente N° '.$account->id.')');
 
         // Saldo deudor que sobra (cliente) o acreedor que sobra (proveedor): se lleva a cero.
         if ($is_client) {
