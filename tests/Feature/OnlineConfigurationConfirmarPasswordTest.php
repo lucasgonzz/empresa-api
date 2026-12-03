@@ -57,7 +57,7 @@ class OnlineConfigurationConfirmarPasswordTest extends TestCase
         // El up es idempotente (guarda hasColumn): volver a correrlo no lanza.
         $migracion = require base_path('database/migrations/2026_12_03_170000_add_repetir_contrasena_al_registrarse_to_online_configurations.php');
         if (!is_object($migracion)) {
-            $migracion = new \AddConfirmarPasswordAlRegistrarseToOnlineConfigurations();
+            $migracion = new \AddRepetirContrasenaAlRegistrarseToOnlineConfigurations();
         }
         $migracion->up();
         $this->assertTrue(Schema::hasColumn('online_configurations', 'repetir_contrasena_al_registrarse'));
