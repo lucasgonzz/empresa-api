@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\Helpers\contabilidad\asientos\OpeningBalanceHelper;
+use App\Http\Controllers\Helpers\contabilidad\estados\CostCenterResultsHelper;
 use App\Http\Controllers\Helpers\contabilidad\estados\FinancialStatementsHelper;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -33,7 +34,7 @@ class AccountingStatementController extends Controller
         $from = $this->fecha($request, 'desde', Carbon::now()->startOfYear()->format('Y-m-d'));
         $to = $this->fecha($request, 'hasta', Carbon::now()->format('Y-m-d'));
 
-        return response()->json(FinancialStatementsHelper::income_statement($this->userId(), $from, $to, $request->boolean('comparar')), 200);
+        return response()->json(FinancialStatementsHelper::income_statement($this->userId(), $from, $to, $request->boolean('comparar'), $this->centro($request)), 200);
     }
 
     /**
@@ -70,6 +71,40 @@ class AccountingStatementController extends Controller
         } catch (\Throwable $e) {
             return $default;
         }
+    }
+
+    /**
+     * Filtro opcional de centro de costo del request: null si no viene, 0 = sin centro, id = ese centro.
+     *
+     * @param \Illuminate\Http\Request $request
+     * @return int|null
+     */
+    protected function centro(Request $request)
+    {
+        $value = $request->input('cost_center_id');
+
+        return ($value === null || $value === '') ? null : (int) $value;
+    }
+
+    /**
+     * Resultados por centro de costo (mision centros-de-costo, d1): ingresos, egresos y resultado de cada
+     * centro. Ruta con `check_extencion_empresa:centros_de_costo` ademas del grupo de contabilidad.
+     *
+     * @param \Illuminate\Http\Request $request  desde, hasta.
+     * @return \Illuminate\Http\JsonResponse
+     */
+    public function results_by_cost_center(Request $request)
+    {
+        if (!$this->tiene_permiso('contabilidad.index') || !$this->tiene_permiso('centros_de_costo.index')) {
+            return $this->sin_permiso();
+        }
+
+        OpeningBalanceHelper::ensure_activated($this->userId());
+
+        $from = $this->fecha($request, 'desde', Carbon::now()->startOfYear()->format('Y-m-d'));
+        $to = $this->fecha($request, 'hasta', Carbon::now()->format('Y-m-d'));
+
+        return response()->json(CostCenterResultsHelper::results($this->userId(), $from, $to), 200);
     }
 
     /**

@@ -362,18 +362,20 @@ class AsistenteCanalHelper
      * @param  mixed  $ai_conversation_id  El que mandó el admin, o null.
      * @param  string  $texto  El texto del mensaje nuevo, con el que se decide si es otro tema.
      *                         Vacío (una foto sola, un audio sin transcribir) nunca corta.
+     * @param  \App\Models\User|null  $persona  Quien habla (misión asistente-empleados): un empleado del
+     *                         comercio tiene su propio hilo. Null = el dueño, igual que siempre.
      * @return \App\Models\AiConversation|null Null si hace falta crear un hilo al guardar.
      */
-    public static function elegir_conversacion(User $dueno, $ai_conversation_id = null, $texto = ''): ?AiConversation
+    public static function elegir_conversacion(User $dueno, $ai_conversation_id = null, $texto = '', ?User $persona = null): ?AiConversation
     {
-        $pedida = self::conversacion_pedida($dueno, $ai_conversation_id);
+        $pedida = self::conversacion_pedida($dueno, $ai_conversation_id, $persona);
 
         if (!is_null($pedida)) {
 
             return $pedida;
         }
 
-        $reciente = self::conversacion_vigente($dueno);
+        $reciente = self::conversacion_vigente($dueno, false, $persona);
 
         /*
          * 🔴 UN HILO POR TAREA. Con conversación vigente, la IA decide si este mensaje sigue el
@@ -390,12 +392,21 @@ class AsistenteCanalHelper
         return null;
     }
 
-    public static function nueva_conversacion(User $dueno): AiConversation
+    /**
+     * Crea la conversación de WhatsApp de una persona dentro del negocio del dueño.
+     *
+     * `user_id` es siempre el dueño (los datos, el plan y el tope son del negocio) y `auth_user_id`
+     * es quien habla: el dueño por defecto o, desde la misión asistente-empleados, un empleado.
+     *
+     * @param  \App\Models\User  $dueno
+     * @param  \App\Models\User|null  $persona  Quien habla; null = el dueño.
+     * @return \App\Models\AiConversation
+     */
+    public static function nueva_conversacion(User $dueno, ?User $persona = null): AiConversation
     {
-        // En este canal solo habla el dueño, en las dos puntas de la tenencia.
         return AiConversation::create([
             'user_id'      => $dueno->id,
-            'auth_user_id' => $dueno->id,
+            'auth_user_id' => is_null($persona) ? $dueno->id : $persona->id,
             'origen'       => AiConversation::ORIGEN_WHATSAPP,
         ]);
     }
@@ -409,12 +420,17 @@ class AsistenteCanalHelper
      * ser exactamente la que este canal elegiría. Es una consulta pura: no llama a la IA ni crea nada.
      *
      * @param  \App\Models\User  $dueno
+     * @param  bool  $bloquear  true = lockForUpdate sobre la fila elegida.
+     * @param  \App\Models\User|null  $persona  Quien habla (asistente-empleados); null = el dueño.
      * @return \App\Models\AiConversation|null
      */
-    public static function conversacion_vigente(User $dueno, bool $bloquear = false)
+    public static function conversacion_vigente(User $dueno, bool $bloquear = false, ?User $persona = null)
     {
+        /** Id de la persona cuyo hilo se busca: el dueño si no se indicó otra. */
+        $persona_id = is_null($persona) ? $dueno->id : $persona->id;
+
         $consulta = AiConversation::where('user_id', $dueno->id)
-                                ->where('auth_user_id', $dueno->id)
+                                ->where('auth_user_id', $persona_id)
                                 ->where('origen', AiConversation::ORIGEN_WHATSAPP)
                                 ->whereNotNull('last_message_at')
                                 ->where('last_message_at', '>', Carbon::now()->subHours(self::HORAS_CORTE))
@@ -469,11 +485,12 @@ class AsistenteCanalHelper
      * dueño bloqueado, el segundo ve la conversación que acaba de crear el primero y entra ahí.
      *
      * @param  \App\Models\User  $dueno
+     * @param  \App\Models\User|null  $persona  Quien habla (asistente-empleados); null = el dueño.
      * @return \App\Models\AiConversation|null
      */
-    public static function conversacion_de_la_rafaga(User $dueno)
+    public static function conversacion_de_la_rafaga(User $dueno, ?User $persona = null)
     {
-        $vigente = self::conversacion_vigente($dueno, true);
+        $vigente = self::conversacion_vigente($dueno, true, $persona);
 
         return (!is_null($vigente) && self::es_de_la_rafaga($vigente)) ? $vigente : null;
     }
@@ -485,10 +502,15 @@ class AsistenteCanalHelper
      *
      * @param  \App\Models\User  $dueno
      * @param  mixed  $ai_conversation_id
+     * @param  \App\Models\User|null  $persona  Quien habla (asistente-empleados); null = el dueño. Una
+     *                         conversación de otra persona se ignora.
      * @return \App\Models\AiConversation|null
      */
-    protected static function conversacion_pedida(User $dueno, $ai_conversation_id)
+    protected static function conversacion_pedida(User $dueno, $ai_conversation_id, ?User $persona = null)
     {
+        /** Id de la persona cuyo hilo se pide: el dueño si no se indicó otra. */
+        $persona_id = is_null($persona) ? $dueno->id : $persona->id;
+
         $id = (int) $ai_conversation_id;
 
         if ($id <= 0) {
@@ -498,7 +520,7 @@ class AsistenteCanalHelper
 
         return AiConversation::where('id', $id)
                                 ->where('user_id', $dueno->id)
-                                ->where('auth_user_id', $dueno->id)
+                                ->where('auth_user_id', $persona_id)
                                 ->whereIn('origen', self::ORIGENES_QUE_CONTINUA)
                                 ->first();
     }

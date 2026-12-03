@@ -98,11 +98,21 @@ class LedgerBalanceQuery
      * @param string|null $from  'Y-m-d' (null = desde siempre).
      * @param string|null $to  'Y-m-d' (null = hasta siempre).
      * @param array $excluded_types
+     * @param int|null $cost_center_id  Centro de costo (mision centros-de-costo): id = solo ese centro, 0 = solo los
+     *                                  renglones sin centro, null = todos (el SQL de siempre).
      * @return array  id de cuenta => ['debit' => float, 'credit' => float].
      */
-    public static function balances_by_account($owner_id, $from, $to, array $excluded_types = self::NEUTRAL_TYPES)
+    public static function balances_by_account($owner_id, $from, $to, array $excluded_types = self::NEUTRAL_TYPES, $cost_center_id = null)
     {
         $query = self::lines($owner_id, $excluded_types);
+
+        if (!is_null($cost_center_id)) {
+            if ((int) $cost_center_id === 0) {
+                $query->whereNull('l.cost_center_id');
+            } else {
+                $query->where('l.cost_center_id', (int) $cost_center_id);
+            }
+        }
 
         if (!is_null($from)) {
             $query->where('e.date', '>=', $from);

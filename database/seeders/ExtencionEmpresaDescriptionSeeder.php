@@ -132,6 +132,13 @@ class ExtencionEmpresaDescriptionSeeder extends Seeder
     {
         return [
             [
+                // Misión centros-de-costo (d1): la descripción vive en el seeder standalone.
+                'slug'        => 'centros_de_costo',
+                'modulo'      => 'Contabilidad',
+                'en_desuso'   => false,
+                'description' => ExtencionCentrosDeCostoSeeder::DESCRIPCION,
+            ],
+            [
                 // Misión aviso-precio-compras (f1): la descripción vive en el seeder standalone.
                 'slug'        => 'aviso_precio_compras',
                 'modulo'      => 'Compras y proveedores',

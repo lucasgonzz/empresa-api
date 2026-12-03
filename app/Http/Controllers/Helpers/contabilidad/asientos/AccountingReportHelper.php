@@ -57,6 +57,7 @@ class AccountingReportHelper
                     'debit'                 => (float) $line->debit,
                     'credit'                => (float) $line->credit,
                     'role'                  => $line->role,
+                    'cost_center_id'        => is_null($line->cost_center_id) ? null : (int) $line->cost_center_id,
                     'currency_id'           => $line->currency_id,
                     'currency_amount'       => is_null($line->currency_amount) ? null : (float) $line->currency_amount,
                     'exchange_rate'         => is_null($line->exchange_rate) ? null : (float) $line->exchange_rate,
@@ -99,11 +100,13 @@ class AccountingReportHelper
      * @param string $from
      * @param string $to
      * @param int $page
+     * @param int|null $cost_center_id  Centro de costo (mision centros-de-costo): id = solo ese centro, 0 = solo los
+     *                                  renglones sin centro, null = todos (la respuesta de siempre).
      * @return array
      *
      * @throws \DomainException  Si la cuenta no existe o es una cuenta padre.
      */
-    public static function ledger($owner_id, $account_id, $from, $to, $page = 1)
+    public static function ledger($owner_id, $account_id, $from, $to, $page = 1, $cost_center_id = null)
     {
         $account = AccountingAccount::where('user_id', $owner_id)->where('id', (int) $account_id)->first();
 
@@ -121,18 +124,20 @@ class AccountingReportHelper
             ->join('journal_entries as e', 'e.id', '=', 'l.journal_entry_id')
             ->where('e.user_id', $owner_id)
             ->where('l.accounting_account_id', $account->id)
-            ->where('e.date', '<', $from)
+            ->where('e.date', '<', $from);
+
+        $opening = self::filter_by_cost_center($opening, $cost_center_id)
             ->selectRaw('COALESCE(SUM(l.debit), 0) as debit, COALESCE(SUM(l.credit), 0) as credit')
             ->first();
 
         $opening_balance = round((float) $opening->debit - (float) $opening->credit, 2);
 
-        $records = DB::table('journal_entry_lines as l')
+        $records = self::filter_by_cost_center(DB::table('journal_entry_lines as l')
             ->join('journal_entries as e', 'e.id', '=', 'l.journal_entry_id')
             ->where('e.user_id', $owner_id)
             ->where('l.accounting_account_id', $account->id)
             ->where('e.date', '>=', $from)
-            ->where('e.date', '<=', $to)
+            ->where('e.date', '<=', $to), $cost_center_id)
             ->orderBy('e.date')->orderBy('e.num')->orderBy('l.id')
             ->get(['l.id', 'e.id as entry_id', 'e.num', 'e.date', 'e.description', 'e.status', 'l.debit', 'l.credit']);
 
@@ -286,5 +291,25 @@ class AccountingReportHelper
             })
             ->orderBy('e.id')
             ->get(['e.id', 'e.source_type', 'e.source_id', 'e.reason', 'e.attempts', 'e.error', 'e.created_at', 'e.updated_at']);
+    }
+
+    /**
+     * Acota una consulta de renglones (alias `l`) a un centro de costo. null no toca la consulta (el SQL de siempre).
+     *
+     * @param \Illuminate\Database\Query\Builder $query
+     * @param int|null $cost_center_id  id = ese centro; 0 = renglones sin centro; null = todos.
+     * @return \Illuminate\Database\Query\Builder
+     */
+    protected static function filter_by_cost_center($query, $cost_center_id)
+    {
+        if (is_null($cost_center_id)) {
+            return $query;
+        }
+
+        if ((int) $cost_center_id === 0) {
+            return $query->whereNull('l.cost_center_id');
+        }
+
+        return $query->where('l.cost_center_id', (int) $cost_center_id);
     }
 }

@@ -63,6 +63,8 @@ class CatalogoDeTablasDelResetHelper
         // Contabilidad por partida doble (extension contabilidad): asientos, bandeja de eventos y la configuracion
         // (marcas de agua, cierre, numeracion) son datos de negocio; el plan de cuentas y sus roles se conservan abajo.
         'journal_entries', 'journal_entry_lines', 'accounting_events', 'accounting_settings',
+        // Centros de costo: la distribucion de gastos y compras es dato de negocio.
+        'cost_center_allocations',
         // Libros de IVA y cierre de ejercicio (b2): los datos fiscales del libro de compras, los ejercicios y el historial
         // de cierres y reaperturas son datos contables del negocio.
         'accounting_vat_book_documents', 'accounting_fiscal_years', 'accounting_period_logs',
@@ -144,6 +146,8 @@ class CatalogoDeTablasDelResetHelper
         'accounting_accounts', 'accounting_account_roles',
         // Bienes de uso (d2): los rubros son configuracion del dueño.
         'fixed_asset_categories',
+        // Centros de costo: los centros son configuracion del dueño (las imputaciones se vacian, ver TABLAS_A_VACIAR).
+        'cost_centers',
         'acceso_soporte_tokens', 'addresses', 'afip_information', 'afip_selected_payment_methods', 'afip_tipo_comprobantes',
         'agente_contexto_archivos', 'agente_contexto_revisiones', 'ai_conocimiento_del_negocio', 'article_pdf_observations', 'article_pdfs',
         'article_price_type_groups', 'article_property_types', 'article_property_values', 'article_ticket_designs',

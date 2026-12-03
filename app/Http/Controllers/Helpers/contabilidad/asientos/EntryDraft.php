@@ -42,7 +42,7 @@ class EntryDraft
 
     /**
      * Renglones: cada uno es un arreglo con role, debit, credit, reference_type, reference_id,
-     * currency_id, exchange_rate, currency_amount y detail.
+     * cost_center_id, currency_id, exchange_rate, currency_amount y detail.
      *
      * @var array
      */
@@ -79,9 +79,10 @@ class EntryDraft
      * @param float|string $credit         Importe al haber.
      * @param string|null $reference_type  Tipo de referencia del rol ('caja', 'expense_concept').
      * @param int|string|null $reference_id  Id de la referencia (la caja, el concepto de gasto).
+     * @param int|string|null $cost_center_id  Centro de costo del renglon (mision centros-de-costo); null = sin centro.
      * @return \App\Http\Controllers\Helpers\contabilidad\asientos\EntryDraft  El mismo borrador.
      */
-    public function add_line($role, $debit, $credit, $reference_type = null, $reference_id = null)
+    public function add_line($role, $debit, $credit, $reference_type = null, $reference_id = null, $cost_center_id = null)
     {
         $debit = self::money($debit);
         $credit = self::money($credit);
@@ -96,6 +97,7 @@ class EntryDraft
             'credit'          => $credit,
             'reference_type'  => is_null($reference_type) ? null : (string) $reference_type,
             'reference_id'    => is_null($reference_id) ? null : (int) $reference_id,
+            'cost_center_id'  => is_null($cost_center_id) ? null : (int) $cost_center_id,
             'currency_id'     => null,
             'exchange_rate'   => null,
             'currency_amount' => null,
@@ -184,7 +186,9 @@ class EntryDraft
                 is_null($line['reference_id']) ? '' : (string) $line['reference_id'],
                 number_format($line['debit'], 2, '.', ''),
                 number_format($line['credit'], 2, '.', ''),
-            ]);
+            ]) . (empty($line['cost_center_id']) ? '' : '|cc:'.$line['cost_center_id']);
+            // Ojo: el centro entra al hash SOLO si no es null. Si entrara siempre, el hash de TODOS los asientos
+            // existentes cambiaria y la conciliacion nocturna los re-asentaria a todos (misión centros-de-costo).
         }
 
         return hash('sha256', implode("\n", $parts));

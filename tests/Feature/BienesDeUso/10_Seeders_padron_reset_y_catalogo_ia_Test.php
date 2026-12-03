@@ -111,8 +111,8 @@ class Seeders_padron_reset_y_catalogo_ia_Test extends BienesDeUsoTestCase
             $slugs[] = $fila['slug'];
         }
 
-        $this->assertCount(104, $padron, 'El padron suma bienes_de_uso a las 103 anteriores.');
-        $this->assertCount(104, array_unique($slugs), 'Hay slugs repetidos en el padron.');
+        $this->assertCount(105, $padron, 'El padron suma bienes_de_uso y centros_de_costo a las 103 anteriores.');
+        $this->assertCount(105, array_unique($slugs), 'Hay slugs repetidos en el padron.');
         $this->assertContains('bienes_de_uso', $slugs);
     }
 

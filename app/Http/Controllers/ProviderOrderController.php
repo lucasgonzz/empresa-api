@@ -20,6 +20,7 @@ use App\Http\Controllers\Helpers\providerOrder\TenenciaDeLaCompraHelper;
 use App\Imports\ProviderOrderArticleImport;
 use App\Jobs\ProcessProviderOrderArticleImport;
 use App\Http\Controllers\Helpers\Devoluciones\NotaCreditoProveedorHelper;
+use App\Http\Controllers\Helpers\cost_centers\CostCenterAllocationHelper;
 use App\Models\ImportHistory;
 use App\Models\ImportStatus;
 use App\Models\ProviderOrder;
@@ -88,6 +89,14 @@ class ProviderOrderController extends Controller
      * demo y misma respuesta 201 con el fullModel.
      */
     public function store(Request $request) {
+
+        // Centros de costo (d1): con la clave `cost_center_allocations` el alta/edición corre dentro de una
+        // transacción que valida y guarda la distribución (sin la clave este bloque no ejecuta nada).
+        if (CostCenterAllocationHelper::applies($request)) {
+            return CostCenterAllocationHelper::run_wrapped($request, 'provider_order', $this->userId(), function () use ($request) {
+                return $this->store($request);
+            });
+        }
 
         // El proveedor y los artículos del cuerpo tienen que ser del dueño (misión
         // tenencia-compra-hermanos, 17/10/2026): sin esto la compra se colgaba de la cuenta
@@ -308,6 +317,14 @@ class ProviderOrderController extends Controller
     }
 
     public function update(Request $request, $id) {
+
+        // Centros de costo (d1): con la clave `cost_center_allocations` el alta/edición corre dentro de una
+        // transacción que valida y guarda la distribución (sin la clave este bloque no ejecuta nada).
+        if (CostCenterAllocationHelper::applies($request)) {
+            return CostCenterAllocationHelper::run_wrapped($request, 'provider_order', $this->userId(), function () use ($request, $id) {
+                return $this->update($request, $id);
+            }, $id);
+        }
 
         // Tenencia ANTES de abrir la transacción y de pedir candados: sobre la compra de otro
         // comercio no se escribe nada (ni la compra, ni los artículos, ni la cuenta del proveedor).
