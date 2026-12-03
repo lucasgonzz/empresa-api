@@ -26,7 +26,7 @@ use Carbon\Carbon;
  * Lo que NO se chequea acá (deuda declarada en el plan): los permisos de alcance `*.only_your` y
  * `*.all` (sólo lo suyo, su sucursal), y los días anteriores de las consultas que usan `client.index`.
  *
- * IMPORTANTE (PHP 7.4): nada de `?->`, `match`, `str_contains` ni argumentos nombrados.
+ * IMPORTANTE: código compatible con PHP 7.4 (sin match, sin nullsafe, sin str_contains ni argumentos nombrados).
  */
 class PermisosDeLecturaIaHelper
 {
