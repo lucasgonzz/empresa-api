@@ -10,7 +10,7 @@ use Tests\TestCase;
  *
  * Las cantidades de una compra (`article_provider_order.amount`, `amount_pedida`, `received`) y la
  * del historial de proveedores (`article_provider.amount`) eran INT: una compra de 2,5 kg se
- * guardaba como 3. La migración `2026_12_03_120000_cantidades_decimales_en_compras` las pasa a
+ * guardaba como 3. La migración `2026_12_03_170000_cantidades_decimales_en_compras` las pasa a
  * DECIMAL(12,2) NULL (misma precisión que el stock), conserva los datos enteros existentes
  * (10 -> 10.00, NULL -> NULL), es idempotente y su `down()` vuelve a entero.
  *
@@ -26,7 +26,7 @@ class CantidadesDecimalesEnComprasTest extends TestCase
     /**
      * Nombre (sin extensión) del archivo de la migración que construye la misión.
      */
-    const MIGRACION = '2026_12_03_120000_cantidades_decimales_en_compras';
+    const MIGRACION = '2026_12_03_170000_cantidades_decimales_en_compras';
 
     /**
      * Las cuatro columnas que pasan a decimal: [tabla, columna].
