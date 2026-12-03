@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Helpers\article\precios;
 
 use App\Http\Controllers\Helpers\PriceTypeHelper;
 use App\Http\Controllers\Helpers\UserHelper;
+use App\Http\Controllers\Helpers\article\ArticlePriceTypeHelper;
 use App\Http\Controllers\Helpers\combo\ComboCalculadoHelper;
 use App\Models\Provider;
 use App\Models\User;
@@ -93,6 +94,9 @@ class PrecioFinalEnMasivaHelper
     /** Sin palanca: el precio manual está en $0 (un porcentaje de nada es nada). */
     const PRECIO_MANUAL_EN_CERO = 'precio_manual_en_cero';
 
+    /** Sin palanca: el precio se calcula con el porcentaje vigente del proveedor. */
+    const SIN_PALANCA_PROVEEDOR = 'margen_del_proveedor';
+
     /**
      * Si el ítem del update_form es esta operación.
      *
@@ -132,7 +136,8 @@ class PrecioFinalEnMasivaHelper
     public static function comercio($owner, $memoria = null)
     {
         if (is_null($owner)) {
-            return ['listas_de_precio' => false, 'otras_listas' => false, 'listas_por_categoria' => false, 'precios_en_blanco' => false];
+            return ['listas_de_precio' => false, 'otras_listas' => false, 'listas_por_categoria' => false,
+                'precios_en_blanco' => false, 'final_price_list_id' => null];
         }
 
         $clave = 'precio_final:comercio:' . (int) $owner->id;
@@ -141,8 +146,12 @@ class PrecioFinalEnMasivaHelper
             return $memoria[$clave];
         }
 
+        $uses_lists = UserHelper::uses_listas_de_precio($owner);
+        $final_price_list = $uses_lists ? PriceTypeHelper::lista_precio_final($owner) : null;
+
         $comercio = [
-            'listas_de_precio'     => UserHelper::uses_listas_de_precio($owner) && !PriceTypeHelper::tiene_lista_precio_final($owner),
+            'listas_de_precio'     => $uses_lists && is_null($final_price_list),
+            'final_price_list_id'  => is_null($final_price_list) ? null : (int) $final_price_list->id,
             'otras_listas'         => UserHelper::uses_listas_de_precio($owner)
                                         && PriceTypeHelper::tiene_lista_precio_final($owner)
                                         && !PriceTypeHelper::solo_lista_precio_final($owner),
@@ -167,10 +176,20 @@ class PrecioFinalEnMasivaHelper
      *                                        proveedor se lee UNA vez por proveedor (ver
      *                                        datos_del_proveedor()); sin ella se usa la relación
      *                                        `provider`, que quien llama debería traer cargada.
+     * @param int|null $provider_margin_preference La preferencia ya resuelta, si se suministra.
      * @return bool
      */
-    public static function manda_el_margen($article, $memoria = null)
+    public static function manda_el_margen($article, $memoria = null, $provider_margin_preference = null)
     {
+        if (func_num_args() < 3) {
+            $provider_margin_preference = self::explicit_provider_margin_preference($article, $memoria);
+        }
+
+        // En el modo explícito un precio fijado a mano siempre gana al margen.
+        if (!is_null($provider_margin_preference)) {
+            return false;
+        }
+
         if (!is_null($article->percentage_gain) && (float) $article->percentage_gain > 0) {
             return true;
         }
@@ -185,6 +204,34 @@ class PrecioFinalEnMasivaHelper
     }
 
     /**
+     * Devuelve la preferencia explícita de «Precio final», si la ficha ya la eligió.
+     *
+     * @param \App\Models\Article $article
+     * @param \ArrayObject|null $memoria
+     * @return int|null
+     */
+    public static function explicit_provider_margin_preference($article, $memoria = null)
+    {
+        $comercio = self::comercio(self::dueno_del_articulo($article, $memoria), $memoria);
+
+        return self::provider_margin_preference_for_business($article, $comercio);
+    }
+
+    /**
+     * Lee la preferencia a partir de la lista ya resuelta para la corrida.
+     *
+     * @param \App\Models\Article $article
+     * @param array $comercio
+     * @return int|null
+     */
+    private static function provider_margin_preference_for_business($article, array $comercio)
+    {
+        $list_id = $comercio['final_price_list_id'] ?? null;
+
+        return is_null($list_id) ? null : ArticlePriceTypeHelper::provider_margin_preference($article, $list_id);
+    }
+
+    /**
      * Con qué se mueve el precio final de este artículo: PALANCA_PRECIO_MANUAL, PALANCA_COSTO,
      * PALANCA_MARGEN, o SIN_PRECIO / PRECIO_MANUAL_EN_CERO si no hay nada que mover. Ver la clase.
      *
@@ -196,18 +243,21 @@ class PrecioFinalEnMasivaHelper
     public static function palanca($article, array $comercio, $memoria = null)
     {
         $con_listas = !empty($comercio['listas_de_precio']);
+        $provider_margin_preference = self::provider_margin_preference_for_business($article, $comercio);
+        $no_manual_price = is_null($article->price)
+            || (is_null($provider_margin_preference) ? $article->price == '' : $article->price === '');
 
-        // Con listas de precio setFinalPrice() nunca usa el precio manual: todo sale del costo.
-        if (
-            !$con_listas
-            && !self::manda_el_margen($article, $memoria)
-            && !(is_null($article->price) || $article->price == '')
-        ) {
+        // Con listas propias sin «Precio final» el precio manual sigue sin intervenir.
+        if (!$con_listas && !$no_manual_price && !self::manda_el_margen($article, $memoria, $provider_margin_preference)) {
             return (float) $article->price > 0 ? self::PALANCA_PRECIO_MANUAL : self::PRECIO_MANUAL_EN_CERO;
         }
 
         if (is_null($article->cost) || (float) $article->cost <= 0) {
             return self::SIN_PRECIO;
+        }
+
+        if ($provider_margin_preference === 1 && !is_null(ArticlePriceTypeHelper::provider_margin_percentage($article))) {
+            return self::SIN_PALANCA_PROVEEDOR;
         }
 
         if ($con_listas || !empty($comercio['listas_por_categoria'])) {
@@ -280,7 +330,7 @@ class PrecioFinalEnMasivaHelper
         }
 
         if ($es_setear) {
-            return !self::manda_el_margen($article);
+            return !self::manda_el_margen($article, null, self::provider_margin_preference_for_business($article, $comercio));
         }
 
         return self::palanca($article, $comercio) === self::PALANCA_PRECIO_MANUAL;
@@ -402,6 +452,7 @@ class PrecioFinalEnMasivaHelper
             self::PALANCA_COSTO         => 0,
             self::SIN_PRECIO            => 0,
             self::PRECIO_MANUAL_EN_CERO => 0,
+            self::SIN_PALANCA_PROVEEDOR  => 0,
             'debajo_del_costo'          => 0,
             'ids_costo'                 => [],
         ];
