@@ -3,9 +3,11 @@
 namespace App\Http\Controllers\Helpers\contabilidad;
 
 use App\Http\Controllers\Helpers\Afip\AfipWsHelper;
+use App\Http\Controllers\Helpers\Afip\FechaFiscalDeComprobanteHelper;
 use App\Http\Controllers\Helpers\ReportPaymentMethodHelper;
 use App\Http\Controllers\Helpers\sale\CostoDeVentaHelper;
 use App\Http\Controllers\Helpers\sale\IvaDeVentaHelper;
+use App\Models\AfipInformation;
 use App\Models\AfipTicket;
 use App\Models\CurrentAcount;
 use App\Models\Expense;
@@ -134,6 +136,160 @@ class ContabilidadRepository
                              });
                     });
             });
+        }
+
+        return $query;
+    }
+
+    // =========================================================================================
+    // FILTROS FISCALES (misión iva-posicion-fiscal-pv): moneda de la operación y punto de venta
+    // =========================================================================================
+
+    /**
+     * Moneda de la operación pedida en `$filtros_fiscales['moneda_operacion']`.
+     *
+     * 🔴 Es una clave DISTINTA de `moneda_id` a propósito: `aplicar_filtro_moneda()` asume pesos si
+     * falta `moneda_id`, así que reusarla cambiaría el número de todo llamador que hoy no la pasa.
+     * Acá, ausente o `null` significa CONSOLIDADO (todas las operaciones, sin filtrar).
+     *
+     * @param  array $filtros_fiscales Puede incluir `moneda_operacion` (null | 1 pesos | 2 dólares).
+     * @return int|null null = todas; 1 = pesos (moneda NULL, 0 o 1); 2 = dólares.
+     */
+    private static function moneda_operacion($filtros_fiscales)
+    {
+        if (!isset($filtros_fiscales['moneda_operacion']) || $filtros_fiscales['moneda_operacion'] === '') {
+            return null;
+        }
+
+        return ((int) $filtros_fiscales['moneda_operacion']) === 2 ? 2 : 1;
+    }
+
+    /**
+     * Filtra por la moneda de la operación sobre una columna `moneda_id` propia de la query
+     * (`sales.moneda_id`, `expenses.moneda_id`). Sin `moneda_operacion` no toca la query.
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder|\Illuminate\Database\Query\Builder $query
+     * @param  array $filtros_fiscales
+     * @param  string $columna Columna calificada (ej. `sales.moneda_id`).
+     * @return \Illuminate\Database\Eloquent\Builder|\Illuminate\Database\Query\Builder
+     */
+    private static function aplicar_moneda_operacion($query, $filtros_fiscales, $columna)
+    {
+        $moneda = self::moneda_operacion($filtros_fiscales);
+
+        if (!is_null($moneda)) {
+            self::aplicar_filtro_moneda($query, ['moneda_id' => $moneda], $columna);
+        }
+
+        return $query;
+    }
+
+    /**
+     * Filtra una query de `afip_tickets` por punto de venta (y, si viene, por CUIT del emisor).
+     *
+     * El punto de venta se compara como número (`CAST ... AS UNSIGNED`) porque la columna es texto y
+     * ARCA lo informa con ceros a la izquierda ("0007"). El CUIT se compara sin guiones, espacios ni
+     * puntos: un negocio puede tener dos razones sociales con el mismo número de punto de venta, y
+     * por eso la clave del punto de venta es CUIT + número.
+     *
+     * Solo aplica a débito y notas de crédito: compras, gastos, percepciones y retenciones no
+     * tienen punto de venta propio y NUNCA llaman a esto.
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder|\Illuminate\Database\Query\Builder $query
+     * @param  array $filtros_fiscales Puede incluir `punto_venta` (int) y `cuit` (11 dígitos).
+     * @return \Illuminate\Database\Eloquent\Builder|\Illuminate\Database\Query\Builder
+     */
+    private static function aplicar_punto_venta($query, $filtros_fiscales)
+    {
+        if (isset($filtros_fiscales['punto_venta']) && $filtros_fiscales['punto_venta'] !== '') {
+            $query->whereRaw('CAST(afip_tickets.punto_venta AS UNSIGNED) = ?', [(int) $filtros_fiscales['punto_venta']]);
+        }
+
+        if (!empty($filtros_fiscales['cuit'])) {
+            $query->whereRaw(self::expresion_cuit_negocio().' = ?', [preg_replace('/\D/', '', (string) $filtros_fiscales['cuit'])]);
+        }
+
+        return $query;
+    }
+
+    /**
+     * Expresión SQL del CUIT del emisor del ticket sin guiones, espacios ni puntos.
+     *
+     * @return string
+     */
+    private static function expresion_cuit_negocio()
+    {
+        return "REPLACE(REPLACE(REPLACE(afip_tickets.cuit_negocio, '-', ''), ' ', ''), '.', '')";
+    }
+
+    /**
+     * Filtra por la moneda de la operación las facturas de compra (`provider_order_afip_tickets`):
+     * la moneda es la de la compra (`provider_orders.moneda_id`). Va por `whereExists` (igual que
+     * `deCompraExistente()`) y no con un join, porque `provider_orders` repite nombres de columna
+     * (`user_id`, `id`) que las queries de compras usan sin calificar.
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder $query Query de `ProviderOrderAfipTicket`.
+     * @param  array $filtros_fiscales
+     * @return \Illuminate\Database\Eloquent\Builder
+     */
+    private static function aplicar_moneda_de_compra($query, $filtros_fiscales)
+    {
+        $moneda = self::moneda_operacion($filtros_fiscales);
+
+        if (is_null($moneda)) {
+            return $query;
+        }
+
+        $query->whereExists(function ($sub) use ($moneda) {
+            $sub->select(DB::raw(1))
+                ->from('provider_orders')
+                ->whereColumn('provider_orders.id', 'provider_order_afip_tickets.provider_order_id');
+
+            self::aplicar_filtro_moneda($sub, ['moneda_id' => $moneda], 'provider_orders.moneda_id');
+        });
+
+        return $query;
+    }
+
+    /**
+     * Filtra por la moneda de la operación los certificados de retención: la moneda es la del cobro
+     * donde se cargaron (`current_acounts.moneda_id` o, si es NULL, la de su `credit_account`). Una
+     * retención sin cobro (fila que trajo la migración de datos) no tiene moneda propia y cuenta
+     * como pesos. Va por `whereExists` y no con un join: `retenciones_sufridas` y `current_acounts`
+     * comparten nombres de columna (`user_id`, `id`) que las queries de retenciones usan sin calificar.
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder $query Query de `RetencionSufrida`.
+     * @param  array $filtros_fiscales
+     * @return \Illuminate\Database\Eloquent\Builder
+     */
+    private static function aplicar_moneda_de_retencion($query, $filtros_fiscales)
+    {
+        $moneda = self::moneda_operacion($filtros_fiscales);
+
+        if (is_null($moneda)) {
+            return $query;
+        }
+
+        // Cobro en dólares de la retención (la moneda efectiva sigue el criterio de CurrentAcount).
+        $cobro_en_dolares = function ($sub) {
+            $sub->select(DB::raw(1))
+                ->from('current_acounts')
+                ->leftJoin('credit_accounts', 'credit_accounts.id', '=', 'current_acounts.credit_account_id')
+                ->whereColumn('current_acounts.id', 'retenciones_sufridas.current_acount_id')
+                ->where(function ($moneda_del_cobro) {
+                    $moneda_del_cobro->where('current_acounts.moneda_id', 2)
+                        ->orWhere(function ($sin_moneda_propia) {
+                            $sin_moneda_propia->whereNull('current_acounts.moneda_id')
+                                              ->where('credit_accounts.moneda_id', 2);
+                        });
+                });
+        };
+
+        if ($moneda === 2) {
+            $query->whereExists($cobro_en_dolares);
+        } else {
+            // Pesos = todo lo que no es un cobro en dólares (incluye las retenciones sin cobro).
+            $query->whereNotExists($cobro_en_dolares);
         }
 
         return $query;
@@ -1078,27 +1234,36 @@ class ContabilidadRepository
      * FUENTE ACTUAL: tabla `afip_tickets` (`resultado = 'A'`, campo `importe_iva`), unida a `sales`
      * para filtrar por usuario.
      *
-     * 🔴 Regla 02: filtra por `afip_fecha_emision` (fecha de EMISION del comprobante), no por
-     * `created_at` del ticket. `created_at` es cuando se creó/sincronizó el registro en el sistema,
-     * que puede no coincidir con la fecha real de emisión fiscal — antes `procesar_facturas()`
-     * filtraba por `created_at` mientras que el IVA comprado ya filtraba por `issued_at`, y por eso
-     * las dos puntas de la posición IVA no cerraban (ver `reportes.md`). Acá se corrige de entrada.
+     * 🔴 Regla 02: filtra por la FECHA FISCAL del comprobante (`FechaFiscalDeComprobanteHelper`:
+     * `afip_fecha_emision` y, si es NULL, el día de `created_at`), no solo por `created_at`. Antes
+     * `procesar_facturas()` filtraba por `created_at` mientras que el IVA comprado ya filtraba por
+     * `issued_at`, y por eso las dos puntas de la posición IVA no cerraban (ver `reportes.md`).
+     * 🔴 Misión iva-posicion-fiscal-pv: antes filtraba SOLO por `afip_fecha_emision`, y un ticket con
+     * esa columna NULL (histórico, camino legado o importado) quedaba fuera de cualquier período: la
+     * Posición Fiscal daba cero. No lo vuelvas a "solo emisión".
      *
      * @param  int $user_id
      * @param  \Carbon\Carbon $desde
      * @param  \Carbon\Carbon $hasta
+     * @param  array $filtros_fiscales Opcional (misión iva-posicion-fiscal-pv): `moneda_operacion`, `punto_venta` y `cuit`. Sin él, idéntico a antes.
      * @return \Illuminate\Database\Eloquent\Builder
      */
-    private static function query_iva_debito($user_id, $desde, $hasta)
+    private static function query_iva_debito($user_id, $desde, $hasta, $filtros_fiscales = [])
     {
         list($desde, $hasta) = self::rango($desde, $hasta);
 
-        return AfipTicket::query()
+        $query = AfipTicket::query()
             ->join('sales', 'sales.id', '=', 'afip_tickets.sale_id')
             ->where('sales.user_id', $user_id)
-            ->where('afip_tickets.resultado', 'A')
-            ->whereDate('afip_tickets.afip_fecha_emision', '>=', $desde)
-            ->whereDate('afip_tickets.afip_fecha_emision', '<=', $hasta);
+            ->where('afip_tickets.resultado', 'A');
+
+        FechaFiscalDeComprobanteHelper::aplicar_rango($query, $desde, $hasta);
+
+        // La moneda de una factura de venta es la de la venta; el punto de venta, el del ticket.
+        self::aplicar_moneda_operacion($query, $filtros_fiscales, 'sales.moneda_id');
+        self::aplicar_punto_venta($query, $filtros_fiscales);
+
+        return $query;
     }
 
     /**
@@ -1107,11 +1272,12 @@ class ContabilidadRepository
      * @param  int $user_id
      * @param  string $desde
      * @param  string $hasta
+     * @param  array $filtros_fiscales Opcional (misión iva-posicion-fiscal-pv): `moneda_operacion`, `punto_venta` y `cuit`. Sin él, idéntico a antes.
      * @return float
      */
-    public static function iva_debito($user_id, $desde, $hasta)
+    public static function iva_debito($user_id, $desde, $hasta, $filtros_fiscales = [])
     {
-        return (float) self::query_iva_debito($user_id, $desde, $hasta)->sum('afip_tickets.importe_iva');
+        return (float) self::query_iva_debito($user_id, $desde, $hasta, $filtros_fiscales)->sum('afip_tickets.importe_iva');
     }
 
     /**
@@ -1122,21 +1288,24 @@ class ContabilidadRepository
      * @param  string $hasta
      * @param  int $page
      * @param  int $per_page
+     * @param  array $filtros_fiscales Opcional (misión iva-posicion-fiscal-pv): `moneda_operacion`, `punto_venta` y `cuit`. Sin él, idéntico a antes.
      * @return array{registros: array, total: int, page: int, per_page: int}
      */
-    public static function iva_debito_detalle($user_id, $desde, $hasta, $page = 1, $per_page = 50)
+    public static function iva_debito_detalle($user_id, $desde, $hasta, $page = 1, $per_page = 50, $filtros_fiscales = [])
     {
-        $base = function () use ($user_id, $desde, $hasta) {
-            return self::query_iva_debito($user_id, $desde, $hasta);
+        $base = function () use ($user_id, $desde, $hasta, $filtros_fiscales) {
+            return self::query_iva_debito($user_id, $desde, $hasta, $filtros_fiscales);
         };
 
         $total = $base()->count();
 
+        // `fecha` es la fecha fiscal del comprobante (la misma con la que entró al período).
         $rows = $base()
-            ->orderBy('afip_tickets.afip_fecha_emision', 'ASC')
+            ->orderByRaw(FechaFiscalDeComprobanteHelper::expresion_sql().' ASC')
+            ->orderBy('afip_tickets.id', 'ASC')
             ->skip(($page - 1) * $per_page)
             ->take($per_page)
-            ->get(['afip_tickets.id', 'afip_tickets.afip_fecha_emision as fecha', 'afip_tickets.cbte_numero', 'afip_tickets.importe_iva', 'afip_tickets.sale_id']);
+            ->get(['afip_tickets.id', DB::raw(FechaFiscalDeComprobanteHelper::expresion_sql().' as fecha'), 'afip_tickets.cbte_numero', 'afip_tickets.importe_iva', 'afip_tickets.sale_id']);
 
         $registros = [];
 
@@ -1186,25 +1355,57 @@ class ContabilidadRepository
      * base, así que un `whereIn` con enteros dependería de la coerción de MySQL. Un filtro que
      * puede fallar en silencio hacia el lado de "más impuesto" no va en un reporte fiscal.
      *
-     * 🔴 Regla 02: fechado por `afip_fecha_emision`, igual que `query_iva_debito()`. Las dos
-     * puntas del mismo saldo tienen que fechar igual o el neteo no cierra.
+     * 🔴 Regla 02: fechado por la FECHA FISCAL (`afip_fecha_emision` o, si falta, `created_at`),
+     * igual que `query_iva_debito()`. Las dos puntas del mismo saldo tienen que fechar igual o el
+     * neteo no cierra.
+     *
+     * 🔴 Misión iva-posicion-fiscal-pv: la moneda de una nota de crédito es la de su movimiento de
+     * cuenta corriente (o la de su `credit_account` si el movimiento no la tiene), por eso el
+     * `leftJoin` a `credit_accounts` (a lo sumo una fila por movimiento: no hay fan-out).
      *
      * @param  int $user_id
      * @param  \Carbon\Carbon $desde
      * @param  \Carbon\Carbon $hasta
+     * @param  array $filtros_fiscales Opcional (misión iva-posicion-fiscal-pv): `moneda_operacion`, `punto_venta` y `cuit`. Sin él, idéntico a antes.
      * @return \Illuminate\Database\Eloquent\Builder
      */
-    private static function query_iva_notas_credito($user_id, $desde, $hasta)
+    private static function query_iva_notas_credito($user_id, $desde, $hasta, $filtros_fiscales = [])
     {
         list($desde, $hasta) = self::rango($desde, $hasta);
 
-        return AfipTicket::query()
+        $query = AfipTicket::query()
             ->join('current_acounts', 'current_acounts.id', '=', 'afip_tickets.nota_credito_id')
+            ->leftJoin('credit_accounts', 'credit_accounts.id', '=', 'current_acounts.credit_account_id')
             ->whereNotNull('afip_tickets.nota_credito_id')
             ->where('current_acounts.user_id', $user_id)
-            ->where('afip_tickets.resultado', 'A')
-            ->whereDate('afip_tickets.afip_fecha_emision', '>=', $desde)
-            ->whereDate('afip_tickets.afip_fecha_emision', '<=', $hasta);
+            ->where('afip_tickets.resultado', 'A');
+
+        FechaFiscalDeComprobanteHelper::aplicar_rango($query, $desde, $hasta);
+
+        self::aplicar_moneda_de_nota_de_credito($query, $filtros_fiscales);
+        self::aplicar_punto_venta($query, $filtros_fiscales);
+
+        return $query;
+    }
+
+    /**
+     * Filtra por la moneda de la operación una query de notas de crédito (`afip_tickets` unido a
+     * `current_acounts` y `credit_accounts`). Reusa `aplicar_filtro_moneda_current_acount()`, que
+     * resuelve la moneda efectiva del movimiento.
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder $query
+     * @param  array $filtros_fiscales
+     * @return \Illuminate\Database\Eloquent\Builder
+     */
+    private static function aplicar_moneda_de_nota_de_credito($query, $filtros_fiscales)
+    {
+        $moneda = self::moneda_operacion($filtros_fiscales);
+
+        if (!is_null($moneda)) {
+            self::aplicar_filtro_moneda_current_acount($query, ['moneda_id' => $moneda]);
+        }
+
+        return $query;
     }
 
     /**
@@ -1214,11 +1415,12 @@ class ContabilidadRepository
      * @param  int $user_id
      * @param  string $desde
      * @param  string $hasta
+     * @param  array $filtros_fiscales Opcional (misión iva-posicion-fiscal-pv): `moneda_operacion`, `punto_venta` y `cuit`. Sin él, idéntico a antes.
      * @return float
      */
-    public static function iva_notas_credito($user_id, $desde, $hasta)
+    public static function iva_notas_credito($user_id, $desde, $hasta, $filtros_fiscales = [])
     {
-        return (float) self::query_iva_notas_credito($user_id, $desde, $hasta)->sum('afip_tickets.importe_iva');
+        return (float) self::query_iva_notas_credito($user_id, $desde, $hasta, $filtros_fiscales)->sum('afip_tickets.importe_iva');
     }
 
     /**
@@ -1248,21 +1450,29 @@ class ContabilidadRepository
      * @param  int $user_id
      * @param  string $desde
      * @param  string $hasta
+     * @param  array $filtros_fiscales Opcional (misión iva-posicion-fiscal-pv): `moneda_operacion`, `punto_venta` y `cuit`. Sin él, idéntico a antes.
      * @return int
      */
-    public static function notas_credito_sin_medir($user_id, $desde, $hasta)
+    public static function notas_credito_sin_medir($user_id, $desde, $hasta, $filtros_fiscales = [])
     {
         list($desde, $hasta) = self::rango($desde, $hasta);
 
-        return (int) AfipTicket::query()
+        $query = AfipTicket::query()
             ->join('current_acounts', 'current_acounts.id', '=', 'afip_tickets.nota_credito_id')
+            ->leftJoin('credit_accounts', 'credit_accounts.id', '=', 'current_acounts.credit_account_id')
             ->whereNotNull('afip_tickets.nota_credito_id')
             ->where('current_acounts.user_id', $user_id)
             ->where('afip_tickets.resultado', 'A')
             ->whereNull('afip_tickets.importe_iva')
             ->where('afip_tickets.created_at', '>=', $desde)
-            ->where('afip_tickets.created_at', '<=', $hasta)
-            ->count();
+            ->where('afip_tickets.created_at', '<=', $hasta);
+
+        // Mismos filtros fiscales que el renglón de IVA de notas de crédito: el aviso tiene que
+        // hablar de las mismas notas que el número que acompaña.
+        self::aplicar_moneda_de_nota_de_credito($query, $filtros_fiscales);
+        self::aplicar_punto_venta($query, $filtros_fiscales);
+
+        return (int) $query->count();
     }
 
     /**
@@ -1278,12 +1488,13 @@ class ContabilidadRepository
      * @param  string $hasta
      * @param  int $page
      * @param  int $per_page
+     * @param  array $filtros_fiscales Opcional (misión iva-posicion-fiscal-pv): `moneda_operacion`, `punto_venta` y `cuit`. Sin él, idéntico a antes.
      * @return array{registros: array, total: int, page: int, per_page: int}
      */
-    public static function iva_notas_credito_detalle($user_id, $desde, $hasta, $page = 1, $per_page = 50)
+    public static function iva_notas_credito_detalle($user_id, $desde, $hasta, $page = 1, $per_page = 50, $filtros_fiscales = [])
     {
-        $base = function () use ($user_id, $desde, $hasta) {
-            return self::query_iva_notas_credito($user_id, $desde, $hasta);
+        $base = function () use ($user_id, $desde, $hasta, $filtros_fiscales) {
+            return self::query_iva_notas_credito($user_id, $desde, $hasta, $filtros_fiscales);
         };
 
         $total = $base()->count();
@@ -1292,12 +1503,13 @@ class ContabilidadRepository
         // medio, un `id` pelado traería la PK del movimiento de cuenta corriente y `link_id`
         // apuntaría al comprobante equivocado.
         $rows = $base()
-            ->orderBy('afip_tickets.afip_fecha_emision', 'ASC')
+            ->orderByRaw(FechaFiscalDeComprobanteHelper::expresion_sql().' ASC')
+            ->orderBy('afip_tickets.id', 'ASC')
             ->skip(($page - 1) * $per_page)
             ->take($per_page)
             ->get([
                 'afip_tickets.id',
-                'afip_tickets.afip_fecha_emision as fecha',
+                DB::raw(FechaFiscalDeComprobanteHelper::expresion_sql().' as fecha'),
                 'afip_tickets.cbte_numero',
                 'afip_tickets.importe_iva',
                 'afip_tickets.nota_credito_id',
@@ -1337,9 +1549,10 @@ class ContabilidadRepository
      * @param  int $user_id
      * @param  \Carbon\Carbon|string $desde
      * @param  \Carbon\Carbon|string $hasta
+     * @param  array $filtros_fiscales Opcional (misión iva-posicion-fiscal-pv): `moneda_operacion` (esta fuente no tiene punto de venta: lo ignora). Sin él, idéntico a antes.
      * @return \Illuminate\Database\Eloquent\Builder
      */
-    private static function query_iva_credito_compras($user_id, $desde, $hasta)
+    private static function query_iva_credito_compras($user_id, $desde, $hasta, $filtros_fiscales = [])
     {
         // Los filtros de abajo comparan contra la columna cruda (sin `date()`, para no anular el
         // índice), así que dependen de que `$hasta` traiga la hora del final del día. Hoy todos los
@@ -1347,7 +1560,7 @@ class ContabilidadRepository
         // acá la vuelve local. `rango()` es idempotente, así que volver a llamarla no cambia nada.
         list($desde, $hasta) = self::rango($desde, $hasta);
 
-        return ProviderOrderAfipTicket::query()
+        $query = ProviderOrderAfipTicket::query()
             // Sin las facturas de compras borradas ni las que nunca llegaron a colgar de una
             // compra (misión factura-compra-tres-defectos, 9/10/2026): ver el scope en el modelo.
             ->deCompraExistente()
@@ -1355,6 +1568,9 @@ class ContabilidadRepository
             ->whereNotNull('total_iva')
             ->where('issued_at', '>=', $desde)
             ->where('issued_at', '<=', $hasta);
+
+        // La moneda de una factura de compra es la de su compra (misión iva-posicion-fiscal-pv).
+        return self::aplicar_moneda_de_compra($query, $filtros_fiscales);
     }
 
     /**
@@ -1366,19 +1582,23 @@ class ContabilidadRepository
      * @param  int $user_id
      * @param  \Carbon\Carbon|string $desde
      * @param  \Carbon\Carbon|string $hasta
+     * @param  array $filtros_fiscales Opcional (misión iva-posicion-fiscal-pv): `moneda_operacion` (esta fuente no tiene punto de venta: lo ignora). Sin él, idéntico a antes.
      * @return \Illuminate\Database\Eloquent\Builder
      */
-    private static function query_iva_credito_gastos($user_id, $desde, $hasta)
+    private static function query_iva_credito_gastos($user_id, $desde, $hasta, $filtros_fiscales = [])
     {
         // Ver el comentario de `query_iva_credito_compras()`: el rango se normaliza acá para que el
         // filtro sobre la columna cruda no dependa de que el llamador ya lo haya hecho.
         list($desde, $hasta) = self::rango($desde, $hasta);
 
-        return Expense::query()
+        $query = Expense::query()
             ->where('user_id', $user_id)
             ->whereNotNull('importe_iva')
             ->where('created_at', '>=', $desde)
             ->where('created_at', '<=', $hasta);
+
+        // Un gasto tiene su propia moneda (misión iva-posicion-fiscal-pv).
+        return self::aplicar_moneda_operacion($query, $filtros_fiscales, 'expenses.moneda_id');
     }
 
     /**
@@ -1387,14 +1607,15 @@ class ContabilidadRepository
      * @param  int $user_id
      * @param  string $desde
      * @param  string $hasta
+     * @param  array $filtros_fiscales Opcional (misión iva-posicion-fiscal-pv): `moneda_operacion` (esta fuente no tiene punto de venta: lo ignora). Sin él, idéntico a antes.
      * @return float
      */
-    public static function iva_credito($user_id, $desde, $hasta)
+    public static function iva_credito($user_id, $desde, $hasta, $filtros_fiscales = [])
     {
         list($desde, $hasta) = self::rango($desde, $hasta);
 
-        $total_compras = (float) self::query_iva_credito_compras($user_id, $desde, $hasta)->sum('total_iva');
-        $total_gastos = (float) self::query_iva_credito_gastos($user_id, $desde, $hasta)->sum('importe_iva');
+        $total_compras = (float) self::query_iva_credito_compras($user_id, $desde, $hasta, $filtros_fiscales)->sum('total_iva');
+        $total_gastos = (float) self::query_iva_credito_gastos($user_id, $desde, $hasta, $filtros_fiscales)->sum('importe_iva');
 
         return $total_compras + $total_gastos;
     }
@@ -1410,18 +1631,19 @@ class ContabilidadRepository
      * @param  string $hasta
      * @param  int $page
      * @param  int $per_page
+     * @param  array $filtros_fiscales Opcional (misión iva-posicion-fiscal-pv): `moneda_operacion` (esta fuente no tiene punto de venta: lo ignora). Sin él, idéntico a antes.
      * @return array{registros: array, total: int, page: int, per_page: int}
      */
-    public static function iva_credito_detalle($user_id, $desde, $hasta, $page = 1, $per_page = 50)
+    public static function iva_credito_detalle($user_id, $desde, $hasta, $page = 1, $per_page = 50, $filtros_fiscales = [])
     {
         list($desde, $hasta) = self::rango($desde, $hasta);
 
-        $base_union = function () use ($user_id, $desde, $hasta) {
+        $base_union = function () use ($user_id, $desde, $hasta, $filtros_fiscales) {
 
-            $compras = self::query_iva_credito_compras($user_id, $desde, $hasta)
+            $compras = self::query_iva_credito_compras($user_id, $desde, $hasta, $filtros_fiscales)
                 ->selectRaw("id, issued_at as fecha, CONCAT('Factura de compra ', COALESCE(code, id)) as descripcion, total_iva as monto, 'provider_order' as link_tipo, provider_order_id as link_id");
 
-            $gastos = self::query_iva_credito_gastos($user_id, $desde, $hasta)
+            $gastos = self::query_iva_credito_gastos($user_id, $desde, $hasta, $filtros_fiscales)
                 ->selectRaw("id, created_at as fecha, CONCAT('IVA de gasto #', id) as descripcion, importe_iva as monto, 'expense' as link_tipo, id as link_id");
 
             return $compras->unionAll($gastos);
@@ -1469,19 +1691,23 @@ class ContabilidadRepository
      * @param  int $user_id
      * @param  string $desde
      * @param  string $hasta
+     * @param  array $filtros_fiscales Opcional (misión iva-posicion-fiscal-pv): `moneda_operacion` (esta fuente no tiene punto de venta: lo ignora). Sin él, idéntico a antes.
      * @return array{iva: float, iibb: float}
      */
-    public static function percepciones_sufridas($user_id, $desde, $hasta)
+    public static function percepciones_sufridas($user_id, $desde, $hasta, $filtros_fiscales = [])
     {
         list($desde, $hasta) = self::rango($desde, $hasta);
 
-        $row = ProviderOrderAfipTicket::query()
+        $query = ProviderOrderAfipTicket::query()
             // Sin las facturas de compras borradas ni las que nunca llegaron a colgar de una
             // compra (misión factura-compra-tres-defectos, 9/10/2026): ver el scope en el modelo.
             ->deCompraExistente()
             ->where('user_id', $user_id)
             ->where('issued_at', '>=', $desde)
-            ->where('issued_at', '<=', $hasta)
+            ->where('issued_at', '<=', $hasta);
+
+        // La moneda de una percepción es la de la compra de la que sale (misión iva-posicion-fiscal-pv).
+        $row = self::aplicar_moneda_de_compra($query, $filtros_fiscales)
             ->selectRaw('SUM(percepcion_iva) as iva, SUM(percepcion_iibb) as iibb')
             ->first();
 
@@ -1580,14 +1806,15 @@ class ContabilidadRepository
      * @param  string $hasta
      * @param  int $page
      * @param  int $per_page
+     * @param  array $filtros_fiscales Opcional (misión iva-posicion-fiscal-pv): `moneda_operacion` (esta fuente no tiene punto de venta: lo ignora). Sin él, idéntico a antes.
      * @return array{registros: array, total: int, page: int, per_page: int}
      */
-    public static function percepciones_iva_detalle($user_id, $desde, $hasta, $page = 1, $per_page = 50)
+    public static function percepciones_iva_detalle($user_id, $desde, $hasta, $page = 1, $per_page = 50, $filtros_fiscales = [])
     {
         list($desde, $hasta) = self::rango($desde, $hasta);
 
-        $base = function () use ($user_id, $desde, $hasta) {
-            return ProviderOrderAfipTicket::query()
+        $base = function () use ($user_id, $desde, $hasta, $filtros_fiscales) {
+            $query = ProviderOrderAfipTicket::query()
                 // Sin las facturas de compras borradas ni las que nunca llegaron a colgar de una
                 // compra (misión factura-compra-tres-defectos, 9/10/2026): ver el scope en el modelo.
                 ->deCompraExistente()
@@ -1595,6 +1822,8 @@ class ContabilidadRepository
                 ->where('issued_at', '>=', $desde)
                 ->where('issued_at', '<=', $hasta)
                 ->where('percepcion_iva', '>', 0);
+
+            return self::aplicar_moneda_de_compra($query, $filtros_fiscales);
         };
 
         $total = $base()->count();
@@ -1710,22 +1939,26 @@ class ContabilidadRepository
      * @param  int $user_id
      * @param  string $desde
      * @param  string $hasta
+     * @param  array $filtros_fiscales Opcional (misión iva-posicion-fiscal-pv): `moneda_operacion` (esta fuente no tiene punto de venta: lo ignora). Sin él, idéntico a antes.
      * @return array{iva: float, iibb: float, ganancias: float, otros: float, otros_detalle: array}
      */
-    public static function retenciones_sufridas($user_id, $desde, $hasta)
+    public static function retenciones_sufridas($user_id, $desde, $hasta, $filtros_fiscales = [])
     {
         list($desde, $hasta) = self::rango($desde, $hasta);
 
-        $row = RetencionSufrida::query()
+        $query = RetencionSufrida::query()
             ->where('user_id', $user_id)
             ->whereDate('fecha', '>=', $desde)
-            ->whereDate('fecha', '<=', $hasta)
+            ->whereDate('fecha', '<=', $hasta);
+
+        // La moneda de una retención es la de su cobro (misión iva-posicion-fiscal-pv).
+        $row = self::aplicar_moneda_de_retencion($query, $filtros_fiscales)
             ->selectRaw("SUM(CASE WHEN impuesto = 'iva' THEN importe ELSE 0 END) as iva")
             ->selectRaw("SUM(CASE WHEN impuesto = 'iibb' THEN importe ELSE 0 END) as iibb")
             ->selectRaw("SUM(CASE WHEN impuesto = 'ganancias' THEN importe ELSE 0 END) as ganancias")
             ->first();
 
-        $otros_detalle = self::retenciones_sufridas_de_otros_impuestos($user_id, $desde, $hasta);
+        $otros_detalle = self::retenciones_sufridas_de_otros_impuestos($user_id, $desde, $hasta, $filtros_fiscales);
 
         $otros = 0.0;
 
@@ -1755,15 +1988,20 @@ class ContabilidadRepository
      * @param  int $user_id
      * @param  string $desde Ya normalizado por rango().
      * @param  string $hasta Ya normalizado por rango().
+     * @param  array $filtros_fiscales `moneda_operacion` (misión iva-posicion-fiscal-pv): la mitad "otros"
+     *                                 se filtra igual que `iva`/`iibb`/`ganancias` para que el total y el
+     *                                 detalle de la tarjeta de retenciones sigan cerrando.
      * @return array<int, array{impuesto: string, nombre: string, monto: float}> Ordenado por nombre.
      */
-    private static function retenciones_sufridas_de_otros_impuestos($user_id, $desde, $hasta)
+    private static function retenciones_sufridas_de_otros_impuestos($user_id, $desde, $hasta, $filtros_fiscales = [])
     {
-        $rows = RetencionSufrida::query()
+        $query = RetencionSufrida::query()
             ->where('user_id', $user_id)
             ->whereDate('fecha', '>=', $desde)
             ->whereDate('fecha', '<=', $hasta)
-            ->whereNotIn('impuesto', RetencionSufrida::IMPUESTOS)
+            ->whereNotIn('impuesto', RetencionSufrida::IMPUESTOS);
+
+        $rows = self::aplicar_moneda_de_retencion($query, $filtros_fiscales)
             ->groupBy('impuesto')
             ->selectRaw('impuesto, SUM(importe) as monto')
             ->get();
@@ -1826,14 +2064,15 @@ class ContabilidadRepository
      * @param  string $hasta
      * @param  int $page
      * @param  int $per_page
+     * @param  array $filtros_fiscales Opcional (misión iva-posicion-fiscal-pv): `moneda_operacion` (esta fuente no tiene punto de venta: lo ignora). Sin él, idéntico a antes.
      * @return array{registros: array, total: int, page: int, per_page: int}
      */
-    public static function retenciones_sufridas_detalle($user_id, $desde, $hasta, $page = 1, $per_page = 50)
+    public static function retenciones_sufridas_detalle($user_id, $desde, $hasta, $page = 1, $per_page = 50, $filtros_fiscales = [])
     {
         list($desde, $hasta) = self::rango($desde, $hasta);
 
-        $base = function () use ($user_id, $desde, $hasta) {
-            return RetencionSufrida::query()
+        $base = function () use ($user_id, $desde, $hasta, $filtros_fiscales) {
+            $query = RetencionSufrida::query()
                 ->where('retenciones_sufridas.user_id', $user_id)
                 ->whereDate('retenciones_sufridas.fecha', '>=', $desde)
                 ->whereDate('retenciones_sufridas.fecha', '<=', $hasta)
@@ -1844,6 +2083,9 @@ class ContabilidadRepository
                  * y no encuentre la diferencia.
                  */
                 ->where('retenciones_sufridas.importe', '!=', 0);
+
+            // La moneda de una retención es la de su cobro (misión iva-posicion-fiscal-pv).
+            return self::aplicar_moneda_de_retencion($query, $filtros_fiscales);
         };
 
         $total = $base()->count();
@@ -3079,5 +3321,592 @@ class ContabilidadRepository
         }
 
         return $resultado;
+    }
+
+    // =========================================================================================
+    // POSICIÓN FISCAL POR PUNTO DE VENTA Y EXCEL (misión iva-posicion-fiscal-pv)
+    //
+    // Todo lo que sigue reusa LOS MISMOS `query_*` de arriba (mismo dueño, misma fecha fiscal,
+    // mismos filtros): así el total de cada hoja del Excel es, por construcción, el número que
+    // muestra la pantalla con los mismos parámetros. Devuelven arrays planos, nunca modelos.
+    // =========================================================================================
+
+    /**
+     * Cantidad de comprobantes de venta autorizados del período que NO discriminan IVA
+     * (`importe_iva` en 0 o NULL, por ejemplo facturas C de un monotributista).
+     *
+     * Existe para que un IVA débito en cero se pueda explicar ("emitiste N comprobantes sin IVA")
+     * en vez de quedar como un cero mudo.
+     *
+     * @param  int $user_id
+     * @param  string $desde
+     * @param  string $hasta
+     * @param  array $filtros_fiscales `moneda_operacion`, `punto_venta`, `cuit`.
+     * @return int
+     */
+    public static function comprobantes_sin_iva($user_id, $desde, $hasta, $filtros_fiscales = [])
+    {
+        return (int) self::query_iva_debito($user_id, $desde, $hasta, $filtros_fiscales)
+            ->whereRaw('COALESCE(afip_tickets.importe_iva, 0) = 0')
+            ->count();
+    }
+
+    /**
+     * Total facturado del período (suma del `importe_total` de las facturas de venta autorizadas),
+     * con IVA o sin él. `importe_total` es texto en la base: se castea a decimal para sumarlo.
+     *
+     * @param  int $user_id
+     * @param  string $desde
+     * @param  string $hasta
+     * @param  array $filtros_fiscales `moneda_operacion`, `punto_venta`, `cuit`.
+     * @return float
+     */
+    public static function total_facturado($user_id, $desde, $hasta, $filtros_fiscales = [])
+    {
+        $row = self::query_iva_debito($user_id, $desde, $hasta, $filtros_fiscales)
+            ->selectRaw('SUM(CAST(afip_tickets.importe_total AS DECIMAL(30,2))) as total')
+            ->first();
+
+        return $row ? (float) $row->total : 0.0;
+    }
+
+    /**
+     * Total de las notas de crédito emitidas del período (suma de su `importe_total`).
+     *
+     * @param  int $user_id
+     * @param  string $desde
+     * @param  string $hasta
+     * @param  array $filtros_fiscales `moneda_operacion`, `punto_venta`, `cuit`.
+     * @return float
+     */
+    public static function total_notas_credito_emitidas($user_id, $desde, $hasta, $filtros_fiscales = [])
+    {
+        $row = self::query_iva_notas_credito($user_id, $desde, $hasta, $filtros_fiscales)
+            ->selectRaw('SUM(CAST(afip_tickets.importe_total AS DECIMAL(30,2))) as total')
+            ->first();
+
+        return $row ? (float) $row->total : 0.0;
+    }
+
+    /**
+     * Lo facturado en el período agrupado por punto de venta (CUIT del emisor + número).
+     *
+     * 🔴 Cada agrupación sale de un builder NUEVO de `query_iva_debito()` / `query_iva_notas_credito()`:
+     * nunca se clona una query después de un `groupBy()` (arrastra el GROUP BY y duplica filas, ver
+     * el PHPDoc de clase). La unión de las dos mitades se hace en PHP por la clave `cuit-pv`.
+     *
+     * @param  int $user_id
+     * @param  string $desde
+     * @param  string $hasta
+     * @param  array $filtros_fiscales `moneda_operacion` (y, si se quiere acotar, `punto_venta`/`cuit`).
+     * @return array<int, array{cuit: string, punto_venta: int, comprobantes: int, total_facturado: float,
+     *               iva_debito: float, total_notas_credito: float, iva_notas_credito: float}>
+     *         Ordenado por punto de venta y CUIT.
+     */
+    public static function facturado_por_punto_de_venta($user_id, $desde, $hasta, $filtros_fiscales = [])
+    {
+        $expresion_cuit = self::expresion_cuit_negocio();
+        $expresion_pv = 'CAST(afip_tickets.punto_venta AS UNSIGNED)';
+
+        $facturas = self::query_iva_debito($user_id, $desde, $hasta, $filtros_fiscales)
+            ->selectRaw($expresion_cuit.' as pv_cuit, '.$expresion_pv.' as pv_numero, COUNT(*) as comprobantes, '
+                .'SUM(CAST(afip_tickets.importe_total AS DECIMAL(30,2))) as total, SUM(afip_tickets.importe_iva) as iva')
+            ->groupByRaw($expresion_cuit.', '.$expresion_pv)
+            ->get();
+
+        $notas = self::query_iva_notas_credito($user_id, $desde, $hasta, $filtros_fiscales)
+            ->selectRaw($expresion_cuit.' as pv_cuit, '.$expresion_pv.' as pv_numero, '
+                .'SUM(CAST(afip_tickets.importe_total AS DECIMAL(30,2))) as total, SUM(afip_tickets.importe_iva) as iva')
+            ->groupByRaw($expresion_cuit.', '.$expresion_pv)
+            ->get();
+
+        $por_clave = [];
+
+        // Fila vacía de un punto de venta: se completa con las facturas y las notas de crédito.
+        $nuevo = function ($cuit, $punto_venta) {
+            return [
+                'cuit'                => (string) $cuit,
+                'punto_venta'         => (int) $punto_venta,
+                'comprobantes'        => 0,
+                'total_facturado'     => 0.0,
+                'iva_debito'          => 0.0,
+                'total_notas_credito' => 0.0,
+                'iva_notas_credito'   => 0.0,
+            ];
+        };
+
+        foreach ($facturas as $fila) {
+
+            $clave = $fila->pv_cuit.'-'.(int) $fila->pv_numero;
+
+            if (!isset($por_clave[$clave])) {
+                $por_clave[$clave] = $nuevo($fila->pv_cuit, $fila->pv_numero);
+            }
+
+            $por_clave[$clave]['comprobantes'] += (int) $fila->comprobantes;
+            $por_clave[$clave]['total_facturado'] += (float) $fila->total;
+            $por_clave[$clave]['iva_debito'] += (float) $fila->iva;
+        }
+
+        foreach ($notas as $fila) {
+
+            $clave = $fila->pv_cuit.'-'.(int) $fila->pv_numero;
+
+            if (!isset($por_clave[$clave])) {
+                $por_clave[$clave] = $nuevo($fila->pv_cuit, $fila->pv_numero);
+            }
+
+            $por_clave[$clave]['total_notas_credito'] += (float) $fila->total;
+            $por_clave[$clave]['iva_notas_credito'] += (float) $fila->iva;
+        }
+
+        $filas = array_values($por_clave);
+
+        usort($filas, function ($a, $b) {
+            return $a['punto_venta'] === $b['punto_venta'] ? strcmp($a['cuit'], $b['cuit']) : $a['punto_venta'] - $b['punto_venta'];
+        });
+
+        return $filas;
+    }
+
+    /**
+     * Puntos de venta del negocio: la unión (sin repetir) de los emisores configurados
+     * (`afip_information`) y de los pares CUIT + punto de venta que aparecen en comprobantes
+     * autorizados del dueño, para que un punto de venta que ya no está configurado pero tiene
+     * facturas viejas se pueda elegir igual. Nunca trae puntos de venta de otro dueño.
+     *
+     * Los comprobantes del dueño se resuelven por `sales.user_id` (facturas) y por
+     * `current_acounts.user_id` (notas de crédito), igual que el IVA débito y el de notas de crédito.
+     *
+     * @param  int $user_id Dueño (owner).
+     * @return array<int, array{clave: string, cuit: string, punto_venta: int, nombre: string|null, etiqueta: string, configurado: bool}>
+     *         Ordenado por punto de venta y CUIT.
+     */
+    public static function puntos_de_venta_del_negocio($user_id)
+    {
+        $expresion_cuit = self::expresion_cuit_negocio();
+        $expresion_pv = 'CAST(afip_tickets.punto_venta AS UNSIGNED)';
+
+        $por_clave = [];
+
+        // 1) Emisores configurados del dueño.
+        $emisores = AfipInformation::where('user_id', $user_id)->orderBy('id', 'ASC')->get();
+
+        foreach ($emisores as $emisor) {
+
+            $punto_venta = (int) $emisor->punto_venta;
+            $cuit = preg_replace('/\D/', '', (string) $emisor->cuit);
+
+            if ($punto_venta <= 0) {
+                continue;
+            }
+
+            $clave = $cuit.'-'.$punto_venta;
+
+            if (!isset($por_clave[$clave])) {
+                $por_clave[$clave] = [
+                    'clave'       => $clave,
+                    'cuit'        => $cuit,
+                    'punto_venta' => $punto_venta,
+                    'nombre'      => !empty($emisor->razon_social) ? $emisor->razon_social : null,
+                    'configurado' => true,
+                ];
+            }
+        }
+
+        // 2) Pares vistos en comprobantes autorizados (facturas y notas de crédito) del dueño.
+        $vistos_facturas = AfipTicket::query()
+            ->join('sales', 'sales.id', '=', 'afip_tickets.sale_id')
+            ->where('sales.user_id', $user_id)
+            ->where('afip_tickets.resultado', 'A')
+            ->selectRaw($expresion_cuit.' as pv_cuit, '.$expresion_pv.' as pv_numero')
+            ->distinct()
+            ->get();
+
+        $vistos_notas = AfipTicket::query()
+            ->join('current_acounts', 'current_acounts.id', '=', 'afip_tickets.nota_credito_id')
+            ->whereNotNull('afip_tickets.nota_credito_id')
+            ->where('current_acounts.user_id', $user_id)
+            ->where('afip_tickets.resultado', 'A')
+            ->selectRaw($expresion_cuit.' as pv_cuit, '.$expresion_pv.' as pv_numero')
+            ->distinct()
+            ->get();
+
+        foreach ([$vistos_facturas, $vistos_notas] as $vistos) {
+
+            foreach ($vistos as $visto) {
+
+                $punto_venta = (int) $visto->pv_numero;
+                $cuit = preg_replace('/\D/', '', (string) $visto->pv_cuit);
+
+                if ($punto_venta <= 0) {
+                    continue;
+                }
+
+                $clave = $cuit.'-'.$punto_venta;
+
+                if (!isset($por_clave[$clave])) {
+                    $por_clave[$clave] = [
+                        'clave'       => $clave,
+                        'cuit'        => $cuit,
+                        'punto_venta' => $punto_venta,
+                        'nombre'      => null,
+                        'configurado' => false,
+                    ];
+                }
+            }
+        }
+
+        $puntos = array_values($por_clave);
+
+        usort($puntos, function ($a, $b) {
+            return $a['punto_venta'] === $b['punto_venta'] ? strcmp($a['cuit'], $b['cuit']) : $a['punto_venta'] - $b['punto_venta'];
+        });
+
+        // La etiqueta suma el nombre (o el CUIT) solo cuando el negocio tiene más de un CUIT: con
+        // uno solo sería ruido repetido en cada ítem.
+        $cuits_distintos = [];
+
+        foreach ($puntos as $punto) {
+            $cuits_distintos[$punto['cuit']] = true;
+        }
+
+        foreach ($puntos as $indice => $punto) {
+
+            $etiqueta = 'Punto de venta '.str_pad((string) $punto['punto_venta'], 4, '0', STR_PAD_LEFT);
+
+            if (count($cuits_distintos) > 1) {
+                $etiqueta .= ' · '.(!is_null($punto['nombre']) ? $punto['nombre'] : $punto['cuit']);
+            }
+
+            $puntos[$indice]['etiqueta'] = $etiqueta;
+        }
+
+        return $puntos;
+    }
+
+    /**
+     * Filas de cada factura de venta autorizada del período (hoja "IVA débito" del Excel): las que
+     * componen `iva_debito()`, con el cliente y los importes que se declararon a ARCA.
+     *
+     * Los `imp_*_enviado` pueden ser NULL en tickets viejos (anteriores al snapshot de importes): se
+     * devuelven como null, no como 0.
+     *
+     * @param  int $user_id
+     * @param  string $desde
+     * @param  string $hasta
+     * @param  array $filtros_fiscales `moneda_operacion`, `punto_venta`, `cuit`.
+     * @return array<int, array<string, mixed>> Ordenadas por fecha fiscal e id.
+     */
+    public static function iva_debito_filas($user_id, $desde, $hasta, $filtros_fiscales = [])
+    {
+        $rows = self::query_iva_debito($user_id, $desde, $hasta, $filtros_fiscales)
+            ->leftJoin('clients', 'clients.id', '=', 'sales.client_id')
+            ->orderByRaw(FechaFiscalDeComprobanteHelper::expresion_sql().' ASC')
+            ->orderBy('afip_tickets.id', 'ASC')
+            ->get([
+                'afip_tickets.id',
+                DB::raw(FechaFiscalDeComprobanteHelper::expresion_sql().' as fecha'),
+                'afip_tickets.cbte_tipo',
+                'afip_tickets.cbte_letra',
+                'afip_tickets.punto_venta',
+                'afip_tickets.cbte_numero',
+                'afip_tickets.cae',
+                'afip_tickets.sale_id',
+                'sales.num as venta_num',
+                'sales.moneda_id as venta_moneda_id',
+                'sales.valor_dolar as venta_valor_dolar',
+                'clients.name as cliente',
+                'afip_tickets.cuit_cliente',
+                'afip_tickets.iva_cliente',
+                'afip_tickets.imp_neto_enviado',
+                'afip_tickets.imp_tot_conc_enviado',
+                'afip_tickets.imp_op_ex_enviado',
+                'afip_tickets.importe_iva',
+                'afip_tickets.importe_total',
+            ]);
+
+        $filas = [];
+
+        foreach ($rows as $row) {
+
+            $filas[] = [
+                'id'               => $row->id,
+                'fecha'            => substr((string) $row->fecha, 0, 10),
+                'cbte_tipo'        => $row->cbte_tipo,
+                'cbte_letra'       => $row->cbte_letra,
+                'punto_venta'      => $row->punto_venta,
+                'cbte_numero'      => $row->cbte_numero,
+                'cae'              => $row->cae,
+                'venta_id'         => $row->sale_id,
+                'venta_num'        => $row->venta_num,
+                'cliente'          => $row->cliente,
+                'cuit_cliente'     => $row->cuit_cliente,
+                'iva_cliente'      => $row->iva_cliente,
+                'neto_gravado'     => is_null($row->imp_neto_enviado) ? null : (float) $row->imp_neto_enviado,
+                'no_gravado'       => is_null($row->imp_tot_conc_enviado) ? null : (float) $row->imp_tot_conc_enviado,
+                'exento'           => is_null($row->imp_op_ex_enviado) ? null : (float) $row->imp_op_ex_enviado,
+                'iva'              => (float) $row->importe_iva,
+                'total'            => (float) $row->importe_total,
+                'moneda_id'        => $row->venta_moneda_id,
+                'cotizacion'       => $row->venta_valor_dolar,
+            ];
+        }
+
+        return $filas;
+    }
+
+    /**
+     * Filas de cada nota de crédito autorizada del período (hoja "NC emitidas" del Excel): las que
+     * componen `iva_notas_credito()`. El cliente y la cotización salen de la venta acreditada.
+     *
+     * @param  int $user_id
+     * @param  string $desde
+     * @param  string $hasta
+     * @param  array $filtros_fiscales `moneda_operacion`, `punto_venta`, `cuit`.
+     * @return array<int, array<string, mixed>> Ordenadas por fecha fiscal e id.
+     */
+    public static function iva_notas_credito_filas($user_id, $desde, $hasta, $filtros_fiscales = [])
+    {
+        $rows = self::query_iva_notas_credito($user_id, $desde, $hasta, $filtros_fiscales)
+            ->leftJoin('sales as venta_origen', 'venta_origen.id', '=', 'afip_tickets.sale_nota_credito_id')
+            ->leftJoin('clients', 'clients.id', '=', 'venta_origen.client_id')
+            ->orderByRaw(FechaFiscalDeComprobanteHelper::expresion_sql().' ASC')
+            ->orderBy('afip_tickets.id', 'ASC')
+            ->get([
+                'afip_tickets.id',
+                DB::raw(FechaFiscalDeComprobanteHelper::expresion_sql().' as fecha'),
+                'afip_tickets.cbte_tipo',
+                'afip_tickets.cbte_letra',
+                'afip_tickets.punto_venta',
+                'afip_tickets.cbte_numero',
+                'afip_tickets.cae',
+                'afip_tickets.sale_nota_credito_id',
+                'venta_origen.num as venta_num',
+                'venta_origen.valor_dolar as venta_valor_dolar',
+                'current_acounts.num_receipt as nota_credito_num',
+                'current_acounts.id as nota_credito_id',
+                DB::raw('COALESCE(current_acounts.moneda_id, credit_accounts.moneda_id) as nota_moneda_id'),
+                'clients.name as cliente',
+                'afip_tickets.cuit_cliente',
+                'afip_tickets.iva_cliente',
+                'afip_tickets.imp_neto_enviado',
+                'afip_tickets.imp_tot_conc_enviado',
+                'afip_tickets.imp_op_ex_enviado',
+                'afip_tickets.importe_iva',
+                'afip_tickets.importe_total',
+            ]);
+
+        $filas = [];
+
+        foreach ($rows as $row) {
+
+            $filas[] = [
+                'id'                => $row->id,
+                'fecha'             => substr((string) $row->fecha, 0, 10),
+                'cbte_tipo'         => $row->cbte_tipo,
+                'cbte_letra'        => $row->cbte_letra,
+                'punto_venta'       => $row->punto_venta,
+                'cbte_numero'       => $row->cbte_numero,
+                'cae'               => $row->cae,
+                'nota_credito_num'  => !empty($row->nota_credito_num) ? $row->nota_credito_num : $row->nota_credito_id,
+                'venta_id'          => $row->sale_nota_credito_id,
+                'venta_num'         => $row->venta_num,
+                'cliente'           => $row->cliente,
+                'cuit_cliente'      => $row->cuit_cliente,
+                'iva_cliente'       => $row->iva_cliente,
+                'neto_gravado'      => is_null($row->imp_neto_enviado) ? null : (float) $row->imp_neto_enviado,
+                'no_gravado'        => is_null($row->imp_tot_conc_enviado) ? null : (float) $row->imp_tot_conc_enviado,
+                'exento'            => is_null($row->imp_op_ex_enviado) ? null : (float) $row->imp_op_ex_enviado,
+                'iva'               => (float) $row->importe_iva,
+                'total'             => (float) $row->importe_total,
+                'moneda_id'         => $row->nota_moneda_id,
+                'cotizacion'        => $row->venta_valor_dolar,
+            ];
+        }
+
+        return $filas;
+    }
+
+    /**
+     * Filas del IVA crédito del período (hoja "IVA crédito" del Excel): las facturas de compra con
+     * IVA y los gastos con IVA, las dos fuentes de `iva_credito()`, mezcladas y ordenadas por fecha.
+     *
+     * El neto gravado de una factura de compra es la suma de `provider_order_afip_ticket_ivas.neto`
+     * (subconsulta agregada: sin fan-out). Los gastos no tienen neto desglosado (null).
+     *
+     * @param  int $user_id
+     * @param  string $desde
+     * @param  string $hasta
+     * @param  array $filtros_fiscales `moneda_operacion` (las compras no tienen punto de venta).
+     * @return array<int, array<string, mixed>>
+     */
+    public static function iva_credito_filas($user_id, $desde, $hasta, $filtros_fiscales = [])
+    {
+        $compras = self::query_iva_credito_compras($user_id, $desde, $hasta, $filtros_fiscales)
+            ->with('provider_order.provider')
+            ->withSum('provider_order_afip_ticket_ivas as neto_gravado', 'neto')
+            ->orderBy('issued_at', 'ASC')
+            ->orderBy('id', 'ASC')
+            ->get();
+
+        $gastos = self::query_iva_credito_gastos($user_id, $desde, $hasta, $filtros_fiscales)
+            ->with('expense_concept')
+            ->orderBy('created_at', 'ASC')
+            ->orderBy('id', 'ASC')
+            ->get();
+
+        $filas = [];
+
+        foreach ($compras as $compra) {
+
+            $orden = $compra->provider_order;
+            $proveedor = $orden ? $orden->provider : null;
+
+            $filas[] = [
+                'origen'      => 'Factura de compra',
+                'fecha'       => substr((string) $compra->issued_at, 0, 10),
+                'comprobante' => $compra->code,
+                'proveedor'   => $proveedor ? $proveedor->name : $compra->emisor_razon_social,
+                'cuit'        => !empty($compra->emisor_cuit) ? $compra->emisor_cuit : ($proveedor ? $proveedor->cuit : null),
+                'numero'      => $orden ? (!empty($orden->num) ? $orden->num : $orden->id) : $compra->provider_order_id,
+                'neto'        => is_null($compra->neto_gravado) ? null : (float) $compra->neto_gravado,
+                'iva'         => (float) $compra->total_iva,
+                'total'       => is_null($compra->total) ? null : (float) $compra->total,
+                'moneda_id'   => $orden ? $orden->moneda_id : null,
+                '_orden'      => 0,
+                '_id'         => $compra->id,
+            ];
+        }
+
+        foreach ($gastos as $gasto) {
+
+            $filas[] = [
+                'origen'      => 'Gasto',
+                'fecha'       => substr((string) $gasto->created_at, 0, 10),
+                'comprobante' => 'Gasto #'.$gasto->id,
+                'proveedor'   => $gasto->expense_concept ? $gasto->expense_concept->name : null,
+                'cuit'        => null,
+                'numero'      => $gasto->id,
+                'neto'        => null,
+                'iva'         => (float) $gasto->importe_iva,
+                'total'       => is_null($gasto->amount) ? null : (float) $gasto->amount,
+                'moneda_id'   => $gasto->moneda_id,
+                '_orden'      => 1,
+                '_id'         => $gasto->id,
+            ];
+        }
+
+        usort($filas, function ($a, $b) {
+            if ($a['fecha'] !== $b['fecha']) {
+                return strcmp($a['fecha'], $b['fecha']);
+            }
+
+            return $a['_orden'] === $b['_orden'] ? $a['_id'] - $b['_id'] : $a['_orden'] - $b['_orden'];
+        });
+
+        return $filas;
+    }
+
+    /**
+     * Filas de percepciones de IVA sufridas del período (hoja "Percepciones IVA" del Excel): las
+     * facturas de compra con `percepcion_iva` distinta de cero, que son las que suman en
+     * `percepciones_sufridas()['iva']` (`!= 0` y no `> 0`, para que la hoja cierre exacto con el total
+     * aunque haya un importe negativo).
+     *
+     * @param  int $user_id
+     * @param  string $desde
+     * @param  string $hasta
+     * @param  array $filtros_fiscales `moneda_operacion` (las compras no tienen punto de venta).
+     * @return array<int, array<string, mixed>>
+     */
+    public static function percepciones_iva_filas($user_id, $desde, $hasta, $filtros_fiscales = [])
+    {
+        list($desde, $hasta) = self::rango($desde, $hasta);
+
+        $query = ProviderOrderAfipTicket::query()
+            ->deCompraExistente()
+            ->where('user_id', $user_id)
+            ->where('issued_at', '>=', $desde)
+            ->where('issued_at', '<=', $hasta)
+            ->where('percepcion_iva', '!=', 0);
+
+        $compras = self::aplicar_moneda_de_compra($query, $filtros_fiscales)
+            ->with('provider_order.provider')
+            ->orderBy('issued_at', 'ASC')
+            ->orderBy('id', 'ASC')
+            ->get();
+
+        $filas = [];
+
+        foreach ($compras as $compra) {
+
+            $orden = $compra->provider_order;
+            $proveedor = $orden ? $orden->provider : null;
+
+            $filas[] = [
+                'fecha'       => substr((string) $compra->issued_at, 0, 10),
+                'comprobante' => $compra->code,
+                'proveedor'   => $proveedor ? $proveedor->name : $compra->emisor_razon_social,
+                'cuit'        => !empty($compra->emisor_cuit) ? $compra->emisor_cuit : ($proveedor ? $proveedor->cuit : null),
+                'numero'      => $orden ? (!empty($orden->num) ? $orden->num : $orden->id) : $compra->provider_order_id,
+                'percepcion'  => (float) $compra->percepcion_iva,
+                'total'       => is_null($compra->total) ? null : (float) $compra->total,
+                'moneda_id'   => $orden ? $orden->moneda_id : null,
+            ];
+        }
+
+        return $filas;
+    }
+
+    /**
+     * Filas de retenciones de IVA sufridas del período (hoja "Retenciones IVA" del Excel): los
+     * certificados de impuesto `iva` con importe distinto de cero, que son los que suman en
+     * `retenciones_sufridas()['iva']`.
+     *
+     * @param  int $user_id
+     * @param  string $desde
+     * @param  string $hasta
+     * @param  array $filtros_fiscales `moneda_operacion` (las retenciones no tienen punto de venta).
+     * @return array<int, array<string, mixed>>
+     */
+    public static function retenciones_iva_filas($user_id, $desde, $hasta, $filtros_fiscales = [])
+    {
+        list($desde, $hasta) = self::rango($desde, $hasta);
+
+        $query = RetencionSufrida::query()
+            ->where('user_id', $user_id)
+            ->where('impuesto', 'iva')
+            ->whereDate('fecha', '>=', $desde)
+            ->whereDate('fecha', '<=', $hasta)
+            ->where('importe', '!=', 0);
+
+        $certificados = self::aplicar_moneda_de_retencion($query, $filtros_fiscales)
+            ->with('client', 'current_acount.credit_account')
+            ->orderBy('fecha', 'ASC')
+            ->orderBy('id', 'ASC')
+            ->get();
+
+        $filas = [];
+
+        foreach ($certificados as $certificado) {
+
+            $cobro = $certificado->current_acount;
+
+            $filas[] = [
+                'fecha'            => substr((string) $certificado->fecha, 0, 10),
+                'certificado'      => $certificado->numero_certificado,
+                'cliente'          => $certificado->client ? $certificado->client->name : null,
+                'cuit_cliente'     => $certificado->client ? $certificado->client->cuit : null,
+                'regimen'          => $certificado->regimen,
+                'base_imponible'   => is_null($certificado->base_imponible) ? null : (float) $certificado->base_imponible,
+                'alicuota'         => is_null($certificado->alicuota) ? null : (float) $certificado->alicuota,
+                'importe'          => (float) $certificado->importe,
+                // Sin cobro (fila migrada) la retención cuenta como pesos.
+                'moneda_id'        => $cobro ? $cobro->moneda_id : null,
+            ];
+        }
+
+        return $filas;
     }
 }
