@@ -157,6 +157,17 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
         Route::get('mi-consumo-ia', 'AsistenteConfigController@mi_consumo');
     });
 
+    // Acceso a datos para tableros externos (mision api-datos-tableros, f2): la ADMINISTRACION de las claves, desde la
+    // pantalla "Tableros externos". Cookie del sistema (auth:sanctum: ninguna clave MCP ni de datos pasa), extension
+    // `api_datos` y solo el dueño o un administrador. Solo se puede listar, ver el catalogo, crear y revocar: no hay
+    // edicion. `datasets` va ANTES de `{id}`. El endpoint de datos en si esta al final de este archivo, fuera de sanctum.
+    Route::middleware(['check_extencion_empresa:api_datos', 'solo_el_dueno_ia'])->group(function () {
+        Route::get('data-api-keys/datasets', 'DataApiKeyController@datasets');
+        Route::get('data-api-keys', 'DataApiKeyController@index');
+        Route::post('data-api-keys', 'DataApiKeyController@store');
+        Route::delete('data-api-keys/{id}', 'DataApiKeyController@destroy');
+    });
+
     // Agente de impresion: lo que consume el SPA. El agente en si tiene su propio grupo mas abajo,
     // fuera de sanctum, porque es un programa y no una persona con sesion.
     Route::post('print-agents/codigo', 'PrintAgentController@codigo');
@@ -2159,4 +2170,18 @@ Route::middleware(['throttle:print-agent', 'print.agent.token'])->group(function
     Route::post('print-agent/heartbeat', 'PrintAgentApiController@heartbeat');
     Route::get('print-agent/jobs', 'PrintAgentApiController@jobs');
     Route::post('print-agent/jobs/{id}/resultado', 'PrintAgentApiController@resultado');
+});
+
+/*
+|--------------------------------------------------------------------------
+| Acceso a datos para tableros externos (mision api-datos-tableros, f2)
+|--------------------------------------------------------------------------
+|
+| `GET api/datos/v1/{dataset}`: solo lectura, FUERA de `auth:sanctum` a proposito. Lo consumen Power BI, Excel y
+| Looker Studio con una clave del comercio (Bearer, Basica o ?clave=) que NO autentica ninguna otra ruta. El middleware
+| `datos.api.clave` resuelve la clave, el limite por clave, la extension y los bloqueos; el dueño sale SOLO de la clave
+| (nunca de la sesion ni de USER_ID). Cualquier otro metodo da 405.
+*/
+Route::middleware('datos.api.clave')->group(function () {
+    Route::get('datos/v1/{dataset}', 'DataApiController@show');
 });
