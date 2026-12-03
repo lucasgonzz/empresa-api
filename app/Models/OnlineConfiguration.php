@@ -51,6 +51,8 @@ class OnlineConfiguration extends Model
         'mail_enabled' => 'boolean',
         // Leyenda de descuento por medio de pago en la tienda (misión tienda-cobro-tarjeta, 24/11/2026).
         'mostrar_leyenda_de_descuento' => 'boolean',
+        // Pedir que el comprador confirme la contraseña al registrarse en la tienda (misión soporte-t201-m55, ticket #201). Apagada por defecto.
+        'confirmar_password_al_registrarse' => 'boolean',
         'mail_port' => 'integer',
         // Cast nativo de Laravel: encripta/desencripta automaticamente con la APP_KEY al leer y
         // escribir el atributo. Verificado soportado en esta version de Laravel (8.75).
