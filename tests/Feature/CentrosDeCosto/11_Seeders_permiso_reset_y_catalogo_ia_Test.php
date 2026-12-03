@@ -53,7 +53,7 @@ class Seeders_permiso_reset_y_catalogo_ia_Test extends CentrosDeCostoTestCase
 
         $padron = ExtencionEmpresaDescriptionSeeder::padron();
 
-        $this->assertCount(104, $padron, 'El padron suma centros_de_costo a las 103 anteriores.');
+        $this->assertCount(105, $padron, 'El padron suma centros_de_costo y bienes_de_uso a las 103 anteriores.');
 
         $entrada = null;
 

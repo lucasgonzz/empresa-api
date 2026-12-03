@@ -94,6 +94,12 @@ class MigracionesIdempotentesTest extends TestCase
             // Mision aviso-precio-compras (f1): las dos con guarda hasColumn.
             '2026_12_04_120000_add_update_cost_explicit_to_article_provider_order',
             '2026_12_04_120100_add_umbral_aviso_precio_porcentaje_to_users_table',
+            // Mision bienes-de-uso (d2): todas con guardas hasTable/hasColumn.
+            '2026_12_07_100000_create_fixed_asset_categories_table',
+            '2026_12_07_100100_create_fixed_assets_table',
+            '2026_12_07_100200_create_fixed_asset_depreciation_runs_table',
+            '2026_12_07_100300_create_fixed_asset_depreciations_table',
+            '2026_12_07_100400_add_fixed_asset_entry_frequency_to_users_table',
             // Mision centros-de-costo (d1): las tres con guardas hasTable/hasColumn.
             '2026_12_07_100000_create_cost_centers_table',
             '2026_12_07_100100_create_cost_center_allocations_table',

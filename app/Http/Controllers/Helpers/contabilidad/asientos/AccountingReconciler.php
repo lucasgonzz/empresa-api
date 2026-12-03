@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Helpers\contabilidad\asientos;
 
+use App\Http\Controllers\Helpers\fixed_assets\FixedAssetGate;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -115,9 +116,9 @@ class AccountingReconciler
      *
      * @return array
      */
-    protected static function sources()
+    protected static function sources($owner_id = null)
     {
-        return [
+        $sources = [
             'sales' => [
                 'date' => 'sales.created_at', 'soft_delete' => true,
                 'scope' => function ($q, $owner) {
@@ -200,5 +201,26 @@ class AccountingReconciler
                 },
             ],
         ];
+
+        // Bienes de uso (d2): la corrida anual no se vuelve a pedir sola cuando llega su fecha, y la baja puede
+        // quedar sin asiento. Solo para quien tiene la extension (el resto no suma ni una consulta).
+        if (FixedAssetGate::owner_enabled($owner_id)) {
+
+            $sources['fixed_asset_depreciation_runs'] = [
+                'date' => 'fixed_asset_depreciation_runs.entry_date', 'soft_delete' => false,
+                'scope' => function ($q, $owner) {
+                    $q->where('fixed_asset_depreciation_runs.user_id', $owner);
+                },
+            ];
+
+            $sources['fixed_assets'] = [
+                'date' => 'fixed_assets.disposed_at', 'soft_delete' => false,
+                'scope' => function ($q, $owner) {
+                    $q->where('fixed_assets.user_id', $owner)->whereNotNull('fixed_assets.disposed_at');
+                },
+            ];
+        }
+
+        return $sources;
     }
 }

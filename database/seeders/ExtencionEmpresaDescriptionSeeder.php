@@ -153,6 +153,13 @@ class ExtencionEmpresaDescriptionSeeder extends Seeder
                 'description' => ExtencionFceMipymeSeeder::DESCRIPCION,
             ],
             [
+                // Misión bienes-de-uso (d2): la descripción vive en el seeder standalone.
+                'slug'        => 'bienes_de_uso',
+                'modulo'      => 'Contabilidad',
+                'en_desuso'   => false,
+                'description' => ExtencionBienesDeUsoSeeder::DESCRIPCION,
+            ],
+            [
                 // Misión remitos-entregas (a3a): la descripción vive en el seeder standalone.
                 'slug'        => 'remitos_entregas',
                 'modulo'      => 'Ventas y comprobantes',

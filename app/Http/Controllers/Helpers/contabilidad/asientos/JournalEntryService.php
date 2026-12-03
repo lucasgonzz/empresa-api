@@ -45,6 +45,8 @@ class JournalEntryService
         'movimiento_cajas'            => CashMovementEntryGenerator::class,
         'movimiento_entre_cajas'      => CashTransferEntryGenerator::class,
         'delivery_notes'              => DeliveryNoteEntryGenerator::class,
+        'fixed_asset_depreciation_runs' => \App\Http\Controllers\Helpers\contabilidad\asientos\generators\FixedAssetDepreciationEntryGenerator::class,
+        'fixed_assets'                => \App\Http\Controllers\Helpers\contabilidad\asientos\generators\FixedAssetDisposalEntryGenerator::class,
     ];
 
     /**

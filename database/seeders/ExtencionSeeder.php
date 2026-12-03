@@ -550,6 +550,12 @@ class ExtencionSeeder extends Seeder
                 'slug' => 'fce_mipyme',
             ],
             [
+                // Mision bienes-de-uso (d2): bienes de uso y amortizaciones. Queda APAGADA (la prende el admin por
+                // cliente). Para bases existentes: ExtencionBienesDeUsoSeeder.
+                'name' => 'Bienes de uso y amortizaciones',
+                'slug' => 'bienes_de_uso',
+            ],
+            [
                 // Mision centros-de-costo (d1): centros de costo y multi-imputacion. Queda APAGADA (la prende el
                 // admin por cliente). Para bases existentes: ExtencionCentrosDeCostoSeeder.
                 'name' => 'Centros de costo',
