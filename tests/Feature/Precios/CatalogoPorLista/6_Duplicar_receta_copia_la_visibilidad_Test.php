@@ -79,4 +79,23 @@ class Duplicar_receta_copia_la_visibilidad_Test extends ProduccionV2TestCase
         $this->assertSame(1, (int) $filas[$mayorista->id]->visible_en_tienda, 'Habilitado en Mayorista, como el original.');
         $this->assertNull($filas[$minorista->id]->visible_en_tienda, 'NULL en Minorista, como el original.');
     }
+
+    /** Prueba que el duplicado conserva la fuente de margen configurada para su lista. */
+    public function test_duplicar_la_receta_copia_el_uso_del_margen_del_proveedor_por_lista()
+    {
+        $comercio = $this->comercio();
+        $lista = PriceType::create([
+            'name' => 'Mayorista margen proveedor', 'percentage' => 30, 'position' => 91, 'user_id' => $comercio->id,
+        ]);
+        $original = $this->crear_articulo('Mesa margen proveedor original', 3);
+        $original->price_types()->attach($lista->id, ['percentage' => 30, 'use_provider_margin' => 1]);
+        $receta = $this->crear_receta($original);
+
+        $this->post('api/recipe/'.$receta->id.'/duplicar', [
+            'name' => 'Mesa margen proveedor duplicada',
+        ])->assertStatus(201);
+
+        $nuevo = Article::where('user_id', $comercio->id)->where('name', 'Mesa margen proveedor duplicada')->firstOrFail();
+        $this->assertSame(1, (int) $nuevo->price_types()->find($lista->id)->pivot->use_provider_margin);
+    }
 }

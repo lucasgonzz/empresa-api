@@ -10,6 +10,8 @@ use App\Http\Controllers\Helpers\GlobalHelper;
 use App\Http\Controllers\Helpers\InventoryLinkageHelper;
 use App\Http\Controllers\Helpers\UserHelper;
 use App\Http\Controllers\Helpers\address\SucursalVigenteHelper;
+use App\Http\Controllers\Helpers\lotes\ActivarLotesHelper;
+use App\Http\Controllers\Helpers\lotes\LoteStockHelper;
 use App\Http\Controllers\Stock\SetArticleStock\MaterializarGlobal;
 use App\Http\Controllers\Stock\SetArticleStock\SetArticleStock;
 use App\Http\Controllers\Stock\SetConcepto;
@@ -95,6 +97,8 @@ class StockMovementController extends Controller
             'to_address_id'         => $request->to_address_id,
             'article_variant_id'    => $request->article_variant_id,
             'observations'          => $request->observations,
+            // Lotes elegidos en el ajuste manual (extension lotes_vencimientos); null = reparto automatico.
+            'lots'                  => $request->lots,
             'concepto_stock_movement_id'            => $request->concepto_stock_movement_id,
             'concepto_stock_movement_name'          => Self::resolver_nombre_de_concepto($request),
         ];
@@ -171,6 +175,18 @@ class StockMovementController extends Controller
         if (is_null($data)) return null;
 
         /*
+         * Lotes y vencimientos: un articulo con lotes nunca lleva stock global ni saldos sin deposito.
+         * Si se quedo sin depositos (dato anterior o sucursal eliminada) su stock pasa a la principal
+         * ANTES de la red de la principal, asi un movimiento sin deposito termina ahi. Sin lotes: 0 consultas.
+         */
+        if ($article->usa_lotes && empty($data['sin_materializar']) && empty($data['article_variant_id'])) {
+
+            if (ActivarLotesHelper::pasar_stock_a_principal($article->id, $this->user_id, $employee_id)) {
+                $article = Article::find($data['model_id']);
+            }
+        }
+
+        /*
          * Misión sucursal-siempre (23/10/2026). Los dos pasos van DESPUÉS de la guarda de sucursales
          * muertas (trabajan sobre sucursales ya resueltas) y ANTES de crear el renglón del libro (así
          * la materialización queda primero en el libro y la foto de "antes" del movimiento ya la ve).
@@ -220,6 +236,13 @@ class StockMovementController extends Controller
         $foto_antes = SetStockPorDeposito::foto($article->id, $stock_movement->article_variant_id);
 
         SetArticleStock::set_article_stock($stock_movement, $article, $set_updated_at, $this->user_id);
+
+        /*
+         * Lotes y vencimientos (mision lotes-formulas-remitos): reparte el movimiento entre los lotes
+         * del articulo. Con `usa_lotes = 0` (todos los articulos que no activaron la extension) el
+         * helper corta en su primera linea y no ejecuta ninguna consulta.
+         */
+        LoteStockHelper::aplicar($stock_movement, $article, $data);
 
         // Y la de DESPUES, sin releer articles.stock (lo lee SetStockResultante). Solo se asigna
         // al modelo: viaja en el save() de SetStockResultante.

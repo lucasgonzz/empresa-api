@@ -2156,6 +2156,9 @@ class NewProviderOrderHelper {
                 'cost_in_dollars',
                 'amount_pedida',
                 'update_provider',
+                // Lotes y vencimientos (extension lotes_vencimientos): lote y vencimiento del renglon.
+                'lot_code',
+                'lot_expiration_date',
             ];
 
             foreach ($pivotKeys as $pivotKey) {
@@ -2165,6 +2168,12 @@ class NewProviderOrderHelper {
                 // edición): siempre se graba como NULL explícito, nunca como 0 ni se deja el valor viejo
                 // sin tocar. Ver bug 20/7/2026, refactor_empresa/compras.md.
                 if ($pivotKey == 'received' && $value === '') {
+                    $pivotData[$pivotKey] = null;
+                    continue;
+                }
+
+                // Lote / vencimiento vacios: se graban como NULL (una fecha '' rompe la columna date).
+                if (($pivotKey == 'lot_code' || $pivotKey == 'lot_expiration_date') && $value === '') {
                     $pivotData[$pivotKey] = null;
                     continue;
                 }
@@ -2371,7 +2380,10 @@ class NewProviderOrderHelper {
             $pivot_data['provider_code'] = $new_article['provider_code'];
         }
 
+        // withTrashed: el vínculo puede existir con un proveedor borrado (SoftDeletes);
+        // si no se lo ve, el attach() choca con el índice único uniq_article_provider.
         $existe_relacion = $article->providers()
+                                    ->withTrashed()
                                     ->where('provider_id', $provider_id)
                                     ->exists();
 
@@ -2532,6 +2544,23 @@ class NewProviderOrderHelper {
 
                 $data['provider_order_id'] = $this->provider_order->id;
 
+                // Lote del renglon: solo un ingreso lo crea o lo suma; las salidas (edicion a menos)
+                // las reparte el motor desde los lotes de esta compra. Un articulo sin lotes lo ignora.
+                $lot_code = isset($new_article['pivot']['lot_code']) ? trim((string) $new_article['pivot']['lot_code']) : '';
+
+                if ($lot_code !== '' && $amount > 0) {
+
+                    $data['lots'] = [[
+                        'code'              => $lot_code,
+                        'expiration_date'   => !empty($new_article['pivot']['lot_expiration_date']) ? $new_article['pivot']['lot_expiration_date'] : null,
+                        // En unidades de stock: un articulo que se compra por bulto multiplica.
+                        'amount'            => $amount * (!is_null($article->unidades_individuales) ? $article->unidades_individuales : 1),
+                        'provider_id'       => $this->provider_order->provider_id,
+                        'provider_order_id' => $this->provider_order->id,
+                        'cost'              => $this->costo_neto_de_renglon($new_article),
+                    ]];
+                }
+
                 if ($se_esta_actualizando) {
 
                     $data['concepto_stock_movement_name'] = 'Act Compra a proveedor';
@@ -2565,6 +2594,30 @@ class NewProviderOrderHelper {
         }
 
         return $article;
+    }
+
+    /**
+     * Costo unitario neto del renglon de compra (costo menos descuento) para guardarlo en el lote.
+     * null si el renglon no trae costo.
+     *
+     * @param array $new_article  Renglon del payload de la compra.
+     * @return float|null
+     */
+    function costo_neto_de_renglon($new_article) {
+
+        $costo = isset($new_article['pivot']['cost']) && is_numeric($new_article['pivot']['cost'])
+            ? (float) $new_article['pivot']['cost']
+            : null;
+
+        if (is_null($costo)) {
+            return null;
+        }
+
+        $descuento = isset($new_article['pivot']['discount']) && is_numeric($new_article['pivot']['discount'])
+            ? (float) $new_article['pivot']['discount']
+            : 0;
+
+        return $descuento > 0 ? $costo * (1 - $descuento / 100) : $costo;
     }
 
     function update_iva($article, $new_article) {

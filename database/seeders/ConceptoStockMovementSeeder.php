@@ -119,6 +119,12 @@ class ConceptoStockMovementSeeder extends Seeder
                 // ConceptoStockMovementNotaCreditoProveedorSeeder.
                 'name'  => 'Nota de credito proveedor',
             ],
+            [
+                // Misión lotes-formulas-remitos (a1): lo que saca de un lote vencido o descartado
+                // todo su saldo (BajaDeLoteHelper). Para bases de producción existentes está
+                // ConceptoStockMovementBajaDeLoteSeeder.
+                'name'  => 'Baja de lote',
+            ],
 
         ];
 

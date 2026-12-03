@@ -132,6 +132,13 @@ class ExtencionEmpresaDescriptionSeeder extends Seeder
     {
         return [
             [
+                // Misión lotes-formulas-remitos (a1): la descripción vive en el seeder standalone.
+                'slug'        => 'lotes_vencimientos',
+                'modulo'      => 'Produccion y depositos',
+                'en_desuso'   => false,
+                'description' => ExtencionLotesVencimientosSeeder::DESCRIPCION,
+            ],
+            [
                 'slug' => \App\Http\Controllers\Helpers\VehicleCompatibilityHelper::EXTENSION,
                 'modulo' => 'Artículos y Tienda Online',
                 'en_desuso' => false,

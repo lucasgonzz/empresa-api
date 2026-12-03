@@ -11,6 +11,7 @@ use App\Http\Controllers\Helpers\RecipeHelper;
 use App\Http\Controllers\Helpers\UserHelper;
 use App\Http\Controllers\Helpers\article\ArticlePriceTypeMonedaHelper;
 use App\Http\Controllers\Helpers\article\ArticlePricesHelper;
+use App\Http\Controllers\Helpers\article\ArticlePriceTypeHelper;
 use App\Http\Controllers\Helpers\article\VinotecaPriceHelper;
 use App\Http\Controllers\Helpers\combo\ComboCalculadoHelper;
 use App\Http\Controllers\Helpers\import\article\motor\PreciosEnLote;
@@ -220,9 +221,13 @@ class ArticleHelper {
      *
      * @return array{price: float|null, des: array}
      */
-    static function aplicar_margenes_de_proveedor_y_categoria($article, $price, $des = []) {
+    static function aplicar_margenes_de_proveedor_y_categoria($article, $price, $des = [], $provider_margin_preference = null, $provider_percentage = null) {
 
-        if ($article->apply_provider_percentage_gain) {
+        if ($provider_margin_preference === 1) {
+            $result = self::apply_provider_margin($price, $provider_percentage, $des);
+            $price = $result['price'];
+            $des = $result['des'];
+        } else if (is_null($provider_margin_preference) && $article->apply_provider_percentage_gain) {
 
 
             if (!is_null($article->provider_price_list)) {
@@ -249,6 +254,31 @@ class ArticleHelper {
             'price' => $res['price'],
             'des'   => $res['des'],
         ];
+    }
+
+
+    /**
+     * Aplica el porcentaje vigente elegido en «Precio final» al precio previo a impuestos.
+     *
+     * @param float $price
+     * @param float|null $provider_percentage
+     * @param array $description
+     * @return array
+     */
+    private static function apply_provider_margin($price, $provider_percentage, array $description)
+    {
+        if (!is_null($provider_percentage)) {
+            $price += $price * $provider_percentage / 100;
+            $description[] = DesglosePrecioHelper::linea(
+                DesglosePrecioHelper::MARGEN,
+                'Margen del proveedor',
+                $provider_percentage.'%',
+                Numbers::price($price, true),
+                'Mas margen del proveedor del '.$provider_percentage.'% = '.Numbers::price($price, true)
+            );
+        }
+
+        return ['price' => $price, 'des' => $description];
     }
 
     /**
@@ -284,9 +314,17 @@ class ArticleHelper {
      *
      * @param  \App\Models\Article  $article
      * @param  \App\Models\User|null  $user
+     * @param int|null $provider_margin_preference  Preferencia explícita, si ya se resolvió.
      * @return bool
      */
-    static function precio_sale_del_calculo($article, $user) {
+    static function precio_sale_del_calculo($article, $user, $provider_margin_preference = null) {
+        if (func_num_args() === 2) {
+            $provider_margin_preference = self::final_list_provider_margin_preference($article, $user);
+        }
+        if (!is_null($provider_margin_preference)) {
+            return is_null($article->price) || $article->price === '';
+        }
+
         return (
                 is_null($article->price)
                 || $article->price == ''
@@ -296,6 +334,20 @@ class ArticleHelper {
                 // && UserHelper::hasExtencion('ventas_en_dolares', $user)
                 && !PriceTypeHelper::tiene_lista_precio_final($user)
             );
+    }
+
+    /**
+     * Resuelve la preferencia solamente para la lista especial del precio base del artículo.
+     *
+     * @param \App\Models\Article $article
+     * @param \App\Models\User|null $user
+     * @return int|null
+     */
+    private static function final_list_provider_margin_preference($article, $user)
+    {
+        $list = UserHelper::uses_listas_de_precio($user) ? PriceTypeHelper::lista_precio_final($user) : null;
+
+        return is_null($list) ? null : ArticlePriceTypeHelper::provider_margin_preference($article, $list->id);
     }
 
     /**
@@ -506,8 +558,12 @@ class ArticleHelper {
         $current_final_price = $article->final_price;
 
 
-        // Pongo el precio en blanco si corresponde
-        if (
+        $provider_margin_preference = self::final_list_provider_margin_preference($article, $user);
+        $provider_percentage = $provider_margin_preference === 1
+            ? ArticlePriceTypeHelper::provider_margin_percentage($article) : null;
+
+        // El modo explícito de la tarjeta deja el dato del margen latente al fijar un precio.
+        if (is_null($provider_margin_preference) && (
             (
                 !is_null($article->percentage_gain)
                 && (float)$article->percentage_gain > 0
@@ -518,7 +574,7 @@ class ArticleHelper {
                     && !is_null($article->provider) 
                     && !is_null($article->provider->percentage_gain)
                 )
-            ) {
+            )) {
 
             /*
              * Misión importacion-excel-motor-rapido (24/9/2026): este save() era incondicional y,
@@ -546,7 +602,7 @@ class ArticleHelper {
 
         // Las dos condiciones de rama viven en métodos propios (misión asistente-truvari-pedidos-fallidos,
         // 13/11/2026) para que presentacion_multiplica_el_precio() pregunte exactamente lo mismo.
-        if (Self::precio_sale_del_calculo($article, $user)) {
+        if (self::precio_sale_del_calculo($article, $user, $provider_margin_preference)) {
 
             if (Self::precio_sale_del_costo_de_lista_mas_iva($article)) {
 
@@ -635,6 +691,21 @@ class ArticleHelper {
                     // de la tarjeta de una lista en una cuenta de margenes por categoria devolvia
                     // el desglose del precio final UNICO (16/9/2026).
                     $des_lista = ArticlePricesHelper::aplicar_precios_segun_listas_de_precios_y_categorias($article, $base_para_las_listas, $user, $price_type_id_para_descripcion);
+                }
+
+                if (!is_null($provider_percentage)) {
+                    $result = self::apply_provider_margin($cost, $provider_percentage, $des);
+                    $cost = $result['price'];
+                    $des = $result['des'];
+                } else if (!is_null($provider_margin_preference) && !is_null($article->percentage_gain)) {
+                    $cost += $cost * $article->percentage_gain / 100;
+                    $des[] = DesglosePrecioHelper::linea(
+                        DesglosePrecioHelper::MARGEN,
+                        'Margen del artículo',
+                        $article->percentage_gain.'%',
+                        Numbers::price($cost, true),
+                        'Mas margen del articulo del '.$article->percentage_gain.'% = '.Numbers::price($cost, true)
+                    );
                 }
 
                 $res = ArticlePricesHelper::aplicar_iva($article, $cost, $user, $des);
@@ -728,7 +799,7 @@ class ArticleHelper {
 
                 }
 
-                $res = Self::aplicar_margenes_de_proveedor_y_categoria($article, $final_price, $des);
+                $res = Self::aplicar_margenes_de_proveedor_y_categoria($article, $final_price, $des, $provider_margin_preference, $provider_percentage);
                 $final_price = $res['price'];
                 $des         = $res['des'];
 
@@ -743,7 +814,7 @@ class ArticleHelper {
                     $article->base_margen_final = null;
                 }
 
-                if (!is_null($article->percentage_gain)) {
+                if (!is_null($article->percentage_gain) && is_null($provider_percentage)) {
                     // Log::info('Sumando percentage_gain, va en '.$final_price);
                     
                     $final_price += $final_price * $article->percentage_gain / 100;
@@ -824,7 +895,7 @@ class ArticleHelper {
             if (!is_null($article->costo_real) && (float) $article->costo_real != 0.0) {
 
                 $res = Self::calcular_base_antes_de_listas($article, $user);
-                $res = Self::aplicar_margenes_de_proveedor_y_categoria($article, $res['price']);
+                $res = Self::aplicar_margenes_de_proveedor_y_categoria($article, $res['price'], [], $provider_margin_preference, $provider_percentage);
 
                 $article->base_margen = $res['price'];
                 $article->base_margen_final = Self::base_margen_en_precio_de_venta($article, $res['price'], $user);
