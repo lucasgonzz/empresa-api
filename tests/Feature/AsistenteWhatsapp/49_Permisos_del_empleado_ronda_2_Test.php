@@ -324,10 +324,17 @@ class Permisos_del_empleado_ronda_2_Test extends AsistenteWhatsappTestCase
 
             $entrada = PermisosDeLecturaIaHelper::entrada_sin_costos($conversation, 'consultar_datos', ['entidad' => $entidad]);
 
+            // `sale` no trae ninguna columna de costo por defecto: ahí no hay nada que acotar y el pedido queda intacto.
+            if ($entidad === 'sale') {
+                $this->assertArrayNotHasKey('campos', $entrada, 'sale: sus campos por defecto no tienen costos.');
+
+                continue;
+            }
+
             $this->assertNotEmpty($entrada['campos'], $entidad . ': se acotan los campos por defecto.');
 
             foreach ($entrada['campos'] as $campo) {
-                $this->assertNotRegExp('/cost|costo|ganancia|margen|percentage_gain/i', $campo, $entidad . ': ' . $campo . ' es un costo.');
+                $this->assertDoesNotMatchRegularExpression('/cost|costo|ganancia|margen|percentage_gain/i', $campo, $entidad . ': ' . $campo . ' es un costo.');
             }
 
             $this->assertContains($declaracion['campos_por_defecto'][0], $entrada['campos'], $entidad . ': lo que no es costo se conserva.');
