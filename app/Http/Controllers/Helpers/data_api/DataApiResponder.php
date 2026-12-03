@@ -41,6 +41,19 @@ class DataApiResponder
             $mandados['formato'] = $formato;
         }
 
+        /** Region del CSV: `ar` = punto y coma, coma decimal y BOM (Excel, Power BI y Sheets con configuracion Argentina). */
+        $region = null;
+
+        if (isset($consulta['region'])) {
+
+            if (!is_string($consulta['region']) || $consulta['region'] !== 'ar') {
+                return ['error' => "La región tiene que ser 'ar'."];
+            }
+
+            $region = 'ar';
+            $mandados['region'] = 'ar';
+        }
+
         $cursor = 0;
 
         if (isset($consulta['despues_de'])) {
@@ -91,6 +104,8 @@ class DataApiResponder
         return ['params' => [
             'formato'   => $formato,
             'cursor'    => $cursor,
+            'con_cursor' => isset($consulta['despues_de']),
+            'region'    => $region,
             'limite'    => $limite,
             'filtros'   => $filtros,
             'mandados'  => $mandados,
@@ -201,10 +216,13 @@ class DataApiResponder
      *
      * @param array $columna
      * @param mixed $valor  Valor ya normalizado.
+     * @param string|null $region  `ar` = coma decimal y sin separador de miles; null = punto decimal.
      * @return string
      */
-    public static function csv_cell(array $columna, $valor)
+    public static function csv_cell(array $columna, $valor, $region = null)
     {
+        $decimal = $region === 'ar' ? ',' : '.';
+
         if (is_null($valor)) {
             return '';
         }
@@ -214,9 +232,9 @@ class DataApiResponder
             case 'booleano':
                 return (string) (int) $valor;
             case 'importe':
-                return number_format((float) $valor, 2, '.', '');
+                return number_format((float) $valor, 2, $decimal, '');
             case 'cantidad':
-                return number_format((float) $valor, 4, '.', '');
+                return number_format((float) $valor, 4, $decimal, '');
         }
 
         $texto = (string) $valor;
@@ -229,15 +247,17 @@ class DataApiResponder
     }
 
     /**
-     * Escribe una fila en el CSV (RFC 4180: coma, comillas dobles, sin caracter de escape propio).
+     * Escribe una fila en el CSV (RFC 4180: comillas dobles, sin caracter de escape propio). El separador es la coma,
+     * o el punto y coma con la region `ar` (con la coma decimal, la coma no puede separar columnas).
      *
      * @param resource $recurso
      * @param array $celdas
+     * @param string|null $region
      * @return void
      */
-    public static function csv_write($recurso, array $celdas)
+    public static function csv_write($recurso, array $celdas, $region = null)
     {
-        fputcsv($recurso, $celdas, ',', '"', '');
+        fputcsv($recurso, $celdas, $region === 'ar' ? ';' : ',', '"', '');
     }
 
     /**

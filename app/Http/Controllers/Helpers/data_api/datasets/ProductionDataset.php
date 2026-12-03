@@ -66,10 +66,9 @@ class ProductionDataset extends BaseDataset
             ->leftJoin('articles', function ($join) use ($owner_id) {
                 $join->on('articles.id', '=', 'production_batches.article_id')->where('articles.user_id', '=', $owner_id);
             })
-            ->leftJoin('production_batch_statuses', function ($join) use ($owner_id) {
-                $join->on('production_batch_statuses.id', '=', 'production_batches.production_batch_status_id')
-                    ->where('production_batch_statuses.user_id', '=', $owner_id);
-            })
+            // Los estados son un CATALOGO que se siembra con un usuario del sistema y se busca por slug: no llevan el
+            // `user_id` del dueño de la orden, asi que no se exige. Solo se lee su nombre (no es un dato del negocio).
+            ->leftJoin('production_batch_statuses', 'production_batch_statuses.id', '=', 'production_batches.production_batch_status_id')
             ->where('production_batches.user_id', $owner_id)
             ->where('production_batches.id', '>', (int) $cursor);
 

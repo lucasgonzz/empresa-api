@@ -58,7 +58,7 @@ class DataApiController extends Controller
             ? $this->responder_csv($definicion, $dueno_id, $params, $filas_devueltas)
             : $this->responder_json($definicion, $dueno_id, $params, $filas_devueltas);
 
-        DataApiKeyHelper::registrar_uso($clave, $dataset, $params['formato'], $filas_devueltas, 200, $request->ip(), $inicio);
+        DataApiKeyHelper::registrar_uso($clave, $dataset, $params['formato'], $filas_devueltas, $respuesta->getStatusCode(), $request->ip(), $inicio);
 
         return $respuesta;
     }
@@ -108,11 +108,18 @@ class DataApiController extends Controller
     {
         $columnas = $definicion->columns();
 
+        $region = $params['region'];
+
         $temporal = fopen('php://temp/maxmemory:2097152', 'w+');
+
+        // Excel necesita el BOM para leer bien los acentos de un UTF-8; Power Query y Sheets lo ignoran.
+        if ($region === 'ar') {
+            fwrite($temporal, "\xEF\xBB\xBF");
+        }
 
         DataApiResponder::csv_write($temporal, array_map(function ($columna) {
             return $columna['nombre'];
-        }, $columnas));
+        }, $columnas), $region);
 
         $restante = $params['limite'];
         $cursor = $params['cursor'];
@@ -129,10 +136,10 @@ class DataApiController extends Controller
                 $celdas = [];
 
                 foreach ($columnas as $columna) {
-                    $celdas[] = DataApiResponder::csv_cell($columna, $normalizada[$columna['nombre']]);
+                    $celdas[] = DataApiResponder::csv_cell($columna, $normalizada[$columna['nombre']], $region);
                 }
 
-                DataApiResponder::csv_write($temporal, $celdas);
+                DataApiResponder::csv_write($temporal, $celdas, $region);
             }
 
             $filas_devueltas += count($pagina['rows']);
@@ -149,6 +156,24 @@ class DataApiController extends Controller
             if (!count($pagina['rows'])) {
                 break;
             }
+        }
+
+        /*
+         * Un CSV sin `despues_de` y sin un `limite` propio que llega al tope y todavia tiene filas NO se corta en
+         * silencio (se perderian las mas nuevas): es un error que dice como acotarlo. Con `despues_de` (paginacion
+         * programatica) o con un `limite` menor, sigue con el cursor en `X-Datos-Siguiente`.
+         */
+        $tope = (int) config('api_datos.limite_csv');
+
+        if (!is_null($siguiente) && !$params['con_cursor'] && $params['limite'] >= $tope) {
+            fclose($temporal);
+
+            $filas_devueltas = 0;
+
+            return response()->json([
+                'code'    => 'demasiadas_filas',
+                'message' => 'Son más de ' . number_format($tope, 0, ',', '.') . ' filas: acotá con desde y hasta (o usá la conexión paginada)',
+            ], 422, [], JSON_UNESCAPED_UNICODE);
         }
 
         return DataApiResponder::csv_response($definicion->slug(), $temporal, $siguiente);
