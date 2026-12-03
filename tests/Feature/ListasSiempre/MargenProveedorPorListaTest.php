@@ -135,6 +135,7 @@ class MargenProveedorPorListaTest extends ListasSiempreTestCase
         $actualizado = $this->recalcular($articulo, $dueno);
 
         $this->assertSame(990.0, (float) $actualizado->final_price);
+        $this->assertFalse(ArticleHelper::precio_sale_del_calculo($actualizado, $dueno));
         $this->assertSame(20.0, (float) $actualizado->percentage_gain);
         $this->assertSame(1, (int) $this->pivote($articulo, $precio_final)->use_provider_margin);
     }
