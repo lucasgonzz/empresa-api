@@ -35,7 +35,29 @@ class FceTrackingHelper
      */
     public static function asegurar_seguimientos($owner_id)
     {
-        $faltantes = DB::table('afip_tickets')
+        // Consulta barata y sin columnas pesadas: casi siempre no falta ninguna y no se lee ningun XML de ARCA.
+        if (is_null(self::consulta_de_faltantes($owner_id)->value('afip_tickets.id'))) {
+            return;
+        }
+
+        // El pedido a ARCA (`request`, un XML) se lee SOLO aca y de a lotes, para no cargar miles en memoria.
+        self::consulta_de_faltantes($owner_id)
+            ->select('afip_tickets.id', 'afip_tickets.sale_id', 'afip_tickets.afip_fecha_emision', 'afip_tickets.created_at',
+                'afip_tickets.request', 'sales.client_id')
+            ->chunkById(200, function ($faltantes) use ($owner_id) {
+                self::insertar_seguimientos($faltantes, $owner_id);
+            }, 'afip_tickets.id', 'id');
+    }
+
+    /**
+     * Comprobantes FCE autorizados del dueño que todavia no tienen seguimiento (sin elegir columnas).
+     *
+     * @param int $owner_id
+     * @return \Illuminate\Database\Query\Builder
+     */
+    protected static function consulta_de_faltantes($owner_id)
+    {
+        return DB::table('afip_tickets')
             ->join('sales', 'sales.id', '=', 'afip_tickets.sale_id')
             ->where('sales.user_id', $owner_id)
             ->whereIn('afip_tickets.cbte_tipo', self::TIPOS_FCE)
@@ -43,12 +65,19 @@ class FceTrackingHelper
             ->whereNull('afip_tickets.deleted_at')
             ->whereNotExists(function ($query) {
                 $query->select(DB::raw(1))->from('fce_trackings')->whereColumn('fce_trackings.afip_ticket_id', 'afip_tickets.id');
-            })
-            ->select('afip_tickets.id', 'afip_tickets.sale_id', 'afip_tickets.afip_fecha_emision', 'afip_tickets.created_at',
-                'afip_tickets.request', 'sales.client_id')
-            ->orderBy('afip_tickets.id')
-            ->get();
+            });
+    }
 
+    /**
+     * Inserta el seguimiento de un lote de comprobantes: lee el vencimiento de pago del pedido (o lo estima) y
+     * lo guarda, asi el listado nunca vuelve a leer el XML.
+     *
+     * @param \Illuminate\Support\Collection $faltantes
+     * @param int $owner_id
+     * @return void
+     */
+    protected static function insertar_seguimientos($faltantes, $owner_id)
+    {
         $ahora = Carbon::now();
 
         $filas = [];
@@ -83,10 +112,8 @@ class FceTrackingHelper
             ];
         }
 
-        foreach (array_chunk($filas, 200) as $lote) {
-            // insertOrIgnore: el unique por comprobante hace segura la carrera entre dos aperturas del modulo.
-            DB::table('fce_trackings')->insertOrIgnore($lote);
-        }
+        // insertOrIgnore: el unique por comprobante hace segura la carrera entre dos aperturas del modulo.
+        DB::table('fce_trackings')->insertOrIgnore($filas);
     }
 
     /**
@@ -162,6 +189,7 @@ class FceTrackingHelper
             'acceptance_soon'              => ['count' => 0],
             'rejected_without_credit_note' => ['count' => 0],
             'pending_total_amount'         => 0.0,
+            'by_currency'                  => [],
         ];
 
         foreach (self::filas_del_duenio($owner_id) as $fila) {
@@ -170,12 +198,24 @@ class FceTrackingHelper
                 continue;
             }
 
-            $resumen['pending_total_amount'] += $fila['pending_amount'];
+            $moneda = !empty($fila['currency']) ? $fila['currency'] : 'PES';
+
+            if (!isset($resumen['by_currency'][$moneda])) {
+                $resumen['by_currency'][$moneda] = [
+                    'due_soon'             => ['count' => 0, 'amount' => 0.0],
+                    'overdue'              => ['count' => 0, 'amount' => 0.0],
+                    'pending_total_amount' => 0.0,
+                ];
+            }
+
+            $resumen['by_currency'][$moneda]['pending_total_amount'] += $fila['pending_amount'];
 
             foreach (['due_soon', 'overdue'] as $alerta) {
                 if (in_array($alerta, $fila['alerts'], true)) {
+                    // El conteo de primer nivel suma todas las monedas; los importes se separan por moneda.
                     $resumen[$alerta]['count']++;
-                    $resumen[$alerta]['amount'] += $fila['pending_amount'];
+                    $resumen['by_currency'][$moneda][$alerta]['count']++;
+                    $resumen['by_currency'][$moneda][$alerta]['amount'] += $fila['pending_amount'];
                 }
             }
 
@@ -186,9 +226,18 @@ class FceTrackingHelper
             }
         }
 
-        $resumen['pending_total_amount'] = round($resumen['pending_total_amount'], 2);
-        $resumen['due_soon']['amount'] = round($resumen['due_soon']['amount'], 2);
-        $resumen['overdue']['amount'] = round($resumen['overdue']['amount'], 2);
+        foreach ($resumen['by_currency'] as $moneda => $datos) {
+            $resumen['by_currency'][$moneda]['pending_total_amount'] = round($datos['pending_total_amount'], 2);
+            $resumen['by_currency'][$moneda]['due_soon']['amount'] = round($datos['due_soon']['amount'], 2);
+            $resumen['by_currency'][$moneda]['overdue']['amount'] = round($datos['overdue']['amount'], 2);
+        }
+
+        // Los importes de primer nivel son SOLO de pesos (PES): nunca se suman pesos con otras monedas.
+        if (isset($resumen['by_currency']['PES'])) {
+            $resumen['due_soon']['amount'] = $resumen['by_currency']['PES']['due_soon']['amount'];
+            $resumen['overdue']['amount'] = $resumen['by_currency']['PES']['overdue']['amount'];
+            $resumen['pending_total_amount'] = $resumen['by_currency']['PES']['pending_total_amount'];
+        }
 
         return $resumen;
     }
@@ -445,7 +494,12 @@ class FceTrackingHelper
 
         $ticket_ids = $trackings->pluck('afip_ticket_id')->all();
 
-        $tickets = DB::table('afip_tickets')->whereIn('id', $ticket_ids)->get()->keyBy('id');
+        // Columnas explicitas: nunca `request` ni `response` (XML de ARCA de varios KB por comprobante).
+        $tickets = DB::table('afip_tickets')
+            ->whereIn('id', $ticket_ids)
+            ->select('id', 'importe_total', 'afip_fecha_emision', 'created_at', 'punto_venta', 'cbte_numero', 'cbte_letra', 'cbte_tipo', 'moneda_id')
+            ->get()
+            ->keyBy('id');
 
         $clientes = DB::table('clients')->whereIn('id', $trackings->pluck('client_id')->filter()->unique()->all())->pluck('name', 'id');
 
