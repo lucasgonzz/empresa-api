@@ -45,7 +45,7 @@ class OpeningBalanceHelper
     }
 
     /**
-     * Activa la contabilidad del dueño (idempotente: si ya esta activada, no hace nada).
+     * Activa la contabilidad del dueño (idempotente, si ya esta activada no hace nada).
      *
      * @param int $owner_id
      * @return \App\Models\AccountingSetting
