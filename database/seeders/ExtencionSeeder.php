@@ -568,6 +568,12 @@ class ExtencionSeeder extends Seeder
                 'name' => 'Centros de costo',
                 'slug' => 'centros_de_costo',
             ],
+            [
+                // Mision unidades-de-negocio (c1): unidades de negocio / multiempresa. Queda APAGADA (la prende el
+                // admin por cliente). Para bases existentes: ExtencionMultiempresaSeeder.
+                'name' => 'Unidades de negocio (multiempresa)',
+                'slug' => 'multiempresa',
+            ],
 
         ];
         foreach ($extencions as $extencion) {
