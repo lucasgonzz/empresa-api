@@ -139,4 +139,41 @@ class MargenProveedorPorListaTest extends ListasSiempreTestCase
         $this->assertSame(20.0, (float) $actualizado->percentage_gain);
         $this->assertSame(1, (int) $this->pivote($articulo, $precio_final)->use_provider_margin);
     }
+
+    /** Prueba el contrato de la ficha y que una lista de otra cuenta no se pueda modificar. */
+    public function test_el_guardado_de_ficha_expone_y_persiste_la_preferencia_de_la_lista(): void
+    {
+        [$dueno, $precio_final] = $this->con_precio_final($this->dueno_nuevo());
+        $propia = $this->otra_lista($dueno, 'Mayorista', 30);
+        $ajena = $this->otra_lista($this->dueno_nuevo(), 'Ajena', 30);
+        $proveedor = Provider::create(['user_id' => $dueno->id, 'name' => 'Proveedor', 'percentage_gain' => 70]);
+        $articulo = $this->articulo($dueno, 'Artículo', [
+            'cost' => 100, 'provider_id' => $proveedor->id, 'aplicar_iva' => 0,
+            'apply_provider_percentage_gain' => 0,
+        ]);
+        $articulo = $this->recalcular($articulo, $dueno);
+
+        $this->actingAs($dueno, 'web');
+        $this->getJson('api/price-type')
+            ->assertOk()
+            ->assertJsonFragment(['supports_article_price_type_provider_margin' => true]);
+
+        $datos = array_merge($articulo->getAttributes(), [
+            'cost_incluye_iva' => 0,
+            'price_types' => [
+                ['id' => $precio_final->id, 'pivot' => ['setear_precio_final' => 0]],
+                ['id' => $propia->id, 'pivot' => ['percentage' => 30, 'use_provider_margin' => true]],
+                ['id' => $ajena->id, 'pivot' => ['percentage' => 30, 'use_provider_margin' => true]],
+            ],
+            'price_type_monedas' => [],
+            'tags' => [],
+        ]);
+        $this->putJson('api/article/'.$articulo->id, $datos)
+            ->assertOk()
+            ->assertJsonFragment(['use_provider_margin' => 1]);
+
+        $this->assertSame(170.0, (float) $this->pivote($articulo, $propia)->final_price);
+        $this->assertSame(100.0, (float) $this->pivote($articulo, $precio_final)->final_price);
+        $this->assertNull($this->pivote($articulo, $ajena));
+    }
 }
