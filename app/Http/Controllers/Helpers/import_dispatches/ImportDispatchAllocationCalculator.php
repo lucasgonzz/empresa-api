@@ -62,42 +62,9 @@ class ImportDispatchAllocationCalculator
         }
 
         // Gastos que son costo, por tipo, y creditos fiscales (todo en pesos).
-        $by_type = [];
-        $credits = ['vat' => 0.0, 'vat_perception' => 0.0, 'income_tax_perception' => 0.0, 'iibb_perception' => 0.0];
-
-        foreach ($costs as $cost) {
-
-            // Un gasto en dolares se pasa a pesos con el tipo de cambio del despacho.
-            $cost_rate = ((int) (isset($cost['moneda_id']) ? $cost['moneda_id'] : 1) === 2) ? (float) $dispatch['exchange_rate'] : 1.0;
-
-            $type = (string) $cost['type'];
-
-            if (!isset($by_type[$type])) {
-                $by_type[$type] = 0.0;
-            }
-
-            $by_type[$type] += (float) $cost['amount'] * $cost_rate;
-
-            $vat = (float) (isset($cost['vat']) ? $cost['vat'] : 0) * $cost_rate;
-
-            if ($vat_is_cost) {
-                $by_type[$type] += $vat;
-            } else {
-                $credits['vat'] += $vat;
-            }
-
-            foreach (['vat_perception', 'income_tax_perception', 'iibb_perception'] as $key) {
-                $credits[$key] += (float) (isset($cost[$key]) ? $cost[$key] : 0) * $cost_rate;
-            }
-        }
-
-        foreach ($by_type as $type => $total) {
-            $by_type[$type] = round($total, 2);
-        }
-
-        foreach ($credits as $key => $total) {
-            $credits[$key] = round($total, 2);
-        }
+        $summary = self::summarize_costs($dispatch, $costs, $vat_is_cost);
+        $by_type = $summary['by_type'];
+        $credits = $summary['credits'];
 
         // Reparto de cada tipo entre los renglones.
         $rows = [];
@@ -135,6 +102,61 @@ class ImportDispatchAllocationCalculator
             'credits'          => $credits,
             'cost_to_allocate' => round(array_sum($by_type), 2),
         ];
+    }
+
+    /**
+     * Totales de los gastos en pesos: lo que es costo por tipo de gasto y los creditos fiscales. No necesita los
+     * renglones (el asiento de registro lo usa sin repartir nada).
+     *
+     * @param array $dispatch  ['moneda_id', 'exchange_rate'].
+     * @param array $costs  Gastos del despacho.
+     * @param bool $vat_is_cost  true cuando la cuenta NO recupera IVA.
+     * @return array  ['by_type' => [tipo => costo], 'credits' => [vat, vat_perception, income_tax_perception,
+     *                iibb_perception], 'cost_to_allocate' => float].
+     */
+    public static function summarize_costs(array $dispatch, array $costs, $vat_is_cost)
+    {
+        $by_type = [];
+        $credits = ['vat' => 0.0, 'vat_perception' => 0.0, 'income_tax_perception' => 0.0, 'iibb_perception' => 0.0];
+
+        foreach ($costs as $cost) {
+
+            // Un gasto en dolares se pasa a pesos con el tipo de cambio del despacho.
+            $cost_rate = ((int) (isset($cost['moneda_id']) ? $cost['moneda_id'] : 1) === 2) ? (float) $dispatch['exchange_rate'] : 1.0;
+
+            $type = (string) $cost['type'];
+
+            if (!isset($by_type[$type])) {
+                $by_type[$type] = 0.0;
+            }
+
+            // El neto es costo.
+            $by_type[$type] += (float) $cost['amount'] * $cost_rate;
+
+            // El IVA es costo solo en una cuenta que no lo recupera; si no, es credito fiscal.
+            $vat = (float) (isset($cost['vat']) ? $cost['vat'] : 0) * $cost_rate;
+
+            if ($vat_is_cost) {
+                $by_type[$type] += $vat;
+            } else {
+                $credits['vat'] += $vat;
+            }
+
+            // Las percepciones son SIEMPRE credito.
+            foreach (['vat_perception', 'income_tax_perception', 'iibb_perception'] as $key) {
+                $credits[$key] += (float) (isset($cost[$key]) ? $cost[$key] : 0) * $cost_rate;
+            }
+        }
+
+        foreach ($by_type as $type => $total) {
+            $by_type[$type] = round($total, 2);
+        }
+
+        foreach ($credits as $key => $total) {
+            $credits[$key] = round($total, 2);
+        }
+
+        return ['by_type' => $by_type, 'credits' => $credits, 'cost_to_allocate' => round(array_sum($by_type), 2)];
     }
 
     /**
