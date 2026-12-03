@@ -115,8 +115,9 @@ class CantidadesDecimalesEnComprasTest extends TestCase
             $this->assertSame('YES', $fila->IS_NULLABLE, $nombre.' tiene que aceptar NULL.');
         }
 
-        $this->assertNull(
-            $this->foto_de_columna('article_provider_order', 'received')->COLUMN_DEFAULT,
+        // MariaDB informa el default de una columna nullable como el texto 'NULL'; MySQL 8 como null real.
+        $this->assertTrue(
+            in_array($this->foto_de_columna('article_provider_order', 'received')->COLUMN_DEFAULT, [null, 'NULL'], true),
             'received no puede tener default distinto de NULL: NULL significa "no se completó".'
         );
     }
