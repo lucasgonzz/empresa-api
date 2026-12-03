@@ -166,7 +166,9 @@ class Ronda_6_un_ajuste_por_cierre_Test extends ContabilidadTestCase
 
         $this->assertCount(1, $this->asientos_de('current_acounts', $cobro_2->id), 'El cobro 2 no se rehace.');
         $this->assertEquals(0, $this->delta('1.1.03'), 'Deudores 0');
-        $this->assertEqualsWithDelta(-15000, $this->saldo_de_cuenta_id($this->cuenta_id_por_nombre('Diferencias de cambio'), '2030-06-01', '2030-06-30'), self::DELTA, 'El ajuste 1 pasa a -15.000');
+        // Cobro 1: ganancia de 20.000 contra una venta valuada en 100.000; con la venta a 115.000 el ajuste 1 es
+        // una perdida de 15.000 y la diferencia neta de junio queda en -5.000.
+        $this->assertEqualsWithDelta(-5000, $this->saldo_de_cuenta_id($this->cuenta_id_por_nombre('Diferencias de cambio'), '2030-06-01', '2030-06-30'), self::DELTA, 'Diferencias de cambio de junio con el ajuste 1 recalculado');
 
         $claves_despues = DB::table('journal_entries')->where('user_id', $duenio)->where('source_type', 'credit_account_fx')
             ->where('status', 'active')->pluck('source_key')->all();
