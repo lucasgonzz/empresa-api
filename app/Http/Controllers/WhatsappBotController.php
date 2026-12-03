@@ -285,7 +285,7 @@ class WhatsappBotController extends Controller
      * omitidos se ignoran (nunca se borra ni se persiste una máscara). `is_active` sí lo edita el dueño. Los campos de
      * configuración funcional del agente (agent_personality, agent_skills,
      * ai_enabled_default, auto_send_sale_pdf, ai_vision_enabled, chat_simulation_enabled,
-     * derivar_cotizacion_envio, agent_objective, agent_objective_detail, shipping_rule, sales_rule; grupo 137, Prompt 07, más las misiones
+     * derivar_cotizacion_envio, ai_promos_search_enabled, agent_objective, agent_objective_detail, shipping_rule, sales_rule; grupo 137, Prompt 07, más las misiones
      * personalizacion-agente-whatsapp y objetivo-agente-whatsapp) se editan desde
      * la pantalla de Configuración del módulo WhatsApp, solo visible para el dueño. Ambas
      * pantallas pegan al mismo endpoint pero cada una manda solo sus propios campos: cada campo
@@ -357,6 +357,8 @@ class WhatsappBotController extends Controller
             // Si el agente deja de informar envíos y totales y los deriva al equipo (misión
             // truvari-envio-coherente v2). Apagado de fábrica.
             'derivar_cotizacion_envio' => 'sometimes|boolean',
+            // Búsqueda estricta de mixes y promos de vinoteca (misión soporte-t190-m51). Apagada de fábrica.
+            'ai_promos_search_enabled' => 'sometimes|boolean',
             // Objetivo de la conversación (misión objetivo-agente-whatsapp): una clave de la lista
             // cerrada, o null/'' para "sin objetivo". El detalle son indicaciones libres del dueño.
             'agent_objective'          => 'sometimes|nullable|string|in:' . implode(',', WhatsappBotConfig::OBJETIVOS),
@@ -461,6 +463,13 @@ class WhatsappBotController extends Controller
         // y no tienen que pisarlo con `false`.
         if ($request->has('derivar_cotizacion_envio')) {
             $data['derivar_cotizacion_envio'] = (bool) $request->derivar_cotizacion_envio;
+        }
+
+        // Búsqueda estricta de promos (misión soporte-t190-m51). Su propio `if` (las otras pantallas no mandan el campo
+        // y no tienen que pisarlo) y con guard de columna por si la API se despliega antes que la migración.
+        if ($request->has('ai_promos_search_enabled')
+            && Schema::hasColumn('whatsapp_bot_configs', 'ai_promos_search_enabled')) {
+            $data['ai_promos_search_enabled'] = (bool) $request->ai_promos_search_enabled;
         }
 
         // Objetivo de la conversación (misión objetivo-agente-whatsapp). Cada uno en su propio `if`,
