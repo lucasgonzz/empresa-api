@@ -459,12 +459,16 @@ class FixedAssetHelper
      * @param string|null $date  'Y-m-d' (por defecto hoy).
      * @param string|null $status  'active' (por defecto) | 'disposed' | 'all'.
      * @param int|null $category_id
-     * @return array  ['models' => [...], 'totals' => [...], 'date' => 'Y-m-d'].
+     * @return array  ['models' => [...], 'totals' => [...], 'date' => 'Y-m-d', 'amortize_until' => 'AAAA-MM'].
      */
     public static function listing($owner_id, $date = null, $status = null, $category_id = null)
     {
         $date = (!empty($date) && preg_match('/^\d{4}-\d{2}-\d{2}/', (string) $date)) ? substr((string) $date, 0, 10) : Carbon::now()->format('Y-m-d');
         $period = substr($date, 0, 7);
+
+        // Hasta que mes se puede registrar: el de la fecha pedida, sin pasar del ultimo mes amortizable (el anterior al
+        // actual). El aviso de "sin registrar" se mide contra este tope y no contra el mes de la fecha.
+        $register_cap = min($period, FixedAssetDepreciationHelper::last_allowed_period());
         $status = in_array($status, ['disposed', 'all'], true) ? $status : 'active';
 
         $query = DB::table('fixed_assets')->where('user_id', $owner_id)->where('acquired_at', '<=', $date);
@@ -501,6 +505,9 @@ class FixedAssetHelper
             $accumulated = FixedAssetDepreciationCalculator::accumulated_until($asset, $period);
             $reg = isset($registered[$asset->id]) ? $registered[$asset->id] : null;
             $registered_total = is_null($reg) ? 0.0 : round((float) $reg->total, 2);
+            // Lo registrable hasta el tope (las cuotas nunca pasan del ultimo mes amortizable, asi que lo registrado
+            // hasta el mes de la fecha es lo registrado hasta el tope).
+            $registrable = FixedAssetDepreciationCalculator::accumulated_until($asset, $register_cap);
             $origin = round((float) $asset->origin_value, 2);
             $book_value = round($origin - $accumulated, 2);
 
@@ -520,6 +527,7 @@ class FixedAssetHelper
                 'registered_accumulated'  => $registered_total,
                 'registered_until'        => is_null($reg) ? null : $reg->last_period,
                 'pending'                 => $accumulated - $registered_total > 0.004,
+                'pending_to_register'     => $registrable - $registered_total > 0.004,
                 'disposed_at'             => empty($asset->disposed_at) ? null : substr((string) $asset->disposed_at, 0, 10),
                 'disposal_type'           => $asset->disposal_type,
             ];
@@ -533,7 +541,7 @@ class FixedAssetHelper
             $totals[$key] = round($value, 2);
         }
 
-        return ['models' => $models, 'totals' => $totals, 'date' => $date];
+        return ['models' => $models, 'totals' => $totals, 'date' => $date, 'amortize_until' => $register_cap];
     }
 
     // ------------------------------------------------------------------------------------------
