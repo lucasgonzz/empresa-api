@@ -1692,6 +1692,15 @@ Route::middleware(['auth:sanctum', 'check_extencion_empresa:remitos_entregas'])-
     Route::get('delivery-notes/{id}', 'DeliveryNoteController@show');
 });
 
+// FCE MiPyME con seguimiento (mision fce-mipyme), gateado por Sanctum + la extension 'fce_mipyme'
+// (ver ExtencionFceMipymeSeeder). `summary` va antes de `{id}`. No hay alta manual: las filas nacen de las FCE autorizadas.
+Route::middleware(['auth:sanctum', 'check_extencion_empresa:fce_mipyme'])->group(function () {
+    Route::get('fce-trackings', 'FceTrackingController@index');
+    Route::get('fce-trackings/summary', 'FceTrackingController@summary');
+    Route::get('fce-trackings/{id}', 'FceTrackingController@show');
+    Route::put('fce-trackings/{id}', 'FceTrackingController@update');
+});
+
 // Motor de ofertas por cliente, gateado por Sanctum + 'motor_de_ofertas' (ExtencionMotorDeOfertasSeeder).
 // 🔴 POST client-offer es el ÚNICO escritor de client_offers, la tabla que LEE LA TIENDA por SQL.
 Route::middleware(['auth:sanctum', 'check_extencion_empresa:motor_de_ofertas'])->group(function () {

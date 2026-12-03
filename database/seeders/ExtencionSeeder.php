@@ -543,6 +543,12 @@ class ExtencionSeeder extends Seeder
                 'name' => 'Aviso de precio en compras',
                 'slug' => 'aviso_precio_compras',
             ],
+            [
+                // Mision fce-mipyme: seguimiento de Facturas de Crédito MiPyME. Queda APAGADA (la prende el admin
+                // por cliente). Para bases existentes: ExtencionFceMipymeSeeder.
+                'name' => 'Facturas de crédito MiPyME',
+                'slug' => 'fce_mipyme',
+            ],
 
         ];
         foreach ($extencions as $extencion) {

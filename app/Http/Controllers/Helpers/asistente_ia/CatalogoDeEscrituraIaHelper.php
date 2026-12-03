@@ -908,6 +908,9 @@ class CatalogoDeEscrituraIaHelper
          * los anule desde el chat saltearía esa elección.
          */
         'delivery_notes'               => 'remitos: mueven stock y lotes y se emiten desde la pantalla Remitos o desde la venta, eligiendo cantidad y lote por renglón',
+        // Misión fce-mipyme: las filas nacen solas de cada factura autorizada y el estado lo registra el usuario
+        // mirando ARCA en su pantalla; que el asistente las cree o las cambie falsearía el seguimiento.
+        'fce_trackings'                => 'seguimiento de FCE: las filas nacen solas de cada factura autorizada y el estado lo registra el usuario mirando ARCA en su pantalla',
         // Misión demanda-sin-stock-vender: la demanda sin stock es un registro automático que nace del freno
         // de Vender y se cancela desde su aviso; el asistente la lee por el esquema de datos pero no la escribe.
         'unmet_demand'                 => 'demanda sin stock: registro automático que nace del freno de Vender y se cancela desde su aviso; que el asistente la cree o cancele falsearía la señal de compras',
