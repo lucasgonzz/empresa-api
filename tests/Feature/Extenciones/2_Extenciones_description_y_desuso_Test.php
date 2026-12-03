@@ -123,6 +123,9 @@ class Extenciones_description_y_desuso_Test extends TestCase
      * `lotes_vencimientos` como extensión vigente (98 en total, las 18 en desuso no cambian). El nombre
      * del método conserva el "97" para no mover el id del test en los informes de la línea base.
      *
+     * Cambio de contrato (misión contabilidad-nucleo, 3/12/2026): el padrón suma `contabilidad` como
+     * extensión vigente (99 en total, las 18 en desuso no cambian).
+     *
      * @test
      * @return void
      */
@@ -130,7 +133,7 @@ class Extenciones_description_y_desuso_Test extends TestCase
     {
         $padron = ExtencionEmpresaDescriptionSeeder::padron();
 
-        $this->assertCount(98, $padron, 'El padrón suma lotes_vencimientos a las 97 extensiones anteriores.');
+        $this->assertCount(99, $padron, 'El padrón suma contabilidad a las 98 extensiones anteriores.');
 
         $slugs = [];
         $en_desuso = 0;
@@ -147,7 +150,7 @@ class Extenciones_description_y_desuso_Test extends TestCase
         }
 
         $this->assertContains('compatibilidad_vehiculos', $slugs);
-        $this->assertCount(98, array_unique($slugs), 'Hay slugs repetidos en el padrón.');
+        $this->assertCount(99, array_unique($slugs), 'Hay slugs repetidos en el padrón.');
         $this->assertEquals(18, $en_desuso, 'Las marcadas en desuso no son 18: las 12 anteriores (11 de la misión 53 más article_price_range) más las 6 que reemplaza agentes_ia.');
     }
 
