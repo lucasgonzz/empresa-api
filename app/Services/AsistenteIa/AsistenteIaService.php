@@ -35,6 +35,7 @@ use App\Http\Controllers\Helpers\asistente_ia\LinkDePdfIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\MencionesIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\OnboardingCierreFalsoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PedidoDeAyudaASoporteIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\PermisosDeLecturaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PermisosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ProgresoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PromesaDeAccionFuturaIaHelper;
@@ -3959,6 +3960,8 @@ PERMISO;
   lo tiene que hacer uno de ellos. Para todo lo demás llamá igual a la herramienta: quién puede
   cargar qué lo decide el sistema, no vos, y si devuelve que no tiene permiso contás ese motivo
   tal cual, sin agregarle otro.
+- Para consultar también: si la herramienta devuelve `sin_permiso`, decile que no cuenta con permiso
+  para ver eso desde su usuario y que se lo pida al dueño. No busques el dato por otra herramienta.
 PERMISO;
         }
 
@@ -6703,7 +6706,7 @@ CONFIRMACION;
                     'required' => ['busqueda'],
                 ],
                 'handler' => function (array $input, $owner_id, $conversation = null) {
-                    // Misión asistente-mejoras-4-dias (P2): el costo, solo a quien lo ve en la pantalla (`articles.cost`).
+                    // Misión asistente-mejoras-4-dias (P2): el costo, solo a quien lo ve en la pantalla (`article.cost`; antes decía `articles.cost`, un slug que no existe: misión asistente-empleados).
                     $persona = $conversation instanceof AiConversation ? User::find($conversation->auth_user_id) : null;
 
                     /*
@@ -6715,7 +6718,7 @@ CONFIRMACION;
                         (int) $owner_id,
                         (string) ($input['busqueda'] ?? ''),
                         self::articulo_id_del_input($input),
-                        PermisosIaHelper::puede($persona, 'articles.cost'),
+                        PermisosIaHelper::puede($persona, 'article.cost'),
                         isset($input['limite']) ? (int) $input['limite'] : null,
                         isset($input['pagina']) ? (int) $input['pagina'] : 1
                     );
@@ -8069,8 +8072,18 @@ CONFIRMACION;
                         || $tool_name === HerramientasDeContexto::GUARDAR
                         || $tool_name === HerramientasDeLaApp::PEDIR_IMAGEN);
 
+                /*
+                 * Misión asistente-empleados (D5): los permisos de LECTURA de la persona que habla. Un empleado
+                 * sin permiso de ver ventas, clientes, compras, costos o días anteriores recibe el motivo en
+                 * lugar de los datos. Para el dueño, un administrador o un turno sin persona es siempre null.
+                 */
+                $rechazo_de_lectura = PermisosDeLecturaIaHelper::rechazo($conversation, $tool_name, $tool_input);
+
                 if ($rechazada_por_desatendido) {
                     $content = 'En un turno programado no podés hacer esto: dejalo como una pregunta para el dueño.';
+                    $error_de_la_herramienta = true;
+                } elseif (!is_null($rechazo_de_lectura)) {
+                    $content = json_encode(['sin_permiso' => true, 'motivo' => $rechazo_de_lectura], JSON_UNESCAPED_UNICODE);
                     $error_de_la_herramienta = true;
                 } elseif ($assistant_message instanceof AiMessage && ($assistant_message->es_de_la_app() || $de_la_app_por_whatsapp) && HerramientasDeLaApp::maneja($tool_name)) {
                     $de_la_app = HerramientasDeLaApp::ejecutar($tool_name, $tool_input, $conversation, $assistant_message, count($this->bloques));
@@ -8092,6 +8105,9 @@ CONFIRMACION;
                     // del registro); las demás la ignoran sin declararla.
                     // El assistant en curso va cuarto (misión asistente-fotos-barras-y-compras): la
                     // búsqueda por código de barras cuelga de él la foto que encuentra.
+                    // Misión asistente-empleados: sin `article.cost`, una consulta sin `campos` no devuelve los costos.
+                    $tool_input = PermisosDeLecturaIaHelper::entrada_sin_costos($conversation, $tool_name, $tool_input);
+
                     $datos = call_user_func($handler, $tool_input, $owner_id, $conversation, $assistant_message);
 
                     // Incluye búsquedas sin coincidencia: el turno siguiente no debe reutilizar

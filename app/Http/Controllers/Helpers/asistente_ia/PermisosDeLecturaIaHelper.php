@@ -1,0 +1,573 @@
+<?php
+
+namespace App\Http\Controllers\Helpers\asistente_ia;
+
+use App\Http\Controllers\Helpers\sale\ListadoVentasHelper;
+use App\Models\AiConversation;
+use App\Models\User;
+use Carbon\Carbon;
+
+/**
+ * Los permisos de LECTURA del asistente (misión asistente-empleados, 3/12/2026, §D5 del plan).
+ *
+ * 🔴 QUÉ RESUELVE. Hasta esta misión al asistente sólo entraban el dueño y los administradores, así que
+ * las herramientas de lectura (unas treinta) no chequean permiso: quien pregunta ve todo. Con el
+ * empleado hablando por WhatsApp, lo que un empleado no ve en la pantalla (ventas, clientes, compras,
+ * costos, ventas de días anteriores…) no lo puede sacar preguntándole al asistente. Las ESCRITURAS ya
+ * chequean el permiso de la persona; esto cierra las lecturas.
+ *
+ * Se engancha en `AsistenteIaService::execute_tool_calls()`, antes de despachar la herramienta:
+ * `rechazo()` devuelve el motivo o null, y `entrada_sin_costos()` saca las columnas de costo de los
+ * campos que una consulta devuelve por defecto.
+ *
+ * Quién queda afuera de todo esto: el dueño, el administrador (`admin_access`) y un turno sin persona
+ * (procesos automáticos). Nada cambia para ellos.
+ *
+ * Lo que NO se chequea acá (deuda declarada en el plan): los permisos de alcance `*.only_your` y
+ * `*.all` (sólo lo suyo, su sucursal), y los días anteriores de las consultas que usan `client.index`.
+ *
+ * IMPORTANTE (PHP 7.4): nada de `?->`, `match`, `str_contains` ni argumentos nombrados.
+ */
+class PermisosDeLecturaIaHelper
+{
+    /**
+     * Permiso de ver los costos de los artículos (el slug real; `articles.cost` no existe).
+     */
+    const PERMISO_COSTO = 'article.cost';
+
+    /** Permiso de ver ventas de días anteriores (sin esto sólo ve las de hoy). */
+    const PERMISO_VENTAS_DIAS_ANTERIORES = 'sale.index.previus_days';
+
+    /** Permiso de ver movimientos entre cajas de días anteriores. */
+    const PERMISO_CAJAS_DIAS_ANTERIORES = 'movimiento_entre_caja.index.previus_days';
+
+    /**
+     * Qué permiso(s) pide cada herramienta de lectura. Alcanza con tener UNO de los slugs. Cada entrada
+     * es [slugs que alcanzan, qué ve (para el motivo)]. Una herramienta que no figura acá (ni es
+     * genérica) queda libre: ya recorta por persona o no muestra datos sensibles.
+     *
+     * Sólo están las herramientas que existen en `registro_de_lectura()` (enmienda E2).
+     *
+     * @var array<string, array{0: array<int, string>, 1: string}>
+     */
+    const PERMISOS_POR_HERRAMIENTA = [
+        // Artículos.
+        'consultar_stock_de_articulos'         => [['article.index'], 'artículos'],
+        'consultar_stock_por_deposito'         => [['article.index'], 'artículos'],
+        'consultar_ofertas_activas'            => [['article.index'], 'artículos'],
+        'mostrar_imagenes_de_articulos'        => [['article.index'], 'artículos'],
+        'buscar_producto_por_codigo_de_barras' => [['article.index'], 'artículos'],
+        'consultar_articulos_sin_rotacion'     => [['article.index'], 'artículos'],
+        'exportar_articulos_excel'             => [['article.excel.export'], 'la exportación de artículos'],
+        // Proveedores y compras.
+        'consultar_precios_de_proveedores'     => [['provider.index'], 'precios de proveedores'],
+        'consultar_compras_de_un_articulo'     => [['provider_order.index'], 'compras'],
+        'consultar_compras_a_un_proveedor'     => [['provider_order.index'], 'compras'],
+        'consultar_rendimiento_de_compras'     => [['provider_order.index'], 'compras'],
+        // Clientes y sus cuentas corrientes.
+        'consultar_clientes'                   => [['client.index'], 'clientes'],
+        'consultar_actividad_de_un_cliente'    => [['client.index'], 'clientes'],
+        'consultar_interesados_en_un_articulo' => [['client.index'], 'clientes'],
+        'consultar_ventas_impagas_de_un_cliente' => [['client.index'], 'clientes'],
+        'consultar_movimientos_de_cuenta_corriente' => [['client.index'], 'cuentas corrientes'],
+        // Ventas.
+        'consultar_articulos_mas_vendidos'     => [['sale.index'], 'ventas'],
+        'consultar_quien_compro_un_articulo'   => [['sale.index'], 'ventas'],
+        'consultar_resumen_de_ventas'          => [['sale.index'], 'ventas'],
+        // Contabilidad.
+        'consultar_reporte_contable'           => [['contabilidad.index'], 'contabilidad'],
+    ];
+
+    /**
+     * Las herramientas genéricas: leen cualquier entidad del esquema y el permiso sale del módulo de
+     * la entidad pedida.
+     *
+     * @var array<int, string>
+     */
+    const HERRAMIENTAS_GENERICAS = ['consultar_datos', 'resumir_datos'];
+
+    /**
+     * Las columnas de costo y margen. Una persona sin `article.cost` no puede nombrarlas.
+     *
+     * @var array<int, string>
+     */
+    const COLUMNAS_DE_COSTO = ['cost', 'costo_real', 'cost_in_dollars', 'percentage_gain', 'costo_total', 'ganancia_estimada'];
+
+    /**
+     * Las tablas del módulo `ventas` que son movimientos (llevan fecha de operación): sin el permiso de
+     * días anteriores sólo se ven las de hoy. Los presupuestos, las hojas de ruta y las tablas de
+     * configuración quedan afuera a propósito.
+     *
+     * @var array<int, string>
+     */
+    const TABLAS_DE_VENTAS_CON_FECHA = [
+        'sales', 'article_sale', 'sale_taxes', 'seller_commissions', 'venta_terminada_commissions',
+        'payment_plans', 'payment_plan_cuotas', 'cuotas',
+    ];
+
+    /**
+     * El motivo por el que la persona del turno no puede usar la herramienta, o null si puede.
+     *
+     * @param  \App\Models\AiConversation  $conversation  La conversación del turno (`auth_user_id` es la persona).
+     * @param  string  $tool  Nombre de la herramienta.
+     * @param  array  $input  Lo que pidió el modelo.
+     * @return string|null  El texto del motivo (para el `sin_permiso`), o null si no hay rechazo.
+     */
+    public static function rechazo(AiConversation $conversation, $tool, array $input)
+    {
+        /** La persona restringida (empleado sin acceso de administrador) o null si puede todo. */
+        $persona = self::persona_restringida($conversation);
+
+        if (is_null($persona)) {
+
+            return null;
+        }
+
+        $tool = (string) $tool;
+
+        // Herramientas con un permiso propio.
+        if (isset(self::PERMISOS_POR_HERRAMIENTA[$tool])) {
+
+            return self::rechazo_de_herramienta($persona, $tool, $input);
+        }
+
+        // Herramientas genéricas: el permiso sale de la entidad.
+        if (in_array($tool, self::HERRAMIENTAS_GENERICAS, true)) {
+
+            return self::rechazo_de_generica($persona, $tool, $input);
+        }
+
+        return null;
+    }
+
+    /**
+     * Las entradas de una consulta genérica sin las columnas de costo, para quien no puede verlas.
+     *
+     * 🔴 `consultar_datos` sin `campos` devuelve los campos por defecto de la entidad, y en `article` uno
+     * de ellos es `cost`. Sin esto un empleado con `article.index` pero sin `article.cost` vería el costo
+     * sin nombrarlo. Se arma una lista explícita de campos igual a la de por defecto menos los costos.
+     * Para el dueño, el administrador o quien tiene `article.cost` devuelve el input intacto.
+     *
+     * @param  \App\Models\AiConversation  $conversation
+     * @param  string  $tool
+     * @param  array  $input
+     * @return array  El input, con `campos` acotado si hacía falta.
+     */
+    public static function entrada_sin_costos(AiConversation $conversation, $tool, array $input)
+    {
+        if ((string) $tool !== 'consultar_datos') {
+
+            return $input;
+        }
+
+        $persona = self::persona_restringida($conversation);
+
+        if (is_null($persona) || PermisosIaHelper::puede($persona, self::PERMISO_COSTO)) {
+
+            return $input;
+        }
+
+        // Con campos explícitos no hay nada que acotar: si nombran un costo, `rechazo()` ya cortó.
+        if (!empty($input['campos']) && is_array($input['campos'])) {
+
+            return $input;
+        }
+
+        $declaracion = EsquemaDeDatosIaHelper::declaracion(isset($input['entidad']) ? (string) $input['entidad'] : '');
+
+        if (is_null($declaracion) || empty($declaracion['campos_por_defecto'])) {
+
+            return $input;
+        }
+
+        /** Campos por defecto menos las columnas de costo. */
+        $campos = [];
+
+        foreach ($declaracion['campos_por_defecto'] as $campo) {
+
+            if (!in_array($campo, self::COLUMNAS_DE_COSTO, true)) {
+
+                $campos[] = $campo;
+            }
+        }
+
+        if (count($campos) !== count($declaracion['campos_por_defecto'])) {
+
+            $input['campos'] = $campos;
+        }
+
+        return $input;
+    }
+
+    /**
+     * La persona del turno cuando NO es dueño ni administrador, o null si puede todo (dueño,
+     * administrador o turno sin persona).
+     *
+     * @param  \App\Models\AiConversation  $conversation
+     * @return \App\Models\User|null
+     */
+    protected static function persona_restringida(AiConversation $conversation)
+    {
+        if (empty($conversation->auth_user_id)) {
+
+            return null;
+        }
+
+        /** Quien escribe: el dueño o uno de sus empleados. */
+        $persona = User::find((int) $conversation->auth_user_id);
+
+        if (is_null($persona) || PermisosIaHelper::es_admin($persona)) {
+
+            return null;
+        }
+
+        return $persona;
+    }
+
+    /**
+     * true si la persona tiene alguno de los slugs.
+     *
+     * @param  \App\Models\User  $persona
+     * @param  array<int, string>  $slugs
+     * @return bool
+     */
+    protected static function tiene_alguno(User $persona, array $slugs)
+    {
+        foreach ($slugs as $slug) {
+
+            if (PermisosIaHelper::puede($persona, $slug)) {
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * El rechazo de una herramienta con permiso propio: primero el de ver, después costos y días
+     * anteriores.
+     *
+     * @param  \App\Models\User  $persona
+     * @param  string  $tool
+     * @param  array  $input
+     * @return string|null
+     */
+    protected static function rechazo_de_herramienta(User $persona, $tool, array $input)
+    {
+        $regla = self::PERMISOS_POR_HERRAMIENTA[$tool];
+
+        if (!self::tiene_alguno($persona, $regla[0])) {
+
+            return PermisosIaHelper::mensaje_sin_permiso_de_lectura($regla[1]);
+        }
+
+        // El resumen de ventas con ganancia o margen pide el permiso de costos.
+        if ($tool === 'consultar_resumen_de_ventas'
+            && !PermisosIaHelper::puede($persona, self::PERMISO_COSTO)
+            && self::pide_ganancia_o_margen($input)) {
+
+            return PermisosIaHelper::mensaje_sin_permiso_de_lectura('los costos ni los márgenes');
+        }
+
+        return self::rechazo_de_dias_de_herramienta($persona, $tool, $input);
+    }
+
+    /**
+     * true si el resumen de ventas pide ordenar por ganancia o margen.
+     *
+     * @param  array  $input
+     * @return bool
+     */
+    protected static function pide_ganancia_o_margen(array $input)
+    {
+        /** Lo que se ordena, en minúsculas. */
+        $orden = isset($input['orden']) && is_string($input['orden']) ? mb_strtolower(trim($input['orden'])) : '';
+
+        return in_array($orden, ['ganancia', 'margen'], true);
+    }
+
+    /**
+     * La regla de días anteriores de las tres herramientas de ventas que miran un rango de fechas.
+     * Sólo corre después de haber comprobado `sale.index`.
+     *
+     * @param  \App\Models\User  $persona
+     * @param  string  $tool
+     * @param  array  $input
+     * @return string|null
+     */
+    protected static function rechazo_de_dias_de_herramienta(User $persona, $tool, array $input)
+    {
+        if (!in_array($tool, ['consultar_resumen_de_ventas', 'consultar_articulos_mas_vendidos', 'consultar_quien_compro_un_articulo'], true)) {
+
+            return null;
+        }
+
+        if (!ListadoVentasHelper::solo_hoy_permitido($persona)) {
+
+            return null;
+        }
+
+        // Quién compró un artículo sólo acepta `dias` de historia: no hay forma de pedir sólo hoy.
+        if ($tool === 'consultar_quien_compro_un_articulo') {
+
+            return PermisosIaHelper::mensaje_sin_permiso_de_dias_anteriores('ventas');
+        }
+
+        // Resumen y más vendidos: los dos extremos tienen que ser hoy.
+        $hoy = Carbon::today()->toDateString();
+
+        $desde = isset($input['desde']) ? substr(trim((string) $input['desde']), 0, 10) : '';
+        $hasta = isset($input['hasta']) ? substr(trim((string) $input['hasta']), 0, 10) : '';
+
+        if ($desde === $hoy && $hasta === $hoy) {
+
+            return null;
+        }
+
+        return PermisosIaHelper::mensaje_sin_permiso_de_dias_anteriores('ventas');
+    }
+
+    /**
+     * El rechazo de `consultar_datos` y `resumir_datos`: permiso del módulo de la entidad, costos y
+     * días anteriores.
+     *
+     * @param  \App\Models\User  $persona
+     * @param  string  $tool
+     * @param  array  $input
+     * @return string|null
+     */
+    protected static function rechazo_de_generica(User $persona, $tool, array $input)
+    {
+        $entidad = isset($input['entidad']) ? trim((string) $input['entidad']) : '';
+
+        $declaracion = EsquemaDeDatosIaHelper::declaracion($entidad);
+
+        // Una entidad que no existe la contesta el handler con su propio error.
+        if (is_null($declaracion)) {
+
+            return null;
+        }
+
+        $tabla = (string) $declaracion['tabla'];
+
+        /** Slug que alcanza para ver la entidad, o null si es sólo del dueño o un administrador. */
+        $slug = self::slug_de_la_entidad($declaracion);
+
+        if (is_null($slug) || !PermisosIaHelper::puede($persona, $slug)) {
+
+            return PermisosIaHelper::mensaje_sin_permiso_de_lectura(self::que_es_la_entidad($declaracion));
+        }
+
+        // Costos: ninguna columna de costo en campos, filtros, orden, agrupación ni métricas.
+        if (!PermisosIaHelper::puede($persona, self::PERMISO_COSTO) && self::nombra_un_costo($input)) {
+
+            return PermisosIaHelper::mensaje_sin_permiso_de_lectura('los costos ni los márgenes');
+        }
+
+        // Días anteriores de ventas.
+        if (in_array($tabla, self::TABLAS_DE_VENTAS_CON_FECHA, true)
+            && ListadoVentasHelper::solo_hoy_permitido($persona)
+            && !self::acota_a_hoy($declaracion, $input)) {
+
+            return PermisosIaHelper::mensaje_sin_permiso_de_dias_anteriores('ventas');
+        }
+
+        // Días anteriores de movimientos entre cajas.
+        if ($tabla === 'movimiento_entre_cajas'
+            && !PermisosIaHelper::puede($persona, self::PERMISO_CAJAS_DIAS_ANTERIORES)
+            && !self::acota_a_hoy($declaracion, $input)) {
+
+            return PermisosIaHelper::mensaje_sin_permiso_de_dias_anteriores('movimientos entre cajas');
+        }
+
+        return null;
+    }
+
+    /**
+     * El slug que alcanza para ver una entidad, según su módulo (y su tabla, cuando el módulo mezcla
+     * permisos). Null para configuración, stock y todo módulo sin permiso propio: sólo el dueño o un
+     * administrador.
+     *
+     * @param  array  $declaracion  La declaración de la entidad (`EsquemaDeDatosIaHelper::declaracion`).
+     * @return string|null
+     */
+    protected static function slug_de_la_entidad(array $declaracion)
+    {
+        $modulo = isset($declaracion['modulo']) ? (string) $declaracion['modulo'] : 'otros';
+        $tabla = (string) $declaracion['tabla'];
+
+        switch ($modulo) {
+            case 'articulos':
+                return 'article.index';
+
+            case 'ventas':
+                if (in_array($tabla, ['budgets', 'article_budget'], true)) {
+
+                    return 'budget.index';
+                }
+
+                return $tabla === 'road_maps' ? 'road_map.index' : 'sale.index';
+
+            case 'clientes':
+                return 'client.index';
+
+            case 'proveedores y compras':
+                return $tabla === 'providers' ? 'provider.index' : 'provider_order.index';
+
+            case 'caja y tesoreria':
+                return $tabla === 'cheques' ? 'reportes.cheques' : 'caja.index';
+
+            case 'gastos':
+                return 'expense.index';
+
+            case 'agenda':
+                return 'pending.index';
+
+            case 'tienda online':
+                return $tabla === 'buyers' ? 'buyer.index' : 'order.index';
+
+            case 'facturacion':
+                return 'comprobantes.index';
+
+            case 'produccion':
+                return 'produccion.index';
+        }
+
+        return null;
+    }
+
+    /**
+     * Cómo se nombra la entidad en el motivo del rechazo.
+     *
+     * @param  array  $declaracion
+     * @return string
+     */
+    protected static function que_es_la_entidad(array $declaracion)
+    {
+        return !empty($declaracion['etiqueta']) ? (string) $declaracion['etiqueta'] : 'esos datos';
+    }
+
+    /**
+     * true si el pedido nombra una columna de costo en campos, filtros, orden, agrupación o métricas.
+     *
+     * @param  array  $input
+     * @return bool
+     */
+    protected static function nombra_un_costo(array $input)
+    {
+        /** Todos los nombres de campo que el pedido menciona. */
+        $nombres = [];
+
+        if (!empty($input['campos']) && is_array($input['campos'])) {
+
+            foreach ($input['campos'] as $campo) {
+
+                $nombres[] = $campo;
+            }
+        }
+
+        foreach (['filtros', 'agrupar_por', 'metricas'] as $lista) {
+
+            if (empty($input[$lista]) || !is_array($input[$lista])) {
+
+                continue;
+            }
+
+            foreach ($input[$lista] as $item) {
+
+                if (is_array($item) && isset($item['campo'])) {
+
+                    $nombres[] = $item['campo'];
+                }
+            }
+        }
+
+        if (!empty($input['orden']) && is_array($input['orden'])) {
+
+            foreach (['campo', 'por'] as $clave) {
+
+                if (isset($input['orden'][$clave])) {
+
+                    $nombres[] = $input['orden'][$clave];
+                }
+            }
+        }
+
+        foreach ($nombres as $nombre) {
+
+            if (!is_string($nombre)) {
+
+                continue;
+            }
+
+            /** El nombre sin el prefijo del alias de una métrica (suma_cost, promedio_cost…). */
+            $base = preg_replace('/^(suma|promedio|minimo|maximo)_/', '', mb_strtolower(trim($nombre)));
+
+            if (in_array(mb_strtolower(trim($nombre)), self::COLUMNAS_DE_COSTO, true)
+                || in_array($base, self::COLUMNAS_DE_COSTO, true)) {
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * true si los filtros dejan sólo el día de hoy (o de hoy en adelante) sobre el campo de fecha de la
+     * entidad: `igual hoy` o `desde hoy`. El campo es `created_at`, salvo el renglón de venta, que usa
+     * `fecha_venta` (la fecha de la venta). Si la entidad no declara ese campo, no se puede acotar.
+     *
+     * @param  array  $declaracion
+     * @param  array  $input
+     * @return bool
+     */
+    protected static function acota_a_hoy(array $declaracion, array $input)
+    {
+        /** Campo de fecha de la operación. */
+        $campo_fecha = (string) $declaracion['tabla'] === 'article_sale' ? 'fecha_venta' : 'created_at';
+
+        if (empty($declaracion['campos'][$campo_fecha]) || empty($input['filtros']) || !is_array($input['filtros'])) {
+
+            return false;
+        }
+
+        $hoy = Carbon::today()->toDateString();
+
+        foreach ($input['filtros'] as $filtro) {
+
+            if (!is_array($filtro) || !isset($filtro['campo'], $filtro['operador'], $filtro['valor'])) {
+
+                continue;
+            }
+
+            if ((string) $filtro['campo'] !== $campo_fecha) {
+
+                continue;
+            }
+
+            /** Día pedido, sin la hora. */
+            $dia = substr(trim((string) $filtro['valor']), 0, 10);
+
+            // Una fecha mal escrita no acota nada.
+            if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $dia)) {
+
+                continue;
+            }
+
+            if ($filtro['operador'] === 'igual' && $dia === $hoy) {
+
+                return true;
+            }
+
+            // "Desde hoy" (o desde un día futuro) no deja ver nada anterior.
+            if ($filtro['operador'] === 'desde' && $dia >= $hoy) {
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+}
