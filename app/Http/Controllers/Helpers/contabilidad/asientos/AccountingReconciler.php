@@ -38,14 +38,17 @@ class AccountingReconciler
 
             $rows = [];
 
-            $query = DB::table($type)->select($type.'.id');
+            // Tabla del documento (el ajuste de cambio se apoya en credit_accounts).
+            $table = isset($source['table']) ? $source['table'] : $type;
+
+            $query = DB::table($table)->select($table.'.id');
             $source['scope']($query, $owner_id);
 
-            $query->where(function ($q) use ($type, $source, $since, $last) {
-                $q->where($source['date'], '>=', $since)->orWhere($type.'.updated_at', '>=', $since);
+            $query->where(function ($q) use ($table, $source, $since, $last) {
+                $q->where($source['date'], '>=', $since)->orWhere($table.'.updated_at', '>=', $since);
 
                 if (!is_null($last)) {
-                    $q->orWhere($type.'.updated_at', '>=', $last);
+                    $q->orWhere($table.'.updated_at', '>=', $last);
                 }
             });
 
@@ -60,7 +63,7 @@ class AccountingReconciler
                 ->pluck('source_hash', 'source_id')
                 ->all();
 
-            foreach ($query->pluck($type.'.id') as $id) {
+            foreach ($query->pluck($table.'.id') as $id) {
 
                 if (isset($failed[$id]) && $failed[$id] === AccountingProcessor::fingerprint($type, $id, $owner_id)) {
                     continue;
@@ -74,10 +77,10 @@ class AccountingReconciler
                 ->where('user_id', $owner_id)
                 ->where('source_type', $type)
                 ->where('status', 'active')
-                ->whereNotExists(function ($sub) use ($type, $source) {
-                    $sub->select(DB::raw(1))->from($type)->whereColumn($type.'.id', 'journal_entries.source_id');
+                ->whereNotExists(function ($sub) use ($table, $source) {
+                    $sub->select(DB::raw(1))->from($table)->whereColumn($table.'.id', 'journal_entries.source_id');
                     if ($source['soft_delete']) {
-                        $sub->whereNull($type.'.deleted_at');
+                        $sub->whereNull($table.'.deleted_at');
                     }
                 })
                 ->pluck('source_id');
@@ -174,6 +177,13 @@ class AccountingReconciler
                     ->whereNull('movimiento_cajas.sale_id')
                     ->whereNull('movimiento_cajas.expense_id')
                     ->whereNotIn('movimiento_cajas.concepto_movimiento_caja_id', [1, 2, 3, 4, 5, 7, 8, 9, 10]);
+                },
+            ],
+            // Ajuste por diferencia de cambio: una "fuente" por cuenta corriente en moneda extranjera.
+            'credit_account_fx' => [
+                'table' => 'credit_accounts', 'date' => 'credit_accounts.created_at', 'soft_delete' => false,
+                'scope' => function ($q, $owner) {
+                    $q->where('credit_accounts.user_id', $owner)->where('credit_accounts.moneda_id', '>', 1);
                 },
             ],
             'movimiento_entre_cajas' => [

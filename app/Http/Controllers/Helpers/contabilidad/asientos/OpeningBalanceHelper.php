@@ -164,6 +164,32 @@ class OpeningBalanceHelper
 
         $draft->add_line('receivables', max($receivables, 0), abs(min($receivables, 0)));
 
+        // Cuentas corrientes en moneda extranjera: en pesos con el dolar cargado a la fecha de activacion, con su
+        // moneda, cotizacion y referencia a la cuenta (asi los cobros y pagos las valuan y las ajustan).
+        if (!is_null($dollar)) {
+
+            $foreign = DB::table('credit_accounts')->whereIn('model_name', ['client', 'provider'])->where('user_id', $owner_id)
+                ->where('moneda_id', '>', 1)->get(['id', 'model_name', 'saldo', 'moneda_id']);
+
+            foreach ($foreign as $account) {
+
+                $balance = round((float) $account->saldo, 2);
+
+                if (abs($balance) < 0.005) {
+                    continue;
+                }
+
+                $pesos = round(abs($balance) * $dollar, 2);
+                $is_client = $account->model_name === 'client';
+                $on_debit = $is_client ? $balance > 0 : $balance < 0;
+
+                $role = $is_client ? 'receivables' : 'payables';
+
+                $draft->add_line($role, $on_debit ? $pesos : 0, $on_debit ? 0 : $pesos, 'credit_account', $account->id);
+                $draft->with_currency_on_last_line($account->moneda_id, $dollar, abs($balance));
+            }
+        }
+
         // Cheques recibidos en cartera.
         $checks = (float) DB::table('cheques')->where('user_id', $owner_id)->where('tipo', 'recibido')
             ->whereNull('estado_manual')

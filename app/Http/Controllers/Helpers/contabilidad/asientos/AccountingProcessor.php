@@ -164,6 +164,10 @@ class AccountingProcessor
                 $owner_id = DB::table($type)->where('id', $id)->value('user_id');
                 break;
 
+            case 'credit_account_fx':
+                $owner_id = DB::table('credit_accounts')->where('id', $id)->value('user_id');
+                break;
+
             case 'afip_tickets':
                 $ticket = DB::table('afip_tickets')->where('id', $id)->first();
                 if (!is_null($ticket)) {
@@ -204,7 +208,8 @@ class AccountingProcessor
      */
     public static function fingerprint($type, $id, $owner_id)
     {
-        $parts = [json_encode(DB::table($type)->where('id', $id)->first())];
+        $table = $type === 'credit_account_fx' ? 'credit_accounts' : $type;
+        $parts = [json_encode(DB::table($table)->where('id', $id)->first())];
 
         $children = [
             'sales'           => [['article_sale', 'sale_id'], ['current_acount_payment_method_sale', 'sale_id'], ['current_acounts', 'sale_id']],

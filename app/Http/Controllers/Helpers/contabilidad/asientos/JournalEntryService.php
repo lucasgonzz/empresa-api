@@ -6,6 +6,7 @@ use App\Http\Controllers\Helpers\contabilidad\asientos\generators\AfipTicketEntr
 use App\Http\Controllers\Helpers\contabilidad\asientos\generators\CashMovementEntryGenerator;
 use App\Http\Controllers\Helpers\contabilidad\asientos\generators\CashTransferEntryGenerator;
 use App\Http\Controllers\Helpers\contabilidad\asientos\generators\ChequeEntryGenerator;
+use App\Http\Controllers\Helpers\contabilidad\asientos\generators\CreditAccountFxEntryGenerator;
 use App\Http\Controllers\Helpers\contabilidad\asientos\generators\CurrentAcountEntryGenerator;
 use App\Http\Controllers\Helpers\contabilidad\asientos\generators\ExpenseEntryGenerator;
 use App\Http\Controllers\Helpers\contabilidad\asientos\generators\ProviderOrderAfipTicketEntryGenerator;
@@ -42,6 +43,8 @@ class JournalEntryService
         'cheques'                     => ChequeEntryGenerator::class,
         'movimiento_cajas'            => CashMovementEntryGenerator::class,
         'movimiento_entre_cajas'      => CashTransferEntryGenerator::class,
+        // Ajuste por diferencia de cambio de una cuenta corriente en moneda extranjera (source_id = credit_accounts.id).
+        'credit_account_fx'           => CreditAccountFxEntryGenerator::class,
     ];
 
     /**
@@ -79,7 +82,40 @@ class JournalEntryService
             $draft = self::build_draft($owner_id, $type, $id, $settings);
 
             self::apply($owner_id, $type, $id, $settings, $draft);
+
+            // Despues de cualquier documento de una cuenta en moneda extranjera se revisa el ajuste de la cuenta.
+            if ($type !== 'credit_account_fx') {
+                self::adjust_foreign_accounts($owner_id, $type, $id, $settings);
+            }
         });
+    }
+
+    /**
+     * Revisa el ajuste por diferencia de cambio de cada cuenta corriente en moneda extranjera que el
+     * documento toca (por los renglones de sus asientos, incluidos los revertidos).
+     *
+     * @param int $owner_id
+     * @param string $type
+     * @param int $id
+     * @param \App\Models\AccountingSetting $settings
+     * @return void
+     */
+    protected static function adjust_foreign_accounts($owner_id, $type, $id, $settings)
+    {
+        $accounts = DB::table('journal_entry_lines as l')
+            ->join('journal_entries as e', 'e.id', '=', 'l.journal_entry_id')
+            ->where('e.user_id', $owner_id)
+            ->where('e.source_type', $type)
+            ->where('e.source_id', $id)
+            ->where('l.reference_type', 'credit_account')
+            ->distinct()
+            ->pluck('l.reference_id')
+            ->all();
+
+        foreach ($accounts as $account_id) {
+            $draft = CreditAccountFxEntryGenerator::build($owner_id, $account_id, $settings);
+            self::apply($owner_id, 'credit_account_fx', $account_id, $settings, $draft);
+        }
     }
 
     /**
