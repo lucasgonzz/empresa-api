@@ -118,7 +118,7 @@ class DeliveryNoteController extends Controller
         }
 
         try {
-            return response()->json(DeliveryNoteInvoiceHelper::vista_previa((int) $request->client_id, (array) $request->delivery_note_ids, $this->userId()), 200);
+            return response()->json(DeliveryNoteInvoiceHelper::vista_previa((int) $request->client_id, (array) $request->delivery_note_ids, $this->userId(), $request->afip_tipo_comprobante_id), 200);
         } catch (ModelNotFoundException $e) {
             return response()->json(['message' => 'No encontramos alguno de los remitos'], 404);
         } catch (\Throwable $e) {

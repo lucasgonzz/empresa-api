@@ -10,7 +10,9 @@ use App\Http\Controllers\Helpers\currentAcount\CuentaCorrienteLock;
 use App\Http\Controllers\Helpers\sale\ConsolidarFacturacionHelper;
 use App\Http\Controllers\Helpers\sale\IvaEnArticulosSinIvaEsquemaHelper;
 use App\Http\Controllers\Helpers\sale\ListadoVentasHelper;
+use App\Http\Controllers\Helpers\fce\FceTrackingHelper;
 use App\Models\AfipTicket;
+use App\Models\AfipTipoComprobante;
 use App\Models\Client;
 use App\Models\DeliveryNote;
 use App\Models\Sale;
@@ -216,13 +218,16 @@ class DeliveryNoteInvoiceHelper
      * @param int $client_id
      * @param array $remito_ids
      * @param int $owner_id
+     * @param int|null $tipo_comprobante_id  Tipo de comprobante que se piensa emitir (si viene, se valida que no sea FCE).
      * @return array  ['items', 'services', 'total', 'avisos'].
      *
      * @throws \Illuminate\Database\Eloquent\ModelNotFoundException  Si un remito no es del dueño.
      * @throws \InvalidArgumentException  Con el texto que ve el usuario.
      */
-    public static function vista_previa($client_id, $remito_ids, $owner_id)
+    public static function vista_previa($client_id, $remito_ids, $owner_id, $tipo_comprobante_id = null)
     {
+        self::rechazar_si_es_fce($tipo_comprobante_id);
+
         $remitos = self::remitos_del_dueno($remito_ids, $owner_id);
 
         $ventas = self::cargar_ventas($remitos->pluck('sale_id')->filter()->unique()->values()->all());
@@ -267,6 +272,8 @@ class DeliveryNoteInvoiceHelper
      */
     public static function facturar($client_id, $remito_ids, $afip_data, $owner_id)
     {
+        self::rechazar_si_es_fce(isset($afip_data['afip_tipo_comprobante_id']) ? $afip_data['afip_tipo_comprobante_id'] : null);
+
         // Antes de todo candado: un remito ajeno es 404 y no se entera nadie.
         $remitos_previos = self::remitos_del_dueno($remito_ids, $owner_id);
 
@@ -275,6 +282,30 @@ class DeliveryNoteInvoiceHelper
         return CandadoDeFacturaHelper::ventas($sale_ids, function () use ($client_id, $remito_ids, $afip_data, $owner_id, $sale_ids) {
             return self::facturar_con_candados((int) $client_id, $remito_ids, $afip_data, $owner_id, $sale_ids);
         });
+    }
+
+    /**
+     * Por ahora la factura de remitos NO emite Factura de Credito Electronica MiPyME: el seguimiento de
+     * FCE busca la deuda de una consolidada por `consolidacion_facturacion_id` y esta factura se une a sus
+     * remitos por `invoice_sale_id`, asi que quedaria como "sin cuenta corriente" con avisos falsos. El
+     * criterio de FCE es el del seguimiento (`FceTrackingHelper::TIPOS_FCE`).
+     *
+     * @param int|string|null $tipo_comprobante_id  Id de `afip_tipo_comprobantes` (null = no se pidio).
+     * @return void
+     *
+     * @throws \InvalidArgumentException  Si el tipo es una FCE.
+     */
+    protected static function rechazar_si_es_fce($tipo_comprobante_id)
+    {
+        if (empty($tipo_comprobante_id)) {
+            return;
+        }
+
+        $tipo = AfipTipoComprobante::find($tipo_comprobante_id);
+
+        if (!is_null($tipo) && in_array((string) $tipo->codigo, FceTrackingHelper::TIPOS_FCE, true)) {
+            throw new InvalidArgumentException('La factura de remitos todavía no puede ser una Factura de Crédito Electrónica MiPyME. Elegí Factura A o B.');
+        }
     }
 
     // ------------------------------------------------------------------------------------------
