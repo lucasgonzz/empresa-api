@@ -19,8 +19,7 @@ use Illuminate\Support\Facades\DB;
  *  - H3: `PUT article-lots/article/{id}/usa-lotes` con solo `vida_util_dias` no apaga los lotes, y
  *    una respuesta 422 no guarda nada.
  *
- * IMPORTANTE (PHP 7.4): sin match, str_contains, nullsafe (?->), argumentos nombrados, union
- * types, promocion de constructor, readonly, enum ni #[...].
+ * IMPORTANTE: el archivo es PHP 7.4 estricto (nada de sintaxis de PHP 8).
  */
 class Lotes_en_stock_global_y_compras_repetidas_Test extends LotesTestCase
 {
