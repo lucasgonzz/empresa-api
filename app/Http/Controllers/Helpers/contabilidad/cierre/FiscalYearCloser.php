@@ -138,12 +138,10 @@ class FiscalYearCloser
                 throw new \DomainException('Hay períodos cerrados después del ejercicio (hasta el '.self::date_text($locked).'). Reabrilos primero.', 422);
             }
 
-            // Primero vuelve el cierre de fechas: los contraasientos conservan asi su fecha original.
-            $restored = is_null($year->previous_locked_until) ? null : substr((string) $year->previous_locked_until, 0, 10);
-
-            DB::table('accounting_settings')->where('id', $settings->id)->update(['locked_until' => $restored, 'locked_by_employee_id' => $employee_id, 'updated_at' => date('Y-m-d H:i:s')]);
-
-            $settings->locked_until = $restored;
+            // Los contraasientos llevan la fecha ORIGINAL de cada asiento: la configuracion que se le pasa a reverse() va
+            // sin cierre de fechas (solo en memoria), asi no se corren al primer dia abierto aunque haya periodos cerrados
+            // despues del ejercicio. El cierre de fechas real se toca recien despues.
+            $settings->locked_until = null;
 
             // Contraasiento de cada asiento vigente del cierre, en orden inverso al de su grabacion.
             $entries = DB::table('journal_entries')
@@ -160,6 +158,12 @@ class FiscalYearCloser
 
                 DB::table('journal_entries')->where('reverses_entry_id', $entry->id)->update(['fiscal_year_id' => $year->id]);
             }
+
+            // El cierre de fechas vuelve a su valor anterior al cierre, sin pasar del vigente (el dueño pudo haberlo bajado).
+            $previous = is_null($year->previous_locked_until) ? null : substr((string) $year->previous_locked_until, 0, 10);
+            $restored = (is_null($previous) || is_null($locked)) ? null : min($previous, $locked);
+
+            DB::table('accounting_settings')->where('id', $settings->id)->update(['locked_until' => $restored, 'locked_by_employee_id' => $employee_id, 'updated_at' => date('Y-m-d H:i:s')]);
 
             $year->status = 'open';
             $year->closed_at = null;

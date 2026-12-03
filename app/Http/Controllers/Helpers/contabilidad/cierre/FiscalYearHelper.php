@@ -34,17 +34,27 @@ class FiscalYearHelper
     {
         $settings = OpeningBalanceHelper::ensure_activated($owner_id);
 
-        // El primer ejercicio nace con la contabilidad: del dia de activacion al 31/12 de ese año.
+        // El primer ejercicio nace con la contabilidad: del dia de activacion al 31/12 de ese año. Bajo el candado de la
+        // configuracion del dueño, asi dos pedidos simultaneos no crean dos.
         if (!AccountingFiscalYear::where('user_id', $owner_id)->exists()) {
 
-            $start = Carbon::parse(substr((string) $settings->start_date, 0, 10));
+            DB::transaction(function () use ($owner_id, $settings) {
 
-            AccountingFiscalYear::create([
-                'user_id'    => $owner_id,
-                'start_date' => $start->format('Y-m-d'),
-                'end_date'   => $start->copy()->endOfYear()->format('Y-m-d'),
-                'status'     => 'open',
-            ]);
+                DB::table('accounting_settings')->where('id', $settings->id)->lockForUpdate()->first(['id']);
+
+                if (AccountingFiscalYear::where('user_id', $owner_id)->exists()) {
+                    return;
+                }
+
+                $start = Carbon::parse(substr((string) $settings->start_date, 0, 10));
+
+                AccountingFiscalYear::create([
+                    'user_id'    => $owner_id,
+                    'start_date' => $start->format('Y-m-d'),
+                    'end_date'   => $start->copy()->endOfYear()->format('Y-m-d'),
+                    'status'     => 'open',
+                ]);
+            });
         }
 
         return [
