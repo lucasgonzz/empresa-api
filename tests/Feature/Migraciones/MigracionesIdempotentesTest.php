@@ -87,6 +87,10 @@ class MigracionesIdempotentesTest extends TestCase
             '2026_12_03_180200_add_formula_columns_to_article_recipe_route_table',
             '2026_12_03_180300_add_production_run_columns_to_production_batches_table',
             '2026_12_03_180400_create_production_batch_inputs_table',
+            // Mision remitos-entregas (a3a): todas con guardas hasColumn/hasTable.
+            '2026_12_05_200000_create_delivery_notes_table',
+            '2026_12_05_200100_create_delivery_note_items_table',
+            '2026_12_05_200200_add_uses_delivery_notes_to_sales_table',
         ];
 
         $casos = [];
