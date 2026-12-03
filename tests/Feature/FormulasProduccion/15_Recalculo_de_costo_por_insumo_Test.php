@@ -147,7 +147,7 @@ class Recalculo_de_costo_por_insumo_Test extends ProduccionDesdePedidosTestCase
         $azucar_id = $e['azucar']->id;
 
         HistorialPreciosService::ejecutar([$azucar_id], null, 'importacion', function () use ($azucar_id) {
-            DB::statement('UPDATE articles SET cost = 1500 WHERE id = ?', [$azucar_id]);
+            DB::statement('UPDATE articles SET cost = 1500, costo_real = 1500 WHERE id = ?', [$azucar_id]);
         });
 
         $this->assertEquals(1500.0, $this->costo_de($e['azucar']), 'Precondicion: el UPDATE por SQL se hizo.');
