@@ -529,6 +529,13 @@ class ExtencionSeeder extends Seeder
                 'name' => 'Fórmulas y producción',
                 'slug' => 'formulas_produccion',
             ],
+            [
+                // Misión remitos-entregas (a3a). Va acá por la misma razón que la de arriba:
+                // UserSetupHelper/DemoSetupHelper corren SOLO este seeder. Queda APAGADA (no la
+                // asigna ningún setup). Para bases existentes: ExtencionRemitosEntregasSeeder.
+                'name' => 'Remitos y entregas',
+                'slug' => 'remitos_entregas',
+            ],
 
         ];
         foreach ($extencions as $extencion) {
