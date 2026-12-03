@@ -61,6 +61,9 @@ class PropiedadesDePdfInicializadasTest extends TestCase
         'ClientsPdf.php' => [],
         'CurrentAcount/NewPagoPdf.php' => [],
         'CurrentAcountPdf.php' => ['y_final_commerce_line'],
+        // Alta del 3/12/2026 (misión remitos-entregas): el PDF de remitos de entrega y de muestra.
+        // Entra con [] porque el escáner no encuentra propiedades leídas sin inicializar.
+        'DeliveryNotePdf.php' => [],
         'DepositMovementPdf.php' => [],
         'EtiquetaEnvioPdf.php' => [],
         // Alta del 1/10/2026 (misión diseno-pdf-configurable): el motor de cajas y la venta con
