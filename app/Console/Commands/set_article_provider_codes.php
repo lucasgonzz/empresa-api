@@ -78,8 +78,11 @@ class set_article_provider_codes extends Command
                 && $article->provider_id
             ) {
 
-                $article->providers()->attach($article->provider_id, [
-                    'provider_code' => $article->provider_code,
+                // syncWithoutDetaching inserta si no hay fila y actualiza si ya existe
+                // (por ejemplo la de un proveedor borrado, que la relación no devuelve),
+                // evitando el choque con el índice único uniq_article_provider.
+                $article->providers()->syncWithoutDetaching([
+                    $article->provider_id => ['provider_code' => $article->provider_code],
                 ]);
                 $this->comment('Agrego '.$article->id);
             }
