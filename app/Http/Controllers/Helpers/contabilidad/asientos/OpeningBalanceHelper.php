@@ -282,6 +282,27 @@ class OpeningBalanceHelper
             throw new \DomainException('Solo el dueño puede reabrir un período cerrado.', 403);
         }
 
+        // Un ejercicio cerrado no se reabre bajando fechas a mano: se reabre el ejercicio (con sus contraasientos).
+        if ($reopens) {
+
+            $closed = DB::table('accounting_fiscal_years')
+                ->where('user_id', $owner_id)->where('status', 'closed')
+                ->where('end_date', '>', is_null($new) ? '1900-01-01' : $new)
+                ->orderBy('end_date', 'DESC')->first();
+
+            if (!is_null($closed)) {
+                throw new \DomainException('El ejercicio del '.Carbon::parse($closed->start_date)->format('d/m/Y').' al '.Carbon::parse($closed->end_date)->format('d/m/Y').' está cerrado. Para cambiar esas fechas, reabrí el ejercicio.', 422);
+            }
+        }
+
+        // Historial: cada vez que el cierre de fechas se mueve queda una fila (quien, de que fecha a cual).
+        if ($new !== $current) {
+            DB::table('accounting_period_logs')->insert([
+                'user_id' => $owner_id, 'action' => $reopens ? 'unlock' : 'lock', 'locked_until_before' => $current, 'locked_until_after' => $new,
+                'employee_id' => $employee_id, 'created_at' => date('Y-m-d H:i:s'), 'updated_at' => date('Y-m-d H:i:s'),
+            ]);
+        }
+
         DB::table('accounting_settings')->where('id', $settings->id)->update([
             'locked_until'          => $new,
             'locked_by_employee_id' => $employee_id,

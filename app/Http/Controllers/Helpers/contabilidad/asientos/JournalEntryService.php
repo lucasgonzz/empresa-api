@@ -319,13 +319,14 @@ class JournalEntryService
     }
 
     /**
-     * Revierte un asiento: crea su contraasiento (renglones invertidos) y lo marca `reversed`.
+     * Revierte un asiento: crea su contraasiento (renglones invertidos) y lo marca `reversed`. Es publico
+     * porque la reapertura de un ejercicio (b2) anula con el los asientos del cierre; no cambia su comportamiento.
      *
      * @param \App\Models\JournalEntry $entry
      * @param \App\Models\AccountingSetting $settings
      * @return void
      */
-    protected static function reverse($entry, $settings)
+    public static function reverse($entry, $settings)
     {
         $date = substr((string) $entry->date, 0, 10);
         $description = 'Contraasiento de '.$entry->description;
