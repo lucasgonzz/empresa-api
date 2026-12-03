@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Helpers\article\precios;
 
 use App\Http\Controllers\Helpers\PriceTypeHelper;
+use App\Http\Controllers\Helpers\article\ArticlePriceTypeHelper;
 use App\Http\Controllers\Helpers\asistente_ia\MargenesPorListaIaHelper;
 use App\Models\Article;
 use App\Models\PriceType;
@@ -179,6 +180,11 @@ class PrecioPorListaEnMasivaHelper
         $pivot_anterior = self::foto_del_pivote($fila);
 
         if ($propiedad === 'percentage_gain') {
+            if ((int) ($fila->use_provider_margin ?? 0) === 1
+                && !is_null(ArticlePriceTypeHelper::provider_margin_percentage($model))) {
+                // La lista toma el porcentaje del proveedor. Ajustar el margen latente no cambiaría el precio.
+                return null;
+            }
 
             if ($operacion === 'set') {
                 $nuevo = round($valor, 2);
@@ -414,9 +420,12 @@ class PrecioPorListaEnMasivaHelper
      */
     public static function aplicar_precio_global_con_precio_final($model, array $form, $memoria = null)
     {
+        $provider_margin_preference = PrecioFinalEnMasivaHelper::explicit_provider_margin_preference($model, $memoria);
+        $preserve_margin = !is_null($provider_margin_preference);
+
         if ($form['key'] !== 'set_price') {
             // Aumentar / disminuir: sólo sobre un precio manual que existe y que el margen no anula.
-            if (is_null($model->price) || (float) $model->price <= 0 || PrecioFinalEnMasivaHelper::manda_el_margen($model, $memoria)) {
+            if (is_null($model->price) || (float) $model->price <= 0 || PrecioFinalEnMasivaHelper::manda_el_margen($model, $memoria, $provider_margin_preference)) {
                 return null;
             }
 
@@ -429,14 +438,17 @@ class PrecioPorListaEnMasivaHelper
         $sin_margen    = is_null($margen_antes) || (float) $margen_antes == 0.0;
 
         // Ya tenía ese precio manual y ningún margen: nada que cambiar.
-        if (!is_null($precio_antes) && $sin_margen && abs((float) $precio_antes - $nuevo) < self::TOLERANCIA) {
+        if (!is_null($precio_antes) && ($sin_margen || $preserve_margin)
+            && abs((float) $precio_antes - $nuevo) < self::TOLERANCIA) {
             return null;
         }
 
         // Sin margen propio, ¿lo seguiría mandando el del proveedor? Entonces el precio no persistiría.
-        $model->percentage_gain = null;
+        if (!$preserve_margin) {
+            $model->percentage_gain = null;
+        }
 
-        if (PrecioFinalEnMasivaHelper::manda_el_margen($model, $memoria)) {
+        if (PrecioFinalEnMasivaHelper::manda_el_margen($model, $memoria, $provider_margin_preference)) {
             $model->percentage_gain = $margen_antes;
 
             return false;
@@ -445,14 +457,19 @@ class PrecioPorListaEnMasivaHelper
         $model->price = $nuevo;
         $model->save();
 
-        return [
-            'prop_key'        => 'price',
-            'old_value'       => $precio_antes,
-            'new_value'       => $model->price,
-            'operation'       => 'set',
-            'form_key'        => $form['key'],
-            'margen_anterior' => $margen_antes,
+        $change = [
+            'prop_key'  => 'price',
+            'old_value' => $precio_antes,
+            'new_value' => $model->price,
+            'operation' => 'set',
+            'form_key'  => $form['key'],
         ];
+
+        if (!$preserve_margin) {
+            $change['margen_anterior'] = $margen_antes;
+        }
+
+        return $change;
     }
 
     /**

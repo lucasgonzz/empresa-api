@@ -255,7 +255,7 @@ class Article extends Model
          * (`article.price_types[].pivot.visible_en_tienda`) y para que la importación lo compare
          * contra lo guardado: sin esto nadie lo lee. Ver CatalogoPorListaHelper.
          */
-        return $this->belongsToMany(PriceType::class)->withPivot('percentage', 'price', 'final_price', 'previus_final_price', 'incluir_en_excel_para_clientes', 'setear_precio_final', 'precio_luego_de_recargos', 'monto_ganancia', 'visible_en_tienda');
+        return $this->belongsToMany(PriceType::class)->withPivot('percentage', 'price', 'final_price', 'previus_final_price', 'incluir_en_excel_para_clientes', 'setear_precio_final', 'precio_luego_de_recargos', 'monto_ganancia', 'visible_en_tienda', 'use_provider_margin');
     }
 
     function cart() {

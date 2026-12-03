@@ -467,7 +467,7 @@ class ArticleController extends Controller
 
         $model->addresses()->sync([]);
         
-        ArticlePriceTypeMonedaHelper::attach_price_type_monedas($model, $request->price_type_monedas);
+        ArticlePriceTypeMonedaHelper::attach_price_type_monedas($model, $request->price_type_monedas, null, $request->price_types);
 
         ArticlePriceTypeHelper::attach_price_types($model, $request->price_types);
 
@@ -547,7 +547,10 @@ class ArticleController extends Controller
             $article->provider_id
         ) {
 
-            $exist = $article->providers()->where('provider_id', $article->provider_id)->first();
+            // Se incluyen proveedores borrados (SoftDeletes): el vínculo puede existir en
+            // article_provider aunque el proveedor esté borrado, y un attach() chocaría
+            // con el índice único uniq_article_provider (error 500).
+            $exist = $article->providers()->withTrashed()->where('provider_id', $article->provider_id)->first();
 
             if ($exist) {
                 
@@ -741,7 +744,7 @@ class ArticleController extends Controller
         $foto_de_pivots  = ArticlePricesHelper::foto_de_pivots($model);
         $foto_de_monedas = ArticlePricesHelper::foto_de_monedas($model);
 
-        ArticlePriceTypeMonedaHelper::attach_price_type_monedas($model, $request->price_type_monedas);
+        ArticlePriceTypeMonedaHelper::attach_price_type_monedas($model, $request->price_type_monedas, null, $request->price_types);
         
         ArticlePriceTypeHelper::attach_price_types($model, $request->price_types);
 
