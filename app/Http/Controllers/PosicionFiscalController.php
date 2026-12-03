@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Exports\PosicionFiscalExport;
+use App\Http\Controllers\Helpers\contabilidad\ContabilidadRepository;
 use App\Http\Controllers\Helpers\contabilidad\PosicionFiscalExcelHelper;
 use App\Http\Controllers\Helpers\contabilidad\PosicionFiscalHelper;
 use App\Http\Controllers\Helpers\RangoFechasReporteHelper;
@@ -29,6 +30,14 @@ class PosicionFiscalController extends Controller
 {
     /** Tope de días del rango que se puede exportar a Excel (un año calendario, incluso bisiesto). */
     const MAX_DIAS_EXPORTACION = 366;
+
+    /**
+     * Tope de filas de detalle (las cinco hojas sumadas) que se exportan a Excel. Lo da la memoria:
+     * PhpSpreadsheet guarda cada celda en RAM, y con este número el libro entra con holgura en
+     * `memory_limit=128M` (medición en `.mision/` y en el informe de la misión). Se puede cambiar con
+     * `config('reportes.posicion_fiscal_max_filas_excel')`, que el test del 422 baja para no sembrar miles de filas.
+     */
+    const MAX_FILAS_EXCEL = 4000;
 
     /**
      * GET api/reportes/posicion-fiscal
@@ -141,6 +150,15 @@ class PosicionFiscalController extends Controller
 
         if (!is_null($resolucion['error'])) {
             return $this->respuesta_422($resolucion['error']['campo'], $resolucion['error']['mensaje']);
+        }
+
+        // Tope por cantidad de filas: se cuentan con las mismas queries que arman las hojas, ANTES de
+        // leer nada, y si el período es demasiado grande se rechaza en lugar de agotar la memoria.
+        $maximo_filas = (int) config('reportes.posicion_fiscal_max_filas_excel', self::MAX_FILAS_EXCEL);
+        $cantidad_filas = ContabilidadRepository::contar_filas_detalle_iva($user_id, $desde, $hasta, $resolucion['filtros_fiscales']);
+
+        if ($cantidad_filas > $maximo_filas) {
+            return $this->respuesta_422('rango', 'El período tiene '.$cantidad_filas.' operaciones: achicá el rango para exportarlo a Excel (máximo '.$maximo_filas.').');
         }
 
         $libro = PosicionFiscalExcelHelper::armar($user_id, $desde, $hasta, $resolucion['filtros_fiscales'], $resolucion['filtros']);

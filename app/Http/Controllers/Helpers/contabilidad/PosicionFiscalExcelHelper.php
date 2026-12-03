@@ -33,7 +33,7 @@ class PosicionFiscalExcelHelper
      * @param  string $hasta Y-m-d, inclusive.
      * @param  array $filtros_fiscales Los que entiende `ContabilidadRepository` (`moneda_operacion`, `punto_venta`, `cuit`).
      * @param  array $filtros_info Los que se informan en el Resumen (`moneda`, `punto_venta`, `cuit`).
-     * @return array<int, array> Hojas con `titulo`, `filas`, `negrita`, `importes` y `fusionar`.
+     * @return array<int, array> Hojas con `titulo`, `filas`, `negrita`, `columnas_importe`, `identificadores` y `fusionar`.
      */
     public static function armar($user_id, $desde, $hasta, $filtros_fiscales, $filtros_info)
     {
@@ -458,7 +458,7 @@ class PosicionFiscalExcelHelper
      */
     private static function hoja_vacia($titulo)
     {
-        return ['titulo' => $titulo, 'filas' => [], 'negrita' => [], 'importes' => [], 'fusionar' => [], 'identificadores' => []];
+        return ['titulo' => $titulo, 'filas' => [], 'negrita' => [], 'columnas_importe' => [], 'fusionar' => [], 'identificadores' => []];
     }
 
     /**
@@ -467,7 +467,7 @@ class PosicionFiscalExcelHelper
      * @param  array $hoja Hoja que se está armando (por referencia).
      * @param  array $celdas Valores de la fila (string, int, float o null).
      * @param  bool $negrita La fila va en negrita.
-     * @param  int[] $columnas_importe Columnas (desde 0) con formato de importe `#,##0.00`.
+     * @param  int[] $columnas_importe Columnas (desde 0) con formato de importe `#,##0.00` (se aplica a la columna entera de la hoja).
      * @param  bool $fusionar El texto de la primera celda se fusiona a lo ancho (títulos y avisos).
      * @return void
      */
@@ -485,8 +485,9 @@ class PosicionFiscalExcelHelper
             $hoja['fusionar'][] = $numero_fila;
         }
 
+        // El formato de importe es de la COLUMNA entera (no de cada celda): se anota la letra una vez.
         foreach ($columnas_importe as $columna) {
-            $hoja['importes'][] = Coordinate::stringFromColumnIndex($columna + 1).$numero_fila;
+            $hoja['columnas_importe'][Coordinate::stringFromColumnIndex($columna + 1)] = Coordinate::stringFromColumnIndex($columna + 1);
         }
     }
 

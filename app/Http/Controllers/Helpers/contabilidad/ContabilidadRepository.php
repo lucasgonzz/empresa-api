@@ -60,6 +60,12 @@ use Illuminate\Support\Facades\DB;
 class ContabilidadRepository
 {
     /**
+     * Cantidad de filas que se leen por vez al armar las hojas de detalle del Excel de la posición
+     * fiscal: el período no se carga entero en una sola consulta.
+     */
+    const TANDA_FILAS_EXCEL = 500;
+
+    /**
      * Normaliza el rango de fechas del período a Carbon, inclusive en ambos extremos (regla 03 del
      * prompt): `$desde` al inicio del día, `$hasta` al final del día.
      *
@@ -3600,11 +3606,13 @@ class ContabilidadRepository
      */
     public static function iva_debito_filas($user_id, $desde, $hasta, $filtros_fiscales = [])
     {
-        $rows = self::query_iva_debito($user_id, $desde, $hasta, $filtros_fiscales)
+        $filas = [];
+
+        self::query_iva_debito($user_id, $desde, $hasta, $filtros_fiscales)
             ->leftJoin('clients', 'clients.id', '=', 'sales.client_id')
             ->orderByRaw(FechaFiscalDeComprobanteHelper::expresion_sql().' ASC')
             ->orderBy('afip_tickets.id', 'ASC')
-            ->get([
+            ->select([
                 'afip_tickets.id',
                 DB::raw(FechaFiscalDeComprobanteHelper::expresion_sql().' as fecha'),
                 'afip_tickets.cbte_tipo',
@@ -3624,34 +3632,35 @@ class ContabilidadRepository
                 'afip_tickets.imp_op_ex_enviado',
                 'afip_tickets.importe_iva',
                 'afip_tickets.importe_total',
-            ]);
+            ])
+            ->chunk(self::TANDA_FILAS_EXCEL, function ($rows) use (&$filas) {
 
-        $filas = [];
+            foreach ($rows as $row) {
 
-        foreach ($rows as $row) {
+                $filas[] = [
+                    'id'               => $row->id,
+                    'fecha'            => substr((string) $row->fecha, 0, 10),
+                    'cbte_tipo'        => $row->cbte_tipo,
+                    'cbte_letra'       => $row->cbte_letra,
+                    'punto_venta'      => $row->punto_venta,
+                    'cbte_numero'      => $row->cbte_numero,
+                    'cae'              => $row->cae,
+                    'venta_id'         => $row->sale_id,
+                    'venta_num'        => $row->venta_num,
+                    'cliente'          => $row->cliente,
+                    'cuit_cliente'     => $row->cuit_cliente,
+                    'iva_cliente'      => $row->iva_cliente,
+                    'neto_gravado'     => is_null($row->imp_neto_enviado) ? null : (float) $row->imp_neto_enviado,
+                    'no_gravado'       => is_null($row->imp_tot_conc_enviado) ? null : (float) $row->imp_tot_conc_enviado,
+                    'exento'           => is_null($row->imp_op_ex_enviado) ? null : (float) $row->imp_op_ex_enviado,
+                    'iva'              => (float) $row->importe_iva,
+                    'total'            => (float) $row->importe_total,
+                    'moneda_id'        => $row->venta_moneda_id,
+                    'cotizacion'       => $row->venta_valor_dolar,
+                ];
+            }
 
-            $filas[] = [
-                'id'               => $row->id,
-                'fecha'            => substr((string) $row->fecha, 0, 10),
-                'cbte_tipo'        => $row->cbte_tipo,
-                'cbte_letra'       => $row->cbte_letra,
-                'punto_venta'      => $row->punto_venta,
-                'cbte_numero'      => $row->cbte_numero,
-                'cae'              => $row->cae,
-                'venta_id'         => $row->sale_id,
-                'venta_num'        => $row->venta_num,
-                'cliente'          => $row->cliente,
-                'cuit_cliente'     => $row->cuit_cliente,
-                'iva_cliente'      => $row->iva_cliente,
-                'neto_gravado'     => is_null($row->imp_neto_enviado) ? null : (float) $row->imp_neto_enviado,
-                'no_gravado'       => is_null($row->imp_tot_conc_enviado) ? null : (float) $row->imp_tot_conc_enviado,
-                'exento'           => is_null($row->imp_op_ex_enviado) ? null : (float) $row->imp_op_ex_enviado,
-                'iva'              => (float) $row->importe_iva,
-                'total'            => (float) $row->importe_total,
-                'moneda_id'        => $row->venta_moneda_id,
-                'cotizacion'       => $row->venta_valor_dolar,
-            ];
-        }
+            });
 
         return $filas;
     }
@@ -3668,12 +3677,14 @@ class ContabilidadRepository
      */
     public static function iva_notas_credito_filas($user_id, $desde, $hasta, $filtros_fiscales = [])
     {
-        $rows = self::query_iva_notas_credito($user_id, $desde, $hasta, $filtros_fiscales)
+        $filas = [];
+
+        self::query_iva_notas_credito($user_id, $desde, $hasta, $filtros_fiscales)
             ->leftJoin('sales as venta_origen', 'venta_origen.id', '=', 'afip_tickets.sale_nota_credito_id')
             ->leftJoin('clients', 'clients.id', '=', 'venta_origen.client_id')
             ->orderByRaw(FechaFiscalDeComprobanteHelper::expresion_sql().' ASC')
             ->orderBy('afip_tickets.id', 'ASC')
-            ->get([
+            ->select([
                 'afip_tickets.id',
                 DB::raw(FechaFiscalDeComprobanteHelper::expresion_sql().' as fecha'),
                 'afip_tickets.cbte_tipo',
@@ -3695,35 +3706,36 @@ class ContabilidadRepository
                 'afip_tickets.imp_op_ex_enviado',
                 'afip_tickets.importe_iva',
                 'afip_tickets.importe_total',
-            ]);
+            ])
+            ->chunk(self::TANDA_FILAS_EXCEL, function ($rows) use (&$filas) {
 
-        $filas = [];
+            foreach ($rows as $row) {
 
-        foreach ($rows as $row) {
+                $filas[] = [
+                    'id'                => $row->id,
+                    'fecha'             => substr((string) $row->fecha, 0, 10),
+                    'cbte_tipo'         => $row->cbte_tipo,
+                    'cbte_letra'        => $row->cbte_letra,
+                    'punto_venta'       => $row->punto_venta,
+                    'cbte_numero'       => $row->cbte_numero,
+                    'cae'               => $row->cae,
+                    'nota_credito_num'  => !empty($row->nota_credito_num) ? $row->nota_credito_num : $row->nota_credito_id,
+                    'venta_id'          => $row->sale_nota_credito_id,
+                    'venta_num'         => $row->venta_num,
+                    'cliente'           => $row->cliente,
+                    'cuit_cliente'      => $row->cuit_cliente,
+                    'iva_cliente'       => $row->iva_cliente,
+                    'neto_gravado'      => is_null($row->imp_neto_enviado) ? null : (float) $row->imp_neto_enviado,
+                    'no_gravado'        => is_null($row->imp_tot_conc_enviado) ? null : (float) $row->imp_tot_conc_enviado,
+                    'exento'            => is_null($row->imp_op_ex_enviado) ? null : (float) $row->imp_op_ex_enviado,
+                    'iva'               => (float) $row->importe_iva,
+                    'total'             => (float) $row->importe_total,
+                    'moneda_id'         => $row->nota_moneda_id,
+                    'cotizacion'        => $row->venta_valor_dolar,
+                ];
+            }
 
-            $filas[] = [
-                'id'                => $row->id,
-                'fecha'             => substr((string) $row->fecha, 0, 10),
-                'cbte_tipo'         => $row->cbte_tipo,
-                'cbte_letra'        => $row->cbte_letra,
-                'punto_venta'       => $row->punto_venta,
-                'cbte_numero'       => $row->cbte_numero,
-                'cae'               => $row->cae,
-                'nota_credito_num'  => !empty($row->nota_credito_num) ? $row->nota_credito_num : $row->nota_credito_id,
-                'venta_id'          => $row->sale_nota_credito_id,
-                'venta_num'         => $row->venta_num,
-                'cliente'           => $row->cliente,
-                'cuit_cliente'      => $row->cuit_cliente,
-                'iva_cliente'       => $row->iva_cliente,
-                'neto_gravado'      => is_null($row->imp_neto_enviado) ? null : (float) $row->imp_neto_enviado,
-                'no_gravado'        => is_null($row->imp_tot_conc_enviado) ? null : (float) $row->imp_tot_conc_enviado,
-                'exento'            => is_null($row->imp_op_ex_enviado) ? null : (float) $row->imp_op_ex_enviado,
-                'iva'               => (float) $row->importe_iva,
-                'total'             => (float) $row->importe_total,
-                'moneda_id'         => $row->nota_moneda_id,
-                'cotizacion'        => $row->venta_valor_dolar,
-            ];
-        }
+            });
 
         return $filas;
     }
@@ -3743,59 +3755,63 @@ class ContabilidadRepository
      */
     public static function iva_credito_filas($user_id, $desde, $hasta, $filtros_fiscales = [])
     {
-        $compras = self::query_iva_credito_compras($user_id, $desde, $hasta, $filtros_fiscales)
+        $filas = [];
+
+        // Las facturas de compra, leídas en tandas (no se carga todo el período de una vez).
+        self::query_iva_credito_compras($user_id, $desde, $hasta, $filtros_fiscales)
             ->with('provider_order.provider')
             ->withSum('provider_order_afip_ticket_ivas as neto_gravado', 'neto')
             ->orderBy('issued_at', 'ASC')
             ->orderBy('id', 'ASC')
-            ->get();
+            ->chunk(self::TANDA_FILAS_EXCEL, function ($compras) use (&$filas) {
 
-        $gastos = self::query_iva_credito_gastos($user_id, $desde, $hasta, $filtros_fiscales)
+                foreach ($compras as $compra) {
+
+                    $orden = $compra->provider_order;
+                    $proveedor = $orden ? $orden->provider : null;
+
+                    $filas[] = [
+                        'origen'      => 'Factura de compra',
+                        'fecha'       => substr((string) $compra->issued_at, 0, 10),
+                        'comprobante' => $compra->code,
+                        'proveedor'   => $proveedor ? $proveedor->name : $compra->emisor_razon_social,
+                        'cuit'        => !empty($compra->emisor_cuit) ? $compra->emisor_cuit : ($proveedor ? $proveedor->cuit : null),
+                        'numero'      => $orden ? (!empty($orden->num) ? $orden->num : $orden->id) : $compra->provider_order_id,
+                        'neto'        => is_null($compra->neto_gravado) ? null : (float) $compra->neto_gravado,
+                        'iva'         => (float) $compra->total_iva,
+                        'total'       => is_null($compra->total) ? null : (float) $compra->total,
+                        'moneda_id'   => $orden ? $orden->moneda_id : null,
+                        '_orden'      => 0,
+                        '_id'         => $compra->id,
+                    ];
+                }
+            });
+
+        // Los gastos con IVA, también en tandas.
+        self::query_iva_credito_gastos($user_id, $desde, $hasta, $filtros_fiscales)
             ->with('expense_concept')
             ->orderBy('created_at', 'ASC')
             ->orderBy('id', 'ASC')
-            ->get();
+            ->chunk(self::TANDA_FILAS_EXCEL, function ($gastos) use (&$filas) {
 
-        $filas = [];
+                foreach ($gastos as $gasto) {
 
-        foreach ($compras as $compra) {
-
-            $orden = $compra->provider_order;
-            $proveedor = $orden ? $orden->provider : null;
-
-            $filas[] = [
-                'origen'      => 'Factura de compra',
-                'fecha'       => substr((string) $compra->issued_at, 0, 10),
-                'comprobante' => $compra->code,
-                'proveedor'   => $proveedor ? $proveedor->name : $compra->emisor_razon_social,
-                'cuit'        => !empty($compra->emisor_cuit) ? $compra->emisor_cuit : ($proveedor ? $proveedor->cuit : null),
-                'numero'      => $orden ? (!empty($orden->num) ? $orden->num : $orden->id) : $compra->provider_order_id,
-                'neto'        => is_null($compra->neto_gravado) ? null : (float) $compra->neto_gravado,
-                'iva'         => (float) $compra->total_iva,
-                'total'       => is_null($compra->total) ? null : (float) $compra->total,
-                'moneda_id'   => $orden ? $orden->moneda_id : null,
-                '_orden'      => 0,
-                '_id'         => $compra->id,
-            ];
-        }
-
-        foreach ($gastos as $gasto) {
-
-            $filas[] = [
-                'origen'      => 'Gasto',
-                'fecha'       => substr((string) $gasto->created_at, 0, 10),
-                'comprobante' => 'Gasto #'.$gasto->id,
-                'proveedor'   => $gasto->expense_concept ? $gasto->expense_concept->name : null,
-                'cuit'        => null,
-                'numero'      => $gasto->id,
-                'neto'        => null,
-                'iva'         => (float) $gasto->importe_iva,
-                'total'       => is_null($gasto->amount) ? null : (float) $gasto->amount,
-                'moneda_id'   => $gasto->moneda_id,
-                '_orden'      => 1,
-                '_id'         => $gasto->id,
-            ];
-        }
+                    $filas[] = [
+                        'origen'      => 'Gasto',
+                        'fecha'       => substr((string) $gasto->created_at, 0, 10),
+                        'comprobante' => 'Gasto #'.$gasto->id,
+                        'proveedor'   => $gasto->expense_concept ? $gasto->expense_concept->name : null,
+                        'cuit'        => null,
+                        'numero'      => $gasto->id,
+                        'neto'        => null,
+                        'iva'         => (float) $gasto->importe_iva,
+                        'total'       => is_null($gasto->amount) ? null : (float) $gasto->amount,
+                        'moneda_id'   => $gasto->moneda_id,
+                        '_orden'      => 1,
+                        '_id'         => $gasto->id,
+                    ];
+                }
+            });
 
         usort($filas, function ($a, $b) {
             if ($a['fecha'] !== $b['fecha']) {
@@ -3822,6 +3838,48 @@ class ContabilidadRepository
      */
     public static function percepciones_iva_filas($user_id, $desde, $hasta, $filtros_fiscales = [])
     {
+        $filas = [];
+
+        self::query_percepciones_iva_filas($user_id, $desde, $hasta, $filtros_fiscales)
+            ->with('provider_order.provider')
+            ->orderBy('issued_at', 'ASC')
+            ->orderBy('id', 'ASC')
+            ->chunk(self::TANDA_FILAS_EXCEL, function ($compras) use (&$filas) {
+
+                foreach ($compras as $compra) {
+
+                    $orden = $compra->provider_order;
+                    $proveedor = $orden ? $orden->provider : null;
+
+                    $filas[] = [
+                        'fecha'       => substr((string) $compra->issued_at, 0, 10),
+                        'comprobante' => $compra->code,
+                        'proveedor'   => $proveedor ? $proveedor->name : $compra->emisor_razon_social,
+                        'cuit'        => !empty($compra->emisor_cuit) ? $compra->emisor_cuit : ($proveedor ? $proveedor->cuit : null),
+                        'numero'      => $orden ? (!empty($orden->num) ? $orden->num : $orden->id) : $compra->provider_order_id,
+                        'percepcion'  => (float) $compra->percepcion_iva,
+                        'total'       => is_null($compra->total) ? null : (float) $compra->total,
+                        'moneda_id'   => $orden ? $orden->moneda_id : null,
+                    ];
+                }
+            });
+
+        return $filas;
+    }
+
+    /**
+     * Query base de las percepciones de IVA del Excel: las facturas de compra con `percepcion_iva`
+     * distinta de cero del período (con el filtro de moneda de la compra). La usan las filas de la
+     * hoja y su conteo previo, para que los dos hablen del mismo universo.
+     *
+     * @param  int $user_id
+     * @param  string $desde
+     * @param  string $hasta
+     * @param  array $filtros_fiscales
+     * @return \Illuminate\Database\Eloquent\Builder
+     */
+    private static function query_percepciones_iva_filas($user_id, $desde, $hasta, $filtros_fiscales)
+    {
         list($desde, $hasta) = self::rango($desde, $hasta);
 
         $query = ProviderOrderAfipTicket::query()
@@ -3831,32 +3889,7 @@ class ContabilidadRepository
             ->where('issued_at', '<=', $hasta)
             ->where('percepcion_iva', '!=', 0);
 
-        $compras = self::aplicar_moneda_de_compra($query, $filtros_fiscales)
-            ->with('provider_order.provider')
-            ->orderBy('issued_at', 'ASC')
-            ->orderBy('id', 'ASC')
-            ->get();
-
-        $filas = [];
-
-        foreach ($compras as $compra) {
-
-            $orden = $compra->provider_order;
-            $proveedor = $orden ? $orden->provider : null;
-
-            $filas[] = [
-                'fecha'       => substr((string) $compra->issued_at, 0, 10),
-                'comprobante' => $compra->code,
-                'proveedor'   => $proveedor ? $proveedor->name : $compra->emisor_razon_social,
-                'cuit'        => !empty($compra->emisor_cuit) ? $compra->emisor_cuit : ($proveedor ? $proveedor->cuit : null),
-                'numero'      => $orden ? (!empty($orden->num) ? $orden->num : $orden->id) : $compra->provider_order_id,
-                'percepcion'  => (float) $compra->percepcion_iva,
-                'total'       => is_null($compra->total) ? null : (float) $compra->total,
-                'moneda_id'   => $orden ? $orden->moneda_id : null,
-            ];
-        }
-
-        return $filas;
+        return self::aplicar_moneda_de_compra($query, $filtros_fiscales);
     }
 
     /**
@@ -3872,6 +3905,49 @@ class ContabilidadRepository
      */
     public static function retenciones_iva_filas($user_id, $desde, $hasta, $filtros_fiscales = [])
     {
+        $filas = [];
+
+        self::query_retenciones_iva_filas($user_id, $desde, $hasta, $filtros_fiscales)
+            ->with('client', 'current_acount.credit_account')
+            ->orderBy('fecha', 'ASC')
+            ->orderBy('id', 'ASC')
+            ->chunk(self::TANDA_FILAS_EXCEL, function ($certificados) use (&$filas) {
+
+                foreach ($certificados as $certificado) {
+
+                    $cobro = $certificado->current_acount;
+
+                    $filas[] = [
+                        'fecha'            => substr((string) $certificado->fecha, 0, 10),
+                        'certificado'      => $certificado->numero_certificado,
+                        'cliente'          => $certificado->client ? $certificado->client->name : null,
+                        'cuit_cliente'     => $certificado->client ? $certificado->client->cuit : null,
+                        'regimen'          => $certificado->regimen,
+                        'base_imponible'   => is_null($certificado->base_imponible) ? null : (float) $certificado->base_imponible,
+                        'alicuota'         => is_null($certificado->alicuota) ? null : (float) $certificado->alicuota,
+                        'importe'          => (float) $certificado->importe,
+                        // Sin cobro (fila migrada) la retención cuenta como pesos.
+                        'moneda_id'        => $cobro ? $cobro->moneda_id : null,
+                    ];
+                }
+            });
+
+        return $filas;
+    }
+
+    /**
+     * Query base de las retenciones de IVA del Excel: los certificados de impuesto `iva` con importe
+     * distinto de cero del período (con el filtro de moneda del cobro). La usan las filas de la hoja
+     * y su conteo previo.
+     *
+     * @param  int $user_id
+     * @param  string $desde
+     * @param  string $hasta
+     * @param  array $filtros_fiscales
+     * @return \Illuminate\Database\Eloquent\Builder
+     */
+    private static function query_retenciones_iva_filas($user_id, $desde, $hasta, $filtros_fiscales)
+    {
         list($desde, $hasta) = self::rango($desde, $hasta);
 
         $query = RetencionSufrida::query()
@@ -3881,32 +3957,27 @@ class ContabilidadRepository
             ->whereDate('fecha', '<=', $hasta)
             ->where('importe', '!=', 0);
 
-        $certificados = self::aplicar_moneda_de_retencion($query, $filtros_fiscales)
-            ->with('client', 'current_acount.credit_account')
-            ->orderBy('fecha', 'ASC')
-            ->orderBy('id', 'ASC')
-            ->get();
+        return self::aplicar_moneda_de_retencion($query, $filtros_fiscales);
+    }
 
-        $filas = [];
-
-        foreach ($certificados as $certificado) {
-
-            $cobro = $certificado->current_acount;
-
-            $filas[] = [
-                'fecha'            => substr((string) $certificado->fecha, 0, 10),
-                'certificado'      => $certificado->numero_certificado,
-                'cliente'          => $certificado->client ? $certificado->client->name : null,
-                'cuit_cliente'     => $certificado->client ? $certificado->client->cuit : null,
-                'regimen'          => $certificado->regimen,
-                'base_imponible'   => is_null($certificado->base_imponible) ? null : (float) $certificado->base_imponible,
-                'alicuota'         => is_null($certificado->alicuota) ? null : (float) $certificado->alicuota,
-                'importe'          => (float) $certificado->importe,
-                // Sin cobro (fila migrada) la retención cuenta como pesos.
-                'moneda_id'        => $cobro ? $cobro->moneda_id : null,
-            ];
-        }
-
-        return $filas;
+    /**
+     * Cantidad TOTAL de filas de detalle que tendría el Excel de la posición fiscal (las cinco hojas de
+     * detalle sumadas), contada con las mismas queries que arman las filas y sin traerlas. El
+     * controlador la usa antes de generar el libro para rechazar un período demasiado grande.
+     *
+     * @param  int $user_id
+     * @param  string $desde
+     * @param  string $hasta
+     * @param  array $filtros_fiscales `moneda_operacion`, `punto_venta`, `cuit`.
+     * @return int
+     */
+    public static function contar_filas_detalle_iva($user_id, $desde, $hasta, $filtros_fiscales = [])
+    {
+        return self::query_iva_debito($user_id, $desde, $hasta, $filtros_fiscales)->count()
+            + self::query_iva_notas_credito($user_id, $desde, $hasta, $filtros_fiscales)->count()
+            + self::query_iva_credito_compras($user_id, $desde, $hasta, $filtros_fiscales)->count()
+            + self::query_iva_credito_gastos($user_id, $desde, $hasta, $filtros_fiscales)->count()
+            + self::query_percepciones_iva_filas($user_id, $desde, $hasta, $filtros_fiscales)->count()
+            + self::query_retenciones_iva_filas($user_id, $desde, $hasta, $filtros_fiscales)->count();
     }
 }
