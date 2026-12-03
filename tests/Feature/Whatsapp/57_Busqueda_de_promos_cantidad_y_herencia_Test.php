@@ -696,13 +696,14 @@ class Busqueda_de_promos_cantidad_y_herencia_Test extends TestCase
     }
 
     /**
-     * Si el agente nombra a la promo sin decir «mix» (palabra del nombre de una promo del negocio), la charla sigue
-     * siendo sobre mixes y el «4» hereda.
+     * Ronda 3: si el último mensaje del agente nombra a la promo («el de Ernesto») pero NO trae una palabra disparadora
+     * (mix, mixes, combo, promo…), la charla no cuenta como «sobre mixes» y el «4» NO hereda la capa: sin modo y sin
+     * bloque. (Antes de la ronda 3 este caso afirmaba lo contrario; el criterio por nombre de promo fue rechazado.)
      *
      * @group whatsapp
      * @test
      */
-    public function herencia_el_ultimo_mensaje_del_agente_nombra_la_promo()
+    public function herencia_el_nombre_de_la_promo_sin_disparadora_no_hereda()
     {
         $this->sembrar_promos_y_vinos(7);
         $this->encender();
@@ -715,7 +716,8 @@ class Busqueda_de_promos_cantidad_y_herencia_Test extends TestCase
             ['in', '4'],
         ]);
 
-        $this->assertStringContainsString(self::LINEA_ERNESTO_ON, $turno);
-        $this->assertStringContainsString($this->regla_qty_ok(4), $turno);
+        $this->assertStringNotContainsString(self::HEADER, $turno, 'Sin capa de promos.');
+        $this->assertStringNotContainsString('- Promo:', $turno);
+        $this->assertStringNotContainsString(self::NONE, $turno);
     }
 }
