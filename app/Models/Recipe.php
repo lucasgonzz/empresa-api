@@ -8,6 +8,17 @@ class Recipe extends Model
 {
     protected $guarded = [];
 
+    /**
+     * Conversiones de tipo de las columnas de rendimiento de la formula (formulas y produccion).
+     *
+     * @var array
+     */
+    protected $casts = [
+        'yield_amount'          => 'float',
+        'waste_percentage'      => 'float',
+        'fixed_cost_percentage' => 'float',
+    ];
+
     function scopeWithAll($query) {
         $query->with('article.images', 'articles.addresses', 'recipe_routes.articles.images', 'recipe_routes.recipe_route_type');
     }

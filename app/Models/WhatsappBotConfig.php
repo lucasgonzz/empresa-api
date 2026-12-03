@@ -71,6 +71,9 @@ class WhatsappBotConfig extends Model
         // truvari-envio-coherente v2). Se castea a booleano por el mismo motivo que los otros toggles: un '0'
         // string es truthy en PHP y prendería el filtro en TODOS los negocios.
         'derivar_cotizacion_envio' => 'boolean',
+        // Búsqueda estricta de mixes y promos de vinoteca en el agente (misión soporte-t190-m51). Se castea a booleano
+        // por el mismo motivo: un '0' string es truthy y prendería el modo en TODOS los negocios.
+        'ai_promos_search_enabled' => 'boolean',
         // Nota: `shipping_rule` (texto libre, nullable) es la regla de envío que escribe el dueño y el agente copia
         // tal cual (misión asistente-diario-20261128-envio). Es texto, así que no lleva cast; null = sin regla.
         // Nota: `sales_rule` (texto libre, nullable) es la regla de venta del comercio (ej. «vinos sólo por caja cerrada»);

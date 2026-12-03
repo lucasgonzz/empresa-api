@@ -192,6 +192,11 @@ class Catalogo_de_permisos_Test extends EmpresaTestCase
         'support.see_other_users_chats',
         // Mision lotes-formulas-remitos (a1): permiso nuevo de la extension de lotes y vencimientos.
         'lotes.index',
+        // Mision contabilidad-nucleo (b1): permisos nuevos de la extension de contabilidad.
+        'contabilidad.index',
+        'contabilidad.editar',
+        // Mision remitos-entregas (a3a): permiso nuevo para emitir remitos de muestra.
+        'remitos.muestras',
     ];
 
     protected function setUp(): void

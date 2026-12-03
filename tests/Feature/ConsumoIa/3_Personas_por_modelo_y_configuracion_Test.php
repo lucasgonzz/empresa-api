@@ -195,7 +195,7 @@ class Personas_por_modelo_y_configuracion_Test extends TestCase
         $filas = $respuesta['personas_modelos'];
 
         /* 🔴 El contrato, clave por clave y en orden. */
-        $this->assertEquals(self::CLAVES_DE_PERSONAS_MODELOS, array_keys($filas[0]));
+        $this->assertEquals(array_merge(self::CLAVES_DE_PERSONAS_MODELOS, ['rol']), array_keys($filas[0]));
 
         /*
          * Cuatro filas: la empleada el 10 con Claude, la empleada el 10 con DeepSeek, los
@@ -259,7 +259,7 @@ class Personas_por_modelo_y_configuracion_Test extends TestCase
                           ->json();
 
         $this->assertEquals(self::CLAVES_DE_DIAS, array_keys($respuesta['dias'][0]));
-        $this->assertEquals(self::CLAVES_DE_PERSONAS, array_keys($respuesta['personas'][0]));
+        $this->assertEquals(array_merge(self::CLAVES_DE_PERSONAS, ['rol']), array_keys($respuesta['personas'][0]));
 
         /*
          * 🔴 Tres filas en personas[], no cuatro: la empleada el 10 es UNA fila aunque haya usado

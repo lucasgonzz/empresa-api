@@ -49,6 +49,11 @@ class ProductionBatchMovementController extends Controller
 
         $batch = ProductionBatch::with('recipe', 'recipe_route.articles')->findOrFail($request->production_batch_id);
 
+        // Una orden de "Formulas y produccion" no se mueve por estados de V2.
+        if ((int) $batch->is_production_run === 1) {
+            return response()->json(['message' => 'Esta orden se anula desde Fórmulas y producción.'], 422);
+        }
+
         $result = ProductionBatchMovementHelper::preview_movement($batch, $request);
 
         return response()->json($result, 200);
@@ -77,6 +82,11 @@ class ProductionBatchMovementController extends Controller
         ], $this->mensajes_del_hacia_estado());
 
         $batch = ProductionBatch::with('recipe', 'recipe_route.articles')->findOrFail($request->production_batch_id);
+
+        // Una orden de "Formulas y produccion" no se mueve por estados de V2.
+        if ((int) $batch->is_production_run === 1) {
+            return response()->json(['message' => 'Esta orden se anula desde Fórmulas y producción.'], 422);
+        }
 
         $movement = ProductionBatchMovementHelper::create_movement($batch, $request, $this);
 

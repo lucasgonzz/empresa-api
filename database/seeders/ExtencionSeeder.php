@@ -515,6 +515,40 @@ class ExtencionSeeder extends Seeder
                 'name' => 'Lotes y vencimientos',
                 'slug' => 'lotes_vencimientos',
             ],
+            [
+                // Misión contabilidad-nucleo (b1). Va acá por la misma razón que la de arriba:
+                // UserSetupHelper/DemoSetupHelper corren SOLO este seeder. Queda APAGADA (no la
+                // asigna ningún setup). Para bases existentes: ExtencionContabilidadSeeder.
+                'name' => 'Contabilidad',
+                'slug' => 'contabilidad',
+            ],
+            [
+                // Mision formulas-produccion-lotes (a2a). Va aca por la misma razon que la de arriba:
+                // UserSetupHelper/DemoSetupHelper corren SOLO este seeder. Queda APAGADA (no la
+                // asigna ningun setup). Para bases existentes: ExtencionFormulasProduccionSeeder.
+                'name' => 'Fórmulas y producción',
+                'slug' => 'formulas_produccion',
+            ],
+            [
+                // Misión remitos-entregas (a3a). Va acá por la misma razón que la de arriba:
+                // UserSetupHelper/DemoSetupHelper corren SOLO este seeder. Queda APAGADA (no la
+                // asigna ningún setup). Para bases existentes: ExtencionRemitosEntregasSeeder.
+                'name' => 'Remitos y entregas',
+                'slug' => 'remitos_entregas',
+            ],
+            [
+                // Misión aviso-precio-compras (f1). Va acá por la misma razón que la de arriba:
+                // UserSetupHelper/DemoSetupHelper corren SOLO este seeder. Queda APAGADA (no la
+                // asigna ningún setup). Para bases existentes: ExtencionAvisoPrecioComprasSeeder.
+                'name' => 'Aviso de precio en compras',
+                'slug' => 'aviso_precio_compras',
+            ],
+            [
+                // Mision fce-mipyme: seguimiento de Facturas de Crédito MiPyME. Queda APAGADA (la prende el admin
+                // por cliente). Para bases existentes: ExtencionFceMipymeSeeder.
+                'name' => 'Facturas de crédito MiPyME',
+                'slug' => 'fce_mipyme',
+            ],
 
         ];
         foreach ($extencions as $extencion) {

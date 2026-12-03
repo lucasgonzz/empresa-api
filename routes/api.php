@@ -632,6 +632,9 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
     Route::get('price-type/{id}/habilitados-en-tienda', 'PriceTypeController@habilitados_en_tienda');
     Route::resource('price-type', 'PriceTypeController');
 
+    // Aviso de precio anterior vs nuevo al cargar una compra (misión aviso-precio-compras). Sólo lectura.
+    Route::post('provider-order/price-warnings', 'ProviderOrderPriceWarningController@index')
+        ->middleware('check_extencion_empresa:aviso_precio_compras');
     Route::resource('provider-order', 'ProviderOrderController');
     Route::post('provider-order/excel/import', 'ProviderOrderController@import_excel_articles');
     Route::get('provider-order/{id}/import-diff', 'ProviderOrderController@import_diff');
@@ -1624,6 +1627,84 @@ Route::middleware(['auth:sanctum', 'check_extencion_empresa:lotes_vencimientos']
     Route::put('article-lots/{id}', 'ArticleLotController@update');
 });
 
+// Contabilidad por partida doble (mision contabilidad-nucleo, b1), gateada por Sanctum + la extension
+// 'contabilidad' (ver ExtencionContabilidadSeeder). Las rutas fijas van antes de `{id}`.
+Route::middleware(['auth:sanctum', 'check_extencion_empresa:contabilidad'])->prefix('contabilidad')->group(function () {
+    Route::get('cuentas', 'AccountingAccountController@index');
+    Route::post('cuentas', 'AccountingAccountController@store');
+    Route::put('cuentas/{id}', 'AccountingAccountController@update');
+    Route::delete('cuentas/{id}', 'AccountingAccountController@destroy');
+    Route::get('roles', 'AccountingAccountController@roles');
+    Route::put('roles/{id}', 'AccountingAccountController@update_role');
+    Route::get('diario', 'AccountingReportController@diario');
+    Route::get('mayor', 'AccountingReportController@mayor');
+    Route::get('sumas-y-saldos', 'AccountingReportController@sumas_y_saldos');
+    Route::get('pendientes', 'AccountingReportController@pendientes');
+    Route::post('procesar', 'AccountingReportController@procesar');
+    Route::get('configuracion', 'AccountingSettingController@show');
+    Route::put('configuracion', 'AccountingSettingController@update');
+    Route::post('asientos', 'JournalEntryController@store');
+    Route::get('asientos/{id}', 'JournalEntryController@show');
+    Route::put('asientos/{id}', 'JournalEntryController@update');
+    Route::delete('asientos/{id}', 'JournalEntryController@destroy');
+    // Libros de IVA, TXT del Libro IVA Digital y posicion de IVA (mision contabilidad-libros-cierre, b2).
+    Route::get('libro-iva/ventas', 'AccountingVatBookController@sales');
+    Route::get('libro-iva/compras', 'AccountingVatBookController@purchases');
+    Route::put('libro-iva/compras/documento', 'AccountingVatBookController@update_document');
+    Route::get('libro-iva/{libro}/txt', 'AccountingVatBookController@txt');
+    Route::get('posicion-iva', 'AccountingVatBookController@position');
+    // Estados contables y ejercicios (mision contabilidad-libros-cierre, b2).
+    Route::get('estado-de-resultados', 'AccountingStatementController@income');
+    Route::get('balance', 'AccountingStatementController@balance');
+    Route::get('ejercicios', 'AccountingFiscalYearController@index');
+    Route::put('ejercicios/{id}', 'AccountingFiscalYearController@update');
+    Route::get('ejercicios/{id}/vista-previa', 'AccountingFiscalYearController@preview');
+    Route::post('ejercicios/{id}/cerrar', 'AccountingFiscalYearController@close');
+    Route::post('ejercicios/{id}/reabrir', 'AccountingFiscalYearController@reopen');
+});
+
+// Formulas y produccion (mision formulas-produccion-lotes, a2a), gateado por Sanctum + la extension
+// 'formulas_produccion' (ver ExtencionFormulasProduccionSeeder). Las rutas fijas (`preview-cost`,
+// `preview`) van antes de `{id}` para que no las capture el comodin.
+Route::middleware(['auth:sanctum', 'check_extencion_empresa:formulas_produccion'])->group(function () {
+    Route::get('formulas', 'FormulaController@index');
+    Route::post('formulas', 'FormulaController@store');
+    Route::post('formulas/preview-cost', 'FormulaController@preview_cost');
+    Route::post('formulas/{id}/use-cost', 'FormulaController@use_cost');
+    Route::get('formulas/{id}', 'FormulaController@show');
+    Route::put('formulas/{id}', 'FormulaController@update');
+    Route::get('production-runs', 'ProductionRunController@index');
+    Route::post('production-runs', 'ProductionRunController@store');
+    Route::post('production-runs/preview', 'ProductionRunController@preview');
+    Route::post('production-runs/{id}/cancel', 'ProductionRunController@cancel');
+    Route::get('production-runs/{id}', 'ProductionRunController@show');
+});
+
+// Remitos y entregas (mision remitos-entregas, a3a), gateado por Sanctum + la extension 'remitos_entregas'
+// (ver ExtencionRemitosEntregasSeeder). Las rutas fijas (`pending-sales`, `sale/{sale_id}`) van antes de
+// `{id}` para que no las capture el comodin. El PDF del remito vive en `routes/web.php`.
+Route::middleware(['auth:sanctum', 'check_extencion_empresa:remitos_entregas'])->group(function () {
+    Route::get('delivery-notes', 'DeliveryNoteController@index');
+    Route::get('delivery-notes/pending-sales', 'DeliveryNoteController@pending_sales');
+    Route::get('delivery-notes/sale/{sale_id}', 'DeliveryNoteController@sale');
+    // Factura agrupada de remitos (mision remitos-factura-agrupada, a3b): rutas fijas antes de `{id}`.
+    Route::get('delivery-notes/invoiceable', 'DeliveryNoteController@invoiceable');
+    Route::post('delivery-notes/invoice/preview', 'DeliveryNoteController@invoice_preview');
+    Route::post('delivery-notes/invoice', 'DeliveryNoteController@invoice');
+    Route::post('delivery-notes', 'DeliveryNoteController@store');
+    Route::post('delivery-notes/{id}/annul', 'DeliveryNoteController@annul');
+    Route::get('delivery-notes/{id}', 'DeliveryNoteController@show');
+});
+
+// FCE MiPyME con seguimiento (mision fce-mipyme), gateado por Sanctum + la extension 'fce_mipyme'
+// (ver ExtencionFceMipymeSeeder). `summary` va antes de `{id}`. No hay alta manual: las filas nacen de las FCE autorizadas.
+Route::middleware(['auth:sanctum', 'check_extencion_empresa:fce_mipyme'])->group(function () {
+    Route::get('fce-trackings', 'FceTrackingController@index');
+    Route::get('fce-trackings/summary', 'FceTrackingController@summary');
+    Route::get('fce-trackings/{id}', 'FceTrackingController@show');
+    Route::put('fce-trackings/{id}', 'FceTrackingController@update');
+});
+
 // Motor de ofertas por cliente, gateado por Sanctum + 'motor_de_ofertas' (ExtencionMotorDeOfertasSeeder).
 // 🔴 POST client-offer es el ÚNICO escritor de client_offers, la tabla que LEE LA TIENDA por SQL.
 Route::middleware(['auth:sanctum', 'check_extencion_empresa:motor_de_ofertas'])->group(function () {
@@ -1883,6 +1964,9 @@ Route::middleware('admin.api.key')
         // carga compras, gastos y pagos y no puede quedar abierto. Y el gate de la extensión
         // agentes_ia va a mano, porque admin-sync no pasa por auth:sanctum.
         Route::post('asistente/mensajes', 'AdminSync\\AsistenteController@mensajes');
+        // Misión asistente-empleados (3/12/2026): el turno de un EMPLEADO del comercio por WhatsApp. Ruta
+        // NUEVA a propósito: un empresa viejo contesta 404 y nunca corre el turno como el dueño.
+        Route::post('asistente/empleados/mensajes', 'AdminSync\\AsistenteController@mensajes_de_empleado');
         Route::get('asistente/disponibilidad', 'AdminSync\\AsistenteController@disponibilidad');
         Route::get('asistente/mensajes/{id}', 'AdminSync\\AsistenteController@mostrar_mensaje');
         Route::post('asistente/mensajes/{id}/liberar-entrega', 'AdminSync\\AsistenteController@liberar_entrega');

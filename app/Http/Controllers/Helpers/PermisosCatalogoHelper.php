@@ -88,6 +88,8 @@ class PermisosCatalogoHelper
                     una nota de crédito que quedó sin CAE).
                 */
                 'comprobantes.index'                            => 'Ver Comprobantes (notas de crédito y pagos de clientes)',
+                // Misión remitos-entregas (a3a): deja emitir remitos de muestra. Standalone: PermissionRemitosMuestrasSeeder.
+                'remitos.muestras'                              => 'Emitir remitos de muestra',
             ],
 
             'Artículos (Listado)' => [
@@ -248,6 +250,16 @@ class PermisosCatalogoHelper
                 'production_movement.delete'                    => 'Eliminar movimientos de producción (módulo viejo)',
             ],
 
+            /*
+                Contabilidad por partida doble (misión contabilidad-nucleo, b1). `contabilidad.index` abre
+                el item de menú y los libros; `contabilidad.editar` deja cargar asientos manuales, tocar el
+                plan de cuentas y cerrar períodos. Standalone para bases existentes: PermissionContabilidadSeeder.
+            */
+            'Contabilidad' => [
+                'contabilidad.index'                            => 'Entrar a Contabilidad (libro diario, mayor, sumas y saldos)',
+                'contabilidad.editar'                           => 'Contabilidad: cargar asientos, editar el plan de cuentas y cerrar períodos',
+            ],
+
             'Configuración (ABM)' => [
                 'abm'                                           => 'Usar el módulo ABM (categorías, marcas, precios, etc.)',
             ],
@@ -327,6 +339,7 @@ class PermisosCatalogoHelper
         ['/^road_map\./',                                   'envio envios reparto entrega logistica'],
         ['/^order\.|^buyer\.|^cupon\.|^mercado_libre\./',   'ecommerce web online tienda pedidos'],
         ['/^produccion|^recipe|^order_production|^production_movement/', 'fabricar receta elaborar'],
+        ['/^contabilidad\./',                              'asientos libro diario mayor balance sumas y saldos plan de cuentas contador cierre de periodo'],
         ['/^abm$/',                                         'configuracion ajustes categorias marcas listas de precios'],
     ];
 

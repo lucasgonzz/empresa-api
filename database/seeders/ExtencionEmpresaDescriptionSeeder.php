@@ -132,11 +132,46 @@ class ExtencionEmpresaDescriptionSeeder extends Seeder
     {
         return [
             [
+                // Misión aviso-precio-compras (f1): la descripción vive en el seeder standalone.
+                'slug'        => 'aviso_precio_compras',
+                'modulo'      => 'Compras y proveedores',
+                'en_desuso'   => false,
+                'description' => ExtencionAvisoPrecioComprasSeeder::DESCRIPCION,
+            ],
+            [
+                // Misión fce-mipyme: la descripción vive en el seeder standalone.
+                'slug'        => 'fce_mipyme',
+                'modulo'      => 'Ventas y comprobantes',
+                'en_desuso'   => false,
+                'description' => ExtencionFceMipymeSeeder::DESCRIPCION,
+            ],
+            [
+                // Misión remitos-entregas (a3a): la descripción vive en el seeder standalone.
+                'slug'        => 'remitos_entregas',
+                'modulo'      => 'Ventas y comprobantes',
+                'en_desuso'   => false,
+                'description' => ExtencionRemitosEntregasSeeder::DESCRIPCION,
+            ],
+            [
+                // Misión formulas-produccion-lotes (a2a): la descripción vive en el seeder standalone.
+                'slug'        => 'formulas_produccion',
+                'modulo'      => 'Produccion y depositos',
+                'en_desuso'   => false,
+                'description' => ExtencionFormulasProduccionSeeder::DESCRIPCION,
+            ],
+            [
                 // Misión lotes-formulas-remitos (a1): la descripción vive en el seeder standalone.
                 'slug'        => 'lotes_vencimientos',
                 'modulo'      => 'Produccion y depositos',
                 'en_desuso'   => false,
                 'description' => ExtencionLotesVencimientosSeeder::DESCRIPCION,
+            ],
+            [
+                // Misión contabilidad-nucleo (b1): la descripción vive en el seeder standalone.
+                'slug'        => 'contabilidad',
+                'modulo'      => 'Contabilidad',
+                'en_desuso'   => false,
+                'description' => ExtencionContabilidadSeeder::DESCRIPCION,
             ],
             [
                 'slug' => \App\Http\Controllers\Helpers\VehicleCompatibilityHelper::EXTENSION,
