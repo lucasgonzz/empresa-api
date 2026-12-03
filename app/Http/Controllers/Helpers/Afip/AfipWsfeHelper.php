@@ -1307,18 +1307,15 @@ class AfipWsfeHelper extends Controller
         return null;
     }
 
+    /**
+     * Opcionales de ARCA de la FCE: CBU/alias de la razón social emisora y opción SCA.
+     * Sin CBU cargado lanza excepción (nunca se manda un CBU ajeno).
+     *
+     * @return array|null null si el comprobante no es FCE.
+     */
     function getOpcionales() {
         if ($this->getTipoCbte() > 200) {
-            return [
-                [
-                    'Id'    => '2101',
-                    'Valor' => '0070177420000002704140',
-                ],
-                [
-                    'Id'    => 27,
-                    'Valor' => 'SCA',
-                ],
-            ];
+            return FceCbuHelper::opcionales($this->afip_ticket->afip_information);
         }
         return null;
     }
