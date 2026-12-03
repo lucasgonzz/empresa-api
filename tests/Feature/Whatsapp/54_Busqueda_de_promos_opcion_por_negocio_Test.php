@@ -797,10 +797,23 @@ class Busqueda_de_promos_opcion_por_negocio_Test extends TestCase
         $this->postJson($ruta, [self::COLUMNA => false])->assertStatus(200);
         $this->assertFalse((bool) $this->config->fresh()->{self::COLUMNA}, 'Con false la opción queda apagada.');
         $this->assertSame(false, $this->getJson($ruta)->json('model.' . self::COLUMNA));
+    }
+
+    /**
+     * CA12 — Un empleado (no dueño) recibe 403 al intentar prender la opción y la columna no cambia. Va en su propio test
+     * con UNA sola request: el guard `sanctum` conserva el primer usuario resuelto dentro de un mismo test, así que un
+     * `actingAs` posterior al de otro usuario no cambiaría de identidad.
+     *
+     * @group whatsapp
+     * @test
+     */
+    public function ca12_un_empleado_no_puede_cambiar_la_opcion()
+    {
+        $this->exigir_columna();
 
         // Un empleado no es dueño: 403 y no cambia.
         $this->actingAs($this->empleado, 'web');
-        $this->putJson($ruta, [self::COLUMNA => true])->assertStatus(403);
+        $this->putJson('api/whatsapp-bot/config', [self::COLUMNA => true])->assertStatus(403);
         $this->assertFalse((bool) $this->config->fresh()->{self::COLUMNA}, 'El empleado no puede prender la opción.');
     }
 }
