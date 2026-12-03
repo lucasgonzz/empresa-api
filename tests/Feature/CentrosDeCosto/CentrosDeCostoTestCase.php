@@ -582,6 +582,23 @@ abstract class CentrosDeCostoTestCase extends ContabilidadTestCase
     }
 
     /**
+     * Estado de resultados por el endpoint real (`GET api/contabilidad/estado-de-resultados`). Lo usa
+     * `8_Resultados_por_centro_Test`: el helper vive en LibrosYCierreTestCase y esta base no lo hereda.
+     *
+     * @param string $desde
+     * @param string $hasta
+     * @return array
+     */
+    protected function estado_de_resultados($desde, $hasta)
+    {
+        $respuesta = $this->getJson('api/contabilidad/estado-de-resultados?desde='.$desde.'&hasta='.$hasta);
+
+        $respuesta->assertStatus(200);
+
+        return $respuesta->json();
+    }
+
+    /**
      * Ejecuta un bloque con un listener de SQL y devuelve las sentencias que vio.
      *
      * @param callable $bloque
