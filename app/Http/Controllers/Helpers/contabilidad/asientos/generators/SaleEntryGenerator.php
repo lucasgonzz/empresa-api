@@ -57,7 +57,9 @@ class SaleEntryGenerator
         $surplus = 0.0;
 
         if ($has_current_account) {
-            $debit_lines[] = ['receivables', $total, null, null];
+            // Cuenta corriente en moneda extranjera: la linea referencia la cuenta para valuar la deuda viva.
+            $credit_account_id = $currency_id ? DB::table('current_acounts')->where('sale_id', $sale->id)->value('credit_account_id') : null;
+            $debit_lines[] = ['receivables', $total, $credit_account_id ? 'credit_account' : null, $credit_account_id ? $credit_account_id : null];
         } else {
             $paid = 0.0;
 

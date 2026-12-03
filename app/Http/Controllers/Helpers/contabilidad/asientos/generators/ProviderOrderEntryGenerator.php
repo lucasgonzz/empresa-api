@@ -43,7 +43,22 @@ class ProviderOrderEntryGenerator
         $draft = new EntryDraft(PaymentRowsResolver::date_of($order->created_at), 'Compra N° '.$number);
 
         $draft->add_line('inventory', $total, 0);
-        $draft->add_line((int) $order->generate_current_acount === 1 ? 'payables' : 'cash_to_classify', 0, $total);
+        if ((int) $order->generate_current_acount === 1) {
+
+            // En moneda extranjera la linea referencia la cuenta corriente y guarda moneda y cotizacion:
+            // con eso se valua la deuda viva al pagar (diferencias de cambio).
+            $credit_account_id = ((int) $order->moneda_id > 1)
+                ? DB::table('current_acounts')->where('provider_order_id', $order->id)->value('credit_account_id')
+                : null;
+
+            $draft->add_line('payables', 0, $total, $credit_account_id ? 'credit_account' : null, $credit_account_id ? $credit_account_id : null);
+
+            if ((int) $order->moneda_id > 1) {
+                $draft->with_currency_on_last_line((int) $order->moneda_id, $rate, (float) $order->total);
+            }
+        } else {
+            $draft->add_line('cash_to_classify', 0, $total);
+        }
 
         return $draft;
     }

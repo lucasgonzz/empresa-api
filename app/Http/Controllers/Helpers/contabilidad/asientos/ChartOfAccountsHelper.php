@@ -211,11 +211,56 @@ class ChartOfAccountsHelper
             $map = self::roles_map($owner_id);
         }
 
+        // La cuenta de diferencias de cambio nace la primera vez que hace falta (no es parte del plan base).
+        if (!isset($map[$key]) && $role === 'exchange_difference') {
+            return self::create_exchange_difference_account($owner_id);
+        }
+
         if (!isset($map[$key])) {
             throw new \DomainException('Falta la cuenta contable del rol "'.$role.'" en "A qué cuenta va cada operación".');
         }
 
         return $map[$key];
+    }
+
+    /**
+     * Crea la cuenta de resultado "Diferencias de cambio" (bajo Egresos) con su rol. Ganancia al haber y
+     * perdida al debe.
+     *
+     * @param int $owner_id
+     * @return int  Id de la cuenta.
+     */
+    protected static function create_exchange_difference_account($owner_id)
+    {
+        $parent = AccountingAccount::where('user_id', $owner_id)->where('code', '5')->first();
+
+        $number = 5;
+        $codes = AccountingAccount::where('user_id', $owner_id)->where('code', 'like', '5.%')->pluck('code')->all();
+
+        while (in_array('5.'.$number, $codes, true)) {
+            $number++;
+        }
+
+        $account = AccountingAccount::create([
+            'user_id'     => $owner_id,
+            'code'        => '5.'.$number,
+            'name'        => 'Diferencias de cambio',
+            'type'        => 'expense',
+            'parent_id'   => is_null($parent) ? null : $parent->id,
+            'is_postable' => 1,
+            'is_active'   => 1,
+            'is_system'   => 1,
+        ]);
+
+        AccountingAccountRole::create([
+            'user_id'               => $owner_id,
+            'role'                  => 'exchange_difference',
+            'accounting_account_id' => $account->id,
+        ]);
+
+        self::$roles_memo[$owner_id][self::key('exchange_difference', null, null)] = (int) $account->id;
+
+        return (int) $account->id;
     }
 
     /**

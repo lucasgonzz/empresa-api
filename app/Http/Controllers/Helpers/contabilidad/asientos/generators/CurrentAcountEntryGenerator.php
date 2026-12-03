@@ -173,29 +173,45 @@ class CurrentAcountEntryGenerator
             }
         }
 
-        // Lo que se cancela de la cuenta: en pesos, el haber; en otra moneda, lo que realmente entro o
-        // salio (si no hay medios, el haber a la cotizacion).
         if ($currency > 1) {
+
             if (count($rows) === 0 && is_null($rate)) {
                 throw new \DomainException($label.' está en dólares y no hay una cotización del dólar registrada a su fecha');
             }
 
-            $total = count($rows) > 0 ? round($paid, 2) : round($haber * $rate, 2);
-        } else {
-            $total = max($haber, round($paid, 2));
+            // Pesos que realmente entraron o salieron (sin medios de pago, el haber a la cotizacion).
+            $paid_pesos = count($rows) > 0 ? round($paid, 2) : round($haber * $rate, 2);
+
+            if (count($rows) === 0) {
+                $draft->add_line($is_client ? 'collections_in_transit' : 'cash', $is_client ? $paid_pesos : 0, $is_client ? 0 : $paid_pesos);
+            }
+
+            // La deuda se cancela al valor promedio en pesos de la deuda viva de esa cuenta corriente.
+            $role = $is_client ? 'receivables' : 'payables';
+            $settled = self::settled_value($owner_id, $role, $movement, $haber, $paid_pesos);
+
+            if ($is_client) {
+                $draft->add_line('receivables', 0, $settled, 'credit_account', $movement->credit_account_id);
+            } else {
+                $draft->add_line('payables', $settled, 0, 'credit_account', $movement->credit_account_id);
+            }
+
+            $draft->with_currency_on_last_line($currency, round($settled / $haber, 6), $haber);
+
+            self::add_exchange_difference($draft, $is_client ? $paid_pesos - $settled : $settled - $paid_pesos);
+
+            return $draft;
         }
 
+        $total = max($haber, round($paid, 2));
+
         // Lo que los medios no explican (cuenta en pesos).
-        if ($currency <= 1 && $haber - $paid > 0.005) {
+        if ($haber - $paid > 0.005) {
             if ($is_client) {
                 $draft->add_line('collections_in_transit', round($haber - $paid, 2), 0);
             } else {
                 $draft->add_line('cash', 0, round($haber - $paid, 2));
             }
-        }
-
-        if ($currency > 1 && count($rows) === 0) {
-            $draft->add_line($is_client ? 'collections_in_transit' : 'cash', $is_client ? $total : 0, $is_client ? 0 : $total);
         }
 
         if ($is_client) {
@@ -204,12 +220,73 @@ class CurrentAcountEntryGenerator
             $draft->add_line('payables', $total, 0);
         }
 
-        if ($currency > 1) {
-            // Cotizacion efectiva: la de los medios de pago cuando el movimiento no tiene otra.
-            $draft->with_currency_on_last_line($currency, is_null($rate) ? round($total / $haber, 6) : $rate, $haber);
+        return $draft;
+    }
+
+    /**
+     * Valor en pesos con que se cancela una cuenta corriente en moneda extranjera: el valor promedio de la
+     * deuda viva de esa cuenta (saldo en pesos / saldo en moneda, de los renglones que ya guardan moneda y
+     * cotizacion) por lo que se cancela. Solo cuentan los asientos generados ANTES del primero de este
+     * documento, asi regenerarlo no cambia el resultado. Sin deuda viva con que promediar, se cancela por
+     * lo que entro (no hay diferencia).
+     *
+     * @param int $owner_id
+     * @param string $role  receivables | payables.
+     * @param object $movement  Movimiento que cancela (su cuenta y su id).
+     * @param float $currency_amount  Importe que se cancela, en la moneda de la cuenta.
+     * @param float $fallback  Valor en pesos si no hay deuda viva.
+     * @return float
+     */
+    protected static function settled_value($owner_id, $role, $movement, $currency_amount, $fallback)
+    {
+        if (empty($movement->credit_account_id)) {
+            return round($fallback, 2);
         }
 
-        return $draft;
+        $own_first = DB::table('journal_entries')
+            ->where('user_id', $owner_id)->where('source_type', 'current_acounts')->where('source_id', $movement->id)->min('id');
+
+        $query = DB::table('journal_entry_lines as l')
+            ->join('journal_entries as e', 'e.id', '=', 'l.journal_entry_id')
+            ->where('e.user_id', $owner_id)
+            ->where('l.role', $role)
+            ->where('l.reference_type', 'credit_account')
+            ->where('l.reference_id', $movement->credit_account_id)
+            ->whereNotNull('l.currency_amount');
+
+        if (!is_null($own_first)) {
+            $query->where('e.id', '<', $own_first);
+        }
+
+        $sums = $query->selectRaw('COALESCE(SUM(l.debit), 0) as debit, COALESCE(SUM(l.credit), 0) as credit, COALESCE(SUM(CASE WHEN l.debit > 0 THEN l.currency_amount ELSE -l.currency_amount END), 0) as currency')->first();
+
+        $sign = $role === 'receivables' ? 1 : -1;
+        $pesos_balance = $sign * ((float) $sums->debit - (float) $sums->credit);
+        $currency_balance = $sign * (float) $sums->currency;
+
+        if ($currency_balance <= 0.005 || $pesos_balance <= 0) {
+            return round($fallback, 2);
+        }
+
+        return round($currency_amount * ($pesos_balance / $currency_balance), 2);
+    }
+
+    /**
+     * Agrega la linea de "Diferencias de cambio": ganancia (positiva) al haber, perdida (negativa) al debe.
+     *
+     * @param \App\Http\Controllers\Helpers\contabilidad\asientos\EntryDraft $draft
+     * @param float $gain
+     * @return void
+     */
+    protected static function add_exchange_difference($draft, $gain)
+    {
+        $gain = round($gain, 2);
+
+        if ($gain > 0) {
+            $draft->add_line('exchange_difference', 0, $gain);
+        } elseif ($gain < 0) {
+            $draft->add_line('exchange_difference', abs($gain), 0);
+        }
     }
 
     /**
@@ -237,10 +314,18 @@ class CurrentAcountEntryGenerator
         $draft = new EntryDraft($date, 'Nota de crédito N° '.$movement->id);
 
         $draft->add_line('sales', $total, 0);
-        $draft->add_line(empty($movement->client_id) ? 'cash_to_classify' : 'receivables', 0, $total);
 
         if ($currency > 1) {
-            $draft->with_currency_on_last_line($currency, $rate, $haber);
+
+            // La deuda se cancela al valor promedio de la cuenta; la diferencia va a "Diferencias de cambio".
+            $settled = self::settled_value($owner_id, 'receivables', $movement, $haber, $total);
+
+            $draft->add_line('receivables', 0, $settled, 'credit_account', $movement->credit_account_id);
+            $draft->with_currency_on_last_line($currency, round($settled / $haber, 6), $haber);
+
+            self::add_exchange_difference($draft, $total - $settled);
+        } else {
+            $draft->add_line(empty($movement->client_id) ? 'cash_to_classify' : 'receivables', 0, $total);
         }
 
         $cost = CostOfSalesCalculator::for_credit_note($movement->id, $owner_id);
@@ -273,12 +358,20 @@ class CurrentAcountEntryGenerator
 
         $draft = new EntryDraft($date, 'Nota de crédito de proveedor N° '.$movement->id);
 
-        $draft->add_line('payables', $total, 0);
-
         if ($currency > 1) {
-            $draft->with_currency_on_last_line($currency, $rate, $haber);
+
+            $settled = self::settled_value($owner_id, 'payables', $movement, $haber, $total);
+
+            $draft->add_line('payables', $settled, 0, 'credit_account', $movement->credit_account_id);
+            $draft->with_currency_on_last_line($currency, round($settled / $haber, 6), $haber);
+            $draft->add_line('inventory', 0, $total);
+
+            self::add_exchange_difference($draft, $settled - $total);
+
+            return $draft;
         }
 
+        $draft->add_line('payables', $total, 0);
         $draft->add_line('inventory', 0, $total);
 
         return $draft;
@@ -308,14 +401,14 @@ class CurrentAcountEntryGenerator
         $draft = new EntryDraft($date, 'Nota de débito N° '.$movement->id);
 
         if ($is_client) {
-            $draft->add_line('receivables', $amount, 0);
+            $draft->add_line('receivables', $amount, 0, $currency > 1 ? 'credit_account' : null, $currency > 1 ? $movement->credit_account_id : null);
             if ($currency > 1) {
                 $draft->with_currency_on_last_line($currency, $rate, $debe);
             }
             $draft->add_line('current_account_adjustments', 0, $amount);
         } else {
             $draft->add_line('current_account_adjustments', $amount, 0);
-            $draft->add_line('payables', 0, $amount);
+            $draft->add_line('payables', 0, $amount, $currency > 1 ? 'credit_account' : null, $currency > 1 ? $movement->credit_account_id : null);
             if ($currency > 1) {
                 $draft->with_currency_on_last_line($currency, $rate, $debe);
             }
