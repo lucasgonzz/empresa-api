@@ -7,6 +7,7 @@ use App\Http\Controllers\Helpers\Afip\AfipWsfeHelper;
 use App\Http\Controllers\Helpers\Afip\TransporteDeFacturaHelper;
 use App\Models\AfipInformation;
 use App\Models\AfipTicket;
+use App\Models\Article;
 use App\Models\AfipTipoComprobante;
 use App\Models\Client;
 use App\Models\IvaCondition;
@@ -58,7 +59,7 @@ class Fce_Usa_El_Cbu_De_La_Razon_Social_Test extends EmpresaTestCase
     protected function ticket($emisor, $codigo)
     {
         $t = AfipTicket::create([
-            'user_id' => $this->dueno->id, 'afip_information_id' => $emisor->id,
+            'afip_information_id' => $emisor->id,
             'afip_tipo_comprobante_id' => $this->tipo($codigo)->id, 'cbte_tipo' => $codigo,
         ]);
         return AfipTicket::find($t->id);
@@ -145,10 +146,11 @@ class Fce_Usa_El_Cbu_De_La_Razon_Social_Test extends EmpresaTestCase
     {
         $emisor = $this->emisor(['cbu' => self::CBU_PROPIO]);
         $venta = $this->venta();
-        $this->postJson('api/afip-ticket', [
+        $r = $this->postJson('api/afip-ticket', [
             'sale_id' => $venta->id, 'ventas_afip_information_id' => $emisor->id,
             'afip_tipo_comprobante_id' => $this->tipo(201)->id, 'afip_fecha_emision' => date('Y-m-d'),
-        ])->assertStatus(201);
+        ]);
+        $this->assertSame(201, $r->status(), (string) $r->getContent());
         $this->assertSame(1, $this->transporte->emisiones);
     }
 
@@ -178,11 +180,14 @@ class Fce_Usa_El_Cbu_De_La_Razon_Social_Test extends EmpresaTestCase
     protected function venta()
     {
         $cliente = Client::create(['user_id' => $this->dueno->id, 'name' => 'Cliente con CUIT', 'cuit' => '30711111118']);
-        return Sale::create([
+        $venta = Sale::create([
             'user_id' => $this->dueno->id, 'num' => 91301, 'client_id' => $cliente->id,
             'total' => 1000, 'sub_total' => 1000, 'moneda_id' => 1, 'descuento' => 0,
             'terminada' => 1, 'is_cerrada' => 0, 'save_current_acount' => 0,
         ]);
+        $articulo = Article::where('user_id', $this->dueno->id)->firstOrFail();
+        $venta->articles()->attach($articulo->id, ['amount' => 1, 'price' => 1000, 'cost' => 500]);
+        return $venta;
     }
 }
 

@@ -165,6 +165,10 @@ class FacturaDeVentaHelper
             && (!$cliente || strlen(preg_replace('/\D/', '', (string) $cliente->cuit)) !== 11)) {
             self::rechazar('Este tipo de comprobante necesita un cliente con CUIT válido. Revisá el cliente o elegí el tipo que corresponda.');
         }
+        // La FCE informa a ARCA el CBU del emisor: sin CBU propio válido no se emite (ni se crea el ticket).
+        if (in_array($codigo, [201, 206, 211], true)) {
+            FceCbuHelper::exigir($emisor);
+        }
         if ($codigo === 19 && (!$cliente || !$cliente->pais_exportacion || !$cliente->pais_exportacion->codigo_afip
             || !$cliente->name || !$cliente->address || !$cliente->cuit)) {
             self::rechazar('Para la factura de exportación completá el cliente, su identificación fiscal, domicilio y país de exportación.');
