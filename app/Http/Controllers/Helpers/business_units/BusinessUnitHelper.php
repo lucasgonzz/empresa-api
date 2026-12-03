@@ -33,9 +33,14 @@ class BusinessUnitHelper
      */
     public static function asegurar_inicial($owner_id)
     {
+        // Camino rapido (casi siempre): si ya tiene unidades no hay nada que bloquear ni escribir.
+        if (BusinessUnit::where('user_id', $owner_id)->exists()) {
+            return;
+        }
+
         DB::transaction(function () use ($owner_id) {
 
-            // Serializa a los pedidos simultaneos del mismo dueño.
+            // Serializa a los pedidos simultaneos del mismo dueño (y se vuelve a preguntar adentro del candado).
             User::where('id', $owner_id)->lockForUpdate()->first();
 
             if (BusinessUnit::where('user_id', $owner_id)->exists()) {
@@ -179,6 +184,9 @@ class BusinessUnitHelper
 
         return DB::transaction(function () use ($owner_id, $unidad, $nombre, $data, $pedidas) {
 
+            // Las cajas y puntos de venta de una sucursal que cambia de unidad se mueven con ella.
+            $pedidas = self::sumar_lo_que_acompana_a_las_sucursales($owner_id, $unidad, $pedidas);
+
             $color = isset($data['color']) && $data['color'] !== '' ? mb_substr((string) $data['color'], 0, 20) : null;
 
             if (is_null($unidad)) {
@@ -208,6 +216,56 @@ class BusinessUnitHelper
 
             return $unidad;
         });
+    }
+
+    /**
+     * Cuando una sucursal pasa a esta unidad, sus cajas y puntos de venta (los que tienen `address_id` = la sucursal) se
+     * mueven con ella: sin esto, Vender quedaria sin cajas ni punto de venta para la sucursal movida (el filtro por unidad
+     * los esconderia). Solo acompañan los que estaban sin unidad o en la unidad de la que sale la sucursal; uno que alguien
+     * asigno a una TERCERA unidad se respeta (gana lo explicito), y los que ya vienen en la lista no se tocan. Cajas y
+     * puntos de venta sin sucursal no se mueven. Solo cuenta la sucursal que CAMBIA de unidad en este pedido: una caja que
+     * el usuario saca a mano de una sucursal que se queda no vuelve sola.
+     *
+     * @param int $owner_id
+     * @param \App\Models\BusinessUnit|null $unidad  La que se edita (null en el alta: ninguna sucursal es "ya suya").
+     * @param array $pedidas  tabla => ids pedidos.
+     * @return array  Las mismas listas con lo que acompaña sumado a cajas y puntos de venta.
+     */
+    protected static function sumar_lo_que_acompana_a_las_sucursales($owner_id, $unidad, array $pedidas)
+    {
+        if (!count($pedidas['addresses'])) {
+            return $pedidas;
+        }
+
+        $destino = is_null($unidad) ? 0 : (int) $unidad->id;
+
+        // Unidad de la que sale cada sucursal que cambia (null = no tenia).
+        $origen = [];
+
+        foreach (DB::table('addresses')->where('user_id', $owner_id)->whereIn('id', $pedidas['addresses'])->get(['id', 'business_unit_id']) as $sucursal) {
+
+            if ((int) $sucursal->business_unit_id !== $destino) {
+                $origen[(int) $sucursal->id] = is_null($sucursal->business_unit_id) ? null : (int) $sucursal->business_unit_id;
+            }
+        }
+
+        if (!count($origen)) {
+            return $pedidas;
+        }
+
+        foreach (['cajas', 'afip_information'] as $tabla) {
+
+            foreach (DB::table($tabla)->where('user_id', $owner_id)->whereIn('address_id', array_keys($origen))->get(['id', 'address_id', 'business_unit_id']) as $fila) {
+
+                $unidad_de_la_fila = is_null($fila->business_unit_id) ? null : (int) $fila->business_unit_id;
+
+                if ($unidad_de_la_fila === $origen[(int) $fila->address_id] && !in_array((int) $fila->id, $pedidas[$tabla], true)) {
+                    $pedidas[$tabla][] = (int) $fila->id;
+                }
+            }
+        }
+
+        return $pedidas;
     }
 
     /**
