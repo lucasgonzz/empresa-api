@@ -682,14 +682,16 @@ class PropuestaActualizacionMasivaIaHelper
         return FiltroDeArticulosIaHelper::query($contexto->owner_id, $traducido['filter_form'], $traducido['imagen'])
                                     // El filtro puede dejar un orderBy propio: se pagina por id, así que se descarta.
                                     ->reorder()
-                                    ->with('provider')
+                                    ->with(['provider', 'provider_price_list', 'price_types'])
                                     ->select([
                                         'articles.id',
+                                        'articles.user_id',
                                         'articles.cost',
                                         'articles.price',
                                         'articles.percentage_gain',
                                         'articles.apply_provider_percentage_gain',
                                         'articles.provider_id',
+                                        'articles.provider_price_list_id',
                                         'articles.base_margen',
                                         'articles.costo_real',
                                         'articles.unidades_individuales',
@@ -816,11 +818,19 @@ class PropuestaActualizacionMasivaIaHelper
         $costo = $conteo[PrecioFinalEnMasivaHelper::PALANCA_COSTO];
         $sin_precio = $conteo[PrecioFinalEnMasivaHelper::SIN_PRECIO];
         $en_cero = $conteo[PrecioFinalEnMasivaHelper::PRECIO_MANUAL_EN_CERO];
+        $with_provider_margin = $conteo[PrecioFinalEnMasivaHelper::SIN_PALANCA_PROVEEDOR];
 
         if ($margen + $manual + $costo === 0) {
 
             // El total sólo hace falta para este rechazo: se cuenta acá (otra pasada por tandas, caso poco frecuente).
             $total = $articulos instanceof \Illuminate\Support\LazyCollection ? $articulos->count() : count($articulos);
+
+            if ($with_provider_margin > 0) {
+                return RespuestaDeCargaIa::error('No se puede ajustar el precio de la selección. '
+                    . self::cantidad_de_articulos($with_provider_margin)
+                    . ($with_provider_margin === 1 ? ' usa' : ' usan')
+                    . ' el margen del proveedor y el resto carece de un precio ajustable.');
+            }
 
             return RespuestaDeCargaIa::error(self::texto_sin_precio_que_mover($total, $sin_precio, $en_cero, $sube, $con_listas));
         }
@@ -846,6 +856,15 @@ class PropuestaActualizacionMasivaIaHelper
                 'valor'    => $en_cero === 1
                     ? '1 tiene el precio manual en $0: no cambia'
                     : $en_cero . ' tienen el precio manual en $0: no cambian',
+            ];
+        }
+
+        if ($with_provider_margin > 0) {
+            $renglones[] = [
+                'etiqueta' => 'Atención',
+                'valor' => self::cantidad_de_articulos($with_provider_margin)
+                    . ($with_provider_margin === 1 ? ' usa' : ' usan')
+                    . ' el margen del proveedor y queda' . ($with_provider_margin === 1 ? '' : 'n') . ' fuera del ajuste',
             ];
         }
 

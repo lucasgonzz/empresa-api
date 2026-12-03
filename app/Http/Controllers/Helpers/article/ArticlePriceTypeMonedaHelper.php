@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Helpers\article;
 
 use App\Http\Controllers\Helpers\ArticleHelper;
+use App\Http\Controllers\Helpers\CatalogoPorListaHelper;
 use App\Http\Controllers\Helpers\DesglosePrecioHelper;
 use App\Http\Controllers\Helpers\Numbers;
 use App\Http\Controllers\Helpers\PriceTypeHelper;
@@ -16,14 +17,14 @@ use Illuminate\Support\Facades\Log;
 class ArticlePriceTypeMonedaHelper {
 
     // Solo adjunto los datos que vienen del front, no calculo ningun precio ni porcentaje
-    static function attach_price_type_monedas($article, $price_type_monedas, $user = null) {
+    static function attach_price_type_monedas($article, $price_type_monedas, $user = null, $price_types = null) {
         $argumentos = func_get_args();
         return \App\Services\HistorialPreciosService::ejecutar([(int) $article->id], null, 'ficha_moneda', function () use ($argumentos) {
             return call_user_func_array([self::class, 'attach_price_type_monedas_sin_historial'], $argumentos);
         });
     }
 
-    static function attach_price_type_monedas_sin_historial($article, $price_type_monedas, $user = null) {
+    static function attach_price_type_monedas_sin_historial($article, $price_type_monedas, $user = null, $price_types = null) {
 
         if (empty($price_type_monedas)) return;
 
@@ -48,7 +49,13 @@ class ArticlePriceTypeMonedaHelper {
             $moneda_id = $ptm['moneda_id'];
 
             if (!is_null($lista_precio_final) && (int) $ptm['price_type_id'] === (int) $lista_precio_final->id) {
-                self::write_through_precio_final($article, $user, $ptm, (int) $moneda_id);
+                $final_price_payload = collect($price_types)->firstWhere('id', $lista_precio_final->id);
+                $preference = CatalogoPorListaHelper::sanear_booleano($final_price_payload['pivot']['use_provider_margin'] ?? null);
+                if (is_null($preference)) {
+                    $preference = ArticlePriceTypeHelper::provider_margin_preference($article, $lista_precio_final->id);
+                }
+
+                self::write_through_precio_final($article, $user, $ptm, (int) $moneda_id, $preference);
             }
             
             $setear_precio_final = 0;
@@ -185,9 +192,10 @@ class ArticlePriceTypeMonedaHelper {
      * @param  mixed  $user
      * @param  array  $ptm        Una fila del request: price_type_id, moneda_id, percentage, final_price, setear_precio_final.
      * @param  int    $moneda_id
+     * @param  int|null $provider_margin_preference  Preferencia explícita de la lista o modo anterior.
      * @return void
      */
-    private static function write_through_precio_final($article, $user, array $ptm, $moneda_id)
+    private static function write_through_precio_final($article, $user, array $ptm, $moneda_id, $provider_margin_preference)
     {
         $owner = (!is_null($user) && !is_null($user->owner_id)) ? \App\Models\User::find($user->owner_id) : $user;
 
@@ -216,7 +224,7 @@ class ArticlePriceTypeMonedaHelper {
 
         $cambio = false;
 
-        if (!$setear && self::distinto($percentage, $percentage_guardado)) {
+        if ((!$setear || !is_null($provider_margin_preference)) && self::distinto($percentage, $percentage_guardado)) {
             $article->percentage_gain = $percentage;
             $cambio = true;
         }
@@ -244,7 +252,7 @@ class ArticlePriceTypeMonedaHelper {
 
                 // Un precio fijado a mano no convive con un margen del artículo (setFinalPrice() lo
                 // borraría): ver ArticlePriceTypeHelper::write_through_precio_final().
-                if ($setear) {
+                if ($setear && is_null($provider_margin_preference)) {
                     $article->percentage_gain = null;
                 }
 
@@ -622,13 +630,15 @@ class ArticlePriceTypeMonedaHelper {
             );
 
             if (!is_null($base_cost)) {
+                $cost_in_currency = self::costo_en_moneda($article, $base_cost, $moneda_id, $rate);
+                $resulting_margin = self::resulting_margin($entrada->final_price, $cost_in_currency);
 
                 $des[] = DesglosePrecioHelper::linea(
                     DesglosePrecioHelper::MARGEN,
                     'Margen resultante',
                     'sale de ese precio contra el costo en '.$moneda->name,
-                    round((float) $entrada->percentage, 2).'%',
-                    'El margen de '.round((float) $entrada->percentage, 2).'% es el que resulta de ese precio contra el costo'
+                    round($resulting_margin, 2).'%',
+                    'El margen de '.round($resulting_margin, 2).'% es el que resulta de ese precio contra el costo'
                 );
             }
 
@@ -706,25 +716,28 @@ class ArticlePriceTypeMonedaHelper {
                 'El precio de esta lista en '.$nombre_moneda.' lo fijaste vos a mano = '.Numbers::price($entrada->final_price, true)
             );
 
+            $resulting_margin = self::resulting_margin($entrada->final_price, $costo);
             $des[] = DesglosePrecioHelper::linea(
                 DesglosePrecioHelper::PRECIO_MANUAL,
                 'Margen resultante',
                 'sale de ese precio contra el costo, no al revés',
-                round((float) $entrada->percentage, 2).'%',
-                'El margen de '.round((float) $entrada->percentage, 2).'% es el que resulta de ese precio contra el costo, no al reves'
+                round($resulting_margin, 2).'%',
+                'El margen de '.round($resulting_margin, 2).'% es el que resulta de ese precio contra el costo, no al reves'
             );
 
             return $des;
         }
 
-        $porcentaje = (float) $entrada->percentage;
+        $provider_percentage = ArticlePriceTypeHelper::provider_margin_preference($article, $entrada->price_type_id) === 1
+            ? ArticlePriceTypeHelper::provider_margin_percentage($article) : null;
+        $porcentaje = $provider_percentage ?? (float) $entrada->percentage;
 
         $des[] = DesglosePrecioHelper::linea(
             DesglosePrecioHelper::MARGEN,
-            'Margen',
-            'cargado en esta lista para '.$nombre_moneda,
+            is_null($provider_percentage) ? 'Margen' : 'Margen del proveedor',
+            'aplicado en esta lista para '.$nombre_moneda,
             $porcentaje.'%',
-            'Margen cargado en esta lista para '.$nombre_moneda.': '.$porcentaje.'%'
+            (is_null($provider_percentage) ? 'Margen cargado en esta lista para ' : 'Margen del proveedor para ').$nombre_moneda.': '.$porcentaje.'%'
         );
 
         $precio = $costo + ($costo * $porcentaje / 100);
@@ -756,6 +769,18 @@ class ArticlePriceTypeMonedaHelper {
         }
 
         return $des;
+    }
+
+    /**
+     * Deriva el margen para describir un precio fijo o cotizado, sin releer el margen configurado.
+     *
+     * @param float|string|null $final_price
+     * @param float $cost
+     * @return float
+     */
+    private static function resulting_margin($final_price, $cost)
+    {
+        return $cost > 0 ? ((float) $final_price - $cost) / $cost * 100 : 0.0;
     }
 
     /**
@@ -825,7 +850,7 @@ class ArticlePriceTypeMonedaHelper {
             return self::costo_en_moneda($article, $cost_base, $moneda_id, $rate);
         };
 
-        $calc_normal = function ($entry, $cost_base) use ($get_cost_for_moneda, $article, $user) {
+        $calc_normal = function ($entry, $cost_base, $provider_percentage) use ($get_cost_for_moneda, $article, $user) {
 
             $moneda_id = (int) $entry->moneda_id;
 
@@ -849,7 +874,8 @@ class ArticlePriceTypeMonedaHelper {
 
             } else {
 
-                $final_price = $cost + ($cost * (float)$percentage / 100);
+                $calculated_percentage = $provider_percentage ?? $percentage;
+                $final_price = $cost + ($cost * $calculated_percentage / 100);
 
                 // Mismo criterio que ArticlePricesHelper::aplicar_precios_segun_listas_de_precios():
                 // el IVA se suma DESPUES del margen de la lista, y solo si iva_va_al_costo($user) da
@@ -957,6 +983,8 @@ class ArticlePriceTypeMonedaHelper {
          * ✅ MODO CON COSTO: lógica completa (normal + link + recálculo de %)
          */
         foreach ($groups as $price_type_id => $group) {
+            $uses_provider_margin = ArticlePriceTypeHelper::provider_margin_preference($article, $price_type_id) === 1;
+            $provider_percentage = $uses_provider_margin ? ArticlePriceTypeHelper::provider_margin_percentage($article) : null;
 
             $ars_entry = $group->firstWhere('moneda_id', $ars_id);
             $usd_entry = $group->firstWhere('moneda_id', $usd_id);
@@ -967,8 +995,8 @@ class ArticlePriceTypeMonedaHelper {
             // Si ambos están marcados, fallback a modo normal
             if ($ars_cotiza && $usd_cotiza) {
                 foreach ($group as $entry) {
-                    $res = $calc_normal($entry, $base_cost);
-                    $entry->percentage  = $res['percentage'];
+                    $res = $calc_normal($entry, $base_cost, $provider_percentage);
+                    $entry->percentage  = $uses_provider_margin ? $entry->percentage : $res['percentage'];
                     $entry->final_price = $res['final_price'];
                     self::guardar_entrada($entry);
                 }
@@ -978,9 +1006,9 @@ class ArticlePriceTypeMonedaHelper {
             // ARS derivado desde USD
             if ($ars_entry && $usd_entry && $ars_cotiza) {
 
-                $usd_res = $calc_normal($usd_entry, $base_cost);
+                $usd_res = $calc_normal($usd_entry, $base_cost, $provider_percentage);
 
-                $usd_entry->percentage  = $usd_res['percentage'];
+                $usd_entry->percentage  = $uses_provider_margin ? $usd_entry->percentage : $usd_res['percentage'];
                 $usd_entry->final_price = $usd_res['final_price'];
                 self::guardar_entrada($usd_entry);
 
@@ -994,13 +1022,13 @@ class ArticlePriceTypeMonedaHelper {
                 }
 
                 $ars_entry->final_price = $ars_final;
-                $ars_entry->percentage  = $ars_percentage;
+                $ars_entry->percentage  = $uses_provider_margin ? $ars_entry->percentage : $ars_percentage;
                 self::guardar_entrada($ars_entry);
 
                 foreach ($group as $entry) {
                     if ((int)$entry->moneda_id === $ars_id || (int)$entry->moneda_id === $usd_id) continue;
-                    $res = $calc_normal($entry, $base_cost);
-                    $entry->percentage  = $res['percentage'];
+                    $res = $calc_normal($entry, $base_cost, $provider_percentage);
+                    $entry->percentage  = $uses_provider_margin ? $entry->percentage : $res['percentage'];
                     $entry->final_price = $res['final_price'];
                     self::guardar_entrada($entry);
                 }
@@ -1011,9 +1039,9 @@ class ArticlePriceTypeMonedaHelper {
             // USD derivado desde ARS
             if ($ars_entry && $usd_entry && $usd_cotiza) {
 
-                $ars_res = $calc_normal($ars_entry, $base_cost);
+                $ars_res = $calc_normal($ars_entry, $base_cost, $provider_percentage);
 
-                $ars_entry->percentage  = $ars_res['percentage'];
+                $ars_entry->percentage  = $uses_provider_margin ? $ars_entry->percentage : $ars_res['percentage'];
                 $ars_entry->final_price = $ars_res['final_price'];
                 self::guardar_entrada($ars_entry);
 
@@ -1027,13 +1055,13 @@ class ArticlePriceTypeMonedaHelper {
                 }
 
                 $usd_entry->final_price = $usd_final;
-                $usd_entry->percentage  = $usd_percentage;
+                $usd_entry->percentage  = $uses_provider_margin ? $usd_entry->percentage : $usd_percentage;
                 self::guardar_entrada($usd_entry);
 
                 foreach ($group as $entry) {
                     if ((int)$entry->moneda_id === $ars_id || (int)$entry->moneda_id === $usd_id) continue;
-                    $res = $calc_normal($entry, $base_cost);
-                    $entry->percentage  = $res['percentage'];
+                    $res = $calc_normal($entry, $base_cost, $provider_percentage);
+                    $entry->percentage  = $uses_provider_margin ? $entry->percentage : $res['percentage'];
                     $entry->final_price = $res['final_price'];
                     self::guardar_entrada($entry);
                 }
@@ -1043,8 +1071,8 @@ class ArticlePriceTypeMonedaHelper {
 
             // Normal sin link
             foreach ($group as $entry) {
-                $res = $calc_normal($entry, $base_cost);
-                $entry->percentage  = $res['percentage'];
+                $res = $calc_normal($entry, $base_cost, $provider_percentage);
+                $entry->percentage  = $uses_provider_margin ? $entry->percentage : $res['percentage'];
                 $entry->final_price = $res['final_price'];
                 self::guardar_entrada($entry);
             }
