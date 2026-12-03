@@ -190,6 +190,8 @@ class Catalogo_de_permisos_Test extends EmpresaTestCase
         'whatsapp.see_other_users_chats',
         'support.see_owner_chats',
         'support.see_other_users_chats',
+        // Mision lotes-formulas-remitos (a1): permiso nuevo de la extension de lotes y vencimientos.
+        'lotes.index',
     ];
 
     protected function setUp(): void

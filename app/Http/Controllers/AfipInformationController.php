@@ -37,6 +37,7 @@ class AfipInformationController extends Controller
             'user_id'                   => $this->userId(),
         ]);
         $this->set_isib_caba($model, $request);
+        $this->set_cbu($model, $request);
         $model->save();
         $this->sendAddModelNotification('afip_information', $model->id);
         return response()->json(['model' => $this->fullModel('AfipInformation', $model->id)], 201);
@@ -61,9 +62,27 @@ class AfipInformationController extends Controller
         $model->address_id                = $request->address_id;
         $model->description               = $request->description;
         $this->set_isib_caba($model, $request);
+        $this->set_cbu($model, $request);
         $model->save();
         $this->sendAddModelNotification('afip_information', $model->id);
         return response()->json(['model' => $this->fullModel('AfipInformation', $model->id)], 200);
+    }
+
+    /**
+     * Guarda el CBU y el alias de la razón social para la Factura de Crédito Electrónica.
+     * Sólo toca lo que el request trae (una SPA vieja que no los manda no los borra); vacío = null.
+     *
+     * @param \App\Models\AfipInformation $model Registro a completar.
+     * @param \Illuminate\Http\Request $request
+     * @return void
+     */
+    protected function set_cbu($model, Request $request) {
+        foreach (['cbu', 'cbu_alias'] as $campo) {
+            if ($request->has($campo)) {
+                $valor = preg_replace('/\s+/', '', (string) $request->input($campo));
+                $model->{$campo} = $valor === '' ? null : $valor;
+            }
+        }
     }
 
     /**
