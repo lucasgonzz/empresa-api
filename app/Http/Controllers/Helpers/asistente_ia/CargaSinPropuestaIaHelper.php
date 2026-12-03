@@ -123,6 +123,73 @@ class CargaSinPropuestaIaHelper
     }
 
     /**
+     * true si el texto TERMINA OFRECIENDO ejecutar una carga con un verbo en primera persona que
+     * termina_pidiendo_confirmar() no conoce: «¿La cobro igual: contado, en efectivo…?» o «…o decirme si aplico
+     * el 5% y dejamos $640.300.». Lo mira la guarda de la carga dada por hecha en WhatsApp para saber si el «Sí»
+     * de la persona contesta una oferta que lleva a una carga.
+     *
+     * 🔴 EL CASO REAL (Truvari, WhatsApp, conversación 93, 02/12/2026, misión asistente-diario-20261203): el
+     * asistente preguntó en el msg 1039 «Ahora cargo la nueva con el descuento… ¿La cobro igual: contado, en
+     * efectivo, en la caja de efectivo?» y en el 1051 «…o decirme si aplico el 5% y dejamos $640.300.»; el dueño
+     * dijo que sí las dos veces y el asistente contestó «Quedó registrada la venta nueva…» (msgs 1041 y 1053) sin
+     * ejecutar ninguna acción. La guarda no corría porque ninguna de las dos era un pedido de confirmar conocido.
+     *
+     * Es a propósito MÁS CHICO que oracion_pide_confirmar() (un falso positivo cuesta un reintento y, si el
+     * modelo insiste, un aviso sobre algo que quizá sí se hizo): sólo dos formas, en las últimas oraciones.
+     *   - la pregunta que arranca con el verbo y el pronombre del objeto: «¿La cobro…?», «¿Lo aplico…?»;
+     *   - «decime / decirme / avisame si aplico / cobro / cargo / registro…» (el condicional de la oferta).
+     * No cuenta una pregunta por un dato («¿A qué caja la cobro?») ni una que elige entre dos («¿La cobro en
+     * efectivo o con tarjeta?»), ni un envío, ni la oferta de OTRA carga («Avisame si cargo otra»). Tampoco cuenta
+     * si esa respuesta ya ejecutó una carga: eso lo decide el servicio (revisión 1, 03/12/2026).
+     *
+     * @param  string  $texto  La respuesta anterior del asistente.
+     * @return bool
+     */
+    public static function termina_ofreciendo_ejecutar_una_carga($texto)
+    {
+        /* Los verbos de la oferta, en primera persona del presente, normalizados. */
+        $verbo = '(?:cobro|aplico|cargo|registro|facturo|anulo|dejo|guardo)';
+
+        /*
+         * Revisión 1 (asistente-diario-20261203): ofrecer OTRA carga («Avisame si cargo otra», «Decime si cargo otra
+         * venta», «una más») es un cierre de cortesía tras una carga hecha, no algo que el «Sí» deje pendiente.
+         */
+        $otra = '/\b(?:otra|otro|otras|otros|mas)\b/';
+
+        foreach (array_slice(VeracidadDelTurnoIaHelper::oraciones($texto), -self::ORACIONES_DEL_FINAL) as $oracion) {
+
+            if (preg_match($otra, VeracidadDelTurnoIaHelper::normalizar($oracion))) {
+                continue;
+            }
+
+            if (VeracidadDelTurnoIaHelper::es_pregunta($oracion)) {
+
+                $abre = mb_strpos($oracion, '¿');
+                $n = VeracidadDelTurnoIaHelper::normalizar($abre === false ? $oracion : mb_substr($oracion, $abre));
+
+                /* Una pregunta por un dato o que elige entre dos, o un envío, no es una oferta de ejecutar. */
+                if (preg_match('/\b(?:que|cual|cuales|cuanto|cuanta|cuantos|cuantas|cuando|donde|a quien|a quienes|mando|envio)\b|\bo\s+\w/', $n)) {
+                    continue;
+                }
+
+                if (preg_match('/^(?:(?:y|entonces|listo|dale|ok|bueno)\s+)?(?:lo|la|los|las)\s+' . $verbo . '\b/', $n)) {
+                    return true;
+                }
+
+                continue;
+            }
+
+            $n = VeracidadDelTurnoIaHelper::normalizar($oracion);
+
+            if (preg_match('/\b(?:decirme|decime|avisame|avisarme)\s+si\s+(?:lo\s+|la\s+)?' . $verbo . '\b/', $n)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * true si el texto es un PEDIDO de carga de stock («Sumale 6 unidades en stock», «Agrégale 4 unidades»,
      * «ponele stock de cuatro»): un imperativo de stock/carga —sin pregunta— y una cantidad (dígitos o
      * número en letras) o una palabra de stock (stock, unidades, cajas, botellas).

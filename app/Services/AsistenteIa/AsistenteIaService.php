@@ -5308,8 +5308,14 @@ CONFIRMACION;
             $anterior = $this->respuesta_anterior_del_asistente($conversation, $assistant_message);
 
             // Misión asistente-diario-20261201 (P1): la aclaración de un pedido de carga también cuenta.
+            /*
+             * Misión asistente-diario-20261203 (D1): la oferta de ejecutar una carga («¿La cobro igual…?», «…o decirme
+             * si aplico el 5%…») también cuenta. Caso real: Truvari, conv 93, 02/12/2026, msgs 1041 y 1053: «Quedó
+             * registrada la venta nueva…» sin ninguna acción tras un «Sí» a esas ofertas.
+             */
             if (is_null($anterior)
                 || (! CargaSinPropuestaIaHelper::termina_pidiendo_confirmar((string) $anterior->contenido)
+                    && ! ($this->termina_ofreciendo_una_carga_pendiente($anterior))
                     && ! $this->responde_a_una_aclaracion_de_carga($conversation, $assistant_message))) {
                 return '';
             }
@@ -5372,6 +5378,27 @@ CONFIRMACION;
         }
 
         return '';
+    }
+
+    /**
+     * true si la respuesta anterior ofrece ejecutar una carga que sigue PENDIENTE: termina con la oferta
+     * (CargaSinPropuestaIaHelper::termina_ofreciendo_ejecutar_una_carga) y ese mensaje no ejecutó ninguna carga.
+     * Si ya tiene una acción confirmada o en curso, la oferta es de un paso posterior sobre algo ya registrado
+     * («Quedó registrada la Venta N° 3210. ¿La facturo?») y un «Sí, pero mañana» no deja nada por cargar.
+     * Revisión 1 de asistente-diario-20261203. En Truvari (conv 93, msgs 1039 y 1051) no había acciones.
+     *
+     * @param  AiMessage  $anterior  La respuesta anterior del asistente.
+     * @return bool
+     */
+    protected function termina_ofreciendo_una_carga_pendiente(AiMessage $anterior): bool
+    {
+        if (! CargaSinPropuestaIaHelper::termina_ofreciendo_ejecutar_una_carga((string) $anterior->contenido)) {
+            return false;
+        }
+
+        return ! AiMessageAction::where('ai_message_id', $anterior->id)
+            ->whereIn('estado', [AiMessageAction::ESTADO_CONFIRMADA, AiMessageAction::ESTADO_EN_CURSO])
+            ->exists();
     }
 
     /**
