@@ -1646,6 +1646,23 @@ Route::middleware(['auth:sanctum', 'check_extencion_empresa:contabilidad'])->pre
     Route::delete('asientos/{id}', 'JournalEntryController@destroy');
 });
 
+// Formulas y produccion (mision formulas-produccion-lotes, a2a), gateado por Sanctum + la extension
+// 'formulas_produccion' (ver ExtencionFormulasProduccionSeeder). Las rutas fijas (`preview-cost`,
+// `preview`) van antes de `{id}` para que no las capture el comodin.
+Route::middleware(['auth:sanctum', 'check_extencion_empresa:formulas_produccion'])->group(function () {
+    Route::get('formulas', 'FormulaController@index');
+    Route::post('formulas', 'FormulaController@store');
+    Route::post('formulas/preview-cost', 'FormulaController@preview_cost');
+    Route::post('formulas/{id}/use-cost', 'FormulaController@use_cost');
+    Route::get('formulas/{id}', 'FormulaController@show');
+    Route::put('formulas/{id}', 'FormulaController@update');
+    Route::get('production-runs', 'ProductionRunController@index');
+    Route::post('production-runs', 'ProductionRunController@store');
+    Route::post('production-runs/preview', 'ProductionRunController@preview');
+    Route::post('production-runs/{id}/cancel', 'ProductionRunController@cancel');
+    Route::get('production-runs/{id}', 'ProductionRunController@show');
+});
+
 // Motor de ofertas por cliente, gateado por Sanctum + 'motor_de_ofertas' (ExtencionMotorDeOfertasSeeder).
 // 🔴 POST client-offer es el ÚNICO escritor de client_offers, la tabla que LEE LA TIENDA por SQL.
 Route::middleware(['auth:sanctum', 'check_extencion_empresa:motor_de_ofertas'])->group(function () {

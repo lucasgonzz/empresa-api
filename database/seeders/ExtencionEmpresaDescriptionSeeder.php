@@ -132,6 +132,13 @@ class ExtencionEmpresaDescriptionSeeder extends Seeder
     {
         return [
             [
+                // Misión formulas-produccion-lotes (a2a): la descripción vive en el seeder standalone.
+                'slug'        => 'formulas_produccion',
+                'modulo'      => 'Produccion y depositos',
+                'en_desuso'   => false,
+                'description' => ExtencionFormulasProduccionSeeder::DESCRIPCION,
+            ],
+            [
                 // Misión lotes-formulas-remitos (a1): la descripción vive en el seeder standalone.
                 'slug'        => 'lotes_vencimientos',
                 'modulo'      => 'Produccion y depositos',

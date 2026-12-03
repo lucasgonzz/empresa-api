@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Helpers\lotes;
 
+use App\Http\Controllers\Helpers\UserHelper;
 use App\Models\Address;
 use App\Models\ProviderOrder;
 use App\Models\Sale;
@@ -15,6 +16,11 @@ use Illuminate\Support\Facades\DB;
  * Cada fila: `tipo`, `fecha`, `amount` con signo, deposito, concepto y observaciones. Las de compra
  * suman `provider_order_id`, `provider_name` y `numero`; las de venta, `sale_id`, `client_name` y
  * `numero`; las de transferencia, deposito de origen y de destino.
+ *
+ * Con la extension `formulas_produccion` (mision formulas-produccion-lotes, a2a) suma dos tipos:
+ * `produccion` (el lote del producto: orden, fecha e insumos con su lote, hacia atras) y
+ * `consumo_produccion` (el lote del insumo: orden, producto y lote del producto, hacia adelante).
+ * Sin la extension no se ejecuta ninguna consulta de produccion.
  */
 class TrazabilidadLoteHelper
 {
@@ -54,9 +60,16 @@ class TrazabilidadLoteHelper
         $de_donde_vino = [];
         $a_donde_fue = [];
 
+        // Produccion: solo se consulta si el dueño tiene la extension de formulas.
+        $produccion = self::produccion_de($filas, $lote);
+
         foreach ($filas as $fila) {
 
             $item = self::armar_fila($fila, $cache);
+
+            if (isset($produccion[$fila->stock_movement_id])) {
+                $item = array_merge($item, $produccion[$fila->stock_movement_id]);
+            }
 
             if ((float) $fila->amount >= 0) {
                 $de_donde_vino[] = $item;
@@ -216,5 +229,111 @@ class TrazabilidadLoteHelper
         }
 
         return $cache['venta'][$id];
+    }
+
+    /**
+     * Datos de produccion de las filas de firma que vienen de una orden de produccion de un paso,
+     * por id de movimiento de stock. Hace dos consultas (insumos de ordenes y ordenes que dieron
+     * de alta producto) sobre los movimientos ya leidos, y solo si el dueño tiene la extension.
+     *
+     * @param \Illuminate\Support\Collection $filas  Filas de firma del lote (con stock_movement_id).
+     * @param \App\Models\ArticleLot $lote  Lote consultado.
+     * @return array  stock_movement_id => campos a sumar a la fila (`tipo` y datos de la orden).
+     */
+    protected static function produccion_de($filas, $lote)
+    {
+        if (!UserHelper::hasExtencion('formulas_produccion', \App\Models\User::find($lote->user_id))) {
+            return [];
+        }
+
+        $ids = [];
+
+        foreach ($filas as $fila) {
+            if (!is_null($fila->stock_movement_id)) {
+                $ids[] = (int) $fila->stock_movement_id;
+            }
+        }
+
+        if (empty($ids)) {
+            return [];
+        }
+
+        $resultado = [];
+
+        // Salidas: el lote fue insumo de una orden -> "a donde fue".
+        $consumos = DB::table('production_batch_inputs as pbi')
+            ->join('production_batches as pb', 'pb.id', '=', 'pbi.production_batch_id')
+            ->leftJoin('articles as producto', 'producto.id', '=', 'pb.article_id')
+            ->leftJoin('article_lots as lote_producto', 'lote_producto.production_batch_id', '=', 'pb.id')
+            ->whereIn('pbi.stock_movement_id', $ids)
+            ->select('pbi.stock_movement_id', 'pb.id as production_batch_id', 'pb.run_number', 'pb.production_date',
+                'pb.lot_code', 'producto.name as product_name', 'lote_producto.code as product_lot_code')
+            ->get();
+
+        foreach ($consumos as $consumo) {
+            $resultado[$consumo->stock_movement_id] = [
+                'tipo'                => 'consumo_produccion',
+                'production_batch_id' => (int) $consumo->production_batch_id,
+                'run_number'          => (int) $consumo->run_number,
+                'production_date'     => $consumo->production_date,
+                'product_name'        => $consumo->product_name,
+                'product_lot_code'    => is_null($consumo->product_lot_code) ? $consumo->lot_code : $consumo->product_lot_code,
+            ];
+        }
+
+        // Entradas: el lote es producto de una orden -> "de donde vino".
+        $ordenes = DB::table('production_batches')
+            ->whereIn('output_stock_movement_id', $ids)
+            ->select('id', 'run_number', 'production_date', 'output_stock_movement_id')
+            ->get();
+
+        foreach ($ordenes as $orden) {
+            $resultado[$orden->output_stock_movement_id] = [
+                'tipo'                => 'produccion',
+                'production_batch_id' => (int) $orden->id,
+                'run_number'          => (int) $orden->run_number,
+                'production_date'     => $orden->production_date,
+                'inputs'              => self::insumos_de_orden($orden->id),
+            ];
+        }
+
+        return $resultado;
+    }
+
+    /**
+     * Insumos que consumio una orden, uno por lote de insumo: articulo, codigo y vencimiento del
+     * lote (null si el insumo no usa lotes) y cantidad.
+     *
+     * @param int $orden_id
+     * @return array  [['article_id', 'article_name', 'lot_code', 'expiration_date', 'amount']]
+     */
+    protected static function insumos_de_orden($orden_id)
+    {
+        $insumos = [];
+
+        $filas = DB::table('production_batch_inputs as pbi')
+            ->join('articles', 'articles.id', '=', 'pbi.article_id')
+            ->leftJoin('stock_movement_lots as sml', function ($join) {
+                $join->on('sml.stock_movement_id', '=', 'pbi.stock_movement_id')->where('sml.amount', '<', 0);
+            })
+            ->leftJoin('article_lots as lote', 'lote.id', '=', 'sml.article_lot_id')
+            ->where('pbi.production_batch_id', $orden_id)
+            ->orderBy('pbi.id')
+            ->orderBy('sml.id')
+            ->select('pbi.article_id', 'articles.name as article_name', 'pbi.amount as input_amount',
+                'lote.code as lot_code', 'lote.expiration_date', 'sml.amount as lot_amount')
+            ->get();
+
+        foreach ($filas as $fila) {
+            $insumos[] = [
+                'article_id'      => (int) $fila->article_id,
+                'article_name'    => $fila->article_name,
+                'lot_code'        => $fila->lot_code,
+                'expiration_date' => $fila->expiration_date,
+                'amount'          => is_null($fila->lot_amount) ? (float) $fila->input_amount : abs((float) $fila->lot_amount),
+            ];
+        }
+
+        return $insumos;
     }
 }

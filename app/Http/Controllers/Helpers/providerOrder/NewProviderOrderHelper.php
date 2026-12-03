@@ -1506,7 +1506,7 @@ class NewProviderOrderHelper {
             Log::info('Sumando '.$sub_total_article.' de '.$article->name);
             Log::info('Descuentos de articulo '.$article_descuento);
 
-            $des[] = Numbers::price($sub_total_article, true).' x '.$article->pivot->amount.' u. de '.$article->name;
+            $des[] = Numbers::price($sub_total_article, true).' x '.Numbers::cantidad($article->pivot->amount).' u. de '.$article->name;
         }
 
         if ($total_articulos > 0) {
@@ -2380,7 +2380,10 @@ class NewProviderOrderHelper {
             $pivot_data['provider_code'] = $new_article['provider_code'];
         }
 
+        // withTrashed: el vínculo puede existir con un proveedor borrado (SoftDeletes);
+        // si no se lo ve, el attach() choca con el índice único uniq_article_provider.
         $existe_relacion = $article->providers()
+                                    ->withTrashed()
                                     ->where('provider_id', $provider_id)
                                     ->exists();
 
@@ -2509,7 +2512,8 @@ class NewProviderOrderHelper {
             if (isset($this->ultimos_articulos_recividos[$article->id])) {
                 $se_esta_actualizando = true;
                 Log::info('antes habia '.$this->ultimos_articulos_recividos[$article->id]);
-                $amount -= $this->ultimos_articulos_recividos[$article->id];
+                // El delta se redondea a 2 decimales (como la columna) para no generar movimientos de ruido de float.
+                $amount = round((float) $amount - (float) $this->ultimos_articulos_recividos[$article->id], 2);
                 Log::info('amount quedo en: '.$amount);
             }
 

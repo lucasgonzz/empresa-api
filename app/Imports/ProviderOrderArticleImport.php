@@ -648,9 +648,11 @@ class ProviderOrderArticleImport implements ToCollection, WithMultipleSheets
         $this->provider_order->load('articles');
 
         return $this->provider_order->articles->map(function ($article) {
-            $amount   = $article->pivot->amount;
-            $received = $article->pivot->received;
-            $diff     = $received - $amount;
+            // Las cantidades del pivote son decimal(12,2) y llegan como texto: se trabajan como float
+            // redondeado a 2 decimales (recibida NULL cuenta como 0) para no arrastrar ruido de float.
+            $amount   = round((float) $article->pivot->amount, 2);
+            $received = round((float) $article->pivot->received, 2);
+            $diff     = round($received - $amount, 2);
 
             if ($received == $amount) {
                 $status = 'completo';

@@ -522,6 +522,13 @@ class ExtencionSeeder extends Seeder
                 'name' => 'Contabilidad',
                 'slug' => 'contabilidad',
             ],
+            [
+                // Mision formulas-produccion-lotes (a2a). Va aca por la misma razon que la de arriba:
+                // UserSetupHelper/DemoSetupHelper corren SOLO este seeder. Queda APAGADA (no la
+                // asigna ningun setup). Para bases existentes: ExtencionFormulasProduccionSeeder.
+                'name' => 'Fórmulas y producción',
+                'slug' => 'formulas_produccion',
+            ],
 
         ];
         foreach ($extencions as $extencion) {
