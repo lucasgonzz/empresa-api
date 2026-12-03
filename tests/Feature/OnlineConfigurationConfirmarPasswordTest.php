@@ -13,7 +13,7 @@ use Tests\TestCase;
  * Tests de aceptación CA1-CA3 de la misión soporte-t201-m55 (ticket de soporte #201): opción por
  * negocio «Pedir que el cliente confirme la contraseña al registrarse» en la Configuración Online.
  *
- * Contrato: columna `online_configurations.confirmar_password_al_registrarse` boolean NOT NULL con
+ * Contrato: columna `online_configurations.repetir_contrasena_al_registrarse` boolean NOT NULL con
  * default 0 (apagada), sin foreign keys. La escribe sólo `PUT api/online-configuration/{id}` y sólo
  * si el request trae la clave. El asistente IA conoce la opción.
  *
@@ -46,21 +46,21 @@ class OnlineConfigurationConfirmarPasswordTest extends TestCase
     public function la_columna_existe_y_arranca_apagada()
     {
         $this->assertTrue(
-            Schema::hasColumn('online_configurations', 'confirmar_password_al_registrarse'),
-            'Falta la columna online_configurations.confirmar_password_al_registrarse.'
+            Schema::hasColumn('online_configurations', 'repetir_contrasena_al_registrarse'),
+            'Falta la columna online_configurations.repetir_contrasena_al_registrarse.'
         );
 
         // Fila creada con lo mínimo: la columna cae a su default de la migración.
         $config = OnlineConfiguration::create(['user_id' => 500]);
-        $this->assertSame(0, (int) $config->fresh()->getRawOriginal('confirmar_password_al_registrarse'));
+        $this->assertSame(0, (int) $config->fresh()->getRawOriginal('repetir_contrasena_al_registrarse'));
 
         // El up es idempotente (guarda hasColumn): volver a correrlo no lanza.
-        $migracion = require base_path('database/migrations/2026_12_03_170000_add_confirmar_password_al_registrarse_to_online_configurations.php');
+        $migracion = require base_path('database/migrations/2026_12_03_170000_add_repetir_contrasena_al_registrarse_to_online_configurations.php');
         if (!is_object($migracion)) {
             $migracion = new \AddConfirmarPasswordAlRegistrarseToOnlineConfigurations();
         }
         $migracion->up();
-        $this->assertTrue(Schema::hasColumn('online_configurations', 'confirmar_password_al_registrarse'));
+        $this->assertTrue(Schema::hasColumn('online_configurations', 'repetir_contrasena_al_registrarse'));
     }
 
     /**
@@ -74,14 +74,14 @@ class OnlineConfigurationConfirmarPasswordTest extends TestCase
         $config = OnlineConfiguration::create(['user_id' => 500]);
 
         // El formulario ABM manda el modelo entero: se parte de los valores actuales.
-        $payload = array_merge($config->fresh()->toArray(), ['confirmar_password_al_registrarse' => true]);
+        $payload = array_merge($config->fresh()->toArray(), ['repetir_contrasena_al_registrarse' => true]);
         $this->putJson('api/online-configuration/' . $config->id, $payload)->assertStatus(200);
-        $this->assertSame(1, (int) $config->fresh()->getRawOriginal('confirmar_password_al_registrarse'));
-        $this->assertTrue($config->fresh()->confirmar_password_al_registrarse);
+        $this->assertSame(1, (int) $config->fresh()->getRawOriginal('repetir_contrasena_al_registrarse'));
+        $this->assertTrue($config->fresh()->repetir_contrasena_al_registrarse);
 
-        $payload['confirmar_password_al_registrarse'] = false;
+        $payload['repetir_contrasena_al_registrarse'] = false;
         $this->putJson('api/online-configuration/' . $config->id, $payload)->assertStatus(200);
-        $this->assertSame(0, (int) $config->fresh()->getRawOriginal('confirmar_password_al_registrarse'));
+        $this->assertSame(0, (int) $config->fresh()->getRawOriginal('repetir_contrasena_al_registrarse'));
     }
 
     /**
@@ -92,13 +92,13 @@ class OnlineConfigurationConfirmarPasswordTest extends TestCase
     public function no_mandar_la_clave_conserva_la_opcion_prendida()
     {
         $this->actingAs($this->usuario_de_testing(), 'web');
-        $config = OnlineConfiguration::create(['user_id' => 500, 'confirmar_password_al_registrarse' => 1]);
+        $config = OnlineConfiguration::create(['user_id' => 500, 'repetir_contrasena_al_registrarse' => 1]);
 
         $payload = $config->fresh()->toArray();
-        unset($payload['confirmar_password_al_registrarse']);
+        unset($payload['repetir_contrasena_al_registrarse']);
 
         $this->putJson('api/online-configuration/' . $config->id, $payload)->assertStatus(200);
-        $this->assertSame(1, (int) $config->fresh()->getRawOriginal('confirmar_password_al_registrarse'));
+        $this->assertSame(1, (int) $config->fresh()->getRawOriginal('repetir_contrasena_al_registrarse'));
     }
 
     /**
@@ -112,11 +112,11 @@ class OnlineConfigurationConfirmarPasswordTest extends TestCase
         EsquemaDeDatosIaHelper::olvidar();
         $declaracion = EsquemaDeDatosIaHelper::declaracion('online_configuration');
 
-        $this->assertArrayHasKey('confirmar_password_al_registrarse', $declaracion['campos']);
-        $this->assertContains('confirmar_password_al_registrarse', $declaracion['campos_por_defecto']);
+        $this->assertArrayHasKey('repetir_contrasena_al_registrarse', $declaracion['campos']);
+        $this->assertContains('repetir_contrasena_al_registrarse', $declaracion['campos_por_defecto']);
 
         $descripcion = $declaracion['descripcion'];
-        $this->assertStringContainsString('confirmar_password_al_registrarse', $descripcion);
+        $this->assertStringContainsString('repetir_contrasena_al_registrarse', $descripcion);
         $this->assertStringContainsString('Confirmar contraseña', $descripcion);
         // Ya no puede afirmar que no hay otras opciones para elegir qué datos se piden.
         $this->assertStringNotContainsString('No hay otra opcion para elegir que datos se piden', $descripcion);
