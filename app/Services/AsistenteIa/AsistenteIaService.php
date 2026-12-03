@@ -4179,7 +4179,12 @@ CONFIRMACION;
             $sin_sembrar = $this->es_turno_desatendido($conversation)
                 && ! \App\Models\AgenteContextoArchivo::where('user_id', (int) $owner->id)->exists();
 
-            $memoria = $sin_sembrar ? '' : AgenteContextoHelper::bloque_para_prompt($owner);
+            // Misión asistente-empleados (ronda 2): la memoria privada del dueño (`dueno/como_responder.md`) no entra
+            // al prompt de un empleado sin acceso de administrador.
+            $memoria = $sin_sembrar ? '' : AgenteContextoHelper::bloque_para_prompt(
+                $owner,
+                !PermisosDeLecturaIaHelper::es_persona_restringida($conversation)
+            );
         }
 
         if ($memoria !== '') {
@@ -8109,6 +8114,10 @@ CONFIRMACION;
                     $tool_input = PermisosDeLecturaIaHelper::entrada_sin_costos($conversation, $tool_name, $tool_input);
 
                     $datos = call_user_func($handler, $tool_input, $owner_id, $conversation, $assistant_message);
+
+                    // Misión asistente-empleados (ronda 2): al empleado sin `article.cost` se le saca de la respuesta el
+                    // costo y la ganancia (resumen de ventas, artículos sin rotación). Al dueño y al administrador, nada.
+                    $datos = PermisosDeLecturaIaHelper::recortar_costos($conversation, $tool_name, $datos);
 
                     // Incluye búsquedas sin coincidencia: el turno siguiente no debe reutilizar
                     // la foto de un hallazgo anterior como si perteneciera al último código.

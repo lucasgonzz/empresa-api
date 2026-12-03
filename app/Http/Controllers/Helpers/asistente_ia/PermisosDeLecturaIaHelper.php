@@ -58,14 +58,20 @@ class PermisosDeLecturaIaHelper
         'mostrar_imagenes_de_articulos'        => [['article.index'], 'artículos'],
         'buscar_producto_por_codigo_de_barras' => [['article.index'], 'artículos'],
         'consultar_articulos_sin_rotacion'     => [['article.index'], 'artículos'],
+        'contar_articulos_por_filtro'          => [['article.index'], 'artículos'],
+        // La agenda del negocio (tareas pendientes).
+        'consultar_tareas'                     => [['pending.index'], 'la agenda'],
         'exportar_articulos_excel'             => [['article.excel.export'], 'la exportación de artículos'],
         // Proveedores y compras.
         'consultar_precios_de_proveedores'     => [['provider.index'], 'precios de proveedores'],
+        'consultar_proveedores'                => [['provider.index', 'provider_order.index'], 'proveedores'],
         'consultar_compras_de_un_articulo'     => [['provider_order.index'], 'compras'],
         'consultar_compras_a_un_proveedor'     => [['provider_order.index'], 'compras'],
         'consultar_rendimiento_de_compras'     => [['provider_order.index'], 'compras'],
         // Clientes y sus cuentas corrientes.
         'consultar_clientes'                   => [['client.index'], 'clientes'],
+        // El permiso real depende del `tipo` (cliente o proveedor): ver `slugs_de_cuentas_corrientes()`.
+        'consultar_cuentas_corrientes'         => [['client.index', 'provider.index'], 'cuentas corrientes'],
         'consultar_actividad_de_un_cliente'    => [['client.index'], 'clientes'],
         'consultar_interesados_en_un_articulo' => [['client.index'], 'clientes'],
         'consultar_ventas_impagas_de_un_cliente' => [['client.index'], 'clientes'],
@@ -87,11 +93,50 @@ class PermisosDeLecturaIaHelper
     const HERRAMIENTAS_GENERICAS = ['consultar_datos', 'resumir_datos'];
 
     /**
-     * Las columnas de costo y margen. Una persona sin `article.cost` no puede nombrarlas.
+     * Columnas de costo y margen que se rechazan siempre por nombre, además del patrón
+     * (`COLUMNAS_DE_COSTO_PATRON`). Es la lista explícita de lo que la revisión pidió cubrir.
      *
      * @var array<int, string>
      */
-    const COLUMNAS_DE_COSTO = ['cost', 'costo_real', 'cost_in_dollars', 'percentage_gain', 'costo_total', 'ganancia_estimada'];
+    const COLUMNAS_DE_COSTO = [
+        'cost', 'costo_real', 'cost_in_dollars', 'provider_cost_in_dollars', 'costo_neto_de_vinculacion',
+        'costo_mano_de_obra', 'base_margen', 'base_margen_final', 'percentage_gain', 'percentage_gain_blanco',
+        'apply_provider_percentage_gain', 'costo_total', 'ganancia_estimada', 'ganancia', 'total_cost',
+        'moneda_base_costo',
+    ];
+
+    /**
+     * Patrón de nombre de columna de costo, ganancia o margen: cubre las que el catálogo de datos
+     * (`EsquemaDeDatosIaHelper`, que sale de information_schema) agregue mañana sin que nadie toque esta clase.
+     */
+    const COLUMNAS_DE_COSTO_PATRON = '/cost|costo|ganancia|margen|percentage_gain/';
+
+    /**
+     * Columnas que casan con el patrón pero NO son el costo ni el margen del negocio (un impuesto, el envío
+     * que paga el comprador, una casilla de diseño): se dejan pasar.
+     *
+     * @var array<int, string>
+     */
+    const COLUMNAS_QUE_NO_SON_COSTO = [
+        'retencion_ganancias', 'shipping_cost', 'costo_a_convenir', 'show_total_costs', 'provider_order_extra_cost_id',
+    ];
+
+    /**
+     * Claves que se sacan de la RESPUESTA del resumen de ventas para quien no ve costos.
+     *
+     * @var array<int, string>
+     */
+    const CLAVES_DE_COSTO_DEL_RESUMEN_DE_VENTAS = [
+        'costo', 'ganancia', 'sin_costo', 'renglones_sin_costo', 'costo_del_periodo', 'ganancia_del_periodo',
+        'renglones_sin_costo_del_periodo', 'vendido_sin_costo_del_periodo', 'aviso_de_orden',
+    ];
+
+    /**
+     * Claves que se sacan de la RESPUESTA de los artículos sin rotación para quien no ve costos.
+     *
+     * @var array<int, string>
+     */
+    const CLAVES_DE_COSTO_DE_SIN_ROTACION = ['valor_a_costo', 'valor_inmovilizado'];
 
     /**
      * Las tablas del módulo `ventas` que son movimientos (llevan fecha de operación): sin el permiso de
@@ -185,7 +230,7 @@ class PermisosDeLecturaIaHelper
 
         foreach ($declaracion['campos_por_defecto'] as $campo) {
 
-            if (!in_array($campo, self::COLUMNAS_DE_COSTO, true)) {
+            if (!self::es_columna_de_costo($campo)) {
 
                 $campos[] = $campo;
             }
@@ -257,9 +302,20 @@ class PermisosDeLecturaIaHelper
     {
         $regla = self::PERMISOS_POR_HERRAMIENTA[$tool];
 
-        if (!self::tiene_alguno($persona, $regla[0])) {
+        /** Slugs que alcanzan: los de la tabla, salvo en las cuentas corrientes, donde manda el `tipo`. */
+        $slugs = $tool === 'consultar_cuentas_corrientes' ? self::slugs_de_cuentas_corrientes($input) : $regla[0];
+
+        if (!self::tiene_alguno($persona, $slugs)) {
 
             return PermisosIaHelper::mensaje_sin_permiso_de_lectura($regla[1]);
+        }
+
+        // Contar artículos por costo o margen también muestra el costo: se pide el mismo permiso.
+        if ($tool === 'contar_articulos_por_filtro'
+            && !PermisosIaHelper::puede($persona, self::PERMISO_COSTO)
+            && self::nombra_un_costo($input)) {
+
+            return PermisosIaHelper::mensaje_sin_permiso_de_lectura('los costos ni los márgenes');
         }
 
         // El resumen de ventas con ganancia o margen pide el permiso de costos.
@@ -271,6 +327,30 @@ class PermisosDeLecturaIaHelper
         }
 
         return self::rechazo_de_dias_de_herramienta($persona, $tool, $input);
+    }
+
+    /**
+     * Los slugs que alcanzan para leer una cuenta corriente: los de clientes si el `tipo` es cliente, los de
+     * proveedores si es proveedor, y cualquiera de los dos si no se sabe.
+     *
+     * @param  array  $input
+     * @return array<int, string>
+     */
+    protected static function slugs_de_cuentas_corrientes(array $input)
+    {
+        $tipo = isset($input['tipo']) ? mb_strtolower(trim((string) $input['tipo'])) : '';
+
+        if ($tipo === 'cliente') {
+
+            return ['client.index'];
+        }
+
+        if ($tipo === 'proveedor') {
+
+            return ['provider.index'];
+        }
+
+        return ['client.index', 'provider.index'];
     }
 
     /**
@@ -496,22 +576,121 @@ class PermisosDeLecturaIaHelper
 
         foreach ($nombres as $nombre) {
 
-            if (!is_string($nombre)) {
-
-                continue;
-            }
-
-            /** El nombre sin el prefijo del alias de una métrica (suma_cost, promedio_cost…). */
-            $base = preg_replace('/^(suma|promedio|minimo|maximo)_/', '', mb_strtolower(trim($nombre)));
-
-            if (in_array(mb_strtolower(trim($nombre)), self::COLUMNAS_DE_COSTO, true)
-                || in_array($base, self::COLUMNAS_DE_COSTO, true)) {
+            if (is_string($nombre) && self::es_columna_de_costo($nombre)) {
 
                 return true;
             }
         }
 
         return false;
+    }
+
+    /**
+     * true si el nombre es una columna de costo, ganancia o margen: está en la lista explícita o casa con el
+     * patrón por nombre, salvo las excepciones declaradas. Acepta alias de métrica (`suma_cost`).
+     *
+     * @param  string  $nombre  Nombre de columna o alias de métrica.
+     * @return bool
+     */
+    public static function es_columna_de_costo($nombre)
+    {
+        /** El nombre en minúsculas y sin el prefijo del alias de una métrica (suma_, promedio_…). */
+        $completo = mb_strtolower(trim((string) $nombre));
+        $base = preg_replace('/^(suma|promedio|minimo|maximo)_/', '', $completo);
+
+        foreach ([$completo, $base] as $candidato) {
+
+            if (in_array($candidato, self::COLUMNAS_QUE_NO_SON_COSTO, true)) {
+
+                return false;
+            }
+
+            if (in_array($candidato, self::COLUMNAS_DE_COSTO, true) || preg_match(self::COLUMNAS_DE_COSTO_PATRON, $candidato)) {
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Saca de la respuesta de una herramienta lo que muestra costo o ganancia, para el empleado que no tiene
+     * `article.cost` (recorte en lugar de rechazo: el resto de la respuesta le corresponde). Para el dueño, un
+     * administrador, quien tiene `article.cost` o una herramienta sin costos devuelve los datos intactos.
+     *
+     * @param  \App\Models\AiConversation  $conversation
+     * @param  string  $tool
+     * @param  mixed  $datos  Lo que devolvió el handler.
+     * @return mixed
+     */
+    public static function recortar_costos(AiConversation $conversation, $tool, $datos)
+    {
+        if (!is_array($datos)) {
+
+            return $datos;
+        }
+
+        /** Claves a sacar según la herramienta. */
+        $claves = [];
+
+        if ((string) $tool === 'consultar_resumen_de_ventas') {
+
+            $claves = self::CLAVES_DE_COSTO_DEL_RESUMEN_DE_VENTAS;
+
+        } elseif ((string) $tool === 'consultar_articulos_sin_rotacion') {
+
+            $claves = self::CLAVES_DE_COSTO_DE_SIN_ROTACION;
+
+        } else {
+
+            return $datos;
+        }
+
+        $persona = self::persona_restringida($conversation);
+
+        if (is_null($persona) || PermisosIaHelper::puede($persona, self::PERMISO_COSTO)) {
+
+            return $datos;
+        }
+
+        return self::sin_claves($datos, $claves);
+    }
+
+    /**
+     * La estructura sin esas claves, a cualquier profundidad.
+     *
+     * @param  array  $datos
+     * @param  array<int, string>  $claves
+     * @return array
+     */
+    protected static function sin_claves(array $datos, array $claves)
+    {
+        $limpio = [];
+
+        foreach ($datos as $clave => $valor) {
+
+            if (is_string($clave) && in_array($clave, $claves, true)) {
+
+                continue;
+            }
+
+            $limpio[$clave] = is_array($valor) ? self::sin_claves($valor, $claves) : $valor;
+        }
+
+        return $limpio;
+    }
+
+    /**
+     * true si la persona del turno es un empleado sin acceso de administrador (la que el gate restringe).
+     * Lo usa el prompt para no mostrarle la memoria privada del dueño.
+     *
+     * @param  \App\Models\AiConversation  $conversation
+     * @return bool
+     */
+    public static function es_persona_restringida(AiConversation $conversation)
+    {
+        return !is_null(self::persona_restringida($conversation));
     }
 
     /**
