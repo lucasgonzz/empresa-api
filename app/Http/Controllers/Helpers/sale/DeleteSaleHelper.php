@@ -76,6 +76,13 @@ class DeleteSaleHelper {
 			return 'La venta tiene una nota de crédito emitida ante ARCA: no se puede borrar.';
 		}
 
+		// Venta con remitos facturados en una factura agrupada (con o sin CAE): se corrige con una NC sobre esa factura.
+		// Solo consulta si la venta esta marcada por remitos (atributo ya cargado).
+		if (!empty($sale->uses_delivery_notes) && ($facturada_por_remitos = \App\Http\Controllers\Helpers\remitos\DeliveryNoteInvoiceHelper::factura_viva_de_venta($sale))) {
+
+			return \App\Http\Controllers\Helpers\remitos\DeliveryNoteInvoiceHelper::texto_de_venta_con_remitos_en_factura($sale, $facturada_por_remitos);
+		}
+
 		$facturacion = Self::estado_de_facturacion($sale);
 
 		if ($facturacion === 'con_cae') {

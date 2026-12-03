@@ -537,6 +537,13 @@ class ExtencionSeeder extends Seeder
                 'slug' => 'remitos_entregas',
             ],
             [
+                // Misión aviso-precio-compras (f1). Va acá por la misma razón que la de arriba:
+                // UserSetupHelper/DemoSetupHelper corren SOLO este seeder. Queda APAGADA (no la
+                // asigna ningún setup). Para bases existentes: ExtencionAvisoPrecioComprasSeeder.
+                'name' => 'Aviso de precio en compras',
+                'slug' => 'aviso_precio_compras',
+            ],
+            [
                 // Mision fce-mipyme: seguimiento de Facturas de Crédito MiPyME. Queda APAGADA (la prende el admin
                 // por cliente). Para bases existentes: ExtencionFceMipymeSeeder.
                 'name' => 'Facturas de crédito MiPyME',

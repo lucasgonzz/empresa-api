@@ -22,7 +22,7 @@ class DeliveryNote extends Model
      */
     function scopeWithAll($query)
     {
-        $query->with('items.article', 'client', 'sale', 'address');
+        $query->with('items.article', 'client', 'sale', 'address', 'invoice:id,num', 'invoice.afip_tickets:id,sale_id,cae,resultado,cbte_numero');
     }
 
     /**
@@ -63,5 +63,16 @@ class DeliveryNote extends Model
     public function address()
     {
         return $this->belongsTo(Address::class);
+    }
+
+    /**
+     * Venta contenedora que factura este remito (null si no esta facturado). Sin `withTrashed`: una
+     * contenedora borrada deja de sostener al remito, que vuelve a ser facturable.
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\BelongsTo
+     */
+    public function invoice()
+    {
+        return $this->belongsTo(Sale::class, 'invoice_sale_id');
     }
 }

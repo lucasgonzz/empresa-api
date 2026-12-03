@@ -132,6 +132,13 @@ class ExtencionEmpresaDescriptionSeeder extends Seeder
     {
         return [
             [
+                // Misión aviso-precio-compras (f1): la descripción vive en el seeder standalone.
+                'slug'        => 'aviso_precio_compras',
+                'modulo'      => 'Compras y proveedores',
+                'en_desuso'   => false,
+                'description' => ExtencionAvisoPrecioComprasSeeder::DESCRIPCION,
+            ],
+            [
                 // Misión fce-mipyme: la descripción vive en el seeder standalone.
                 'slug'        => 'fce_mipyme',
                 'modulo'      => 'Ventas y comprobantes',
