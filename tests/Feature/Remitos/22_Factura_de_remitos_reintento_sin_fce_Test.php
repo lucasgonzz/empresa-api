@@ -87,7 +87,7 @@ class Factura_de_remitos_reintento_sin_fce_Test extends RemitosTestCase
 
         $respuesta->assertStatus(422);
 
-        $this->assertStringContainsString(self::MENSAJE, (string) $respuesta->getContent());
+        $this->assertSame(self::MENSAJE, $respuesta->json('message'));
         $this->assertEquals($comprobantes, $this->cantidad_de_comprobantes(), 'No se creo ningun comprobante.');
         $this->assertEquals($emisiones, $this->arca->emisiones, 'No se le pidio nada a ARCA.');
 
