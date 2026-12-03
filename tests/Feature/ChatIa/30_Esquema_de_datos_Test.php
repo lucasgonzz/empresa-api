@@ -125,11 +125,6 @@ class Esquema_de_datos_Test extends TestCase
             foreach ($declaracion['campos'] as $campo => $definicion) {
                 $this->assertNotEquals('user_id', $campo, $entidad . ': user_id es el scope, no un campo.');
                 $this->assertNotEquals('id', $campo, $entidad . ': id viaja siempre, no se declara.');
-                // Excepción nombrada (misión soporte-t201-m55): un booleano público que sólo tiene
-                // «password» en el nombre; no es una credencial y el asistente tiene que conocerlo.
-                if ($entidad === 'online_configuration' && $campo === 'confirmar_password_al_registrarse') {
-                    continue;
-                }
                 $this->assertEquals(
                     0,
                     preg_match(EsquemaDeDatosIaHelper::COLUMNAS_SENSIBLES, $campo),
@@ -236,11 +231,6 @@ class Esquema_de_datos_Test extends TestCase
             $nombre = isset($columna->column_name) ? $columna->column_name : $columna->COLUMN_NAME;
 
             if (preg_match('/pass|token|secret|_key|credential|client_id|account_id|username|_user_id$/i', $nombre) !== 1) {
-                continue;
-            }
-
-            // Excepción nombrada (misión soporte-t201-m55): booleano público de la tienda, no una credencial.
-            if ($nombre === 'confirmar_password_al_registrarse') {
                 continue;
             }
 
