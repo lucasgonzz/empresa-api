@@ -43,8 +43,6 @@ class JournalEntryService
         'cheques'                     => ChequeEntryGenerator::class,
         'movimiento_cajas'            => CashMovementEntryGenerator::class,
         'movimiento_entre_cajas'      => CashTransferEntryGenerator::class,
-        // Ajuste por diferencia de cambio de una cuenta corriente en moneda extranjera (source_id = credit_accounts.id).
-        'credit_account_fx'           => CreditAccountFxEntryGenerator::class,
     ];
 
     /**
@@ -65,7 +63,7 @@ class JournalEntryService
      */
     public static function sync($owner_id, $type, $id)
     {
-        if (!isset(self::GENERATORS[$type])) {
+        if (!isset(self::GENERATORS[$type]) && $type !== 'credit_account_fx') {
             throw new \DomainException('Tipo de documento contable desconocido: '.$type);
         }
 
@@ -79,14 +77,18 @@ class JournalEntryService
                 throw new \DomainException('La contabilidad todavía no está activada para este comercio.');
             }
 
+            // El "documento" credit_account_fx es la cuenta corriente: se revisan sus ajustes de cambio.
+            if ($type === 'credit_account_fx') {
+                self::adjust_account($owner_id, $id, $settings);
+                return;
+            }
+
             $draft = self::build_draft($owner_id, $type, $id, $settings);
 
             self::apply($owner_id, $type, $id, $settings, $draft);
 
             // Despues de cualquier documento de una cuenta en moneda extranjera se revisa el ajuste de la cuenta.
-            if ($type !== 'credit_account_fx') {
-                self::adjust_foreign_accounts($owner_id, $type, $id, $settings);
-            }
+            self::adjust_foreign_accounts($owner_id, $type, $id, $settings);
         });
     }
 
@@ -113,8 +115,37 @@ class JournalEntryService
             ->all();
 
         foreach ($accounts as $account_id) {
-            $draft = CreditAccountFxEntryGenerator::build($owner_id, $account_id, $settings);
-            self::apply($owner_id, 'credit_account_fx', $account_id, $settings, $draft);
+            self::adjust_account($owner_id, $account_id, $settings);
+        }
+    }
+
+    /**
+     * Deja los ajustes de cambio de UNA cuenta corriente como los pide el generador: un asiento por cada
+     * cierre en cero (su clave), y revierte los que ya no corresponden.
+     *
+     * @param int $owner_id
+     * @param int $account_id
+     * @param \App\Models\AccountingSetting $settings
+     * @return void
+     */
+    protected static function adjust_account($owner_id, $account_id, $settings)
+    {
+        $drafts = CreditAccountFxEntryGenerator::build_all($owner_id, $account_id, $settings);
+
+        foreach ($drafts as $key => $draft) {
+            self::apply($owner_id, 'credit_account_fx', $account_id, $settings, $draft, $key);
+        }
+
+        // Ajustes vigentes de cierres que dejaron de existir.
+        $stale = DB::table('journal_entries')
+            ->where('user_id', $owner_id)->where('source_type', 'credit_account_fx')->where('source_id', $account_id)
+            ->where('status', 'active')->whereNotNull('source_key')
+            ->pluck('source_key')->unique()->all();
+
+        foreach ($stale as $key) {
+            if (!isset($drafts[$key])) {
+                self::apply($owner_id, 'credit_account_fx', $account_id, $settings, null, $key);
+            }
         }
     }
 
@@ -151,11 +182,11 @@ class JournalEntryService
      * @param \App\Http\Controllers\Helpers\contabilidad\asientos\EntryDraft|null $draft
      * @return void
      */
-    protected static function apply($owner_id, $type, $id, $settings, $draft)
+    protected static function apply($owner_id, $type, $id, $settings, $draft, $key = null)
     {
-        $active = JournalEntry::where('user_id', $owner_id)
+        $active = self::scope_key(JournalEntry::where('user_id', $owner_id)
             ->where('source_type', $type)
-            ->where('source_id', $id)
+            ->where('source_id', $id), $key)
             ->where('status', 'active')
             ->orderBy('id')
             ->get();
@@ -175,7 +206,7 @@ class JournalEntryService
             return;
         }
 
-        $version = 1 + (int) JournalEntry::where('user_id', $owner_id)->where('source_type', $type)->where('source_id', $id)->max('version');
+        $version = 1 + (int) self::scope_key(JournalEntry::where('user_id', $owner_id)->where('source_type', $type)->where('source_id', $id), $key)->max('version');
 
         // Resuelve las cuentas ANTES de tocar nada (puede crear subcuentas o fallar).
         $lines = self::resolve_lines($owner_id, $draft);
@@ -198,11 +229,24 @@ class JournalEntryService
             'description' => $description,
             'source_type' => $type,
             'source_id'   => $id,
+            'source_key'  => $key,
             'version'     => $version,
             'status'      => 'active',
             'hash'        => $hash,
             'is_manual'   => 0,
         ], $lines);
+    }
+
+    /**
+     * Acota una consulta de asientos a una clave de fuente (null = los que no tienen clave).
+     *
+     * @param \Illuminate\Database\Eloquent\Builder $query
+     * @param string|null $key
+     * @return \Illuminate\Database\Eloquent\Builder
+     */
+    protected static function scope_key($query, $key)
+    {
+        return is_null($key) ? $query->whereNull('source_key') : $query->where('source_key', $key);
     }
 
     /**
@@ -311,6 +355,7 @@ class JournalEntryService
             'description'       => $description,
             'source_type'       => $entry->source_type,
             'source_id'         => $entry->source_id,
+            'source_key'        => $entry->source_key,
             'version'           => $entry->version,
             'status'            => 'reversal',
             'reverses_entry_id' => $entry->id,
