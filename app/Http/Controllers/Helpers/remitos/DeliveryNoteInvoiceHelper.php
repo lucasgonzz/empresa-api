@@ -398,7 +398,16 @@ class DeliveryNoteInvoiceHelper
         }
 
         // Despues del commit: ARCA. Si falla, la contenedora y las marcas quedan y se reintenta desde Ventas.
-        (new MakeAfipTicket())->make_afip_ticket($datos_afip);
+        try {
+            (new MakeAfipTicket())->make_afip_ticket($datos_afip);
+        } catch (\Throwable $e) {
+            // La contenedora y las marcas ya estan grabadas: el aviso al usuario tiene que decirlo.
+            $mensaje = $e instanceof \Illuminate\Validation\ValidationException
+                ? ($e->errors()['facturacion'][0] ?? $e->errors()['message'][0] ?? $e->getMessage())
+                : $e->getMessage();
+
+            throw new FacturaDeRemitosCreadaConErrorException($mensaje, $contenedora->id, $e);
+        }
 
         return Sale::withAll()->find($contenedora->id);
     }
@@ -879,5 +888,31 @@ class DeliveryNoteInvoiceHelper
     protected static function texto_de_numero($valor)
     {
         return str_replace('.', ',', rtrim(rtrim(number_format((float) $valor, 2, '.', ''), '0'), '.'));
+    }
+}
+
+/**
+ * La factura de remitos quedo creada (contenedora y remitos marcados) pero el pedido a ARCA fallo: se
+ * reintenta desde Ventas -> Ver consolidadas. La API lo informa con `factura_creada = true`.
+ */
+class FacturaDeRemitosCreadaConErrorException extends \RuntimeException
+{
+    /**
+     * Id de la venta contenedora ya creada.
+     *
+     * @var int
+     */
+    public $contenedora_id;
+
+    /**
+     * @param string $mensaje  Motivo del error de ARCA.
+     * @param int $contenedora_id
+     * @param \Throwable|null $anterior
+     */
+    public function __construct($mensaje, $contenedora_id, $anterior = null)
+    {
+        parent::__construct($mensaje, 0, $anterior);
+
+        $this->contenedora_id = $contenedora_id;
     }
 }

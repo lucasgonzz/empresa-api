@@ -154,6 +154,9 @@ class DeliveryNoteController extends Controller
             );
         } catch (ModelNotFoundException $e) {
             return response()->json(['message' => 'No encontramos alguno de los remitos'], 404);
+        } catch (\App\Http\Controllers\Helpers\remitos\FacturaDeRemitosCreadaConErrorException $e) {
+            // La contenedora ya existe: se informa para que no se vuelva a emitir (se reintenta desde Ventas).
+            return response()->json(['message' => $e->getMessage(), 'factura_creada' => true, 'sale_id' => $e->contenedora_id], 422);
         } catch (\Throwable $e) {
             $mensaje = $e instanceof \Illuminate\Validation\ValidationException
                 ? ($e->errors()['facturacion'][0] ?? $e->errors()['message'][0] ?? $e->getMessage())
