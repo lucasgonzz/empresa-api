@@ -13,7 +13,8 @@ use Illuminate\Support\Facades\DB;
  * (Amortizaciones acumuladas) por rubro, referenciados al rubro para que use las cuentas propias del rubro si las
  * tiene. Devuelve null (el motor revierte lo vigente) si la corrida no existe o suma cero, si su fecha es anterior
  * a la activacion de la contabilidad (la amortizacion previa va en los saldos iniciales: este tipo no tiene marca
- * de agua, se filtra aca) o si su fecha todavia no llego (corrida anual sin cerrar el ejercicio).
+ * de agua, se filtra aca) o si su fecha todavia no llego (corrida anual sin cerrar el ejercicio). Como esa corrida no
+ * se vuelve a pedir sola, la conciliacion nocturna y el comando `bienes-uso:amortizar` la reencolan cuando pasa.
  */
 class FixedAssetDepreciationEntryGenerator
 {
@@ -43,9 +44,18 @@ class FixedAssetDepreciationEntryGenerator
             return null;
         }
 
-        $rows = DB::table('fixed_asset_depreciations as d')
+        $query = DB::table('fixed_asset_depreciations as d')
             ->join('fixed_assets as a', 'a.id', '=', 'd.fixed_asset_id')
-            ->where('d.fixed_asset_depreciation_run_id', $run->id)
+            ->where('d.fixed_asset_depreciation_run_id', $run->id);
+
+        // Una corrida anual puede traer cuotas de antes de la activacion (la amortizacion previa va en los saldos
+        // iniciales): solo suman las cuotas cuyo mes es >= al mes de inicio de la contabilidad (por cuota, no por
+        // la fecha de la corrida).
+        if (!empty($settings->start_date)) {
+            $query->where('d.period', '>=', substr((string) $settings->start_date, 0, 7));
+        }
+
+        $rows = $query
             ->groupBy('a.fixed_asset_category_id')
             ->orderBy('a.fixed_asset_category_id')
             ->selectRaw('a.fixed_asset_category_id as category_id, SUM(d.amount) as total')

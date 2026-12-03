@@ -64,6 +64,9 @@ class fixed_assets_depreciate extends Command
 
                 $created = FixedAssetDepreciationHelper::depreciate_until($owner->id, $period);
 
+                // Las corridas cuya fecha ya paso y siguen sin asiento (p. ej. la anual) se vuelven a pedir.
+                FixedAssetDepreciationHelper::renotify_runs_without_entry($owner->id);
+
                 $this->line('BIENES_USO_AMORTIZADOS owner='.$owner->id.' periodo='.$period.' cuotas='.$created);
             }
         });

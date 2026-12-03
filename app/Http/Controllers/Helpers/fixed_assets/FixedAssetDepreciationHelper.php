@@ -200,6 +200,68 @@ class FixedAssetDepreciationHelper
     }
 
     /**
+     * Ids de las corridas que ya deberian tener asiento y no lo tienen: fecha ya llegada y <= al tope, no anterior a
+     * la activacion de la contabilidad y con alguna cuota de un mes >= al de la activacion (las demas no generan
+     * asiento nunca). Vacio si el dueño no usa contabilidad.
+     *
+     * @param int $owner_id
+     * @param string $until_date  'Y-m-d' tope de la fecha de la corrida (se limita a hoy).
+     * @return array  Enteros.
+     */
+    public static function runs_without_entry($owner_id, $until_date)
+    {
+        if (!AccountingGate::owner_enabled($owner_id)) {
+            return [];
+        }
+
+        $settings = DB::table('accounting_settings')->where('user_id', $owner_id)->first();
+
+        if (is_null($settings) || empty($settings->start_date)) {
+            return [];
+        }
+
+        $start = substr((string) $settings->start_date, 0, 10);
+        $limit = min($until_date, Carbon::now()->format('Y-m-d'));
+
+        $ids = DB::table('fixed_asset_depreciation_runs as r')
+            ->where('r.user_id', $owner_id)
+            ->where('r.entry_date', '>=', $start)
+            ->where('r.entry_date', '<=', $limit)
+            ->whereExists(function ($sub) use ($start) {
+                $sub->select(DB::raw(1))->from('fixed_asset_depreciations as d')
+                    ->whereColumn('d.fixed_asset_depreciation_run_id', 'r.id')
+                    ->where('d.period', '>=', substr($start, 0, 7));
+            })
+            ->whereNotExists(function ($sub) use ($owner_id) {
+                $sub->select(DB::raw(1))->from('journal_entries as e')
+                    ->where('e.user_id', $owner_id)
+                    ->where('e.source_type', 'fixed_asset_depreciation_runs')
+                    ->whereColumn('e.source_id', 'r.id')
+                    ->where('e.status', 'active');
+            })
+            ->pluck('r.id')
+            ->all();
+
+        return array_map('intval', $ids);
+    }
+
+    /**
+     * Vuelve a pedir al motor contable el asiento de las corridas cuya fecha ya paso y no lo tienen (una corrida
+     * anual no se pide sola cuando llega su fecha). Lo llama el comando de amortizacion.
+     *
+     * @param int $owner_id
+     * @return int  Corridas reencoladas.
+     */
+    public static function renotify_runs_without_entry($owner_id)
+    {
+        $ids = self::runs_without_entry($owner_id, Carbon::now()->format('Y-m-d'));
+
+        self::notify_runs($owner_id, array_combine($ids, $ids) ?: []);
+
+        return count($ids);
+    }
+
+    /**
      * Avisa al motor contable que cambio la baja de un bien (solo si el dueño tiene contabilidad).
      *
      * @param int $owner_id

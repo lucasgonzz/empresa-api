@@ -261,12 +261,22 @@ class FiscalYearHelper
 
             $missing = FixedAssetDepreciationHelper::missing_until($owner_id, $end);
 
+            // Ademas de las cuotas, toda corrida con fecha <= fin del ejercicio tiene que tener su asiento vigente
+            // (una corrida anual cuya fecha paso sin cuotas nuevas no se pide sola).
+            $without_entry = count(FixedAssetDepreciationHelper::runs_without_entry($owner_id, $end));
+
+            if ($missing > 0) {
+                $message = 'Faltan registrar amortizaciones de '.$missing.' bien(es) de uso hasta el '.$end_text.'. Usá «Amortizar» en Bienes de uso antes de cerrar.';
+            } elseif ($without_entry > 0) {
+                $message = 'Hay '.$without_entry.' corrida(s) de amortización de bienes de uso sin asiento hasta el '.$end_text.'. Usá «Amortizar» en Bienes de uso para generarlos antes de cerrar.';
+            } else {
+                $message = 'Las amortizaciones de bienes de uso están al día.';
+            }
+
             $checks[] = [
                 'key'     => 'amortizaciones',
-                'ok'      => $missing === 0,
-                'message' => $missing === 0
-                    ? 'Las amortizaciones de bienes de uso están al día.'
-                    : 'Faltan registrar amortizaciones de '.$missing.' bien(es) de uso hasta el '.$end_text.'. Usá «Amortizar» en Bienes de uso antes de cerrar.',
+                'ok'      => $missing === 0 && $without_entry === 0,
+                'message' => $message,
             ];
         }
 
