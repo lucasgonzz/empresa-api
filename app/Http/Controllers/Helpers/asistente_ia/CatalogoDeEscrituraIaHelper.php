@@ -908,6 +908,8 @@ class CatalogoDeEscrituraIaHelper
          * los anule desde el chat saltearía esa elección.
          */
         'delivery_notes'               => 'remitos: mueven stock y lotes y se emiten desde la pantalla Remitos o desde la venta, eligiendo cantidad y lote por renglón',
+        // Misión bienes-de-uso (d2): generan amortizaciones y asientos.
+        'fixed_assets'                 => 'bienes de uso: generan amortizaciones y asientos; se cargan y dan de baja desde su pantalla',
         // Misión fce-mipyme: las filas nacen solas de cada factura autorizada y el estado lo registra el usuario
         // mirando ARCA en su pantalla; que el asistente las cree o las cambie falsearía el seguimiento.
         'fce_trackings'                => 'seguimiento de FCE: las filas nacen solas de cada factura autorizada y el estado lo registra el usuario mirando ARCA en su pantalla',

@@ -58,6 +58,8 @@ class CatalogoDeTablasDelResetHelper
         'delivery_notes', 'delivery_note_items',
         // FCE MiPyME con seguimiento (extension fce_mipyme): el seguimiento y su historial son datos de negocio.
         'fce_trackings', 'fce_tracking_events',
+        // Bienes de uso (d2): bienes, cuotas de amortizacion y corridas son datos de negocio.
+        'fixed_assets', 'fixed_asset_depreciations', 'fixed_asset_depreciation_runs',
         // Contabilidad por partida doble (extension contabilidad): asientos, bandeja de eventos y la configuracion
         // (marcas de agua, cierre, numeracion) son datos de negocio; el plan de cuentas y sus roles se conservan abajo.
         'journal_entries', 'journal_entry_lines', 'accounting_events', 'accounting_settings',
@@ -140,6 +142,8 @@ class CatalogoDeTablasDelResetHelper
     const TABLAS_DE_CONFIGURACION = [
         // Contabilidad: el plan de cuentas y "a que cuenta va cada operacion" son configuracion del dueño.
         'accounting_accounts', 'accounting_account_roles',
+        // Bienes de uso (d2): los rubros son configuracion del dueño.
+        'fixed_asset_categories',
         'acceso_soporte_tokens', 'addresses', 'afip_information', 'afip_selected_payment_methods', 'afip_tipo_comprobantes',
         'agente_contexto_archivos', 'agente_contexto_revisiones', 'ai_conocimiento_del_negocio', 'article_pdf_observations', 'article_pdfs',
         'article_price_type_groups', 'article_property_types', 'article_property_values', 'article_ticket_designs',

@@ -260,6 +260,16 @@ class PermisosCatalogoHelper
                 'contabilidad.editar'                           => 'Contabilidad: cargar asientos, editar el plan de cuentas y cerrar períodos',
             ],
 
+            /*
+                Bienes de uso y amortizaciones (misión bienes-de-uso, d2). `bienes_uso.index` abre el listado y las
+                amortizaciones; `bienes_uso.editar` deja cargar, editar, dar de baja y amortizar. Standalone para
+                bases existentes: PermissionBienesUsoSeeder.
+            */
+            'Bienes de uso' => [
+                'bienes_uso.index'                              => 'Entrar a Bienes de uso (listado y amortizaciones)',
+                'bienes_uso.editar'                             => 'Bienes de uso: cargar, editar, dar de baja y amortizar',
+            ],
+
             'Configuración (ABM)' => [
                 'abm'                                           => 'Usar el módulo ABM (categorías, marcas, precios, etc.)',
             ],

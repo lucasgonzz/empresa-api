@@ -549,6 +549,12 @@ class ExtencionSeeder extends Seeder
                 'name' => 'Facturas de crédito MiPyME',
                 'slug' => 'fce_mipyme',
             ],
+            [
+                // Mision bienes-de-uso (d2): bienes de uso y amortizaciones. Queda APAGADA (la prende el admin por
+                // cliente). Para bases existentes: ExtencionBienesDeUsoSeeder.
+                'name' => 'Bienes de uso y amortizaciones',
+                'slug' => 'bienes_de_uso',
+            ],
 
         ];
         foreach ($extencions as $extencion) {
