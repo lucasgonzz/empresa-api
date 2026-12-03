@@ -32,12 +32,15 @@ class ImportDispatchAllocationCalculator
      * @param array $costs  Gastos: [['type', 'moneda_id', 'amount', 'vat', 'vat_perception', 'income_tax_perception',
      *                      'iibb_perception'], ...].
      * @param bool $vat_is_cost  true cuando la cuenta NO recupera IVA (el IVA suma al costo a repartir).
+     * @param float|null $fob_total_pesos  Total FOB en pesos con el que se asienta la compra (total de la compra x tipo
+     *                      de cambio, redondeado): si viene y difiere de la suma de los renglones, el ULTIMO renglon absorbe
+     *                      la diferencia, asi la liquidacion y el asiento de la compra salen de la misma base.
      * @return array  ['rows' => [...], 'credits' => [...], 'cost_to_allocate' => float]. Cada fila trae article_id,
      *                amount, fob_pesos, allocated_by_type (tipo => monto), allocated_cost, total_cost y unit_cost.
      *
      * @throws \DomainException  Si el metodo es por peso y a algun renglon le falta el peso.
      */
-    public static function calculate(array $dispatch, array $items, array $costs, $vat_is_cost)
+    public static function calculate(array $dispatch, array $items, array $costs, $vat_is_cost, $fob_total_pesos = null)
     {
         $method = isset($dispatch['allocation_method']) ? $dispatch['allocation_method'] : self::METHOD_VALUE;
 
@@ -59,6 +62,22 @@ class ImportDispatchAllocationCalculator
             $bases[$index] = ($method === self::METHOD_WEIGHT)
                 ? (float) $item['unit_weight'] * (float) $item['amount']
                 : $fob_pesos[$index];
+        }
+
+        // Misma base que el asiento de la compra: el ultimo renglon absorbe el residuo de redondeo.
+        if (!is_null($fob_total_pesos) && count($fob_pesos) > 0) {
+
+            $last = count($fob_pesos) - 1;
+            $difference = round((float) $fob_total_pesos - array_sum($fob_pesos), 2);
+
+            if (abs($difference) > 0 && abs($difference) < 1) {
+
+                $fob_pesos[$last] = round($fob_pesos[$last] + $difference, 2);
+
+                if ($method !== self::METHOD_WEIGHT) {
+                    $bases[$last] = $fob_pesos[$last];
+                }
+            }
         }
 
         // Gastos que son costo, por tipo, y creditos fiscales (todo en pesos).
@@ -105,6 +124,54 @@ class ImportDispatchAllocationCalculator
     }
 
     /**
+     * Tipo de cambio con que un gasto pasa a pesos: 1 si es en pesos; el propio del gasto si lo trae; si no, el del
+     * despacho cuando es en dolares. Un gasto en dolares de un despacho en pesos sin tipo de cambio propio no se puede
+     * pasar a pesos.
+     *
+     * @param array $dispatch  ['moneda_id', 'exchange_rate'].
+     * @param array $cost  Gasto.
+     * @return float
+     *
+     * @throws \DomainException  "Indicá el tipo de cambio del gasto en dólares «<tipo>»."
+     */
+    public static function cost_rate(array $dispatch, array $cost)
+    {
+        if ((int) (isset($cost['moneda_id']) ? $cost['moneda_id'] : 1) !== 2) {
+            return 1.0;
+        }
+
+        if (isset($cost['exchange_rate']) && (float) $cost['exchange_rate'] > 0) {
+            return (float) $cost['exchange_rate'];
+        }
+
+        if ((int) $dispatch['moneda_id'] === 2 && (float) $dispatch['exchange_rate'] > 0) {
+            return (float) $dispatch['exchange_rate'];
+        }
+
+        throw new \DomainException('Indicá el tipo de cambio del gasto en dólares «'.self::cost_label(isset($cost['type']) ? $cost['type'] : 'other').'».');
+    }
+
+    /**
+     * Nombre en castellano de un tipo de gasto (para los mensajes).
+     *
+     * @param string $type
+     * @return string
+     */
+    public static function cost_label($type)
+    {
+        $labels = [
+            'freight'        => 'Flete',
+            'insurance'      => 'Seguro',
+            'duties'         => 'Derechos de importación',
+            'statistics_fee' => 'Tasa de estadística',
+            'customs_broker' => 'Despachante',
+            'other'          => 'Otro gasto',
+        ];
+
+        return isset($labels[$type]) ? $labels[$type] : (string) $type;
+    }
+
+    /**
      * Totales de los gastos en pesos: lo que es costo por tipo de gasto y los creditos fiscales. No necesita los
      * renglones (el asiento de registro lo usa sin repartir nada).
      *
@@ -121,8 +188,8 @@ class ImportDispatchAllocationCalculator
 
         foreach ($costs as $cost) {
 
-            // Un gasto en dolares se pasa a pesos con el tipo de cambio del despacho.
-            $cost_rate = ((int) (isset($cost['moneda_id']) ? $cost['moneda_id'] : 1) === 2) ? (float) $dispatch['exchange_rate'] : 1.0;
+            // Un gasto en dolares se pasa a pesos con SU tipo de cambio o, si no trae, con el del despacho (en dolares).
+            $cost_rate = self::cost_rate($dispatch, $cost);
 
             $type = (string) $cost['type'];
 

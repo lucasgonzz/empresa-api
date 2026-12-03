@@ -23,7 +23,7 @@ class ImportDispatch extends Model
      */
     public function scopeWithAll($query)
     {
-        $query->with(['items', 'costs', 'provider', 'settlement']);
+        $query->with(['items.article', 'costs', 'provider', 'settlement']);
     }
 
     /**

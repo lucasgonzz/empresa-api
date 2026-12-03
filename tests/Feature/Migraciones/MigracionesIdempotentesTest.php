@@ -114,6 +114,8 @@ class MigracionesIdempotentesTest extends TestCase
             '2026_12_08_120200_create_import_dispatch_costs_table',
             '2026_12_08_120300_create_import_dispatch_settlements_table',
             '2026_12_08_120400_add_import_dispatch_id_to_provider_orders_table',
+            // Ronda 2: tipo de cambio propio de cada gasto del despacho (con guarda hasColumn).
+            '2026_12_08_120500_add_exchange_rate_to_import_dispatch_costs_table',
         ];
 
         $casos = [];

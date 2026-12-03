@@ -137,6 +137,8 @@ class ImportDispatchHelper
 
         self::assert_own_references($owner_id, $data, $items, $costs);
         self::assert_header($data, $items);
+        self::assert_items_have_amount_and_fob($owner_id, $items);
+        self::assert_costs_have_rate(['moneda_id' => ((int) self::value($data, 'moneda_id', 2) === 1) ? 1 : 2, 'exchange_rate' => self::value($data, 'exchange_rate', 0)], $costs);
 
         $moneda_id = ((int) self::value($data, 'moneda_id', 2) === 1) ? 1 : 2;
         $rate = $moneda_id === 2 ? (float) $data['exchange_rate'] : 1.0;
@@ -280,6 +282,7 @@ class ImportDispatchHelper
         $current_items = ImportDispatchItem::where('import_dispatch_id', $dispatch->id)->where('user_id', $owner_id)->get();
 
         self::assert_same_items($current_items, $payload_items);
+        self::assert_costs_have_rate(['moneda_id' => $dispatch->moneda_id, 'exchange_rate' => $dispatch->moneda_id == 2 && !empty($data['exchange_rate']) ? $data['exchange_rate'] : $dispatch->exchange_rate], $costs);
 
         $rate_or_date_changed = false;
 
@@ -532,11 +535,17 @@ class ImportDispatchHelper
         // Una cuenta que NO recupera IVA lleva el IVA de importacion al costo.
         $vat_is_cost = !ArticlePricesHelper::el_iva_participa_del_precio($owner);
 
+        // La liquidacion sale de la misma base que el asiento de la compra: total de la compra x tipo de cambio.
+        $order_total = DB::table('provider_orders')->where('id', $dispatch->provider_order_id)->where('user_id', $owner_id)->value('total');
+
+        $fob_total_pesos = is_null($order_total) ? null : round((float) $order_total * ($dispatch->moneda_id == 2 ? (float) $dispatch->exchange_rate : 1.0), 2);
+
         $calculation = ImportDispatchAllocationCalculator::calculate(
             ['moneda_id' => $dispatch->moneda_id, 'exchange_rate' => $dispatch->exchange_rate, 'allocation_method' => $dispatch->allocation_method],
             $items,
             $costs,
-            $vat_is_cost
+            $vat_is_cost,
+            $fob_total_pesos
         );
 
         $calculation['items'] = $items;
@@ -650,6 +659,44 @@ class ImportDispatchHelper
 
         if (count($items) === 0) {
             throw new \DomainException(self::MESSAGE_NO_ITEMS);
+        }
+    }
+
+    /**
+     * Cada renglon necesita cantidad y FOB mayores a cero (un renglon vacio genera una compra y un costo en cero).
+     *
+     * @param int $owner_id
+     * @param array $items  Renglones ya limpios.
+     * @return void
+     *
+     * @throws \DomainException  422 con el nombre del articulo.
+     */
+    protected static function assert_items_have_amount_and_fob($owner_id, array $items)
+    {
+        foreach ($items as $item) {
+
+            if ($item['amount'] <= 0 || $item['fob_unit'] <= 0) {
+
+                $name = Article::where('id', $item['article_id'])->where('user_id', $owner_id)->value('name');
+
+                throw new \DomainException($name.': la cantidad y el FOB tienen que ser mayores a cero.');
+            }
+        }
+    }
+
+    /**
+     * Cada gasto en dolares necesita un tipo de cambio: el propio o, en un despacho en dolares, el del despacho.
+     *
+     * @param array $dispatch  ['moneda_id', 'exchange_rate'].
+     * @param array $costs  Gastos ya limpios.
+     * @return void
+     *
+     * @throws \DomainException  422 "Indicá el tipo de cambio del gasto en dólares «<tipo>»."
+     */
+    protected static function assert_costs_have_rate(array $dispatch, array $costs)
+    {
+        foreach ($costs as $cost) {
+            ImportDispatchAllocationCalculator::cost_rate($dispatch, $cost);
         }
     }
 
@@ -778,6 +825,7 @@ class ImportDispatchHelper
                 'description'           => self::value($cost, 'description'),
                 'provider_id'           => !empty($cost['provider_id']) ? (int) $cost['provider_id'] : null,
                 'moneda_id'             => ((int) self::value($cost, 'moneda_id', 1) === 2) ? 2 : 1,
+                'exchange_rate'         => (isset($cost['exchange_rate']) && (float) $cost['exchange_rate'] > 0) ? (float) $cost['exchange_rate'] : null,
                 'amount'                => (float) self::value($cost, 'amount', 0),
                 'vat'                   => (float) self::value($cost, 'vat', 0),
                 'vat_perception'        => (float) self::value($cost, 'vat_perception', 0),
