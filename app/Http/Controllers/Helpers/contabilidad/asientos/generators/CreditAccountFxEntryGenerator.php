@@ -25,7 +25,7 @@ class CreditAccountFxEntryGenerator
     /**
      * Ajustes de la cuenta: uno por cada punto en que el saldo en moneda llega a cero.
      *
-     * Se recorren cronologicamente (fecha del asiento y despues su id) los renglones de la cuenta, sin los
+     * Se recorren cronologicamente (fecha del asiento y, dentro del dia, el primer asiento de cada documento) los renglones vigentes de la cuenta, sin los
      * ajustes. En cada cierre de un asiento con saldo acumulado en moneda cero, el ajuste es el saldo en
      * pesos acumulado desde el cero anterior (o el inicio): se fecha en ese cierre y su clave es
      * "tipo:id" del documento que cerro, estable aunque lleguen movimientos posteriores. Un ajuste solo
@@ -60,7 +60,14 @@ class CreditAccountFxEntryGenerator
             ->where('l.reference_id', $account->id)
             ->whereNotNull('l.currency_amount')
             ->whereRaw("(e.source_type IS NULL OR e.source_type <> 'credit_account_fx')")
-            ->orderBy('e.date')->orderBy('e.id')->orderBy('l.id')
+            // Solo asientos VIGENTES: los revertidos y sus contraasientos se anulan entre si y un cero de una
+            // version anterior no tiene que sobrevivir a una edicion o a un borrado.
+            ->where('e.status', 'active')
+            // Dentro del dia, por el PRIMER asiento de cada documento (estable aunque se edite): la clave del
+            // cierre no salta entre documentos del mismo dia.
+            ->orderBy('e.date')
+            ->orderByRaw('COALESCE((SELECT MIN(x.id) FROM journal_entries x WHERE x.user_id = e.user_id AND x.source_type <=> e.source_type AND x.source_id <=> e.source_id AND x.source_key IS NULL), e.id)')
+            ->orderBy('e.id')->orderBy('l.id')
             ->get(['e.id as entry_id', 'e.date', 'e.source_type', 'e.source_id', 'l.debit', 'l.credit', 'l.currency_amount']);
 
         $sign = $is_client ? 1 : -1;
