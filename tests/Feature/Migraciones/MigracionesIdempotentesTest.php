@@ -81,6 +81,12 @@ class MigracionesIdempotentesTest extends TestCase
             '2026_11_18_120000_add_whatsapp_contacts_to_online_configurations',
             '2026_11_21_000000_add_costo_neto_de_vinculacion',
             '2026_11_21_120000_add_embedding_queued_at_to_articles_table',
+            // Mision formulas-produccion-lotes (a2a): todas con guardas hasColumn/hasTable.
+            '2026_12_03_180000_add_magnitude_to_unidad_medidas_table',
+            '2026_12_03_180100_add_formula_columns_to_recipes_table',
+            '2026_12_03_180200_add_formula_columns_to_article_recipe_route_table',
+            '2026_12_03_180300_add_production_run_columns_to_production_batches_table',
+            '2026_12_03_180400_create_production_batch_inputs_table',
         ];
 
         $casos = [];

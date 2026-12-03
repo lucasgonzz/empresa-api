@@ -64,4 +64,14 @@ class ArticleLot extends Model
     {
         return $this->belongsTo(ProviderOrder::class);
     }
+
+    /**
+     * Orden de produccion que creo el lote (si el lote es de un producto fabricado).
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\BelongsTo
+     */
+    public function production_batch()
+    {
+        return $this->belongsTo(ProductionBatch::class);
+    }
 }

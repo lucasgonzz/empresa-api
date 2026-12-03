@@ -26,7 +26,7 @@ class RecipeRoute extends Model
     public function articles()
     {
         return $this->belongsToMany(Article::class)
-            ->withPivot('amount', 'notes', 'order_production_status_id', 'address_id')
+            ->withPivot('amount', 'notes', 'order_production_status_id', 'address_id', 'formula_amount', 'formula_unit')
             ->withTimestamps();
     }
 
