@@ -10,6 +10,28 @@ class Numbers {
 		return (float)$p / 100;
 	}
 
+	/**
+	 * Formatea una cantidad (de una compra, entrega, etc.) para mostrarla o imprimirla.
+	 *
+	 * Las cantidades se guardan como decimal(12,2) y llegan como texto ("10.00", "2.50"): acá se
+	 * redondean a 2 decimales y se les sacan los ceros de más, con coma decimal y sin separador
+	 * de miles. Un entero sigue diciendo "10" (no "10.00"); 2,5 dice "2,5" y 1,25 dice "1,25".
+	 *
+	 * @param  mixed  $valor  Número o texto numérico; null o '' devuelven ''.
+	 * @return string
+	 */
+	static function cantidad($valor) {
+		if (is_null($valor) || $valor === '') {
+			return '';
+		}
+
+		// Siempre con 2 decimales y coma, sin separador de miles; después se recortan los ceros finales.
+		$texto = number_format((float) $valor, 2, ',', '');
+
+		// Se quitan los ceros sobrantes ("2,50" -> "2,5") y la coma si no quedan decimales ("10,00" -> "10").
+		return rtrim(rtrim($texto, '0'), ',');
+	}
+
     static function redondear($num) {
         return round($num, 2, PHP_ROUND_HALF_UP);
     }
