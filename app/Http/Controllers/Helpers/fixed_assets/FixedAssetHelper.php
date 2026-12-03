@@ -562,6 +562,11 @@ class FixedAssetHelper
             throw new \DomainException('Poné la fecha de baja.', 422);
         }
 
+        // Con fecha futura la vista previa (que corta en la fecha) y el asiento (que suma lo registrado) no coinciden.
+        if ($date > Carbon::now()->format('Y-m-d')) {
+            throw new \DomainException('La fecha de la baja no puede ser posterior a hoy', 422);
+        }
+
         $acquired = substr((string) $asset->acquired_at, 0, 10);
 
         if ($date < $acquired) {
