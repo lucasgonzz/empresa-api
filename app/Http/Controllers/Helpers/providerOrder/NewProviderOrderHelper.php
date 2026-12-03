@@ -2371,7 +2371,10 @@ class NewProviderOrderHelper {
             $pivot_data['provider_code'] = $new_article['provider_code'];
         }
 
+        // withTrashed: el vínculo puede existir con un proveedor borrado (SoftDeletes);
+        // si no se lo ve, el attach() choca con el índice único uniq_article_provider.
         $existe_relacion = $article->providers()
+                                    ->withTrashed()
                                     ->where('provider_id', $provider_id)
                                     ->exists();
 
