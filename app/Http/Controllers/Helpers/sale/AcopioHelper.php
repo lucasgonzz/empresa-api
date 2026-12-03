@@ -18,7 +18,8 @@ class AcopioHelper {
 
         foreach ($articles as $article) {
 
-            $add_delivered_amount = (int)$article['add_delivered_amount'];
+            // Las entregas aceptan hasta 2 decimales (las columnas son decimal): no se castea a entero.
+            $add_delivered_amount = round((float) $article['add_delivered_amount'], 2);
 
             if ($add_delivered_amount) {
             	$acopio_article_delivery->articles()->attach($article['id'], [
