@@ -66,10 +66,10 @@ class DeliveryNotePendingHelper
             ->join('delivery_notes as n', 'n.id', '=', 'i.delivery_note_id')
             ->whereIn('n.sale_id', $sale_ids)
             ->whereNull('n.annulled_at')
-            ->get(['n.sale_id', 'i.article_id', 'i.article_variant_id', 'i.amount']);
+            ->get(['n.sale_id', 'i.article_id', 'i.article_variant_id', 'i.amount', 'i.stock_movement_id']);
 
         // Libro de stock de las ventas: lo acreditado por nota de credito y lo que sigue afuera del stock
-        // (remitos vigentes, NC y anulaciones, con signo). Una NC sobre un remito vigente baja lo que
+        // (remitos vigentes, NC y anulaciones, con signo; mas abajo se suman los renglones sin movimiento). Una NC sobre un remito vigente baja lo que
         // sigue afuera Y cuenta como acreditada: el pendiente las resta una sola vez cada una.
         $acreditado = [];
         $afuera = [];
@@ -96,6 +96,12 @@ class DeliveryNotePendingHelper
             $clave = $fila->sale_id.'#'.self::key($fila->article_id, $fila->article_variant_id);
 
             $entregado[$clave] = (isset($entregado[$clave]) ? $entregado[$clave] : 0.0) + (float) $fila->amount;
+
+            // Renglon vigente que no genero movimiento (el articulo no llevaba stock): sigue "afuera"
+            // aunque el libro no lo vea.
+            if (is_null($fila->stock_movement_id)) {
+                $afuera[$clave] = (isset($afuera[$clave]) ? $afuera[$clave] : 0.0) + (float) $fila->amount;
+            }
         }
 
         // Agrupa el pedido preservando el orden de aparicion.
@@ -149,9 +155,9 @@ class DeliveryNotePendingHelper
                     'ordered'            => $pedido,
                     'delivered'          => $remitido_aca,
                     'credited'           => $acreditado_aca,
-                    // Pendiente = pedido - acreditado por NC - lo que sigue afuera del stock (minimo 0). Un articulo
-                    // sin movimientos (no lleva stock) no tiene libro: ahi manda lo remitido vigente.
-                    'pending'            => max(round($pedido - $acreditado_aca - (isset($afuera[$sale_id.'#'.$clave]) ? max(round($afuera[$sale_id.'#'.$clave], 2), 0.0) : $remitido_aca), 2), 0.0),
+                    // Pendiente = pedido - acreditado por NC - lo que sigue afuera (minimo 0). Afuera = -suma de los
+                    // movimientos de la venta + los renglones vigentes que no generaron movimiento (sin stock).
+                    'pending'            => max(round($pedido - $acreditado_aca - (isset($afuera[$sale_id.'#'.$clave]) ? max(round($afuera[$sale_id.'#'.$clave], 2), 0.0) : 0.0), 2), 0.0),
                     'usa_lotes'          => !is_null($articulo) && (int) $articulo->usa_lotes === 1,
                     // Precio unitario ponderado por cantidad (varias filas con distinto precio).
                     'price'              => $renglon['ordered'] > 0 ? round($renglon['importe'] / $renglon['ordered'], 2) : 0.0,
