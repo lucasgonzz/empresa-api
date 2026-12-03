@@ -82,6 +82,9 @@ class AccountingReconciler
             // Cada pasada toma otro lote de pendientes.
         }
 
+        // La bandeja no crece sin limite: se purgan los eventos procesados viejos.
+        AccountingProcessor::purge_processed();
+
         DB::table('accounting_settings')->where('id', $settings->id)->update(['last_reconciled_at' => date('Y-m-d H:i:s')]);
 
         return $queued;

@@ -36,18 +36,27 @@ class AccountingProcessor
             ->limit($limit);
 
         if (!is_null($owner_id)) {
+            // Los eventos sin dueño se atribuyen recien al procesarlos: se miran y se saltean los de otro.
             $query->where(function ($sub) use ($owner_id) {
                 $sub->where('user_id', $owner_id)->orWhereNull('user_id');
             });
         }
 
         $events = $query->get();
+        $taken = 0;
 
         foreach ($events as $event) {
+
+            if (!is_null($owner_id) && is_null($event->user_id)
+                && self::owner_of($event->source_type, $event->source_id, null) !== (int) $owner_id) {
+                continue;
+            }
+
             self::process_event($event);
+            $taken++;
         }
 
-        return count($events);
+        return $taken;
     }
 
     /**
@@ -61,9 +70,7 @@ class AccountingProcessor
         $query = DB::table('accounting_events')->whereNull('processed_at')->where('attempts', '<', self::MAX_ATTEMPTS);
 
         if (!is_null($owner_id)) {
-            $query->where(function ($sub) use ($owner_id) {
-                $sub->where('user_id', $owner_id)->orWhereNull('user_id');
-            });
+            $query->where('user_id', $owner_id);
         }
 
         return (int) $query->count();
@@ -79,6 +86,8 @@ class AccountingProcessor
     {
         // Libera la clave pendiente: un cambio nuevo del documento vuelve a entrar a la bandeja.
         DB::table('accounting_events')->where('id', $event->id)->update(['pending_key' => null]);
+
+        $owner_id = null;
 
         try {
             $owner_id = self::owner_of($event->source_type, $event->source_id, $event->user_id);
@@ -107,6 +116,7 @@ class AccountingProcessor
             }
 
             $update = [
+                'user_id'    => $owner_id,
                 'attempts'   => $attempts,
                 'error'      => mb_substr($e->getMessage(), 0, 1000),
                 'updated_at' => date('Y-m-d H:i:s'),
@@ -180,5 +190,35 @@ class AccountingProcessor
         }
 
         return is_null($owner_id) ? null : (int) $owner_id;
+    }
+
+    /** Dias que se conservan los eventos ya procesados sin error. */
+    const RETENTION_DAYS = 7;
+
+    /**
+     * Borra los eventos procesados sin error de hace mas de `RETENTION_DAYS` dias (la bandeja no puede
+     * crecer sin limite con la conciliacion nocturna). Los que tienen error o siguen pendientes se
+     * conservan.
+     *
+     * @param int $days
+     * @return int  Filas borradas.
+     */
+    public static function purge_processed($days = self::RETENTION_DAYS)
+    {
+        $cutoff = \Carbon\Carbon::now()->subDays($days)->format('Y-m-d H:i:s');
+        $deleted = 0;
+
+        do {
+            $count = DB::table('accounting_events')
+                ->whereNotNull('processed_at')
+                ->whereNull('error')
+                ->where('processed_at', '<', $cutoff)
+                ->limit(5000)
+                ->delete();
+
+            $deleted += $count;
+        } while ($count >= 5000);
+
+        return $deleted;
     }
 }
