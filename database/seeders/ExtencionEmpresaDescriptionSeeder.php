@@ -132,6 +132,13 @@ class ExtencionEmpresaDescriptionSeeder extends Seeder
     {
         return [
             [
+                // Misión fce-mipyme: la descripción vive en el seeder standalone.
+                'slug'        => 'fce_mipyme',
+                'modulo'      => 'Ventas y comprobantes',
+                'en_desuso'   => false,
+                'description' => ExtencionFceMipymeSeeder::DESCRIPCION,
+            ],
+            [
                 // Misión remitos-entregas (a3a): la descripción vive en el seeder standalone.
                 'slug'        => 'remitos_entregas',
                 'modulo'      => 'Ventas y comprobantes',

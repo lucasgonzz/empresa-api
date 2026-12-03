@@ -129,6 +129,7 @@ class Extenciones_description_y_desuso_Test extends TestCase
      * (100 en total entre las dos, las 18 en desuso no cambian).
      * Cambio de contrato (mision remitos-entregas, a3a): el padron suma `remitos_entregas` (101 en total, las 18 en
      * desuso no cambian).
+     * Cambio de contrato (mision fce-mipyme): el padron suma `fce_mipyme` (102 en total, las 18 en desuso no cambian).
      *
      * @test
      * @return void
@@ -137,7 +138,7 @@ class Extenciones_description_y_desuso_Test extends TestCase
     {
         $padron = ExtencionEmpresaDescriptionSeeder::padron();
 
-        $this->assertCount(101, $padron, 'El padrón suma formulas_produccion, contabilidad y remitos_entregas a las 98 extensiones anteriores.');
+        $this->assertCount(102, $padron, 'El padrón suma formulas_produccion, contabilidad, remitos_entregas y fce_mipyme a las 98 extensiones anteriores.');
 
         $slugs = [];
         $en_desuso = 0;
@@ -154,7 +155,7 @@ class Extenciones_description_y_desuso_Test extends TestCase
         }
 
         $this->assertContains('compatibilidad_vehiculos', $slugs);
-        $this->assertCount(101, array_unique($slugs), 'Hay slugs repetidos en el padrón.');
+        $this->assertCount(102, array_unique($slugs), 'Hay slugs repetidos en el padrón.');
         $this->assertEquals(18, $en_desuso, 'Las marcadas en desuso no son 18: las 12 anteriores (11 de la misión 53 más article_price_range) más las 6 que reemplaza agentes_ia.');
     }
 

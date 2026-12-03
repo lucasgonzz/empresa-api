@@ -536,6 +536,12 @@ class ExtencionSeeder extends Seeder
                 'name' => 'Remitos y entregas',
                 'slug' => 'remitos_entregas',
             ],
+            [
+                // Mision fce-mipyme: seguimiento de Facturas de Crédito MiPyME. Queda APAGADA (la prende el admin
+                // por cliente). Para bases existentes: ExtencionFceMipymeSeeder.
+                'name' => 'Facturas de crédito MiPyME',
+                'slug' => 'fce_mipyme',
+            ],
 
         ];
         foreach ($extencions as $extencion) {
