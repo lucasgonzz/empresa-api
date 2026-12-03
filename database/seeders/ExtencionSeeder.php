@@ -508,6 +508,13 @@ class ExtencionSeeder extends Seeder
                 'name' => 'Sistema de puntos para clientes',
                 'slug' => 'puntos_clientes',
             ],
+            [
+                // Misión lotes-formulas-remitos (a1). Va acá por la misma razón que la de arriba:
+                // UserSetupHelper/DemoSetupHelper corren SOLO este seeder. Queda APAGADA (no la
+                // asigna ningún setup). Para bases existentes: ExtencionLotesVencimientosSeeder.
+                'name' => 'Lotes y vencimientos',
+                'slug' => 'lotes_vencimientos',
+            ],
 
         ];
         foreach ($extencions as $extencion) {

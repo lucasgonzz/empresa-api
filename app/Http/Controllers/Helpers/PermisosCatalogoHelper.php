@@ -108,6 +108,8 @@ class PermisosCatalogoHelper
                 'article.edit_stock_only_sucursal'              => 'Modificar el stock solo de su sucursal',
                 'article.stock_only_sucursal'                   => 'Ver el stock solo de su sucursal',
                 'article.stock_min_max'                         => 'Ver y editar el stock mínimo y máximo',
+                // Misión lotes-formulas-remitos (a1): item de menú "Lotes y vencimientos". Standalone: PermissionLotesIndexSeeder.
+                'lotes.index'                                   => 'Ver lotes y vencimientos',
                 /*
                     Movimientos de depósito (misión movimientos-deposito-auditoria, 3/10/2026). Los
                     chequea DepositMovementController (el dueño y admin_access pueden todo).
