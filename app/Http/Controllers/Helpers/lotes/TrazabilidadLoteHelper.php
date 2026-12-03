@@ -21,9 +21,21 @@ use Illuminate\Support\Facades\DB;
  * `produccion` (el lote del producto: orden, fecha e insumos con su lote, hacia atras) y
  * `consumo_produccion` (el lote del insumo: orden, producto y lote del producto, hacia adelante).
  * Sin la extension no se ejecuta ninguna consulta de produccion.
+ *
+ * Con remitos (mision remitos-entregas, a3a) suma tres tipos: `remito` (la mercaderia salio con un remito de
+ * una venta: trae `delivery_note_id`, `delivery_note_num`, el cliente y la venta), `remito_muestra` (salio
+ * como muestra a un cliente o a un destinatario) y `anulacion_remito` (volvio por la anulacion de un
+ * remito). La consulta extra solo corre si alguna fila del lote es de uno de esos conceptos.
  */
 class TrazabilidadLoteHelper
 {
+    /** Concepto de stock de un remito => tipo de la fila de trazabilidad. */
+    const TIPOS_DE_REMITO = [
+        'Remito'              => 'remito',
+        'Remito de muestra'   => 'remito_muestra',
+        'Anulacion de remito' => 'anulacion_remito',
+    ];
+
     /**
      * Arma la trazabilidad de un lote.
      *
@@ -63,12 +75,19 @@ class TrazabilidadLoteHelper
         // Produccion: solo se consulta si el dueño tiene la extension de formulas.
         $produccion = self::produccion_de($filas, $lote);
 
+        // Remitos: solo se consulta si alguna fila viene de un remito (sin remitos no hay SQL nueva).
+        $remitos = self::remitos_de($filas);
+
         foreach ($filas as $fila) {
 
             $item = self::armar_fila($fila, $cache);
 
             if (isset($produccion[$fila->stock_movement_id])) {
                 $item = array_merge($item, $produccion[$fila->stock_movement_id]);
+            }
+
+            if (isset($remitos[$fila->stock_movement_id])) {
+                $item = array_merge($item, $remitos[$fila->stock_movement_id]);
             }
 
             if ((float) $fila->amount >= 0) {
@@ -152,6 +171,11 @@ class TrazabilidadLoteHelper
             return 'baja';
         }
 
+        // Remitos (a3a): van ANTES de la rama de la venta porque sus movimientos tambien llevan `sale_id`.
+        if (isset(self::TIPOS_DE_REMITO[$fila->concepto])) {
+            return self::TIPOS_DE_REMITO[$fila->concepto];
+        }
+
         if ($fila->sale_id) {
             return $entra ? 'devolucion_venta' : 'venta';
         }
@@ -229,6 +253,57 @@ class TrazabilidadLoteHelper
         }
 
         return $cache['venta'][$id];
+    }
+
+    /**
+     * Datos del remito de las filas de firma que vienen de un remito, por id de movimiento de stock.
+     * Hace UNA consulta sobre los renglones de remito y solo si alguna fila es de un concepto de
+     * remito: un lote que nunca salio con un remito no ejecuta ninguna consulta.
+     *
+     * @param \Illuminate\Support\Collection $filas  Filas de firma del lote (con stock_movement_id y concepto).
+     * @return array  stock_movement_id => ['delivery_note_id', 'delivery_note_num' y, en una muestra, 'client_name'].
+     */
+    protected static function remitos_de($filas)
+    {
+        $ids = [];
+
+        foreach ($filas as $fila) {
+            if (!is_null($fila->stock_movement_id) && isset(self::TIPOS_DE_REMITO[$fila->concepto])) {
+                $ids[] = (int) $fila->stock_movement_id;
+            }
+        }
+
+        if (empty($ids)) {
+            return [];
+        }
+
+        $renglones = DB::table('delivery_note_items as i')
+            ->join('delivery_notes as n', 'n.id', '=', 'i.delivery_note_id')
+            ->leftJoin('clients as c', 'c.id', '=', 'n.client_id')
+            ->where(function ($donde) use ($ids) {
+                $donde->whereIn('i.stock_movement_id', $ids)->orWhereIn('i.annul_stock_movement_id', $ids);
+            })
+            ->get(['i.stock_movement_id', 'i.annul_stock_movement_id', 'n.id as note_id', 'n.num', 'n.type', 'n.recipient_name', 'c.name as client_name']);
+
+        $resultado = [];
+
+        foreach ($renglones as $renglon) {
+
+            $datos = ['delivery_note_id' => (int) $renglon->note_id, 'delivery_note_num' => (int) $renglon->num];
+
+            // Una muestra no tiene venta: el cliente (o el destinatario) sale del propio remito.
+            if ($renglon->type === 'sample') {
+                $datos['client_name'] = !is_null($renglon->client_name) ? $renglon->client_name : $renglon->recipient_name;
+            }
+
+            foreach ([$renglon->stock_movement_id, $renglon->annul_stock_movement_id] as $movimiento_id) {
+                if (!is_null($movimiento_id)) {
+                    $resultado[(int) $movimiento_id] = $datos;
+                }
+            }
+        }
+
+        return $resultado;
     }
 
     /**

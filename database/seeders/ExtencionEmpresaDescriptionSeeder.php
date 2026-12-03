@@ -132,6 +132,13 @@ class ExtencionEmpresaDescriptionSeeder extends Seeder
     {
         return [
             [
+                // Misión remitos-entregas (a3a): la descripción vive en el seeder standalone.
+                'slug'        => 'remitos_entregas',
+                'modulo'      => 'Ventas y comprobantes',
+                'en_desuso'   => false,
+                'description' => ExtencionRemitosEntregasSeeder::DESCRIPCION,
+            ],
+            [
                 // Misión formulas-produccion-lotes (a2a): la descripción vive en el seeder standalone.
                 'slug'        => 'formulas_produccion',
                 'modulo'      => 'Produccion y depositos',

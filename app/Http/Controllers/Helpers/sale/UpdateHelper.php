@@ -232,6 +232,12 @@ class UpdateHelper {
 	 */
 	static function mudar_stock_de_sucursal($sale, $address_id_anterior, $address_id_nuevo) {
 
+		// Una venta por remitos (a3a) no tiene stock propio que mudar: cada remito ya salio de su deposito y los
+		// proximos salen del deposito nuevo por defecto.
+		if (!empty($sale->uses_delivery_notes)) {
+			return;
+		}
+
 		if (
 			SucursalVigenteHelper::es_vacio($address_id_anterior)
 			|| SucursalVigenteHelper::es_vacio($address_id_nuevo)

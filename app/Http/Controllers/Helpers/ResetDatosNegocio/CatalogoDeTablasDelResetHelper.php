@@ -54,6 +54,8 @@ class CatalogoDeTablasDelResetHelper
         'article_order_production', 'article_order_production_finished', 'article_performances', 'article_pre_import_ranges',
         // Lotes y vencimientos (extension lotes_vencimientos): saldos y trazabilidad son datos de negocio.
         'article_lot_address', 'article_lots',
+        // Remitos y entregas (extension remitos_entregas): los remitos y sus renglones son datos de negocio.
+        'delivery_notes', 'delivery_note_items',
         // Contabilidad por partida doble (extension contabilidad): asientos, bandeja de eventos y la configuracion
         // (marcas de agua, cierre, numeracion) son datos de negocio; el plan de cuentas y sus roles se conservan abajo.
         'journal_entries', 'journal_entry_lines', 'accounting_events', 'accounting_settings',
