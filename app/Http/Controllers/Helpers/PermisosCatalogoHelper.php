@@ -88,6 +88,8 @@ class PermisosCatalogoHelper
                     una nota de crédito que quedó sin CAE).
                 */
                 'comprobantes.index'                            => 'Ver Comprobantes (notas de crédito y pagos de clientes)',
+                // Misión remitos-entregas (a3a): deja emitir remitos de muestra. Standalone: PermissionRemitosMuestrasSeeder.
+                'remitos.muestras'                              => 'Emitir remitos de muestra',
             ],
 
             'Artículos (Listado)' => [

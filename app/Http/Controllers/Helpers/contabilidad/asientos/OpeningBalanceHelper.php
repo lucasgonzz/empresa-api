@@ -24,7 +24,7 @@ class OpeningBalanceHelper
      */
     const WATERMARK_TABLES = [
         'sales', 'afip_tickets', 'current_acounts', 'provider_orders', 'provider_order_afip_tickets',
-        'expenses', 'movimiento_cajas', 'movimiento_entre_cajas',
+        'expenses', 'movimiento_cajas', 'movimiento_entre_cajas', 'delivery_notes',
     ];
 
     /**

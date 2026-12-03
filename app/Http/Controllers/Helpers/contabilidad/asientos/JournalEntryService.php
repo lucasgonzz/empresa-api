@@ -8,6 +8,7 @@ use App\Http\Controllers\Helpers\contabilidad\asientos\generators\CashTransferEn
 use App\Http\Controllers\Helpers\contabilidad\asientos\generators\ChequeEntryGenerator;
 use App\Http\Controllers\Helpers\contabilidad\asientos\generators\CreditAccountFxEntryGenerator;
 use App\Http\Controllers\Helpers\contabilidad\asientos\generators\CurrentAcountEntryGenerator;
+use App\Http\Controllers\Helpers\contabilidad\asientos\generators\DeliveryNoteEntryGenerator;
 use App\Http\Controllers\Helpers\contabilidad\asientos\generators\ExpenseEntryGenerator;
 use App\Http\Controllers\Helpers\contabilidad\asientos\generators\ProviderOrderAfipTicketEntryGenerator;
 use App\Http\Controllers\Helpers\contabilidad\asientos\generators\ProviderOrderEntryGenerator;
@@ -43,6 +44,7 @@ class JournalEntryService
         'cheques'                     => ChequeEntryGenerator::class,
         'movimiento_cajas'            => CashMovementEntryGenerator::class,
         'movimiento_entre_cajas'      => CashTransferEntryGenerator::class,
+        'delivery_notes'              => DeliveryNoteEntryGenerator::class,
     ];
 
     /**

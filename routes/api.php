@@ -1677,6 +1677,18 @@ Route::middleware(['auth:sanctum', 'check_extencion_empresa:formulas_produccion'
     Route::get('production-runs/{id}', 'ProductionRunController@show');
 });
 
+// Remitos y entregas (mision remitos-entregas, a3a), gateado por Sanctum + la extension 'remitos_entregas'
+// (ver ExtencionRemitosEntregasSeeder). Las rutas fijas (`pending-sales`, `sale/{sale_id}`) van antes de
+// `{id}` para que no las capture el comodin. El PDF del remito vive en `routes/web.php`.
+Route::middleware(['auth:sanctum', 'check_extencion_empresa:remitos_entregas'])->group(function () {
+    Route::get('delivery-notes', 'DeliveryNoteController@index');
+    Route::get('delivery-notes/pending-sales', 'DeliveryNoteController@pending_sales');
+    Route::get('delivery-notes/sale/{sale_id}', 'DeliveryNoteController@sale');
+    Route::post('delivery-notes', 'DeliveryNoteController@store');
+    Route::post('delivery-notes/{id}/annul', 'DeliveryNoteController@annul');
+    Route::get('delivery-notes/{id}', 'DeliveryNoteController@show');
+});
+
 // Motor de ofertas por cliente, gateado por Sanctum + 'motor_de_ofertas' (ExtencionMotorDeOfertasSeeder).
 // 🔴 POST client-offer es el ÚNICO escritor de client_offers, la tabla que LEE LA TIENDA por SQL.
 Route::middleware(['auth:sanctum', 'check_extencion_empresa:motor_de_ofertas'])->group(function () {

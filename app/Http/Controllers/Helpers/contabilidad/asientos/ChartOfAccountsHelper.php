@@ -237,6 +237,11 @@ class ChartOfAccountsHelper
 
         $key = self::key($role, null, null);
 
+        // La cuenta de muestras (remitos, a3a) tambien nace la primera vez que hace falta: no esta en el plan base.
+        if (!isset($map[$key]) && $role === 'samples') {
+            return self::create_samples_account($owner_id);
+        }
+
         if (!isset($map[$key])) {
             self::seed_if_missing($owner_id);
             $map = self::roles_map($owner_id);
@@ -290,6 +295,46 @@ class ChartOfAccountsHelper
         ]);
 
         self::$roles_memo[$owner_id][self::key('exchange_difference', null, null)] = (int) $account->id;
+
+        return (int) $account->id;
+    }
+
+    /**
+     * Crea la cuenta de resultado "Muestras sin cargo" (bajo Gastos, 5.2) con su rol `samples`, en el
+     * primer remito de muestra que se asienta (mision remitos-entregas, a3a). No esta en el plan por
+     * defecto: asi los planes ya sembrados y el test del plan base no cambian, y un dueño sin muestras no
+     * tiene una cuenta de mas. Toma el primer codigo libre bajo 5.2 (5.2.02 si no hay otras subcuentas).
+     *
+     * @param int $owner_id
+     * @return int  Id de la cuenta.
+     */
+    protected static function create_samples_account($owner_id)
+    {
+        $parent = AccountingAccount::where('user_id', $owner_id)->where('code', '5.2')->first();
+
+        if (is_null($parent)) {
+            self::seed_if_missing($owner_id);
+            $parent = AccountingAccount::where('user_id', $owner_id)->where('code', '5.2')->first();
+        }
+
+        $account = AccountingAccount::create([
+            'user_id'     => $owner_id,
+            'code'        => self::next_child_code($owner_id, $parent),
+            'name'        => 'Muestras sin cargo',
+            'type'        => 'expense',
+            'parent_id'   => $parent->id,
+            'is_postable' => 1,
+            'is_active'   => 1,
+            'is_system'   => 1,
+        ]);
+
+        AccountingAccountRole::create([
+            'user_id'               => $owner_id,
+            'role'                  => 'samples',
+            'accounting_account_id' => $account->id,
+        ]);
+
+        self::$roles_memo[$owner_id][self::key('samples', null, null)] = (int) $account->id;
 
         return (int) $account->id;
     }

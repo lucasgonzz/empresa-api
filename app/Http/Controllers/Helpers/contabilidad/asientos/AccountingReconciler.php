@@ -192,6 +192,13 @@ class AccountingReconciler
                     $q->where('movimiento_entre_cajas.user_id', $owner);
                 },
             ],
+            // Remitos de muestra (a3a): la entrega de una venta no genera asiento propio.
+            'delivery_notes' => [
+                'date' => 'delivery_notes.created_at', 'soft_delete' => false,
+                'scope' => function ($q, $owner) {
+                    $q->where('delivery_notes.user_id', $owner)->where('delivery_notes.type', 'sample');
+                },
+            ],
         ];
     }
 }

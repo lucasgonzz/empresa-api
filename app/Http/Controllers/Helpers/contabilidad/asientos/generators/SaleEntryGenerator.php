@@ -118,7 +118,10 @@ class SaleEntryGenerator
             }
         }
 
-        $cost = CostOfSalesCalculator::for_sale($sale->id, $owner_id);
+        // Una venta que se entrega por remitos (a3a) costea lo que ya se remitio; la comun, todo el pedido.
+        $cost = !empty($sale->uses_delivery_notes)
+            ? CostOfSalesCalculator::for_sale_by_delivery_notes($sale->id, $owner_id)
+            : CostOfSalesCalculator::for_sale($sale->id, $owner_id);
 
         $draft->add_line('cogs', $cost, 0);
         $draft->add_line('inventory', 0, $cost);

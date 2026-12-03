@@ -32,6 +32,72 @@ class CostOfSalesCalculator
     }
 
     /**
+     * Costo de ventas de una venta que se entrega por remitos (mision remitos-entregas, a3a): el costo
+     * sigue a la mercaderia, asi que solo cuenta lo REMITIDO (remitos no anulados). Por articulo toma el
+     * costo unitario del renglon de la venta (el mismo de `for_sale`) por la cantidad remitida; la parte
+     * que explica la firma de lotes (los movimientos del remito llevan el `sale_id`, asi que
+     * `lot_signature` ya los ve) se costea con el costo del lote.
+     *
+     * @param int $sale_id
+     * @param int $owner_id
+     * @return float
+     */
+    public static function for_sale_by_delivery_notes($sale_id, $owner_id)
+    {
+        // Pedido y costo de los renglones, agregados por articulo.
+        $per_article = [];
+
+        foreach (self::lines('article_sale', 'sale_id', $sale_id, $owner_id) as $line) {
+
+            $key = (int) $line->article_id;
+
+            if (!isset($per_article[$key])) {
+                $per_article[$key] = ['qty' => 0.0, 'cost' => 0.0];
+            }
+
+            $per_article[$key]['qty'] += (float) $line->amount;
+            $per_article[$key]['cost'] += (float) $line->net_cost;
+        }
+
+        // Lo remitido (vigente) por articulo.
+        $delivered = DB::table('delivery_note_items as i')
+            ->join('delivery_notes as n', 'n.id', '=', 'i.delivery_note_id')
+            ->where('n.sale_id', $sale_id)
+            ->whereNull('n.annulled_at')
+            ->selectRaw('i.article_id as article_id, SUM(i.amount) as amount')
+            ->groupBy('i.article_id')
+            ->pluck('amount', 'article_id')
+            ->all();
+
+        $lots = self::lot_signature($sale_id, 'sale', -1);
+
+        $total = 0.0;
+
+        foreach ($per_article as $article_id => $data) {
+
+            $remitted = isset($delivered[$article_id]) ? min((float) $delivered[$article_id], $data['qty']) : 0.0;
+
+            if ($remitted <= 0 || $data['qty'] <= 0) {
+                continue;
+            }
+
+            $unit = $data['cost'] / $data['qty'];
+
+            if (!isset($lots[$article_id]) || $lots[$article_id]['qty'] <= 0) {
+                $total += $remitted * $unit;
+                continue;
+            }
+
+            $covered = min($lots[$article_id]['qty'], $remitted);
+            $lot_cost = $lots[$article_id]['cost'] * ($covered / $lots[$article_id]['qty']);
+
+            $total += $lot_cost + ($remitted - $covered) * $unit;
+        }
+
+        return round($total, 2);
+    }
+
+    /**
      * Costo neto de las lineas de una nota de credito de cliente. Si el articulo usa lotes, la mercaderia
      * que volvio a un lote con costo se valua a ese costo; el resto, al del renglon.
      *

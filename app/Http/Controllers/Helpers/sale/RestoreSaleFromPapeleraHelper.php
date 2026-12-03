@@ -33,6 +33,14 @@ class RestoreSaleFromPapeleraHelper {
      */
     public static function run(Sale $sale) {
 
+        // Una venta por remitos (a3a) no se restaura: sus remitos quedaron anulados al borrarla y
+        // volver a descontar lo remitido dejaria remitir otra vez lo mismo. Una venta comun no consulta nada.
+        if (!empty($sale->uses_delivery_notes)) {
+            throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json([
+                'message' => 'Esta venta se entregaba por remitos: no se puede restaurar desde la papelera. Cargala de nuevo.',
+            ], 422));
+        }
+
         // Relaciones usadas por stock, compras de artículos, comisiones y reglas de negocio.
         $sale->load([
             'articles',

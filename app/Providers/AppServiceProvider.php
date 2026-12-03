@@ -110,6 +110,7 @@ class AppServiceProvider extends ServiceProvider
         \App\Models\Cheque::observe($accounting_observer);
         \App\Models\MovimientoCaja::observe($accounting_observer);
         \App\Models\MovimientoEntreCaja::observe($accounting_observer);
+        \App\Models\DeliveryNote::observe($accounting_observer);
 
         // La memoria de "ya anote este documento" vive una request (o un job de la cola).
         $this->app->terminating(function () {
