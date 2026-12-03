@@ -258,6 +258,8 @@ class PermisosCatalogoHelper
             'Contabilidad' => [
                 'contabilidad.index'                            => 'Entrar a Contabilidad (libro diario, mayor, sumas y saldos)',
                 'contabilidad.editar'                           => 'Contabilidad: cargar asientos, editar el plan de cuentas y cerrar períodos',
+                // Misión centros-de-costo (d1). Standalone para bases existentes: PermissionCentrosDeCostoSeeder.
+                'centros_de_costo.index'                        => 'Centros de costo: administrar los centros y ver los informes',
             ],
 
             'Configuración (ABM)' => [

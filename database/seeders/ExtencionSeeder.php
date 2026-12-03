@@ -549,6 +549,12 @@ class ExtencionSeeder extends Seeder
                 'name' => 'Facturas de crédito MiPyME',
                 'slug' => 'fce_mipyme',
             ],
+            [
+                // Mision centros-de-costo (d1): centros de costo y multi-imputacion. Queda APAGADA (la prende el
+                // admin por cliente). Para bases existentes: ExtencionCentrosDeCostoSeeder.
+                'name' => 'Centros de costo',
+                'slug' => 'centros_de_costo',
+            ],
 
         ];
         foreach ($extencions as $extencion) {
