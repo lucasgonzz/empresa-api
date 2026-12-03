@@ -138,8 +138,8 @@ class OnlineConfigurationController extends Controller
         // Confirmación de contraseña en el registro de la tienda (misión soporte-t201-m55, ticket #201).
         // Solo se asigna si el PUT trae la clave y la columna existe: una pantalla vieja que no la
         // conoce no puede apagarla sola, y un deploy que sube el código antes de migrar no rompe.
-        if ($request->has('confirmar_password_al_registrarse') && Schema::hasColumn('online_configurations', 'confirmar_password_al_registrarse')) {
-            $model->confirmar_password_al_registrarse = $request->boolean('confirmar_password_al_registrarse');
+        if ($request->has('repetir_contrasena_al_registrarse') && Schema::hasColumn('online_configurations', 'repetir_contrasena_al_registrarse')) {
+            $model->repetir_contrasena_al_registrarse = $request->boolean('repetir_contrasena_al_registrarse');
         }
 
         $model->online_description              = $request->online_description;

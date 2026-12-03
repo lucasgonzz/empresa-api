@@ -12,18 +12,18 @@ use Illuminate\Support\Facades\Schema;
  * negocios hasta que el dueño la prenda. Sin foreign keys ni índices. Con guarda `hasColumn` para
  * poder correrse dos veces sin fallar.
  */
-class AddConfirmarPasswordAlRegistrarseToOnlineConfigurations extends Migration
+class AddRepetirContrasenaAlRegistrarseToOnlineConfigurations extends Migration
 {
     /**
-     * Agrega la columna `confirmar_password_al_registrarse` si todavía no existe.
+     * Agrega la columna `repetir_contrasena_al_registrarse` si todavía no existe.
      *
      * @return void
      */
     public function up()
     {
-        if (!Schema::hasColumn('online_configurations', 'confirmar_password_al_registrarse')) {
+        if (!Schema::hasColumn('online_configurations', 'repetir_contrasena_al_registrarse')) {
             Schema::table('online_configurations', function (Blueprint $table) {
-                $table->boolean('confirmar_password_al_registrarse')->default(0);
+                $table->boolean('repetir_contrasena_al_registrarse')->default(0);
             });
         }
     }
@@ -35,9 +35,9 @@ class AddConfirmarPasswordAlRegistrarseToOnlineConfigurations extends Migration
      */
     public function down()
     {
-        if (Schema::hasColumn('online_configurations', 'confirmar_password_al_registrarse')) {
+        if (Schema::hasColumn('online_configurations', 'repetir_contrasena_al_registrarse')) {
             Schema::table('online_configurations', function (Blueprint $table) {
-                $table->dropColumn('confirmar_password_al_registrarse');
+                $table->dropColumn('repetir_contrasena_al_registrarse');
             });
         }
     }
