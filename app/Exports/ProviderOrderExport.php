@@ -106,7 +106,8 @@ class ProviderOrderExport implements FromArray, WithHeadings, WithStrictNullComp
                 $article->name,
                 $article->bar_code,
                 $article->provider_code,
-                $article->pivot->amount,
+                // Cantidad pedida como número (el pivote es decimal y llega como texto "10.00").
+                (float) $article->pivot->amount,
                 (float) $article->stock,
             ];
 
