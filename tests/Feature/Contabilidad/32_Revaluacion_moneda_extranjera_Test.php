@@ -104,23 +104,21 @@ class Revaluacion_moneda_extranjera_Test extends LibrosYCierreTestCase
         /* El cierre y la apertura no generaron ningun ajuste de cambio de b1. */
         $this->assertSame(0, $this->cantidad_de_asientos_vigentes('credit_account_fx'), 'Cierre y apertura no disparan ajustes falsos.');
 
-        /* El pago de u$s1.000 a 1.250 (1.250.000 pesos) cancela la cuenta y genera un solo ajuste de 50.000. */
+        /* El pago de u$s1.000 a 1.250 (1.250.000 pesos) cancela la deuda al valor en libros (1.200.000) y la diferencia de 50.000 va dentro del propio asiento del pago (b1). */
         $this->mover_reloj('2031-02-01');
-        $this->pago_en_dolares_a_proveedor($proveedor_usd, $escenario['caja'], 1000, 1250);
+        $pago = $this->pago_en_dolares_a_proveedor($proveedor_usd, $escenario['caja'], 1000, 1250);
         $this->procesar();
 
-        $this->assertSame(1, $this->cantidad_de_asientos_vigentes('credit_account_fx'), 'Un unico ajuste, el del pago.');
+        $this->assertSame(0, $this->cantidad_de_asientos_vigentes('credit_account_fx'), 'El pago no genera un ajuste aparte.');
 
-        $ajuste = DB::table('journal_entries')
-            ->where('user_id', $this->usuario()->id)
-            ->where('source_type', 'credit_account_fx')
-            ->where('status', 'active')
-            ->first();
+        $asiento_del_pago = $this->activos_de('current_acounts', $pago->id);
 
-        $this->assert_lineas($ajuste->id, [
-            $codigo_diferencias => [50000, 0],
-            '2.1.01'            => [0, 50000],
-        ], 'Ajuste de cambio del pago');
+        $this->assertCount(1, $asiento_del_pago, 'Un asiento vigente del pago.');
+
+        $lineas_del_pago = $this->lineas_por_cuenta($asiento_del_pago[0]->id);
+
+        $this->assertEqualsWithDelta(50000, $lineas_del_pago[$codigo_diferencias]['debit'], self::DELTA, 'Diferencias de cambio al debe por 50.000 dentro del pago.');
+        $this->assertEqualsWithDelta(1200000, $lineas_del_pago['2.1.01']['debit'], self::DELTA, 'Proveedores al debe por la deuda al valor en libros.');
 
         $saldo_de_la_cuenta = DB::table('journal_entry_lines')
             ->where('accounting_account_id', $this->cuenta_id('2.1.01'))
