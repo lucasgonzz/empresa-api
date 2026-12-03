@@ -1624,6 +1624,28 @@ Route::middleware(['auth:sanctum', 'check_extencion_empresa:lotes_vencimientos']
     Route::put('article-lots/{id}', 'ArticleLotController@update');
 });
 
+// Contabilidad por partida doble (mision contabilidad-nucleo, b1), gateada por Sanctum + la extension
+// 'contabilidad' (ver ExtencionContabilidadSeeder). Las rutas fijas van antes de `{id}`.
+Route::middleware(['auth:sanctum', 'check_extencion_empresa:contabilidad'])->prefix('contabilidad')->group(function () {
+    Route::get('cuentas', 'AccountingAccountController@index');
+    Route::post('cuentas', 'AccountingAccountController@store');
+    Route::put('cuentas/{id}', 'AccountingAccountController@update');
+    Route::delete('cuentas/{id}', 'AccountingAccountController@destroy');
+    Route::get('roles', 'AccountingAccountController@roles');
+    Route::put('roles/{id}', 'AccountingAccountController@update_role');
+    Route::get('diario', 'AccountingReportController@diario');
+    Route::get('mayor', 'AccountingReportController@mayor');
+    Route::get('sumas-y-saldos', 'AccountingReportController@sumas_y_saldos');
+    Route::get('pendientes', 'AccountingReportController@pendientes');
+    Route::post('procesar', 'AccountingReportController@procesar');
+    Route::get('configuracion', 'AccountingSettingController@show');
+    Route::put('configuracion', 'AccountingSettingController@update');
+    Route::post('asientos', 'JournalEntryController@store');
+    Route::get('asientos/{id}', 'JournalEntryController@show');
+    Route::put('asientos/{id}', 'JournalEntryController@update');
+    Route::delete('asientos/{id}', 'JournalEntryController@destroy');
+});
+
 // Formulas y produccion (mision formulas-produccion-lotes, a2a), gateado por Sanctum + la extension
 // 'formulas_produccion' (ver ExtencionFormulasProduccionSeeder). Las rutas fijas (`preview-cost`,
 // `preview`) van antes de `{id}` para que no las capture el comodin.

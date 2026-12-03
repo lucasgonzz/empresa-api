@@ -134,6 +134,18 @@ class UserExtencionController extends Controller
 
         $user->extencions()->sync($selected);
 
+        // Contabilidad (misión contabilidad-nucleo, b1): la lista cacheada de dueños con la extensión
+        // se invalida y, si quedó activa, se activa la contabilidad (plan de cuentas y saldos iniciales).
+        \App\Http\Controllers\Helpers\contabilidad\asientos\AccountingGate::forget();
+
+        if ($user->extencions()->where('slug', 'contabilidad')->exists() && is_null($user->owner_id)) {
+            try {
+                \App\Http\Controllers\Helpers\contabilidad\asientos\OpeningBalanceHelper::ensure_activated($user->id);
+            } catch (\Throwable $e) {
+                Log::warning('UserExtencionController@update: no se pudo activar la contabilidad del user ' . $user->id . ': ' . $e->getMessage());
+            }
+        }
+
         return $volver_a->with('success', 'Extensiones actualizadas correctamente.');
     }
 
