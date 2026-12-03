@@ -3,6 +3,8 @@
 namespace Tests\Feature\ListasSiempre;
 
 use App\Http\Controllers\Helpers\ArticleHelper;
+use App\Http\Controllers\Helpers\DesglosePrecioHelper;
+use App\Http\Controllers\Helpers\article\ArticlePriceTypeMonedaHelper;
 use App\Http\Controllers\Helpers\article\ArticlePriceTypeHelper;
 use App\Http\Controllers\Helpers\import\article\motor\PreciosEnLote;
 use App\Models\Article;
@@ -117,6 +119,10 @@ class MargenProveedorPorListaTest extends ListasSiempreTestCase
         $this->assertSame(0.14, (float) $this->fila_moneda($articulo, $propia, 2)->final_price);
         $this->assertSame(30.0, (float) $this->fila_moneda($articulo, $propia, 1)->percentage);
         $this->assertSame(25.0, (float) $this->fila_moneda($articulo, $propia, 2)->percentage);
+
+        $details = ArticlePriceTypeMonedaHelper::describir_lista_en_moneda($articulo->fresh(), 100, $dueno, $propia->id, 2);
+        $this->assertStringContainsString('Margen del proveedor', implode(' ', DesglosePrecioHelper::solo_textos($details)));
+        $this->assertStringContainsString('40%', implode(' ', DesglosePrecioHelper::solo_textos($details)));
     }
 
     public function test_precio_final_manualmente_fijado_ignora_el_proveedor_y_conserva_el_margen_para_volver(): void
