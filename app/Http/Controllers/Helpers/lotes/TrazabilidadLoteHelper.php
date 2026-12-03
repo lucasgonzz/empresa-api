@@ -82,6 +82,7 @@ class TrazabilidadLoteHelper
         $item = [
             'tipo'              => self::tipo_de($fila, $entra),
             'fecha'             => $fila->created_at,
+            'created_at'        => $fila->created_at,
             'amount'            => (float) $fila->amount,
             'address_id'        => $fila->address_id,
             'address_name'      => self::nombre_de_deposito($fila->address_id, $cache),

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Helpers\lotes;
 
+use App\Models\Address;
 use App\Models\ArticleLot;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -152,6 +153,9 @@ class LoteFefoHelper
 
         $lotes = $consulta->paginate((int) $request->input('per_page', 50));
 
+        // Nombres de deposito ya leidos.
+        $nombres = [];
+
         // Campos calculados de cada lote de la pagina.
         foreach ($lotes->items() as $lote) {
 
@@ -164,6 +168,31 @@ class LoteFefoHelper
             }
 
             $lote->saldo_total = round($saldo_total, 2);
+
+            // Campos planos que lee la SPA: nombre del articulo y saldos por deposito con su nombre.
+            $lote->article_name = is_null($lote->article) ? null : $lote->article->name;
+
+            $saldos_por_deposito = [];
+
+            foreach ($lote->balances as $saldo) {
+
+                if ($filtra_deposito && $saldo->address_id != $address_id) {
+                    continue;
+                }
+
+                if (!is_null($saldo->address_id) && !isset($nombres[$saldo->address_id])) {
+                    $address = Address::find($saldo->address_id);
+                    $nombres[$saldo->address_id] = is_null($address) ? null : $address->street;
+                }
+
+                $saldos_por_deposito[] = [
+                    'address_id'   => $saldo->address_id,
+                    'amount'       => (float) $saldo->amount,
+                    'address_name' => is_null($saldo->address_id) ? null : $nombres[$saldo->address_id],
+                ];
+            }
+
+            $lote->article_lot_addresses = $saldos_por_deposito;
 
             $lote->dias_para_vencer = is_null($lote->expiration_date)
                 ? null

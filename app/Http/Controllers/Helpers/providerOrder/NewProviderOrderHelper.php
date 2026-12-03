@@ -2550,7 +2550,8 @@ class NewProviderOrderHelper {
                     $data['lots'] = [[
                         'code'              => $lot_code,
                         'expiration_date'   => !empty($new_article['pivot']['lot_expiration_date']) ? $new_article['pivot']['lot_expiration_date'] : null,
-                        'amount'            => $amount,
+                        // En unidades de stock: un articulo que se compra por bulto multiplica.
+                        'amount'            => $amount * (!is_null($article->unidades_individuales) ? $article->unidades_individuales : 1),
                         'provider_id'       => $this->provider_order->provider_id,
                         'provider_order_id' => $this->provider_order->id,
                         'cost'              => $this->costo_neto_de_renglon($new_article),

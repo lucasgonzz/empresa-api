@@ -191,23 +191,19 @@ class LoteStockHelper
     }
 
     /**
-     * Normaliza `$data['lots']`: descarta lo que no es una lista de arreglos y lleva cada cantidad
-     * a unidades de stock (si el movimiento convirtio bultos a unidades, los lotes pedidos vienen
-     * en bultos: se escalan con la misma proporcion).
+     * Normaliza `$data['lots']`: descarta lo que no es una lista de arreglos y deja cada cantidad
+     * positiva y redondeada. Las cantidades de los lotes vienen YA en unidades de stock (quien
+     * llama las multiplica por `unidades_individuales` si corresponde).
      *
      * @param array $data
-     * @param float $amount_movimiento  Monto del movimiento ya convertido.
-     * @return array  Lista de pedidos con 'amount' positivo en unidades de stock.
+     * @param float $amount_movimiento  Monto del movimiento (sin uso directo; firma estable).
+     * @return array  Lista de pedidos con 'amount' positivo.
      */
     protected static function normalizar_lotes_pedidos($data, $amount_movimiento)
     {
         if (empty($data['lots']) || !is_array($data['lots'])) {
             return [];
         }
-
-        // Proporcion entre lo que el movimiento movio y lo que pidio el llamador.
-        $amount_pedido = isset($data['amount']) ? abs((float) $data['amount']) : 0;
-        $factor = $amount_pedido > 0 ? abs($amount_movimiento) / $amount_pedido : 1;
 
         $pedidos = [];
 
@@ -217,7 +213,7 @@ class LoteStockHelper
                 continue;
             }
 
-            $cantidad = round(abs((float) $pedido['amount']) * $factor, 2);
+            $cantidad = round(abs((float) $pedido['amount']), 2);
 
             if ($cantidad > 0) {
                 $pedido['amount'] = $cantidad;
