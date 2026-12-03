@@ -71,6 +71,27 @@ class LedgerBalanceQuery
     }
 
     /**
+     * Saca de una consulta de sumas y saldos (alias `e` de los asientos) el asiento de cierre y el de apertura de
+     * ejercicio para que un rango que cruza el cierre no duplique los saldos patrimoniales: el de cierre se saca
+     * siempre y el de apertura solo si el rango incluye el dia anterior a su fecha (es decir, el cierre al que
+     * espeja). Un rango que EMPIEZA en la apertura la conserva y la muestra como saldo inicial.
+     *
+     * @param \Illuminate\Database\Query\Builder $query
+     * @param string $from  Primer dia del rango ('Y-m-d').
+     * @return \Illuminate\Database\Query\Builder
+     */
+    public static function without_mirror_entries($query, $from)
+    {
+        return $query
+            ->where(function ($sub) {
+                $sub->whereNull('e.source_type')->orWhere('e.source_type', '<>', 'fiscal_year_closing');
+            })
+            ->where(function ($sub) use ($from) {
+                $sub->whereNull('e.source_type')->orWhere('e.source_type', '<>', 'fiscal_year_opening')->orWhere('e.date', '<=', $from);
+            });
+    }
+
+    /**
      * Debe y haber acumulados por cuenta en un rango de fechas de asiento.
      *
      * @param int $owner_id

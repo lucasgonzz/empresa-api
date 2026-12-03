@@ -63,6 +63,18 @@ class ChartOfAccountsHelper
     ];
 
     /**
+     * Roles que el cierre de ejercicio necesita sobre cuentas que el plan ya trae (b2): [rol, codigo de la cuenta,
+     * nombre si hay que crearla]. Una cuenta del plan admite un solo rol en DEFAULT_PLAN; estos se suman aparte y
+     * `seed_if_missing` los crea la primera vez que se pide la cuenta, sin seeder para los dueños ya activados.
+     *
+     * @var array
+     */
+    const EXTRA_ROLES = [
+        ['fiscal_year_result', '3.3', 'Resultado del ejercicio'],
+        ['retained_earnings',  '3.2', 'Resultados no asignados'],
+    ];
+
+    /**
      * Roles generales: rol => [descripcion para la pantalla].
      * (Los nombres legibles de la pantalla los pone la SPA.)
      *
@@ -135,6 +147,25 @@ class ChartOfAccountsHelper
                     ]);
                 }
             }
+        }
+
+        // Roles del cierre de ejercicio sobre cuentas del plan (si la cuenta no esta, se crea bajo Patrimonio neto).
+        foreach (self::EXTRA_ROLES as $extra) {
+
+            list($role, $code, $name) = $extra;
+
+            if (AccountingAccountRole::where('user_id', $owner_id)->where('role', $role)->whereNull('reference_type')->exists()) {
+                continue;
+            }
+
+            if (!isset($by_code[$code])) {
+                $by_code[$code] = AccountingAccount::create([
+                    'user_id' => $owner_id, 'code' => $code, 'name' => $name, 'type' => 'equity', 'parent_id' => isset($by_code['3']) ? $by_code['3'] : null,
+                    'is_postable' => 1, 'is_active' => 1, 'is_system' => 1,
+                ])->id;
+            }
+
+            AccountingAccountRole::create(['user_id' => $owner_id, 'role' => $role, 'accounting_account_id' => $by_code[$code]]);
         }
 
         self::forget_memo();

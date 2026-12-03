@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Helpers\contabilidad\asientos;
 
+use App\Http\Controllers\Helpers\contabilidad\estados\LedgerBalanceQuery;
 use App\Models\AccountingAccount;
 use App\Models\JournalEntry;
 use Illuminate\Support\Facades\DB;
@@ -188,7 +189,11 @@ class AccountingReportHelper
             ->join('journal_entries as e', 'e.id', '=', 'l.journal_entry_id')
             ->where('e.user_id', $owner_id)
             ->where('e.date', '>=', $from)
-            ->where('e.date', '<=', $to)
+            ->where('e.date', '<=', $to);
+
+        // Un rango que cruza el cierre de un ejercicio no duplica saldos: sin el asiento de cierre y, si el rango
+        // incluye el dia anterior, sin el de apertura (b2).
+        $movements = LedgerBalanceQuery::without_mirror_entries($movements, $from)
             ->groupBy('l.accounting_account_id')
             ->selectRaw('l.accounting_account_id as account_id, SUM(l.debit) as debit, SUM(l.credit) as credit')
             ->get()

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Helpers\contabilidad\asientos\generators;
 
 use App\Http\Controllers\Helpers\contabilidad\asientos\EntryDraft;
+use App\Http\Controllers\Helpers\contabilidad\estados\LedgerBalanceQuery;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -52,14 +53,18 @@ class CreditAccountFxEntryGenerator
         $role = $is_client ? 'receivables' : 'payables';
 
         // Renglones de la cuenta en orden cronologico, sin los ajustes.
-        $records = DB::table('journal_entry_lines as l')
+        $query = DB::table('journal_entry_lines as l')
             ->join('journal_entries as e', 'e.id', '=', 'l.journal_entry_id')
             ->where('e.user_id', $owner_id)
             ->where('l.role', $role)
             ->where('l.reference_type', 'credit_account')
             ->where('l.reference_id', $account->id)
-            ->whereNotNull('l.currency_amount')
-            ->whereRaw("(e.source_type IS NULL OR e.source_type <> 'credit_account_fx')")
+            ->whereNotNull('l.currency_amount');
+
+        // Sin los propios ajustes ni el asiento de cierre y apertura de ejercicio (b2): estos llevan la cuenta a cero
+        // en moneda sin que haya habido un cobro o un pago, y dispararian un ajuste falso. La lista de tipos
+        // neutros vive en un solo lugar, la consulta unica del mayor.
+        $records = LedgerBalanceQuery::without_types($query, array_merge(['credit_account_fx'], LedgerBalanceQuery::NEUTRAL_TYPES))
             // Solo asientos VIGENTES: los revertidos y sus contraasientos se anulan entre si y un cero de una
             // version anterior no tiene que sobrevivir a una edicion o a un borrado.
             ->where('e.status', 'active')
