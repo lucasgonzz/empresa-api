@@ -252,6 +252,8 @@ class ChequeController extends Controller
             $cheque->estado_manual = 'cobrado';
             $cheque->cobrado_en = Carbon::now();
             $cheque->cobrado_por_id = $empleado_id;
+            // Contabilidad: de qué caja salió el pago del cheque.
+            $cheque->caja_id = $caja_id;
             $cheque->save();
 
             if ($caja_id > 0) {
@@ -304,6 +306,8 @@ class ChequeController extends Controller
             $cheque->estado_manual = 'cobrado';
             $cheque->cobrado_en = Carbon::now();
             $cheque->cobrado_por_id = $this->userId(false);
+            // Contabilidad: a qué caja o banco se depositó el cheque.
+            $cheque->caja_id = $caja_id;
             $cheque->save();
 
             if ($caja_id > 0) {
