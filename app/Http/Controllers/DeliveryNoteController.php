@@ -98,6 +98,10 @@ class DeliveryNoteController extends Controller
      */
     public function invoiceable()
     {
+        if (!$this->puede_facturar()) {
+            return $this->sin_permiso_de_facturar();
+        }
+
         return response()->json(['models' => DeliveryNoteInvoiceHelper::facturables($this->userId())], 200);
     }
 
@@ -109,6 +113,10 @@ class DeliveryNoteController extends Controller
      */
     public function invoice_preview(Request $request)
     {
+        if (!$this->puede_facturar()) {
+            return $this->sin_permiso_de_facturar();
+        }
+
         try {
             return response()->json(DeliveryNoteInvoiceHelper::vista_previa((int) $request->client_id, (array) $request->delivery_note_ids, $this->userId()), 200);
         } catch (ModelNotFoundException $e) {
@@ -128,6 +136,10 @@ class DeliveryNoteController extends Controller
      */
     public function invoice(Request $request)
     {
+        if (!$this->puede_facturar()) {
+            return $this->sin_permiso_de_facturar();
+        }
+
         try {
             $contenedora = DeliveryNoteInvoiceHelper::facturar(
                 (int) $request->client_id,
@@ -209,6 +221,28 @@ class DeliveryNoteController extends Controller
             : (bool) $remito->with_prices;
 
         new DeliveryNotePdf($remito, $con_precios);
+    }
+
+    /**
+     * ¿Puede facturar? Mismo permiso que facturar una venta (`FacturaDeVentaHelper::venta`): consultar
+     * Ventas (`sale.index`) o usar Vender (`sale.store`). El dueño y el administrador pueden todo. El
+     * alcance (sucursal, empleado, solo hoy) lo aplica el helper al leer las ventas.
+     *
+     * @return bool
+     */
+    protected function puede_facturar()
+    {
+        return $this->tiene_permiso('sale.index') || $this->tiene_permiso('sale.store');
+    }
+
+    /**
+     * Respuesta de quien no puede facturar.
+     *
+     * @return \Illuminate\Http\JsonResponse  403 con `message`.
+     */
+    protected function sin_permiso_de_facturar()
+    {
+        return response()->json(['message' => 'No tenés permiso para facturar ventas desde tu usuario'], 403);
     }
 
     /**

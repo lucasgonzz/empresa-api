@@ -9,6 +9,7 @@ use App\Http\Controllers\Helpers\Afip\MakeAfipTicket;
 use App\Http\Controllers\Helpers\currentAcount\CuentaCorrienteLock;
 use App\Http\Controllers\Helpers\sale\ConsolidarFacturacionHelper;
 use App\Http\Controllers\Helpers\sale\IvaEnArticulosSinIvaEsquemaHelper;
+use App\Http\Controllers\Helpers\sale\ListadoVentasHelper;
 use App\Models\AfipTicket;
 use App\Models\Client;
 use App\Models\DeliveryNote;
@@ -17,6 +18,7 @@ use Carbon\Carbon;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use InvalidArgumentException;
 
 /**
@@ -127,13 +129,21 @@ class DeliveryNoteInvoiceHelper
             ->whereNull('nota_credito_id')->whereNull('sale_nota_credito_id')
             ->whereNotNull('cae')->where('cae', '!=', '')->pluck('sale_id')->all();
 
+        // Ventas con un intento de factura sin confirmar (numero pedido a ARCA, sin CAE ni rechazo): mismo criterio que `intento_incierto`.
+        $con_intento = AfipTicket::withTrashed()->whereIn('sale_id', $ventas->pluck('id')->all())
+            ->whereNull('nota_credito_id')->whereNull('sale_nota_credito_id')
+            ->where(function ($q) { $q->whereNull('cae')->orWhere('cae', ''); })
+            ->whereNotNull('cbte_numero')->whereRaw("TRIM(cbte_numero) != ''")
+            ->where(function ($q) { $q->whereNull('resultado')->orWhere('resultado', '!=', 'R'); })
+            ->pluck('sale_id')->all();
+
         $consolidadas_vivas = Sale::whereIn('id', $ventas->pluck('consolidacion_facturacion_id')->filter()->unique()->all())->pluck('id')->all();
 
         $filas = [];
 
         foreach ($ventas as $venta) {
 
-            if ((int) $venta->user_id !== (int) $owner_id || empty($venta->client_id) || in_array($venta->id, $con_cae)
+            if ((int) $venta->user_id !== (int) $owner_id || empty($venta->client_id) || in_array($venta->id, $con_cae) || in_array($venta->id, $con_intento)
                 || (!is_null($venta->consolidacion_facturacion_id) && in_array($venta->consolidacion_facturacion_id, $consolidadas_vivas))) {
                 continue;
             }
@@ -432,10 +442,18 @@ class DeliveryNoteInvoiceHelper
             return Sale::whereRaw('1 = 0')->get();
         }
 
-        return Sale::whereIn('id', $sale_ids)
+        $consulta = Sale::whereIn('id', $sale_ids)
             ->with('articles.iva', 'services', 'discounts', 'surchages', 'current_acount_payment_methods', 'client')
-            ->orderBy('id')
-            ->get();
+            ->orderBy('id');
+
+        // Mismo alcance que Ventas y que la consolidacion: sucursal, empleado y "solo hoy".
+        ListadoVentasHelper::aplicar_alcance($consulta);
+
+        if (ListadoVentasHelper::solo_hoy_permitido()) {
+            $consulta->whereDate('sales.created_at', Carbon::today()->toDateString());
+        }
+
+        return $consulta->get();
     }
 
     /**
@@ -476,7 +494,7 @@ class DeliveryNoteInvoiceHelper
             $venta = $ventas->firstWhere('id', $remito->sale_id);
 
             if (is_null($venta) || (int) $venta->user_id !== (int) $owner_id) {
-                throw new InvalidArgumentException('La venta del remito N° '.$remito->num.' ya no existe');
+                throw new InvalidArgumentException('La venta del remito N° '.$remito->num.' ya no existe o no está disponible para tu usuario');
             }
 
             if ((int) $venta->client_id !== $client_id) {
@@ -642,10 +660,16 @@ class DeliveryNoteInvoiceHelper
             $ya_facturado[$clave] = (isset($ya_facturado[$clave]) ? $ya_facturado[$clave] : 0.0) + (float) $fila->invoiced_amount;
         }
 
+        // Lo devuelto sale de lo que REGISTRA la devolucion en la venta (renglones de sus notas de credito),
+        // no del libro de stock: una NC sin "Regresar al stock" o de un articulo sin stock tambien cuenta.
+        $devuelto = self::devuelto_por_clave($venta->id);
+
+        // Facturable = max(min(remitido vigente, pedido - devuelto) - ya facturado, 0).
         $restante = [];
 
         foreach ($info as $clave => $fila) {
-            $restante[$clave] = max(round(max((float) $fila['delivered'] - (float) $fila['credited'], 0.0) - (isset($ya_facturado[$clave]) ? $ya_facturado[$clave] : 0.0), 2), 0.0);
+            $tope = min((float) $fila['delivered'], (float) $fila['ordered'] - (isset($devuelto[$clave]) ? $devuelto[$clave] : 0.0));
+            $restante[$clave] = max(round($tope - (isset($ya_facturado[$clave]) ? $ya_facturado[$clave] : 0.0), 2), 0.0);
         }
 
         $asignado = [];
@@ -673,9 +697,9 @@ class DeliveryNoteInvoiceHelper
 
         foreach ($por_clave as $clave => $cantidad) {
 
-            if (!empty($info[$clave]['credited'])) {
+            if (!empty($devuelto[$clave])) {
                 $nombre = !empty($info[$clave]['article_name']) ? $info[$clave]['article_name'] : 'N° '.$info[$clave]['article_id'];
-                $avisos[$clave] = 'Del artículo '.$nombre.' se devolvieron '.self::texto_de_numero($info[$clave]['credited']).':';
+                $avisos[$clave] = 'Del artículo '.$nombre.' se devolvieron '.self::texto_de_numero($devuelto[$clave]).':';
             }
 
             if ($cantidad > 0) {
@@ -706,6 +730,42 @@ class DeliveryNoteInvoiceHelper
             'precios'         => $precios,
             'lleva_servicios' => $lleva_servicios,
         ];
+    }
+
+    /**
+     * Unidades devueltas de una venta por (articulo, variante), segun los renglones de sus notas de
+     * credito (`article_current_acount`): es lo que registra la devolucion, haya o no vuelto stock y
+     * se hayan o no actualizado las unidades devueltas de la venta.
+     *
+     * @param int $sale_id
+     * @return array  [clave `articulo|variante` => unidades devueltas].
+     */
+    protected static function devuelto_por_clave($sale_id)
+    {
+        $con_variante = Schema::hasColumn('article_current_acount', 'article_variant_id');
+
+        $consulta = DB::table('article_current_acount as p')
+            ->join('current_acounts as c', 'c.id', '=', 'p.current_acount_id')
+            ->where('c.sale_id', $sale_id)
+            ->where('c.status', 'nota_credito')
+            ->whereNotNull('c.haber');
+
+        $devuelto = [];
+
+        $columnas = ['p.article_id', 'p.amount'];
+
+        if ($con_variante) {
+            $columnas[] = 'p.article_variant_id';
+        }
+
+        foreach ($consulta->get($columnas) as $fila) {
+
+            $clave = DeliveryNotePendingHelper::key($fila->article_id, $con_variante ? $fila->article_variant_id : null);
+
+            $devuelto[$clave] = (isset($devuelto[$clave]) ? $devuelto[$clave] : 0.0) + (float) $fila->amount;
+        }
+
+        return $devuelto;
     }
 
     /**

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Helpers\sale;
 
 use App\Http\Controllers\Helpers\CreditAccountHelper;
+use App\Http\Controllers\Helpers\remitos\DeliveryNoteInvoiceHelper;
 use App\Models\Client;
 use App\Models\CreditAccount;
 use App\Models\CurrentAcount;
@@ -305,6 +306,24 @@ class CambioDeCuentaDeVentaHelper
                 return self::rechazo(
                     'consolidada',
                     'La venta está incluida en la facturación consolidada de la venta N° '.$num.': esa factura salió con el cliente y la moneda que tiene esta venta, y una venta no se puede sacar de una consolidación. Por eso no se le puede cambiar el cliente ni la moneda.'
+                );
+            }
+        }
+
+        /*
+            Remitos facturados (misión remitos-factura-agrupada, a3b): la factura agrupada salió a nombre
+            del cliente y en la moneda de esta venta. Solo mira la base si la venta es por remitos
+            (atributo ya cargado): las ventas comunes no pagan ninguna consulta.
+        */
+        if (!empty($sale->uses_delivery_notes)) {
+
+            $factura_de_remitos = DeliveryNoteInvoiceHelper::factura_viva_de_venta($sale);
+
+            if (!is_null($factura_de_remitos)) {
+
+                return self::rechazo(
+                    'remitos_facturados',
+                    'La venta tiene remitos en la factura de remitos N° '.(!is_null($factura_de_remitos->num) ? $factura_de_remitos->num : $factura_de_remitos->id).': esa factura salió con el cliente y la moneda que tiene esta venta. Por eso no se le puede cambiar el cliente ni la moneda.'
                 );
             }
         }
