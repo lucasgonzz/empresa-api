@@ -65,6 +65,17 @@ class CancelProductionRunHelper
                         'No se puede anular: del lote '.$lote->code.' ya salieron '.self::cantidad_corta($obtenido - $saldo).' de '.self::cantidad_corta($obtenido).'.'
                     );
                 }
+
+            } elseif ($obtenido > 0) {
+
+                // Producto sin lotes: se compara el stock del deposito de destino contra lo producido.
+                $hay = self::stock_del_producto($producto, $orden->to_address_id);
+
+                if ($hay < $obtenido) {
+                    throw new InvalidArgumentException(
+                        'No se puede anular: del lote '.$orden->lot_code.' ya salieron '.self::cantidad_corta($obtenido - max($hay, 0)).' de '.self::cantidad_corta($obtenido).'.'
+                    );
+                }
             }
 
             $motor = new StockMovementController();
@@ -128,6 +139,33 @@ class CancelProductionRunHelper
 
             return $orden;
         });
+    }
+
+    /**
+     * Stock del producto (sin lotes) en el deposito de destino, leido con candado; si el producto no
+     * reparte por depositos, su stock global.
+     *
+     * @param \App\Models\Article $producto
+     * @param int|null $address_id
+     * @return float
+     */
+    protected static function stock_del_producto($producto, $address_id)
+    {
+        $filas = DB::table('address_article')->where('article_id', $producto->id)->lockForUpdate()->get();
+
+        if ($filas->isEmpty()) {
+            return (float) Article::where('id', $producto->id)->lockForUpdate()->value('stock');
+        }
+
+        $total = 0.0;
+
+        foreach ($filas as $fila) {
+            if ((int) $fila->address_id === (int) $address_id) {
+                $total += (float) $fila->amount;
+            }
+        }
+
+        return $total;
     }
 
     /**
