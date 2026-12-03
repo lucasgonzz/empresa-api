@@ -139,6 +139,13 @@ class ExtencionEmpresaDescriptionSeeder extends Seeder
                 'description' => ExtencionLotesVencimientosSeeder::DESCRIPCION,
             ],
             [
+                // Misión contabilidad-nucleo (b1): la descripción vive en el seeder standalone.
+                'slug'        => 'contabilidad',
+                'modulo'      => 'Contabilidad',
+                'en_desuso'   => false,
+                'description' => ExtencionContabilidadSeeder::DESCRIPCION,
+            ],
+            [
                 'slug' => \App\Http\Controllers\Helpers\VehicleCompatibilityHelper::EXTENSION,
                 'modulo' => 'Artículos y Tienda Online',
                 'en_desuso' => false,

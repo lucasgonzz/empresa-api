@@ -515,6 +515,13 @@ class ExtencionSeeder extends Seeder
                 'name' => 'Lotes y vencimientos',
                 'slug' => 'lotes_vencimientos',
             ],
+            [
+                // Misión contabilidad-nucleo (b1). Va acá por la misma razón que la de arriba:
+                // UserSetupHelper/DemoSetupHelper corren SOLO este seeder. Queda APAGADA (no la
+                // asigna ningún setup). Para bases existentes: ExtencionContabilidadSeeder.
+                'name' => 'Contabilidad',
+                'slug' => 'contabilidad',
+            ],
 
         ];
         foreach ($extencions as $extencion) {

@@ -54,6 +54,9 @@ class CatalogoDeTablasDelResetHelper
         'article_order_production', 'article_order_production_finished', 'article_performances', 'article_pre_import_ranges',
         // Lotes y vencimientos (extension lotes_vencimientos): saldos y trazabilidad son datos de negocio.
         'article_lot_address', 'article_lots',
+        // Contabilidad por partida doble (extension contabilidad): asientos, bandeja de eventos y la configuracion
+        // (marcas de agua, cierre, numeracion) son datos de negocio; el plan de cuentas y sus roles se conservan abajo.
+        'journal_entries', 'journal_entry_lines', 'accounting_events', 'accounting_settings',
         'article_price_ranges', 'article_price_type', 'article_price_type_monedas', 'article_prices', 'article_prices_list',
         'article_promocion_vinoteca', 'article_properties', 'article_property_article_property_value', 'article_property_value_article_variant',
         'article_provider', 'article_provider_order', 'article_purchases', 'article_recipe', 'article_recipe_route',
@@ -128,6 +131,8 @@ class CatalogoDeTablasDelResetHelper
      * @var array<int, string>
      */
     const TABLAS_DE_CONFIGURACION = [
+        // Contabilidad: el plan de cuentas y "a que cuenta va cada operacion" son configuracion del dueño.
+        'accounting_accounts', 'accounting_account_roles',
         'acceso_soporte_tokens', 'addresses', 'afip_information', 'afip_selected_payment_methods', 'afip_tipo_comprobantes',
         'agente_contexto_archivos', 'agente_contexto_revisiones', 'ai_conocimiento_del_negocio', 'article_pdf_observations', 'article_pdfs',
         'article_price_type_groups', 'article_property_types', 'article_property_values', 'article_ticket_designs',
