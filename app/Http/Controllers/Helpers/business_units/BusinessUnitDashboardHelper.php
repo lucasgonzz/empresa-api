@@ -1,0 +1,156 @@
+<?php
+
+namespace App\Http\Controllers\Helpers\business_units;
+
+use App\Http\Controllers\Helpers\contabilidad\ContabilidadRepository;
+use App\Models\BusinessUnit;
+use Carbon\Carbon;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * Tablero consolidado de unidades de negocio (mision unidades-de-negocio, c1): ventas del periodo y saldos de cajas por
+ * unidad, mas la deuda de clientes consolidada.
+ *
+ * El consolidado es la SUMA EN PHP de las filas (unidades + sin unidad): asi nunca puede divergir de lo que muestran
+ * las filas. Las ventas salen de `ContabilidadRepository::ventas_brutas_por_sucursal()` (el mismo query que "Ventas
+ * netas" del Estado de Resultados), de modo que el total coincide con Reportes. La unidad de una venta NO se graba: se
+ * deduce de su sucursal al leer.
+ */
+class BusinessUnitDashboardHelper
+{
+    /**
+     * Arma el tablero del dueño para un periodo.
+     *
+     * @param int $owner_id
+     * @param string|null $desde  'Y-m-d'.
+     * @param string|null $hasta  'Y-m-d'.
+     * @return array  ['unidades', 'sin_unidad', 'consolidado'].
+     * @throws \DomainException  422 si el periodo es invalido.
+     */
+    public static function tablero($owner_id, $desde, $hasta)
+    {
+        self::validar_periodo($desde, $hasta);
+
+        BusinessUnitHelper::asegurar_inicial($owner_id);
+
+        // Unidad de cada sucursal del dueño (una consulta).
+        $unidad_de_sucursal = DB::table('addresses')->where('user_id', $owner_id)->pluck('business_unit_id', 'id')->all();
+
+        // Una fila por unidad y la fila "sin unidad", en cero.
+        $filas = [];
+        $unidades = BusinessUnit::where('user_id', $owner_id)->orderBy('id')->get();
+
+        foreach ($unidades as $unidad) {
+            $filas[(int) $unidad->id] = ['id' => (int) $unidad->id, 'name' => $unidad->name, 'color' => $unidad->color, 'ventas' => 0, 'cajas_pesos' => 0, 'cajas_dolares' => 0];
+        }
+
+        $sin_unidad = ['ventas' => 0, 'cajas_pesos' => 0, 'cajas_dolares' => 0];
+
+        // Ventas: una sola consulta agrupada por sucursal; cada sucursal suma a su unidad.
+        foreach (ContabilidadRepository::ventas_brutas_por_sucursal($owner_id, $desde, $hasta) as $sucursal_id => $total) {
+
+            $unidad_id = isset($unidad_de_sucursal[$sucursal_id]) ? (int) $unidad_de_sucursal[$sucursal_id] : 0;
+
+            if ($unidad_id && isset($filas[$unidad_id])) {
+                $filas[$unidad_id]['ventas'] += $total;
+            } else {
+                $sin_unidad['ventas'] += $total;
+            }
+        }
+
+        // Cajas: saldo por unidad y moneda (moneda 2 = dolares; null, 0 y 1 = pesos).
+        foreach (DB::table('cajas')->where('user_id', $owner_id)->get(['business_unit_id', 'moneda_id', 'saldo']) as $caja) {
+
+            $clave = ((int) $caja->moneda_id === 2) ? 'cajas_dolares' : 'cajas_pesos';
+            $unidad_id = (int) $caja->business_unit_id;
+
+            if ($unidad_id && isset($filas[$unidad_id])) {
+                $filas[$unidad_id][$clave] += (float) $caja->saldo;
+            } else {
+                $sin_unidad[$clave] += (float) $caja->saldo;
+            }
+        }
+
+        // Consolidado: suma de las filas redondeada a 2 decimales.
+        $consolidado = ['ventas' => 0, 'cajas_pesos' => 0, 'cajas_dolares' => 0];
+
+        foreach (array_merge(array_values($filas), [$sin_unidad]) as $fila) {
+
+            foreach (array_keys($consolidado) as $clave) {
+                $consolidado[$clave] += $fila[$clave];
+            }
+        }
+
+        $salida = [];
+
+        foreach ($filas as $fila) {
+            $salida[] = self::redondear($fila);
+        }
+
+        $consolidado = self::redondear($consolidado);
+
+        // Deuda de clientes: solo consolidada (por unidad llega en c3).
+        $consolidado['deuda_clientes_pesos'] = 0;
+        $consolidado['deuda_clientes_dolares'] = 0;
+
+        foreach (DB::table('credit_accounts')->where('user_id', $owner_id)->where('model_name', 'client')->get(['moneda_id', 'saldo']) as $cuenta) {
+
+            $clave = ((int) $cuenta->moneda_id === 2) ? 'deuda_clientes_dolares' : 'deuda_clientes_pesos';
+            $consolidado[$clave] += (float) $cuenta->saldo;
+        }
+
+        $consolidado['deuda_clientes_pesos'] = round($consolidado['deuda_clientes_pesos'], 2);
+        $consolidado['deuda_clientes_dolares'] = round($consolidado['deuda_clientes_dolares'], 2);
+
+        return [
+            'unidades'    => $salida,
+            'sin_unidad'  => self::redondear($sin_unidad),
+            'consolidado' => $consolidado,
+        ];
+    }
+
+    /**
+     * Valida el periodo: ambas fechas, desde no posterior a hasta y no mas de 366 dias.
+     *
+     * @param string|null $desde
+     * @param string|null $hasta
+     * @return void
+     * @throws \DomainException
+     */
+    protected static function validar_periodo($desde, $hasta)
+    {
+        if (empty($desde) || empty($hasta)) {
+            throw new \DomainException('Elegí el período (fecha desde y fecha hasta)', 422);
+        }
+
+        try {
+            $inicio = Carbon::parse($desde)->startOfDay();
+            $fin = Carbon::parse($hasta)->startOfDay();
+        } catch (\Exception $e) {
+            throw new \DomainException('Las fechas del período no son válidas', 422);
+        }
+
+        if ($inicio->gt($fin)) {
+            throw new \DomainException('La fecha desde no puede ser posterior a la fecha hasta', 422);
+        }
+
+        if ($inicio->diffInDays($fin) > 366) {
+            throw new \DomainException('El período no puede superar un año', 422);
+        }
+    }
+
+    /**
+     * Redondea a 2 decimales los importes de una fila.
+     *
+     * @param array $fila
+     * @return array
+     */
+    protected static function redondear(array $fila)
+    {
+        foreach (['ventas', 'cajas_pesos', 'cajas_dolares'] as $clave) {
+            $fila[$clave] = round($fila[$clave], 2);
+        }
+
+        return $fila;
+    }
+}
