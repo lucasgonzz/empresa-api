@@ -28,13 +28,27 @@ class ProductionRunPdf extends fpdf {
 	}
 
 	/**
-	 * Dibuja todas las ordenes y devuelve el PDF.
+	 * Dibuja todas las ordenes y devuelve el PDF. Sin ordenes vigentes dice que no hay nada para
+	 * ese dia en lugar de dejar una hoja en blanco.
 	 *
+	 * @param bool $compress  false = contenido sin comprimir (los tests buscan texto adentro).
 	 * @return string  Bytes del PDF.
 	 */
-	function render()
+	function render($compress = true)
 	{
+		$this->SetCompression($compress);
+
 		$this->AddPage();
+
+		if (empty($this->sheets)) {
+
+			$this->SetFont('Arial', 'B', 12);
+			$this->Cell(0, 8, $this->t($this->company_name), 0, 1);
+			$this->SetFont('Arial', '', 11);
+			$this->Cell(0, 8, $this->t('No hay órdenes planificadas para ese día.'), 0, 1);
+
+			return $this->Output('S');
+		}
 
 		foreach ($this->sheets as $index => $sheet) {
 
@@ -87,16 +101,15 @@ class ProductionRunPdf extends fpdf {
 
 		$this->SetFont('Arial', '', 10);
 		$this->Cell(0, 5, $this->t('Fecha: '.$sheet['production_date']), 0, 1);
-		$this->Cell(0, 5, $this->t('Producto: '.$sheet['article_name'].' - '.$this->n($sheet['amount']).' u.'), 0, 1);
+		$this->Cell(0, 5, $this->t('Producto: '.$sheet['article_name'].' - '.$this->n($sheet['amount']).' '.(isset($sheet['amount_unit']) ? $sheet['amount_unit'] : '')), 0, 1);
 		$this->Cell(0, 5, $this->t('Lote: '.$sheet['lot_code'].($sheet['expiration_date'] !== '' ? ' - vence '.$sheet['expiration_date'] : '')), 0, 1);
 		$this->Ln(3);
 
 		// Encabezado de la tabla de insumos.
+		$widths = [50, 35, 30, 75];
+
 		$this->SetFont('Arial', 'B', 9);
-		$this->Cell(55, 6, 'Insumo', 1);
-		$this->Cell(35, 6, $this->t('Fórmula'), 1);
-		$this->Cell(30, 6, 'Stock / compra', 1);
-		$this->Cell(70, 6, 'Lotes (vence)', 1, 1);
+		$this->table_row($widths, ['Insumo', 'Fórmula', 'Stock / compra', 'Lotes (vence)']);
 
 		$this->SetFont('Arial', '', 9);
 
@@ -108,10 +121,12 @@ class ProductionRunPdf extends fpdf {
 				$lots[] = $lot['code'].' '.$this->n($lot['amount']).' ('.($lot['expiration_date'] === '' ? '-' : $lot['expiration_date']).')';
 			}
 
-			$this->Cell(55, 6, $this->t($input['article_name']), 1);
-			$this->Cell(35, 6, $this->t($this->n($input['formula_amount']).' '.$input['formula_unit']), 1);
-			$this->Cell(30, 6, $this->t($this->n($input['stock_amount']).' '.$input['stock_unit']), 1);
-			$this->Cell(70, 6, $this->t(implode(', ', $lots).($input['shortage'] > 0 ? ' - FALTAN '.$this->n($input['shortage']) : '')), 1, 1);
+			$this->table_row($widths, [
+				$input['article_name'],
+				$this->n($input['formula_amount']).' '.$input['formula_unit'],
+				$this->n($input['stock_amount']).' '.$input['stock_unit'],
+				implode(', ', $lots).($input['shortage'] > 0 ? ($lots ? ' - ' : '').'FALTAN '.$this->n($input['shortage']).' '.$input['stock_unit'] : ''),
+			]);
 		}
 
 		if (!empty($sheet['sales'])) {
@@ -129,5 +144,77 @@ class ProductionRunPdf extends fpdf {
 		$this->Ln(8);
 		$this->SetFont('Arial', '', 10);
 		$this->Cell(0, 7, 'Producido por: ______________________   Cantidad obtenida: __________   Firma: ______________', 0, 1);
+	}
+
+	/**
+	 * Fila de tabla con alto variable: cada celda se parte en renglones (MultiCell) para que ningun
+	 * nombre ni lista de lotes se corte, y todas toman el alto de la mas alta.
+	 *
+	 * @param array $widths  Ancho de cada columna (mm).
+	 * @param array $texts  Texto de cada celda.
+	 * @return void
+	 */
+	function table_row($widths, $texts)
+	{
+		$line_height = 5;
+
+		$max_lines = 1;
+
+		foreach ($texts as $i => $text) {
+			$max_lines = max($max_lines, $this->count_lines($widths[$i], $this->t($text)));
+		}
+
+		$height = $max_lines * $line_height;
+
+		// Salto de pagina antes de la fila si no entra.
+		if ($this->GetY() + $height > $this->PageBreakTrigger) {
+			$this->AddPage();
+		}
+
+		$x = $this->GetX();
+		$y = $this->GetY();
+
+		foreach ($texts as $i => $text) {
+			$this->Rect($x, $y, $widths[$i], $height);
+			$this->SetXY($x, $y);
+			$this->MultiCell($widths[$i], $line_height, $this->t($text), 0, 'L');
+			$x += $widths[$i];
+		}
+
+		$this->SetXY($this->lMargin, $y + $height);
+	}
+
+	/**
+	 * Cuantos renglones ocupa un texto en una celda de ese ancho (corte por palabras, como MultiCell).
+	 *
+	 * @param float $width  Ancho de la celda (mm).
+	 * @param string $text  Texto ya en ISO-8859-1.
+	 * @return int
+	 */
+	function count_lines($width, $text)
+	{
+		$lines = 1;
+
+		$line = '';
+
+		foreach (explode(' ', $text) as $word) {
+
+			$candidate = $line === '' ? $word : $line.' '.$word;
+
+			if ($line !== '' && $this->GetStringWidth($candidate) > $width - 2) {
+				$lines++;
+				$line = $word;
+			} else {
+				$line = $candidate;
+			}
+
+			// Una palabra mas ancha que la celda se parte por caracteres.
+			while ($this->GetStringWidth($line) > $width - 2 && strlen($line) > 1) {
+				$lines++;
+				$line = substr($line, (int) floor(strlen($line) * ($width - 2) / $this->GetStringWidth($line)));
+			}
+		}
+
+		return $lines;
 	}
 }

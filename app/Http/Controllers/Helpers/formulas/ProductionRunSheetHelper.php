@@ -25,6 +25,22 @@ class ProductionRunSheetHelper
      */
     public static function sheet($orden)
     {
+        $reservado = [];
+
+        return self::build_sheet($orden, $reservado);
+    }
+
+    /**
+     * Arma el parte de una orden descontando lo que ya propusieron otras ordenes del mismo parte
+     * (para que el parte del dia no reparta dos veces el mismo lote).
+     *
+     * @param \App\Models\ProductionBatch $orden
+     * @param array $reservado  Por referencia: ['lots' => [lote_id => cantidad], 'stock' => [article_id => cantidad]]
+     *                          ya propuesto por las ordenes anteriores.
+     * @return array  Ver `sheet`.
+     */
+    protected static function build_sheet($orden, &$reservado)
+    {
         $user_id = (int) $orden->user_id;
 
         $producto = Article::find($orden->article_id);
@@ -39,6 +55,7 @@ class ProductionRunSheetHelper
             'production_date' => self::fecha($orden->production_date),
             'article_name'    => is_null($producto) ? '' : $producto->name,
             'amount'          => (float) ($producida ? $orden->obtained_amount : $orden->planned_amount),
+            'amount_unit'     => self::unidad_del_producto($producto),
             'lot_code'        => (string) $orden->lot_code,
             'expiration_date' => self::fecha($orden->expiration_date),
             'inputs'          => [],
@@ -48,7 +65,7 @@ class ProductionRunSheetHelper
         if ($producida) {
             $parte['inputs'] = self::inputs_of_done_run($orden);
         } else {
-            $parte = self::with_proposed_plan($parte, $orden);
+            $parte = self::with_proposed_plan($parte, $orden, $reservado);
         }
 
         return $parte;
@@ -72,8 +89,11 @@ class ProductionRunSheetHelper
 
         $partes = [];
 
+        // Lo que proponen las ordenes anteriores no esta disponible para las siguientes.
+        $reservado = [];
+
         foreach ($ordenes as $una) {
-            $partes[] = self::sheet($una);
+            $partes[] = self::build_sheet($una, $reservado);
         }
 
         return $partes;
@@ -85,9 +105,10 @@ class ProductionRunSheetHelper
      *
      * @param array $parte  Parte base.
      * @param \App\Models\ProductionBatch $orden
+     * @param array $reservado  Por referencia: lo ya propuesto por otras ordenes del mismo parte.
      * @return array  El parte completo.
      */
-    protected static function with_proposed_plan($parte, $orden)
+    protected static function with_proposed_plan($parte, $orden, &$reservado)
     {
         $recipe = Recipe::where('id', $orden->recipe_id)->where('user_id', $orden->user_id)->first();
 
@@ -109,8 +130,44 @@ class ProductionRunSheetHelper
 
             $lotes = [];
 
-            foreach ($fila['lots'] as $lote) {
-                $lotes[] = ['code' => $lote['code'], 'amount' => (float) $lote['amount'], 'expiration_date' => self::fecha($lote['expiration_date'])];
+            $faltante = (float) $fila['shortage'];
+
+            if (!empty($fila['uses_lots'])) {
+
+                // Reparto FEFO sobre el saldo de cada lote menos lo que ya propusieron las ordenes anteriores.
+                $restante = (float) $fila['amount'];
+
+                foreach ($fila['lot_options'] as $opcion) {
+
+                    $libre = round($opcion['balance'] - (isset($reservado['lots'][$opcion['article_lot_id']]) ? $reservado['lots'][$opcion['article_lot_id']] : 0.0), 2);
+
+                    $tomado = round(min($libre, $restante), 2);
+
+                    if ($tomado <= 0) {
+                        continue;
+                    }
+
+                    $reservado['lots'][$opcion['article_lot_id']] = (isset($reservado['lots'][$opcion['article_lot_id']]) ? $reservado['lots'][$opcion['article_lot_id']] : 0.0) + $tomado;
+
+                    $lotes[] = ['code' => $opcion['code'], 'amount' => $tomado, 'expiration_date' => self::fecha($opcion['expiration_date'])];
+
+                    $restante = round($restante - $tomado, 2);
+                }
+
+                $faltante = max(0.0, $restante);
+
+            } elseif ((float) $fila['amount'] > 0) {
+
+                // Sin lotes: el stock del deposito menos lo que ya pidieron las ordenes anteriores.
+                $article = Article::find($fila['article_id']);
+
+                $previo = isset($reservado['stock'][$fila['article_id']]) ? $reservado['stock'][$fila['article_id']] : 0.0;
+
+                $libre = ProductionRunHelper::stock_disponible($article, $plan['address_id']) - $previo;
+
+                $faltante = max(0.0, round((float) $fila['amount'] - $libre, 2));
+
+                $reservado['stock'][$fila['article_id']] = $previo + (float) $fila['amount'];
             }
 
             $parte['inputs'][] = [
@@ -121,7 +178,7 @@ class ProductionRunSheetHelper
                 'stock_amount'   => (float) $fila['amount'],
                 'stock_unit'     => $fila['stock_unit'],
                 'lots'           => $lotes,
-                'shortage'       => (float) $fila['shortage'],
+                'shortage'       => $faltante,
             ];
         }
 
@@ -176,6 +233,23 @@ class ProductionRunSheetHelper
         }
 
         return $filas;
+    }
+
+    /**
+     * Unidad del producto de la orden ("u.", "kg", "l"): la de su unidad de medida.
+     *
+     * @param \App\Models\Article|null $producto
+     * @return string
+     */
+    protected static function unidad_del_producto($producto)
+    {
+        if (is_null($producto)) {
+            return '';
+        }
+
+        $unidad = DB::table('unidad_medidas')->where('id', $producto->unidad_medida_id)->first();
+
+        return FormulaUnitHelper::etiqueta_de_stock($unidad, $producto->medida);
     }
 
     /**
