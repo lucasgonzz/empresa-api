@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Helpers;
 use App\Http\Controllers\Helpers\asistente_ia\BusquedaHibridaDeArticulosHelper;
 use App\Models\Combo;
 use App\Models\PromocionVinoteca;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Capa de «mixes, combos y promos» del agente de WhatsApp (misión truvari-agente-mix-promos-t190, ticket 190).
@@ -53,6 +54,27 @@ class WhatsappAgentPromosHelper
     /** Bloque del modo estricto cuando ninguna promo ni combo coincide. */
     const NONE = '[Nota interna del sistema, el cliente no la ve] El cliente nombró un mix, un combo o una promo, y ninguna promo ni combo del negocio coincide con lo que pidió. No digas que no existe ni que no hay: decile que lo consultás y le confirmás. No le ofrezcas otro producto en su lugar.';
 
+    /** Cuántos bloques entrantes hacia atrás se miran para heredar el modo (sólo con la búsqueda estricta encendida). */
+    const ON_INHERIT_INCOMING_BLOCKS = 3;
+
+    /** Regla (búsqueda estricta) cuando coincide más de una promo: se pregunta cuál sin afirmar disponibilidad. */
+    const RULE_ON_SEVERAL = 'Hay más de una promo que coincide: antes de decir si hay o cuántas hay, preguntale cuál quiere, nombrándolas. No afirmes disponibilidad todavía.';
+
+    /** Regla (búsqueda estricta) cuando el cliente no dijo cuál y se lista lo que hay. */
+    const RULE_ON_LIST = 'El cliente no dijo cuál: si pregunta qué hay, podés nombrarlas; antes de decir si hay o cuántas hay, preguntale cuál quiere. No afirmes disponibilidad todavía.';
+
+    /** Unidad de venta de una promo: se cuenta en mixes armados, no en botellas. */
+    const UNIT_RULE = 'Se vende por mix completo: la cantidad se cuenta en mixes, no en botellas sueltas.';
+
+    /** Regla (búsqueda estricta) cuando la promo no tiene un stock verificable. */
+    const RULE_ON_STOCK_UNKNOWN = 'No hay un stock verificable de esta promo: no confirmes que hay; decile que el equipo lo verifica y le confirma.';
+
+    /** Regla (búsqueda estricta) cuando no hay mixes armados. */
+    const RULE_ON_STOCK_NONE = 'No hay mixes armados disponibles: no confirmes disponibilidad; decile que el equipo lo verifica y le confirma. No ofrezcas los vinos sueltos ni otro producto.';
+
+    /** Regla (búsqueda estricta) cuando hay stock y el cliente todavía no dijo cuántos quiere. */
+    const RULE_ON_ASK_QTY = 'Hay stock de esta promo. Preguntale cuántos mixes quiere, sin decirle cuántos hay.';
+
     /**
      * Resuelve la capa del turno: modo y bloque de texto.
      *
@@ -60,6 +82,9 @@ class WhatsappAgentPromosHelper
      * @param string                         $pending  Texto pendiente del cliente (entrantes sin responder).
      * @param int                            $user_id  Dueño del chat (aislamiento entre negocios).
      * @param \App\Models\User|null          $owner_user Dueño, con sus extensiones.
+     * @param bool                           $promos_search Opción por negocio `ai_promos_search_enabled`: con true las
+     *                                       promos de vinoteca se buscan en modo estricto (elegibilidad, nombre exacto,
+     *                                       cantidad sin revelar el total). Con false el camino es el de siempre.
      *
      * @return array{mode: string, block: string, free_words: array, from_previous: bool, topic_words: array}
      *         `free_words`: palabras de producto de los mensajes pendientes SIN disparadora estricta (sólo con el
@@ -69,7 +94,7 @@ class WhatsappAgentPromosHelper
      *         que no describen a ninguna promo/combo del negocio (misión asistente-diario-20261130, P6); las usa
      *         `changed_topic()` para saber si el cliente pasó a pedir otro producto.
      */
-    public static function for_turn($history, $pending, $user_id, $owner_user): array
+    public static function for_turn($history, $pending, $user_id, $owner_user, bool $promos_search = false): array
     {
         $empty = ['mode' => '', 'block' => '', 'free_words' => [], 'from_previous' => false, 'topic_words' => []];
 
@@ -93,11 +118,22 @@ class WhatsappAgentPromosHelper
         $mode            = self::mode_of_text($pending);
         $previous        = self::previous_exchange_text($history);
         $from_previous   = false;
+
+        // Búsqueda estricta de promos: sólo si la opción está prendida Y el negocio tiene promos de vinoteca.
+        $on = ($promos_search && $with_promos);
+
         if ($mode === '') {
-            $previous_incoming = self::previous_exchange_text($history, true);
-            if ($previous_incoming !== '') {
-                $mode = self::mode_of_text($previous_incoming);
+            if ($on) {
+                // Prendida: el modo se hereda de los últimos bloques entrantes (el flujo «¿mix?» → «¿cuál?» →
+                // «el de Ernesto» → «¿cuántos?» → «4» pierde la disparadora a los dos mensajes).
+                $mode = self::inherited_mode($history);
                 $from_previous = ($mode !== '');
+            } else {
+                $previous_incoming = self::previous_exchange_text($history, true);
+                if ($previous_incoming !== '') {
+                    $mode = self::mode_of_text($previous_incoming);
+                    $from_previous = ($mode !== '');
+                }
             }
         }
 
@@ -107,9 +143,14 @@ class WhatsappAgentPromosHelper
 
         // Coincidencias con el texto pendiente; si el modo vino del intercambio anterior y no hubo
         // ninguna («el primero»), se repite sumando ese intercambio.
-        $found = self::matching($pending, $user_id, $with_promos, $with_combos);
-        if ($from_previous && empty($found['entries'])) {
-            $found = self::matching($pending . "\n" . $previous, $user_id, $with_promos, $with_combos);
+        $found = self::matching($pending, $user_id, $with_promos, $with_combos, $on);
+        // Prendida, un pendiente sin palabras de letras («4») también cuenta como «no nombró ninguna»: la lista
+        // completa no sirve para seguir la charla, así que se busca el nombre en el intercambio anterior.
+        if ($from_previous && (empty($found['entries']) || ($on && $found['is_list']))) {
+            $retry = self::matching($pending . "\n" . $previous, $user_id, $with_promos, $with_combos, $on);
+            if (! empty($retry['entries']) || ! $on) {
+                $found = $retry;
+            }
         }
 
         // Palabras libres (CA15): sólo si el modo salió del texto pendiente; con el modo derivado del
@@ -135,6 +176,11 @@ class WhatsappAgentPromosHelper
         $entries = $found['entries'];
         $total   = count($entries);
         $cut     = $found['cut'];
+
+        // Búsqueda estricta de promos: bloque propio (sin stock cuando hay dudas, con regla de cantidad).
+        if ($on) {
+            return ['mode' => $mode, 'block' => self::build_block_on($found, $pending, $mode), 'free_words' => $free_words, 'from_previous' => $from_previous, 'topic_words' => $topic_words];
+        }
 
         // Una línea por promo o combo.
         $lines = [];
@@ -407,10 +453,11 @@ class WhatsappAgentPromosHelper
      * @param int    $user_id
      * @param bool   $with_promos
      * @param bool   $with_combos
+     * @param bool   $promos_search Búsqueda estricta: sólo promos elegibles y el nombre exacto gana (default false = como siempre).
      *
      * @return array{entries: array, cut: bool, is_list: bool}
      */
-    protected static function matching(string $text, int $user_id, bool $with_promos, bool $with_combos): array
+    protected static function matching(string $text, int $user_id, bool $with_promos, bool $with_combos, bool $promos_search = false): array
     {
         // Palabras de letras de la consulta, sin las disparadoras.
         $query_words = [];
@@ -427,7 +474,12 @@ class WhatsappAgentPromosHelper
         // Candidatos del dueño (Eloquent respeta el soft delete). Cada uno: type, name, price, model.
         $candidates = [];
         if ($with_promos) {
-            $promos = PromocionVinoteca::where('user_id', $user_id)->get(['id', 'name', 'final_price', 'stock']);
+            $promos_query = PromocionVinoteca::where('user_id', $user_id);
+            if ($promos_search) {
+                // Búsqueda estricta: sólo promos elegibles (nombre, artículos vinculados y todos activos).
+                $promos_query = self::only_eligible($promos_query, $user_id);
+            }
+            $promos = $promos_query->get(['id', 'name', 'final_price', 'stock']);
             foreach ($promos as $promo) {
                 $candidates[] = ['type' => 'promo', 'order' => 0, 'name' => (string) $promo->name, 'price' => $promo->final_price, 'model' => $promo];
             }
@@ -469,6 +521,12 @@ class WhatsappAgentPromosHelper
             }
         }
 
+        // Búsqueda estricta: si el nombre completo de alguna promo está en la consulta, van sólo esas (las de más
+        // palabras); los combos no se tocan.
+        if ($promos_search && ! $is_list) {
+            $selected = self::keep_exact_name_promos($selected, $query_words);
+        }
+
         // Orden por nombre; a igual nombre, promos antes que combos.
         usort($selected, function ($a, $b) {
             $by_name = strcmp(mb_strtolower($a['name'], 'UTF-8'), mb_strtolower($b['name'], 'UTF-8'));
@@ -495,6 +553,318 @@ class WhatsappAgentPromosHelper
         }
 
         return ['entries' => $entries, 'cut' => $cut, 'is_list' => $is_list];
+    }
+
+    /**
+     * Modo heredado (búsqueda estricta): mira hasta ON_INHERIT_INCOMING_BLOCKS bloques entrantes anteriores al
+     * pendiente, del más cercano al más lejano; gana el primero con disparadora. Los salientes (agente, operador,
+     * campaña) nunca activan el modo (CA14 del 27/11): se saltean.
+     *
+     * @param \Illuminate\Support\Collection $history Mensajes del chat en orden cronológico.
+     *
+     * @return string 'strict' | 'soft' | '' si ninguno dispara.
+     */
+    protected static function inherited_mode($history): string
+    {
+        $index = $history->count() - 1;
+
+        // Se saltea el bloque `in` final (los entrantes pendientes).
+        while ($index >= 0 && $history->get($index)->direction === 'in') {
+            $index--;
+        }
+
+        // Cantidad de bloques entrantes ya revisados.
+        $blocks_seen = 0;
+        while ($index >= 0 && $blocks_seen < self::ON_INHERIT_INCOMING_BLOCKS) {
+            // Se saltea el bloque saliente.
+            while ($index >= 0 && $history->get($index)->direction !== 'in') {
+                $index--;
+            }
+
+            // Texto del bloque entrante.
+            $bodies = [];
+            while ($index >= 0 && $history->get($index)->direction === 'in') {
+                array_unshift($bodies, trim((string) $history->get($index)->body));
+                $index--;
+            }
+            if (empty($bodies)) {
+                break;
+            }
+
+            $blocks_seen++;
+            $block_mode = self::mode_of_text(implode("\n", $bodies));
+            if ($block_mode !== '') {
+                return $block_mode;
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * Deja sólo las promos elegibles del dueño: con al menos un artículo vinculado, nombre no vacío y TODOS sus
+     * artículos del mismo dueño, sin borrar y activos (mismo alcance que el catálogo del agente). `online` no filtra.
+     * Una sola consulta con subconsultas: sin N+1 por promo.
+     *
+     * @param \Illuminate\Database\Eloquent\Builder $query   Consulta de promos del dueño.
+     * @param int                                   $user_id Dueño (aislamiento entre negocios).
+     *
+     * @return \Illuminate\Database\Eloquent\Builder
+     */
+    protected static function only_eligible($query, int $user_id)
+    {
+        return $query
+            ->whereNotNull('promocion_vinotecas.name')
+            ->where('promocion_vinotecas.name', '!=', '')
+            // Al menos un artículo vinculado.
+            ->whereExists(function ($sub) {
+                $sub->select(DB::raw(1))
+                    ->from('article_promocion_vinoteca as apv_any')
+                    ->whereColumn('apv_any.promocion_vinoteca_id', 'promocion_vinotecas.id');
+            })
+            // Ningún artículo vinculado que esté ausente, borrado, inactivo o de otro dueño.
+            ->whereNotExists(function ($sub) use ($user_id) {
+                $sub->select(DB::raw(1))
+                    ->from('article_promocion_vinoteca as apv_bad')
+                    ->leftJoin('articles as art_bad', 'art_bad.id', '=', 'apv_bad.article_id')
+                    ->whereColumn('apv_bad.promocion_vinoteca_id', 'promocion_vinotecas.id')
+                    ->where(function ($bad) use ($user_id) {
+                        $bad->whereNull('art_bad.id')
+                            ->orWhereNotNull('art_bad.deleted_at')
+                            ->orWhere('art_bad.status', '!=', 'active')
+                            ->orWhereNull('art_bad.status')
+                            ->orWhere('art_bad.user_id', '!=', $user_id);
+                    });
+            });
+    }
+
+    /**
+     * Palabras significativas del nombre de una promo (de letras, sin las disparadoras): las que cuentan para decir
+     * que el nombre está completo en la consulta.
+     *
+     * @param string $name Nombre de la promo.
+     *
+     * @return array<int, string>
+     */
+    protected static function significant_name_words(string $name): array
+    {
+        $words = [];
+        foreach (BusquedaHibridaDeArticulosHelper::palabras_de_producto($name) as $word) {
+            if (! BusquedaHibridaDeArticulosHelper::es_de_letras($word)) {
+                continue;
+            }
+            if (in_array($word, self::STRICT_WORDS, true) || in_array($word, self::SOFT_WORDS, true)) {
+                continue;
+            }
+            $words[] = $word;
+        }
+
+        return $words;
+    }
+
+    /**
+     * Nombre exacto (búsqueda estricta): entre las promos seleccionadas, si alguna tiene TODAS las palabras
+     * significativas de su nombre en la consulta, sólo quedan las promos así y, entre ellas, las de más palabras.
+     * Los combos se conservan tal cual. Sin ninguna completa, no se toca nada.
+     *
+     * @param array $selected    Candidatos seleccionados por cobertura (type, name, ...).
+     * @param array $query_words Palabras de letras de la consulta, sin las disparadoras.
+     *
+     * @return array
+     */
+    protected static function keep_exact_name_promos(array $selected, array $query_words): array
+    {
+        // Cantidad de palabras de las promos completas, por posición en $selected.
+        $complete = [];
+        $max_words = 0;
+        foreach ($selected as $key => $candidate) {
+            if ($candidate['type'] !== 'promo') {
+                continue;
+            }
+            $name_words = self::significant_name_words($candidate['name']);
+            if (empty($name_words)) {
+                continue;
+            }
+            $all_found = true;
+            foreach ($name_words as $name_word) {
+                $found_word = false;
+                foreach ($query_words as $query_word) {
+                    if (BusquedaHibridaDeArticulosHelper::misma_palabra($query_word, $name_word)) {
+                        $found_word = true;
+                        break;
+                    }
+                }
+                if (! $found_word) {
+                    $all_found = false;
+                    break;
+                }
+            }
+            if ($all_found) {
+                $complete[$key] = count($name_words);
+                $max_words = max($max_words, count($name_words));
+            }
+        }
+
+        if (empty($complete)) {
+            return $selected;
+        }
+
+        // Combos intactos; de las promos, sólo las completas de más palabras.
+        $kept = [];
+        foreach ($selected as $key => $candidate) {
+            if ($candidate['type'] !== 'promo' || (isset($complete[$key]) && $complete[$key] === $max_words)) {
+                $kept[] = $candidate;
+            }
+        }
+
+        return $kept;
+    }
+
+    /**
+     * Cantidad de mixes que pidió el cliente en el texto pendiente. Toma enteros 1..999 (o «dos»…«diez», «docena»),
+     * descarta los que son parte del nombre de la promo y devuelve null si no hay ninguno o hay más de un valor
+     * distinto (entonces se le pregunta). «un/una/uno» no cuentan.
+     *
+     * @param string $pending    Texto pendiente del cliente.
+     * @param string $promo_name Nombre de la promo elegida.
+     *
+     * @return int|null
+     */
+    protected static function requested_quantity(string $pending, string $promo_name)
+    {
+        // Palabras que valen como número.
+        $number_words = ['dos' => 2, 'tres' => 3, 'cuatro' => 4, 'cinco' => 5, 'seis' => 6, 'siete' => 7, 'ocho' => 8, 'nueve' => 9, 'diez' => 10, 'docena' => 12];
+
+        // Tokens del nombre de la promo: un número que es parte del nombre no es una cantidad.
+        $name_tokens = preg_split('/[^\pL\pN]+/u', mb_strtolower($promo_name, 'UTF-8'), -1, PREG_SPLIT_NO_EMPTY);
+
+        $values = [];
+        $tokens = preg_split('/[^\pL\pN]+/u', mb_strtolower($pending, 'UTF-8'), -1, PREG_SPLIT_NO_EMPTY);
+        foreach ($tokens as $token) {
+            if (in_array($token, $name_tokens, true)) {
+                continue;
+            }
+            $value = null;
+            if (preg_match('/^\d{1,3}$/', $token) === 1) {
+                $value = (int) $token;
+            } elseif (isset($number_words[$token])) {
+                $value = $number_words[$token];
+            }
+            if ($value !== null && $value >= 1 && ! in_array($value, $values, true)) {
+                $values[] = $value;
+            }
+        }
+
+        return count($values) === 1 ? $values[0] : null;
+    }
+
+    /**
+     * Formatea un stock numérico sin decimales sobrantes.
+     *
+     * @param mixed $stock Valor numérico.
+     *
+     * @return string
+     */
+    protected static function format_stock_number($stock): string
+    {
+        $number = (float) $stock;
+
+        return floor($number) == $number ? (string) (int) $number : (string) $number;
+    }
+
+    /**
+     * Bloque del turno con la búsqueda estricta encendida. Las promos van sin `Stock:`; con una sola promo se agrega la
+     * unidad de venta y una regla de stock según el caso (sin dato, sin mixes, hay y falta la cantidad, alcanza, no
+     * alcanza). El total sólo aparece cuando lo pedido lo supera. Los combos se muestran como siempre.
+     *
+     * @param array  $found   Resultado de `matching()` (entries, cut, is_list).
+     * @param string $pending Texto pendiente del cliente (para leer la cantidad).
+     * @param string $mode    'strict' | 'soft'.
+     *
+     * @return string
+     */
+    protected static function build_block_on(array $found, string $pending, string $mode): string
+    {
+        $entries = $found['entries'];
+        $total   = count($entries);
+
+        // Un solo resultado y es una promo: línea con unidad de venta y regla de stock.
+        if ($total === 1 && $entries[0]['type'] === 'promo') {
+            $entry = $entries[0];
+
+            $line = '- Promo: ' . $entry['name'];
+            if (! is_null($entry['price']) && $entry['price'] !== '') {
+                $line .= ' | Precio: $' . number_format((float) $entry['price'], 2, ',', '.');
+            }
+            $line .= ' | ' . self::UNIT_RULE;
+
+            $stock = $entry['stock'];
+            if (is_null($stock) || $stock === '' || ! is_numeric($stock)) {
+                $stock_rule = self::RULE_ON_STOCK_UNKNOWN;
+            } elseif ((float) $stock <= 0) {
+                $stock_rule = self::RULE_ON_STOCK_NONE;
+            } else {
+                $quantity = self::requested_quantity($pending, $entry['name']);
+                if ($quantity === null) {
+                    $stock_rule = self::RULE_ON_ASK_QTY;
+                } elseif ((float) $quantity <= (float) $stock) {
+                    $stock_rule = 'Pidió ' . $quantity . ': alcanza. Confirmale los ' . $quantity . ' sin decirle cuántos hay en total.';
+                } else {
+                    $available = self::format_stock_number($stock);
+                    $stock_rule = 'Pidió ' . $quantity . ' y hay ' . $available . ' disponibles: decile que hay ' . $available . ' y preguntale si los quiere.';
+                }
+            }
+
+            $block = self::HEADER . "\n" . $line . "\n" . $stock_rule;
+            if ($found['cut']) {
+                $block .= "\n" . self::RULE_MORE;
+            }
+            if ($mode === 'strict') {
+                $block .= "\n" . self::RULE_STRICT;
+            }
+
+            return $block;
+        }
+
+        // Varios resultados (o un combo solo): promos sin stock; combos como siempre.
+        $lines = [];
+        $combo_without_stock = false;
+        foreach ($entries as $entry) {
+            if ($entry['type'] === 'promo') {
+                $line = '- Promo: ' . $entry['name'];
+                if (! is_null($entry['price']) && $entry['price'] !== '') {
+                    $line .= ' | Precio: $' . number_format((float) $entry['price'], 2, ',', '.');
+                }
+                $lines[] = $line;
+            } else {
+                $lines[] = self::format_line($entry);
+                if (is_null($entry['stock']) || $entry['stock'] === '' || ! is_numeric($entry['stock'])) {
+                    $combo_without_stock = true;
+                }
+            }
+        }
+
+        if ($total === 1) {
+            // Un combo solo: la regla de hoy.
+            $rule = self::RULE_ONE;
+        } elseif ($found['is_list']) {
+            $rule = self::RULE_ON_LIST;
+        } else {
+            $rule = self::RULE_ON_SEVERAL;
+        }
+
+        $block = self::HEADER . "\n" . implode("\n", $lines) . "\n" . $rule;
+        if ($combo_without_stock) {
+            $block .= "\n" . self::RULE_NO_STOCK;
+        }
+        if ($found['cut']) {
+            $block .= "\n" . self::RULE_MORE;
+        }
+        if ($mode === 'strict') {
+            $block .= "\n" . self::RULE_STRICT;
+        }
+
+        return $block;
     }
 
     /**
