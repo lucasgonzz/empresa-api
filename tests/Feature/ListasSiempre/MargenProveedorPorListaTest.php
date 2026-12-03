@@ -212,4 +212,35 @@ class MargenProveedorPorListaTest extends ListasSiempreTestCase
         $this->assertSame('price', $change['prop_key']);
         $this->assertSame(220.0, (float) $articulo->price);
     }
+
+    /** Con fuente explícita, subir Precio final no cambia el costo que comparten las otras listas. */
+    public function test_la_masiva_con_costo_mas_iva_respeta_el_margen_propio_si_el_proveedor_no_lo_aporta(): void
+    {
+        [$dueno, $final] = $this->con_precio_final($this->dueno_nuevo());
+        $propia = $this->otra_lista($dueno, 'Mayorista', 30);
+        $form = ['type' => PrecioFinalEnMasivaHelper::TIPO, 'key' => PrecioFinalEnMasivaHelper::SUBIR, 'value' => 10];
+
+        foreach ([0 => 70, 1 => null] as $preference => $provider_margin) {
+            $proveedor = Provider::create([
+                'user_id' => $dueno->id, 'name' => 'Proveedor con costo más IVA',
+                'percentage_gain' => $provider_margin, 'price_from_cost_mas_iva' => 1,
+            ]);
+            $articulo = $this->articulo($dueno, 'Artículo', [
+                'cost' => 100, 'provider_id' => $proveedor->id, 'percentage_gain' => 20, 'aplicar_iva' => 0,
+            ]);
+            $articulo->price_types()->attach([$final->id => ['percentage' => 20, 'use_provider_margin' => $preference]]);
+            $articulo = $this->recalcular($articulo, $dueno);
+
+            $this->assertSame(120.0, (float) $articulo->final_price);
+            $this->assertSame(130.0, (float) $this->pivote($articulo, $propia)->final_price);
+
+            $change = PrecioFinalEnMasivaHelper::aplicar($articulo, $form, $dueno);
+            $this->assertSame('percentage_gain', $change['prop_key']);
+            $articulo = $this->recalcular($articulo, $dueno);
+
+            $this->assertSame(132.0, (float) $articulo->final_price);
+            $this->assertSame(100.0, (float) $articulo->cost);
+            $this->assertSame(130.0, (float) $this->pivote($articulo, $propia)->final_price);
+        }
+    }
 }
