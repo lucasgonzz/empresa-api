@@ -169,6 +169,8 @@ class FormulaHelper
                 'formula_unit'   => $linea['formula_unit'],
                 'stock_unit'     => FormulaUnitHelper::etiqueta_de_stock($linea['unit_row'], $linea['article']->medida),
                 'stock_amount'   => round($linea['stock_amount'], 6),
+                // Equivalencia en la unidad base cuando el insumo se lleva por bulto ("4,75 kg"); null si no.
+                'stock_equivalent' => FormulaUnitHelper::equivalencia($linea['stock_amount'], $linea['unit_row'], $linea['article']->medida),
                 'unit_cost'      => round($costo_por_unidad, 4),
                 'cost'           => $costo_de_linea,
             ];

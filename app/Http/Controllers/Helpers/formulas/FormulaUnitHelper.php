@@ -104,8 +104,9 @@ class FormulaUnitHelper
     }
 
     /**
-     * Etiqueta corta de la unidad de stock de un insumo para los mensajes ("kg", "l", "g"...).
-     * Una unidad sin magnitud conocida (o con contenido por bulto) usa su nombre en minusculas.
+     * Etiqueta de la unidad de stock de un insumo para los mensajes. Un insumo que se lleva por
+     * bulto (`medida` distinta de 1: bolsa de 25 kg) nombra el bulto y su contenido ("u. de 25 kg"),
+     * porque la cantidad esta en bultos y no en kilos.
      *
      * @param object|null $unidad_del_insumo  Fila de `unidad_medidas`.
      * @param float|null $medida  `articles.medida`.
@@ -113,45 +114,84 @@ class FormulaUnitHelper
      */
     public static function etiqueta_de_stock($unidad_del_insumo, $medida = null)
     {
+        $base = self::etiqueta_base($unidad_del_insumo);
+
+        if (self::es_bulto($medida)) {
+            return 'u. de '.self::formatear_cantidad_corta($medida).' '.$base;
+        }
+
+        return $base;
+    }
+
+    /**
+     * Si el insumo se lleva por bulto con contenido (medida mayor que 0 y distinta de 1).
+     *
+     * @param float|null $medida
+     * @return bool
+     */
+    public static function es_bulto($medida)
+    {
+        return (float) $medida > 0 && (float) $medida != 1.0;
+    }
+
+    /**
+     * Equivalencia de una cantidad de bultos en la unidad base ("4,75 kg"); null si el insumo no
+     * se lleva por bulto.
+     *
+     * @param float $cantidad  Cantidad en unidades de stock (bultos).
+     * @param object|null $unidad_del_insumo  Fila de `unidad_medidas`.
+     * @param float|null $medida  `articles.medida`.
+     * @return string|null
+     */
+    public static function equivalencia($cantidad, $unidad_del_insumo, $medida = null)
+    {
+        if (!self::es_bulto($medida)) {
+            return null;
+        }
+
+        return self::formatear_cantidad((float) $cantidad * (float) $medida).' '.self::etiqueta_base($unidad_del_insumo);
+    }
+
+    /**
+     * Etiqueta de la unidad sin tener en cuenta el contenido por bulto ("kg", "l", "g"...). Una
+     * unidad sin magnitud conocida usa su nombre en minusculas.
+     *
+     * @param object|null $unidad_del_insumo  Fila de `unidad_medidas`.
+     * @return string
+     */
+    public static function etiqueta_base($unidad_del_insumo)
+    {
         if (is_null($unidad_del_insumo)) {
             return 'u.';
         }
 
         $nombre = isset($unidad_del_insumo->name) ? mb_strtolower((string) $unidad_del_insumo->name, 'UTF-8') : 'u.';
 
-        // Una bolsa o caja con contenido: la unidad de stock es el bulto, no el kilo.
-        if ((float) $medida > 0 && (float) $medida != 1.0) {
-            return $nombre;
-        }
-
         $magnitud = isset($unidad_del_insumo->magnitude) ? $unidad_del_insumo->magnitude : null;
         $factor = isset($unidad_del_insumo->base_factor) ? (float) $unidad_del_insumo->base_factor : null;
 
-        if ($magnitud === 'mass' && $factor == 1000.0) {
-            return 'kg';
-        }
+        $etiquetas = [
+            'mass'   => ['1000' => 'kg', '1' => 'g'],
+            'volume' => ['1000' => 'l', '1' => 'ml'],
+            'length' => ['1' => 'cm', '100' => 'm'],
+        ];
 
-        if ($magnitud === 'mass' && $factor == 1.0) {
-            return 'g';
-        }
-
-        if ($magnitud === 'volume' && $factor == 1000.0) {
-            return 'l';
-        }
-
-        if ($magnitud === 'volume' && $factor == 1.0) {
-            return 'ml';
-        }
-
-        if ($magnitud === 'length' && $factor == 1.0) {
-            return 'cm';
-        }
-
-        if ($magnitud === 'length' && $factor == 100.0) {
-            return 'm';
+        if (!is_null($magnitud) && isset($etiquetas[$magnitud]) && !is_null($factor) && isset($etiquetas[$magnitud][(string) (int) $factor]) && $factor == (int) $factor) {
+            return $etiquetas[$magnitud][(string) (int) $factor];
         }
 
         return $nombre;
+    }
+
+    /**
+     * Numero para una etiqueta: sin ceros de mas ("25", "0,5").
+     *
+     * @param float $numero
+     * @return string
+     */
+    protected static function formatear_cantidad_corta($numero)
+    {
+        return rtrim(rtrim(number_format((float) $numero, 4, ',', ''), '0'), ',');
     }
 
     /**

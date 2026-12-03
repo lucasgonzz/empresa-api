@@ -208,13 +208,19 @@ class ProductionRunHelper
 
         $etiqueta = FormulaUnitHelper::etiqueta_de_stock($linea['unit_row'], $article->medida);
 
+        // Cantidades para los mensajes: con su equivalencia en la unidad base si el insumo va por bulto.
+        $texto = function ($cantidad) use ($linea, $article, $etiqueta) {
+            $equivalencia = FormulaUnitHelper::equivalencia($cantidad, $linea['unit_row'], $article->medida);
+            return FormulaUnitHelper::formatear_cantidad($cantidad).' '.$etiqueta.(is_null($equivalencia) ? '' : ' ('.$equivalencia.')');
+        };
+
         if ($exacta > 0 && $a_descontar <= 0) {
 
-            $errores[] = $article->name.': la cantidad a descontar ('.FormulaUnitHelper::formatear_cantidad($exacta).' '.$etiqueta.') es menor que 0,01 '.$etiqueta.'. Cargá el insumo en gramos para poder descontarlo.';
+            $errores[] = $article->name.': la cantidad a descontar ('.$texto($exacta).') es menor que '.$texto(0.01).'. Cargá el insumo en gramos para poder descontarlo.';
 
         } elseif ($exacta > 0 && abs($a_descontar - $exacta) / $exacta > 0.01) {
 
-            $avisos[] = $article->name.': se descuentan '.FormulaUnitHelper::formatear_cantidad($a_descontar).' '.$etiqueta.' en lugar de '.FormulaUnitHelper::formatear_cantidad($exacta).' '.$etiqueta.' (el stock se guarda con 2 decimales). Para dosis chicas, cargá el insumo en gramos.';
+            $avisos[] = $article->name.': se descuentan '.$texto($a_descontar).' en lugar de '.$texto($exacta).' (el stock se guarda con 2 decimales). Para dosis chicas, cargá el insumo en gramos.';
         }
 
         // Lotes propuestos, faltante y costo estimado.
@@ -273,6 +279,9 @@ class ProductionRunHelper
             'formula_amount' => (float) $linea['formula_amount'],
             'formula_unit'   => $linea['formula_unit'],
             'stock_unit'     => $etiqueta,
+            // Equivalencia en la unidad base de lo que se descuenta y de lo que falta (null si no va por bulto).
+            'stock_equivalent'    => FormulaUnitHelper::equivalencia($a_descontar, $linea['unit_row'], $article->medida),
+            'shortage_equivalent' => FormulaUnitHelper::equivalencia($faltante, $linea['unit_row'], $article->medida),
             'unidad_medida_id' => $article->unidad_medida_id,
             'exact_amount'   => $exacta,
             'amount'         => $a_descontar,
@@ -310,9 +319,16 @@ class ProductionRunHelper
 
         if (!is_null($lote_elegido)) {
 
-            $lote = ArticleLot::where('id', $lote_elegido)->where('article_id', $article->id)->first();
+            $consulta_del_lote = ArticleLot::where('id', $lote_elegido)->where('article_id', $article->id);
 
-            $saldo_del_elegido = is_null($lote) ? 0.0 : self::saldo_de_lote($lote->id, $address_id);
+            // Dentro de la confirmacion el lote y su saldo se leen con candado (igual que el FEFO).
+            if ($bloquear) {
+                $consulta_del_lote->lockForUpdate();
+            }
+
+            $lote = $consulta_del_lote->first();
+
+            $saldo_del_elegido = is_null($lote) ? 0.0 : self::saldo_de_lote($lote->id, $address_id, $bloquear);
 
             if (is_null($lote) || $saldo_del_elegido <= 0) {
 
@@ -410,9 +426,10 @@ class ProductionRunHelper
      *
      * @param int $lote_id
      * @param int|null $address_id
+     * @param bool $bloquear  true = `lockForUpdate` (solo dentro de una transaccion).
      * @return float
      */
-    protected static function saldo_de_lote($lote_id, $address_id)
+    protected static function saldo_de_lote($lote_id, $address_id, $bloquear = false)
     {
         $consulta = DB::table('article_lot_address')->where('article_lot_id', $lote_id);
 
@@ -420,6 +437,10 @@ class ProductionRunHelper
             $consulta->whereNull('address_id');
         } else {
             $consulta->where('address_id', $address_id);
+        }
+
+        if ($bloquear) {
+            $consulta->lockForUpdate();
         }
 
         return (float) $consulta->sum('amount');
@@ -522,7 +543,7 @@ class ProductionRunHelper
 
         foreach ($plan['inputs'] as $fila) {
             if ($fila['shortage'] > 0) {
-                $faltantes[] = $fila['article_name'].' '.number_format($fila['shortage'], 2, ',', '').' '.$fila['stock_unit'];
+                $faltantes[] = $fila['article_name'].' '.number_format($fila['shortage'], 2, ',', '').' '.$fila['stock_unit'].(is_null($fila['shortage_equivalent']) ? '' : ' ('.$fila['shortage_equivalent'].')');
             }
         }
 
