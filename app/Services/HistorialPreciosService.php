@@ -4,7 +4,9 @@ namespace App\Services;
 
 use App\Http\Controllers\Helpers\article\precios\RecalculoDePreciosEnLote;
 use Illuminate\Support\Facades\Auth;
+use App\Http\Controllers\Helpers\formulas\FormulaCostPropagationHelper;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 /**
@@ -38,6 +40,9 @@ class HistorialPreciosService
      * @var array|null [article_id => price_change_id]
      */
     private static $acumulador_de_eventos = null;
+
+    /** a2b: [user_id => [article_id]] de dueños con `formulas_produccion` cuyo costo cambio en esta operacion. */
+    private static $cambios_de_costo_para_formulas = [];
 
     /**
      * Devuelve [article_id => price_change_id] de los eventos que creó la última
@@ -125,7 +130,7 @@ class HistorialPreciosService
         self::$ultimos_eventos = self::$acumulador_de_eventos !== null ? self::$acumulador_de_eventos : [];
 
         try {
-            return DB::transaction(function () use ($ids, $operacion) {
+            $resultado = DB::transaction(function () use ($ids, $operacion) {
                 self::capturar($ids);
                 $resultado = $operacion();
                 self::registrar();
@@ -134,12 +139,26 @@ class HistorialPreciosService
         } catch (\Throwable $e) {
             // Rollback: los eventos que se hubieran creado ya no existen
             self::$ultimos_eventos = [];
+            self::$cambios_de_costo_para_formulas = [];
             throw $e;
         } finally {
             // Los workers y simulaciones reutilizan proceso: un rollback no debe
             // dejar el "antes" de una operación para el siguiente trabajo.
             self::$contexto = null;
         }
+        // a2b: con el scope cerrado se recalculan los productos cuya formula sigue al insumo (un fallo no voltea nada).
+        $cambios = self::$cambios_de_costo_para_formulas;
+        $eventos_de_la_operacion = self::$ultimos_eventos;
+        self::$cambios_de_costo_para_formulas = [];
+        foreach ($cambios as $user_id => $article_ids) {
+            try {
+                FormulaCostPropagationHelper::propagate($user_id, $article_ids);
+            } catch (\Throwable $e) {
+                Log::error('No se pudo recalcular el costo de las formulas: ' . $e->getMessage());
+            }
+        }
+        self::$ultimos_eventos = $cambios && self::$acumulador_de_eventos === null ? $eventos_de_la_operacion : self::$ultimos_eventos;
+        return $resultado;
     }
 
     public static function capturar(array $ids)
@@ -174,11 +193,16 @@ class HistorialPreciosService
             if ($bloquear) {
                 $consulta->lockForUpdate();
             }
-            $articulos = $consulta->get(['id', 'user_id', 'cost', 'price', 'final_price']);
-            $con_moneda = DB::table('extencion_empresa_user as eu')
+            $articulos = $consulta->get(['id', 'user_id', 'cost', 'price', 'final_price', 'costo_real', 'unidades_individuales', 'cost_in_dollars']);
+            // Misma consulta de extensiones, ahora tambien con formulas de produccion (a2b).
+            $con_moneda = [];
+            $con_formulas = [];
+            foreach (DB::table('extencion_empresa_user as eu')
                 ->join('extencion_empresas as e', 'e.id', '=', 'eu.extencion_empresa_id')
                 ->whereIn('eu.user_id', $articulos->pluck('user_id')->unique()->all())
-                ->where('e.slug', 'ventas_en_dolares')->pluck('eu.user_id')->flip()->all();
+                ->whereIn('e.slug', ['ventas_en_dolares', 'formulas_produccion'])->get(['eu.user_id', 'e.slug']) as $extension) {
+                ${$extension->slug === 'ventas_en_dolares' ? 'con_moneda' : 'con_formulas'}[$extension->user_id] = true;
+            }
             $ids_con_moneda = [];
             foreach ($articulos as $articulo) {
                 if (isset($con_moneda[$articulo->user_id])) {
@@ -189,6 +213,9 @@ class HistorialPreciosService
                     'price' => $articulo->price,
                     'final_price' => $articulo->final_price,
                     'final_comparable' => self::decimal($articulo->final_price),
+                    'user_id' => $articulo->user_id,
+                    'con_formulas' => isset($con_formulas[$articulo->user_id]),
+                    'costos_de_insumo' => [$articulo->cost, $articulo->costo_real, $articulo->unidades_individuales, $articulo->cost_in_dollars],
                     'listas' => [],
                     'pivotes' => [],
                 ];
@@ -254,6 +281,13 @@ class HistorialPreciosService
         $ahora = now()->format('Y-m-d H:i:s');
         foreach ($despues as $id => $actual) {
             $previo = self::$contexto['antes'][$id] ?? ['final_price' => null, 'final_comparable' => null, 'listas' => []];
+            // a2b: costo (o lo que lo compone) cambiado en un dueño con formulas.
+            foreach (!empty($actual['con_formulas']) && isset($previo['costos_de_insumo']) ? $actual['costos_de_insumo'] : [] as $pos => $valor) {
+                if (self::costo_cambio($previo['costos_de_insumo'][$pos], $valor)) {
+                    self::$cambios_de_costo_para_formulas[$actual['user_id']][] = $id;
+                    break;
+                }
+            }
             $detalle = [];
             foreach (array_unique(array_merge(array_keys($previo['listas']), array_keys($actual['listas']))) as $clave) {
                 $antes = $previo['listas'][$clave] ?? null;
