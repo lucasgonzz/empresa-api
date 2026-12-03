@@ -22,6 +22,18 @@ class ManualJournalEntryHelper
     const MESSAGE_AUTOMATIC = 'Los asientos automáticos se corrigen desde el comprobante que los generó.';
 
     /**
+     * Un asiento del dueño (manual o automatico), o null.
+     *
+     * @param int $owner_id
+     * @param int $id
+     * @return \App\Models\JournalEntry|null
+     */
+    public static function find($owner_id, $id)
+    {
+        return JournalEntry::where('user_id', $owner_id)->where('id', $id)->first();
+    }
+
+    /**
      * Crea un asiento manual.
      *
      * @param int $owner_id

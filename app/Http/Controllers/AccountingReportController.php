@@ -7,7 +7,6 @@ use App\Http\Controllers\Helpers\contabilidad\asientos\AccountingReportHelper;
 use App\Http\Controllers\Helpers\contabilidad\asientos\OpeningBalanceHelper;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 
 /**
  * Libros contables de lectura (mision contabilidad-nucleo, b1): diario, mayor, sumas y saldos,
@@ -90,16 +89,7 @@ class AccountingReportController extends Controller
             return $this->sin_permiso();
         }
 
-        $owner_id = $this->userId();
-
-        $models = DB::table('accounting_events')
-            ->whereNull('processed_at')
-            ->whereNotNull('error')
-            ->where(function ($q) use ($owner_id) {
-                $q->where('user_id', $owner_id)->orWhereNull('user_id');
-            })
-            ->orderBy('id')
-            ->get(['id', 'source_type', 'source_id', 'reason', 'attempts', 'error', 'created_at', 'updated_at']);
+        $models = AccountingReportHelper::pending_errors($this->userId());
 
         return response()->json(['models' => $models], 200);
     }

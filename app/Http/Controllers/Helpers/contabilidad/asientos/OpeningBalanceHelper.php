@@ -182,8 +182,52 @@ class OpeningBalanceHelper
         JournalEntryService::create_entry($owner_id, $settings, [
             'date'        => $date,
             'description' => 'Saldos iniciales',
-            'is_manual'   => 1,
+            // Generado por la activacion: no se edita ni se borra como un asiento manual.
+            'source_type' => 'opening_balance',
+            'is_manual'   => 0,
             'employee_id' => $employee_id ? $employee_id : null,
         ], $lines);
+    }
+
+    /**
+     * Fija o cambia el cierre de periodo. Reabrir un periodo (bajar o quitar el cierre) es cosa del dueño.
+     *
+     * @param int $owner_id
+     * @param int|null $employee_id  Quien lo cambia.
+     * @param string|null $locked_until  'Y-m-d' o vacio para quitar el cierre.
+     * @param bool $is_owner  Si quien lo cambia es el dueño.
+     * @return \App\Models\AccountingSetting
+     *
+     * @throws \DomainException  422 si la fecha no es valida, 403 si un empleado intenta reabrir.
+     */
+    public static function update_lock($owner_id, $employee_id, $locked_until, $is_owner)
+    {
+        $settings = self::ensure_activated($owner_id);
+
+        $new = null;
+
+        if (!is_null($locked_until) && trim((string) $locked_until) !== '') {
+            try {
+                $new = Carbon::parse(substr((string) $locked_until, 0, 10))->format('Y-m-d');
+            } catch (\Throwable $e) {
+                throw new \DomainException('La fecha de cierre no es válida.', 422);
+            }
+        }
+
+        $current = empty($settings->locked_until) ? null : substr((string) $settings->locked_until, 0, 10);
+
+        $reopens = !is_null($current) && (is_null($new) || $new < $current);
+
+        if ($reopens && !$is_owner) {
+            throw new \DomainException('Solo el dueño puede reabrir un período cerrado.', 403);
+        }
+
+        DB::table('accounting_settings')->where('id', $settings->id)->update([
+            'locked_until'          => $new,
+            'locked_by_employee_id' => $employee_id,
+            'updated_at'            => date('Y-m-d H:i:s'),
+        ]);
+
+        return $settings;
     }
 }

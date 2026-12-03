@@ -4,7 +4,6 @@ namespace App\Http\Controllers;
 
 use App\Http\Controllers\Helpers\contabilidad\asientos\ManualJournalEntryHelper;
 use App\Http\Controllers\Helpers\contabilidad\asientos\OpeningBalanceHelper;
-use App\Models\JournalEntry;
 use Illuminate\Http\Request;
 
 /**
@@ -26,7 +25,7 @@ class JournalEntryController extends Controller
             return $this->sin_permiso();
         }
 
-        $entry = JournalEntry::where('user_id', $this->userId())->where('id', $id)->first();
+        $entry = ManualJournalEntryHelper::find($this->userId(), $id);
 
         if (is_null($entry)) {
             return response()->json(['message' => 'No encontramos el asiento.'], 404);

@@ -299,4 +299,255 @@ class ChartOfAccountsHelper
 
         return $candidate;
     }
+
+    // ------------------------------------------------------------------------------------------
+    // ABM del plan de cuentas y de "a que cuenta va cada operacion" (lo usan los controladores)
+    // ------------------------------------------------------------------------------------------
+
+    /**
+     * Plan de cuentas del dueño ordenado por codigo (natural: 1.1.2 antes que 1.1.10).
+     *
+     * @param int $owner_id
+     * @return array  Modelos AccountingAccount.
+     */
+    public static function list_accounts($owner_id)
+    {
+        $models = AccountingAccount::where('user_id', $owner_id)->get()->all();
+
+        usort($models, function ($a, $b) {
+            return strnatcmp($a->code, $b->code);
+        });
+
+        return $models;
+    }
+
+    /**
+     * Alta de una cuenta.
+     *
+     * @param int $owner_id
+     * @param array $data  code, name, type, parent_id, is_postable, is_active.
+     * @return \App\Models\AccountingAccount
+     *
+     * @throws \DomainException  Con el mensaje para mostrar si los datos no son validos.
+     */
+    public static function create_account($owner_id, array $data)
+    {
+        self::validate_account($owner_id, $data, null);
+
+        return AccountingAccount::create([
+            'user_id'     => $owner_id,
+            'code'        => trim($data['code']),
+            'name'        => trim($data['name']),
+            'type'        => $data['type'],
+            'parent_id'   => !empty($data['parent_id']) ? (int) $data['parent_id'] : null,
+            'is_postable' => array_key_exists('is_postable', $data) ? ($data['is_postable'] ? 1 : 0) : 1,
+            'is_active'   => array_key_exists('is_active', $data) ? ($data['is_active'] ? 1 : 0) : 1,
+            'is_system'   => 0,
+        ]);
+    }
+
+    /**
+     * Edicion de una cuenta.
+     *
+     * @param int $owner_id
+     * @param int $id
+     * @param array $data
+     * @return \App\Models\AccountingAccount
+     *
+     * @throws \DomainException  Con codigo 404 si no existe; 422 para datos invalidos.
+     */
+    public static function update_account($owner_id, $id, array $data)
+    {
+        $model = self::own_account($owner_id, $id);
+
+        self::validate_account($owner_id, $data, $model);
+
+        $model->code = trim($data['code']);
+        $model->name = trim($data['name']);
+        $model->type = $data['type'];
+        $model->parent_id = !empty($data['parent_id']) ? (int) $data['parent_id'] : null;
+
+        if (array_key_exists('is_postable', $data)) {
+            $model->is_postable = $data['is_postable'] ? 1 : 0;
+        }
+
+        if (array_key_exists('is_active', $data)) {
+            $model->is_active = $data['is_active'] ? 1 : 0;
+        }
+
+        $model->save();
+
+        return $model;
+    }
+
+    /**
+     * Baja de una cuenta sin movimientos, sin subcuentas y que ningun rol necesite.
+     *
+     * @param int $owner_id
+     * @param int $id
+     * @return void
+     *
+     * @throws \DomainException
+     */
+    public static function delete_account($owner_id, $id)
+    {
+        $model = self::own_account($owner_id, $id);
+
+        $has_lines = DB::table('journal_entry_lines')->where('accounting_account_id', $model->id)->exists();
+        $has_role = AccountingAccountRole::where('accounting_account_id', $model->id)->exists();
+
+        if ((int) $model->is_system || $has_lines || $has_role) {
+            throw new \DomainException('La cuenta tiene movimientos: desactivala en lugar de borrarla', 422);
+        }
+
+        if (AccountingAccount::where('parent_id', $model->id)->exists()) {
+            throw new \DomainException('La cuenta agrupa otras cuentas: borrá o movés primero sus subcuentas.', 422);
+        }
+
+        $model->delete();
+    }
+
+    /**
+     * Filas de "a que cuenta va cada operacion", con el nombre de la caja o del concepto de gasto
+     * cuando tienen referencia.
+     *
+     * @param int $owner_id
+     * @return \Illuminate\Database\Eloquent\Collection
+     */
+    public static function roles_with_names($owner_id)
+    {
+        $models = AccountingAccountRole::where('user_id', $owner_id)->orderBy('id')->get();
+
+        $cajas = Caja::where('user_id', $owner_id)->pluck('name', 'id')->all();
+        $concepts = ExpenseConcept::where('user_id', $owner_id)->pluck('name', 'id')->all();
+
+        foreach ($models as $model) {
+
+            $name = null;
+
+            if ($model->reference_type === 'caja' && isset($cajas[$model->reference_id])) {
+                $name = $cajas[$model->reference_id];
+            } elseif ($model->reference_type === 'expense_concept' && isset($concepts[$model->reference_id])) {
+                $name = $concepts[$model->reference_id];
+            }
+
+            $model->setAttribute('reference_name', $name);
+        }
+
+        return $models;
+    }
+
+    /**
+     * Cambia la cuenta a la que va un rol (afecta solo a los asientos que se generen despues).
+     *
+     * @param int $owner_id
+     * @param int $role_id
+     * @param int $account_id
+     * @return \App\Models\AccountingAccountRole
+     *
+     * @throws \DomainException
+     */
+    public static function change_role($owner_id, $role_id, $account_id)
+    {
+        $role = AccountingAccountRole::where('user_id', $owner_id)->where('id', $role_id)->first();
+
+        if (is_null($role)) {
+            throw new \DomainException('No encontramos la fila.', 404);
+        }
+
+        $account = AccountingAccount::where('user_id', $owner_id)->where('id', (int) $account_id)->first();
+
+        if (is_null($account)) {
+            throw new \DomainException('Elegí una cuenta del plan de cuentas.', 422);
+        }
+
+        if (!(int) $account->is_postable) {
+            throw new \DomainException('La cuenta '.$account->code.' '.$account->name.' agrupa otras cuentas: elegí una subcuenta.', 422);
+        }
+
+        $role->accounting_account_id = $account->id;
+        $role->save();
+
+        // La cuenta que un rol usa pasa a ser de sistema (no se borra).
+        if (!(int) $account->is_system) {
+            $account->is_system = 1;
+            $account->save();
+        }
+
+        self::forget_memo();
+
+        return $role;
+    }
+
+    /**
+     * La cuenta del dueño, o un error 404.
+     *
+     * @param int $owner_id
+     * @param int $id
+     * @return \App\Models\AccountingAccount
+     *
+     * @throws \DomainException
+     */
+    protected static function own_account($owner_id, $id)
+    {
+        $model = AccountingAccount::where('user_id', $owner_id)->where('id', $id)->first();
+
+        if (is_null($model)) {
+            throw new \DomainException('No encontramos la cuenta.', 404);
+        }
+
+        return $model;
+    }
+
+    /**
+     * Valida los datos de una cuenta (alta o edicion).
+     *
+     * @param int $owner_id
+     * @param array $data
+     * @param \App\Models\AccountingAccount|null $current  La cuenta que se edita.
+     * @return void
+     *
+     * @throws \DomainException
+     */
+    protected static function validate_account($owner_id, array $data, $current)
+    {
+        $code = isset($data['code']) ? trim((string) $data['code']) : '';
+        $name = isset($data['name']) ? trim((string) $data['name']) : '';
+
+        if ($code === '' || $name === '') {
+            throw new \DomainException('La cuenta necesita código y nombre.', 422);
+        }
+
+        if (!isset($data['type']) || !in_array($data['type'], ['asset', 'liability', 'equity', 'income', 'expense'], true)) {
+            throw new \DomainException('Elegí el tipo de cuenta.', 422);
+        }
+
+        $duplicate = AccountingAccount::where('user_id', $owner_id)->where('code', $code);
+
+        if (!is_null($current)) {
+            $duplicate->where('id', '!=', $current->id);
+        }
+
+        if ($duplicate->exists()) {
+            throw new \DomainException('Ya existe una cuenta con el código '.$code.'.', 422);
+        }
+
+        if (!empty($data['parent_id'])) {
+
+            $parent = AccountingAccount::where('user_id', $owner_id)->where('id', (int) $data['parent_id'])->first();
+
+            if (is_null($parent)) {
+                throw new \DomainException('La cuenta padre no existe.', 422);
+            }
+
+            if (!is_null($current) && (int) $parent->id === (int) $current->id) {
+                throw new \DomainException('Una cuenta no puede ser su propio padre.', 422);
+            }
+        }
+
+        if (!is_null($current) && array_key_exists('is_postable', $data) && !$data['is_postable']
+            && DB::table('journal_entry_lines')->where('accounting_account_id', $current->id)->exists()) {
+            throw new \DomainException('La cuenta tiene movimientos: no puede pasar a agrupar otras cuentas.', 422);
+        }
+    }
 }

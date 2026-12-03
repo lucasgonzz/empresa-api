@@ -3,9 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\Helpers\contabilidad\asientos\OpeningBalanceHelper;
-use Carbon\Carbon;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 
 /**
  * Configuracion contable del dueño (mision contabilidad-nucleo, b1): fecha de arranque y cierre de
@@ -43,32 +41,11 @@ class AccountingSettingController extends Controller
             return $this->sin_permiso();
         }
 
-        $settings = OpeningBalanceHelper::ensure_activated($this->userId());
-
-        $new = null;
-
-        if ($request->filled('locked_until')) {
-            try {
-                $new = Carbon::parse(substr((string) $request->locked_until, 0, 10))->format('Y-m-d');
-            } catch (\Throwable $e) {
-                return response()->json(['message' => 'La fecha de cierre no es válida.'], 422);
-            }
+        try {
+            $settings = OpeningBalanceHelper::update_lock($this->userId(), $this->userId(false), $request->input('locked_until'), $this->is_owner());
+        } catch (\DomainException $e) {
+            return response()->json(['message' => $e->getMessage()], $e->getCode() === 403 ? 403 : 422);
         }
-
-        $current = empty($settings->locked_until) ? null : substr((string) $settings->locked_until, 0, 10);
-
-        // Reabrir un periodo (bajar o quitar el cierre) es cosa del dueño.
-        $reopens = !is_null($current) && (is_null($new) || $new < $current);
-
-        if ($reopens && !$this->is_owner()) {
-            return response()->json(['message' => 'Solo el dueño puede reabrir un período cerrado.'], 403);
-        }
-
-        DB::table('accounting_settings')->where('id', $settings->id)->update([
-            'locked_until'          => $new,
-            'locked_by_employee_id' => $this->userId(false),
-            'updated_at'            => date('Y-m-d H:i:s'),
-        ]);
 
         return response()->json(['model' => $this->fullModel('AccountingSetting', $settings->id)], 200);
     }

@@ -258,4 +258,21 @@ class AccountingReportHelper
             'pending_count' => AccountingProcessor::pending_count($owner_id),
         ];
     }
+
+    /**
+     * Documentos del dueño que no se pudieron contabilizar, con el motivo. Solo los eventos con su
+     * dueño: nunca se mezclan los de otro comercio ni los que todavia no se atribuyeron.
+     *
+     * @param int $owner_id
+     * @return \Illuminate\Support\Collection
+     */
+    public static function pending_errors($owner_id)
+    {
+        return DB::table('accounting_events')
+            ->where('user_id', $owner_id)
+            ->whereNull('processed_at')
+            ->whereNotNull('error')
+            ->orderBy('id')
+            ->get(['id', 'source_type', 'source_id', 'reason', 'attempts', 'error', 'created_at', 'updated_at']);
+    }
 }

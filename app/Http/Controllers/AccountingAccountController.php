@@ -3,12 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\Helpers\contabilidad\asientos\OpeningBalanceHelper;
-use App\Models\AccountingAccount;
-use App\Models\AccountingAccountRole;
-use App\Models\Caja;
-use App\Models\ExpenseConcept;
+use App\Http\Controllers\Helpers\contabilidad\asientos\ChartOfAccountsHelper;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 
 /**
  * Plan de cuentas y "a que cuenta va cada operacion" (mision contabilidad-nucleo, b1). Todo va bajo
@@ -19,6 +15,13 @@ use Illuminate\Support\Facades\DB;
  */
 class AccountingAccountController extends Controller
 {
+    /**
+     * Campos de una cuenta que acepta el pedido.
+     *
+     * @var array
+     */
+    const ACCOUNT_FIELDS = ['code', 'name', 'type', 'parent_id', 'is_postable', 'is_active'];
+
     /**
      * Plan de cuentas del dueño, ordenado por codigo.
      *
@@ -32,13 +35,7 @@ class AccountingAccountController extends Controller
 
         OpeningBalanceHelper::ensure_activated($this->userId());
 
-        $models = AccountingAccount::where('user_id', $this->userId())->get()->all();
-
-        usort($models, function ($a, $b) {
-            return strnatcmp($a->code, $b->code);
-        });
-
-        return response()->json(['models' => $models], 200);
+        return response()->json(['models' => ChartOfAccountsHelper::list_accounts($this->userId())], 200);
     }
 
     /**
@@ -55,22 +52,11 @@ class AccountingAccountController extends Controller
 
         OpeningBalanceHelper::ensure_activated($this->userId());
 
-        $problem = $this->validar_cuenta($request, null);
-
-        if (!is_null($problem)) {
-            return response()->json(['message' => $problem], 422);
+        try {
+            $model = ChartOfAccountsHelper::create_account($this->userId(), $request->only(self::ACCOUNT_FIELDS));
+        } catch (\DomainException $e) {
+            return $this->error_de_negocio($e);
         }
-
-        $model = AccountingAccount::create([
-            'user_id'     => $this->userId(),
-            'code'        => trim($request->code),
-            'name'        => trim($request->name),
-            'type'        => $request->type,
-            'parent_id'   => $request->parent_id ? (int) $request->parent_id : null,
-            'is_postable' => $request->has('is_postable') ? ($request->is_postable ? 1 : 0) : 1,
-            'is_active'   => $request->has('is_active') ? ($request->is_active ? 1 : 0) : 1,
-            'is_system'   => 0,
-        ]);
 
         return response()->json(['model' => $this->fullModel('AccountingAccount', $model->id)], 201);
     }
@@ -88,32 +74,11 @@ class AccountingAccountController extends Controller
             return $this->sin_permiso();
         }
 
-        $model = AccountingAccount::where('user_id', $this->userId())->where('id', $id)->first();
-
-        if (is_null($model)) {
-            return response()->json(['message' => 'No encontramos la cuenta.'], 404);
+        try {
+            $model = ChartOfAccountsHelper::update_account($this->userId(), $id, $request->only(self::ACCOUNT_FIELDS));
+        } catch (\DomainException $e) {
+            return $this->error_de_negocio($e);
         }
-
-        $problem = $this->validar_cuenta($request, $model);
-
-        if (!is_null($problem)) {
-            return response()->json(['message' => $problem], 422);
-        }
-
-        $model->code = trim($request->code);
-        $model->name = trim($request->name);
-        $model->type = $request->type;
-        $model->parent_id = $request->parent_id ? (int) $request->parent_id : null;
-
-        if ($request->has('is_postable')) {
-            $model->is_postable = $request->is_postable ? 1 : 0;
-        }
-
-        if ($request->has('is_active')) {
-            $model->is_active = $request->is_active ? 1 : 0;
-        }
-
-        $model->save();
 
         return response()->json(['model' => $this->fullModel('AccountingAccount', $model->id)], 200);
     }
@@ -130,24 +95,11 @@ class AccountingAccountController extends Controller
             return $this->sin_permiso();
         }
 
-        $model = AccountingAccount::where('user_id', $this->userId())->where('id', $id)->first();
-
-        if (is_null($model)) {
-            return response()->json(['message' => 'No encontramos la cuenta.'], 404);
+        try {
+            ChartOfAccountsHelper::delete_account($this->userId(), $id);
+        } catch (\DomainException $e) {
+            return $this->error_de_negocio($e);
         }
-
-        $has_lines = DB::table('journal_entry_lines')->where('accounting_account_id', $model->id)->exists();
-        $has_role = AccountingAccountRole::where('accounting_account_id', $model->id)->exists();
-
-        if ((int) $model->is_system || $has_lines || $has_role) {
-            return response()->json(['message' => 'La cuenta tiene movimientos: desactivala en lugar de borrarla'], 422);
-        }
-
-        if (AccountingAccount::where('parent_id', $model->id)->exists()) {
-            return response()->json(['message' => 'La cuenta agrupa otras cuentas: borrá o movés primero sus subcuentas.'], 422);
-        }
-
-        $model->delete();
 
         return response()->json(['message' => 'Cuenta borrada'], 200);
     }
@@ -166,25 +118,7 @@ class AccountingAccountController extends Controller
 
         OpeningBalanceHelper::ensure_activated($this->userId());
 
-        $models = AccountingAccountRole::where('user_id', $this->userId())->orderBy('id')->get();
-
-        $cajas = Caja::where('user_id', $this->userId())->pluck('name', 'id')->all();
-        $concepts = ExpenseConcept::where('user_id', $this->userId())->pluck('name', 'id')->all();
-
-        foreach ($models as $model) {
-
-            $name = null;
-
-            if ($model->reference_type === 'caja' && isset($cajas[$model->reference_id])) {
-                $name = $cajas[$model->reference_id];
-            } elseif ($model->reference_type === 'expense_concept' && isset($concepts[$model->reference_id])) {
-                $name = $concepts[$model->reference_id];
-            }
-
-            $model->setAttribute('reference_name', $name);
-        }
-
-        return response()->json(['models' => $models], 200);
+        return response()->json(['models' => ChartOfAccountsHelper::roles_with_names($this->userId())], 200);
     }
 
     /**
@@ -200,80 +134,26 @@ class AccountingAccountController extends Controller
             return $this->sin_permiso();
         }
 
-        $role = AccountingAccountRole::where('user_id', $this->userId())->where('id', $id)->first();
-
-        if (is_null($role)) {
-            return response()->json(['message' => 'No encontramos la fila.'], 404);
-        }
-
-        $account = AccountingAccount::where('user_id', $this->userId())->where('id', (int) $request->accounting_account_id)->first();
-
-        if (is_null($account)) {
-            return response()->json(['message' => 'Elegí una cuenta del plan de cuentas.'], 422);
-        }
-
-        if (!(int) $account->is_postable) {
-            return response()->json(['message' => 'La cuenta '.$account->code.' '.$account->name.' agrupa otras cuentas: elegí una subcuenta.'], 422);
-        }
-
-        $role->accounting_account_id = $account->id;
-        $role->save();
-
-        // La cuenta que un rol usa pasa a ser de sistema (no se borra).
-        if (!(int) $account->is_system) {
-            $account->is_system = 1;
-            $account->save();
+        try {
+            $role = ChartOfAccountsHelper::change_role($this->userId(), $id, $request->accounting_account_id);
+        } catch (\DomainException $e) {
+            return $this->error_de_negocio($e);
         }
 
         return response()->json(['model' => $this->fullModel('AccountingAccountRole', $role->id)], 200);
     }
 
     /**
-     * Valida los datos de una cuenta.
+     * Traduce un error de negocio de los helpers a la respuesta JSON (404, 403 o 422 con `message`).
      *
-     * @param \Illuminate\Http\Request $request
-     * @param \App\Models\AccountingAccount|null $current  La cuenta que se edita.
-     * @return string|null  Mensaje del problema, o null si esta bien.
+     * @param \DomainException $e
+     * @return \Illuminate\Http\JsonResponse
      */
-    protected function validar_cuenta(Request $request, $current)
+    protected function error_de_negocio(\DomainException $e)
     {
-        if (trim((string) $request->code) === '' || trim((string) $request->name) === '') {
-            return 'La cuenta necesita código y nombre.';
-        }
+        $status = in_array($e->getCode(), [403, 404], true) ? $e->getCode() : 422;
 
-        if (!in_array($request->type, ['asset', 'liability', 'equity', 'income', 'expense'], true)) {
-            return 'Elegí el tipo de cuenta.';
-        }
-
-        $duplicate = AccountingAccount::where('user_id', $this->userId())->where('code', trim($request->code));
-
-        if (!is_null($current)) {
-            $duplicate->where('id', '!=', $current->id);
-        }
-
-        if ($duplicate->exists()) {
-            return 'Ya existe una cuenta con el código '.trim($request->code).'.';
-        }
-
-        if ($request->parent_id) {
-
-            $parent = AccountingAccount::where('user_id', $this->userId())->where('id', (int) $request->parent_id)->first();
-
-            if (is_null($parent)) {
-                return 'La cuenta padre no existe.';
-            }
-
-            if (!is_null($current) && (int) $parent->id === (int) $current->id) {
-                return 'Una cuenta no puede ser su propio padre.';
-            }
-        }
-
-        if (!is_null($current) && $request->has('is_postable') && !$request->is_postable
-            && DB::table('journal_entry_lines')->where('accounting_account_id', $current->id)->exists()) {
-            return 'La cuenta tiene movimientos: no puede pasar a agrupar otras cuentas.';
-        }
-
-        return null;
+        return response()->json(['message' => $e->getMessage()], $status);
     }
 
     /**
