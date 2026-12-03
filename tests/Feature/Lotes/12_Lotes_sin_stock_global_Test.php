@@ -119,6 +119,7 @@ class Lotes_sin_stock_global_Test extends LotesTestCase
 
         $this->activar_lotes($articulo, 1)->assertStatus(200);
 
+        $this->assertNotNull($this->stock_en_deposito($articulo, $principal->id), 'La principal tiene que tener su fila aunque sea en 0.');
         $this->assertEquals(0.0, $this->stock_en_deposito($articulo, $principal->id), 'La principal tiene fila en 0.');
         $this->assertEquals(0, $this->filas_de_lotes_sin_deposito($articulo), 'Ningun saldo sin deposito.');
         $this->assertEquals(0.0, $this->suma_de_lotes($articulo, $principal->id), 'Los lotes de la principal suman 0.');
