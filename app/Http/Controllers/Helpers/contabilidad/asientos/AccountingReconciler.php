@@ -49,7 +49,23 @@ class AccountingReconciler
                 }
             });
 
+            // Documentos cuyo ultimo evento termino con error: no se reencolan si no cambiaron.
+            $failed = DB::table('accounting_events')
+                ->where('source_type', $type)
+                ->where('user_id', $owner_id)
+                ->whereNull('processed_at')
+                ->whereNotNull('error')
+                ->whereNotNull('source_hash')
+                ->orderBy('id')
+                ->pluck('source_hash', 'source_id')
+                ->all();
+
             foreach ($query->pluck($type.'.id') as $id) {
+
+                if (isset($failed[$id]) && $failed[$id] === AccountingProcessor::fingerprint($type, $id, $owner_id)) {
+                    continue;
+                }
+
                 $rows[] = ['user_id' => $owner_id, 'source_type' => $type, 'source_id' => $id];
             }
 

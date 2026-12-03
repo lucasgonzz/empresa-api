@@ -268,11 +268,18 @@ class AccountingReportHelper
      */
     public static function pending_errors($owner_id)
     {
-        return DB::table('accounting_events')
-            ->where('user_id', $owner_id)
-            ->whereNull('processed_at')
-            ->whereNotNull('error')
-            ->orderBy('id')
-            ->get(['id', 'source_type', 'source_id', 'reason', 'attempts', 'error', 'created_at', 'updated_at']);
+        // Un renglon por documento: el ultimo error (no hay un evento mas nuevo del mismo documento).
+        return DB::table('accounting_events as e')
+            ->where('e.user_id', $owner_id)
+            ->whereNull('e.processed_at')
+            ->whereNotNull('e.error')
+            ->whereNotExists(function ($newer) {
+                $newer->select(DB::raw(1))->from('accounting_events as n')
+                    ->whereColumn('n.source_type', 'e.source_type')
+                    ->whereColumn('n.source_id', 'e.source_id')
+                    ->whereColumn('n.id', '>', 'e.id');
+            })
+            ->orderBy('e.id')
+            ->get(['e.id', 'e.source_type', 'e.source_id', 'e.reason', 'e.attempts', 'e.error', 'e.created_at', 'e.updated_at']);
     }
 }

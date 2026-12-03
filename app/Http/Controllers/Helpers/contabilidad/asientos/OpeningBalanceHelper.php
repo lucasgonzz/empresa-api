@@ -81,10 +81,44 @@ class OpeningBalanceHelper
                 'last_entry_num' => 0,
             ]);
 
+            self::create_first_exchange_rate($owner_id, $now);
+
             self::create_opening_entry($owner_id, $settings, $now->format('Y-m-d'));
 
             return $settings;
         });
+    }
+
+    /**
+     * Si el dueño nunca registro una cotizacion del dolar (el registro nace cuando el usuario cambia el
+     * dolar) y tiene `users.dollar` cargado, crea el primer registro con ese valor a la fecha de
+     * activacion: sin el, todo lo que este en dolares quedaria sin cotizacion. Solo corre con la
+     * extension activa.
+     *
+     * @param int $owner_id
+     * @param \Carbon\Carbon $now
+     * @return void
+     */
+    protected static function create_first_exchange_rate($owner_id, $now)
+    {
+        if (DB::table('dolar_cotizacion_registros')->where('user_id', $owner_id)->exists()) {
+            return;
+        }
+
+        $dollar = PaymentRowsResolver::owner_dollar($owner_id);
+
+        if (is_null($dollar)) {
+            return;
+        }
+
+        DB::table('dolar_cotizacion_registros')->insert([
+            'user_id'     => $owner_id,
+            'origen'      => 'activacion',
+            'disparo'     => 'activacion',
+            'valor_dolar' => $dollar,
+            'created_at'  => $now->format('Y-m-d H:i:s'),
+            'updated_at'  => $now->format('Y-m-d H:i:s'),
+        ]);
     }
 
     /**

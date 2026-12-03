@@ -116,8 +116,9 @@ class AccountingProcessor
             }
 
             $update = [
-                'user_id'    => $owner_id,
-                'attempts'   => $attempts,
+                'user_id'     => $owner_id,
+                'source_hash' => self::fingerprint($event->source_type, $event->source_id, $owner_id),
+                'attempts'    => $attempts,
                 'error'      => mb_substr($e->getMessage(), 0, 1000),
                 'updated_at' => date('Y-m-d H:i:s'),
             ];
@@ -192,6 +193,39 @@ class AccountingProcessor
         return is_null($owner_id) ? null : (int) $owner_id;
     }
 
+    /**
+     * Huella del estado de un documento (su fila, sus medios de pago y la ultima cotizacion registrada del
+     * dueño). Si no cambia, volver a procesarlo daria el mismo error.
+     *
+     * @param string $type
+     * @param int $id
+     * @param int|null $owner_id
+     * @return string  md5.
+     */
+    public static function fingerprint($type, $id, $owner_id)
+    {
+        $parts = [json_encode(DB::table($type)->where('id', $id)->first())];
+
+        $children = [
+            'sales'           => [['article_sale', 'sale_id'], ['current_acount_payment_method_sale', 'sale_id'], ['current_acounts', 'sale_id']],
+            'expenses'        => [['expense_current_acount_payment_method', 'expense_id']],
+            'current_acounts' => [['current_acount_current_acount_payment_method', 'current_acount_id']],
+            'provider_orders' => [['current_acounts', 'provider_order_id']],
+        ];
+
+        if (isset($children[$type])) {
+            foreach ($children[$type] as $child) {
+                $parts[] = json_encode(DB::table($child[0])->where($child[1], $id)->orderBy('id')->get());
+            }
+        }
+
+        if (!is_null($owner_id)) {
+            $parts[] = (string) DB::table('dolar_cotizacion_registros')->where('user_id', $owner_id)->max('id');
+        }
+
+        return md5(implode('|', $parts));
+    }
+
     /** Dias que se conservan los eventos ya procesados sin error. */
     const RETENTION_DAYS = 7;
 
@@ -218,6 +252,21 @@ class AccountingProcessor
 
             $deleted += $count;
         } while ($count >= 5000);
+
+        // Errores repetidos de un mismo documento: queda solo el ultimo.
+        $duplicates = DB::table('accounting_events as a')
+            ->join('accounting_events as b', function ($join) {
+                $join->on('b.source_type', '=', 'a.source_type')->on('b.source_id', '=', 'a.source_id')->on('b.id', '>', 'a.id');
+            })
+            ->whereNotNull('a.error')
+            ->whereNull('a.processed_at')
+            ->distinct()
+            ->pluck('a.id')
+            ->all();
+
+        foreach (array_chunk($duplicates, 1000) as $chunk) {
+            $deleted += DB::table('accounting_events')->whereIn('id', $chunk)->delete();
+        }
 
         return $deleted;
     }
