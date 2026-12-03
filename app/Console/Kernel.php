@@ -396,6 +396,17 @@ class Kernel extends ConsoleKernel
                 ->withoutOverlapping(30);
         }
 
+        // Conciliación de lotes y vencimientos (misión lotes-formulas-remitos, a1): manda al lote
+        // "Sin identificar" lo que las escrituras de stock que esquivan el motor (importaciones)
+        // desfasaron. 04:10: dentro de la ventana nocturna y sin pisar a los comandos de 04:00 y
+        // 04:30. Costo permanente sin la extensión: CERO consultas (el gate corta antes de que el
+        // comando arranque; $company_owner ya está resuelto arriba).
+        if ($company_owner && UserHelper::hasExtencion('lotes_vencimientos', $company_owner)) {
+            $schedule->command('lotes:conciliar')
+                ->dailyAt('04:10')
+                ->withoutOverlapping(30);
+        }
+
         // Reporte de inventario (stock mínimo, sin stock, valuación) de cada comercio, una vez por
         // noche (misión optimizacion-vps-fase1, 4.0.24). 04:00: después del backup nocturno del VPS
         // (03:15) y con el servidor sin uso — sigue siendo el único momento en que conviene disparar
