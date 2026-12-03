@@ -28,8 +28,8 @@ use Tests\TestCase;
  *
  * DatabaseTransactions (no RefreshDatabase): la base de testing esta sembrada de antes.
  *
- * IMPORTANTE (PHP 7.4): no usar match, str_contains, nullsafe (?->), argumentos
- * nombrados, union types, promocion de constructor, readonly, enum ni #[...].
+ * IMPORTANTE: el codigo del test tiene que ser compatible con PHP 7.4 (sintaxis
+ * de PHP 7.4 solamente, sin recursos de versiones posteriores).
  */
 class ArticuloConProveedorBorradoTest extends TestCase
 {
@@ -200,7 +200,8 @@ class ArticuloConProveedorBorradoTest extends TestCase
 
         $this->assertEquals(150, (float) $fila->cost);
         $this->assertSame('COD-NUEVO', $fila->provider_code);
-        $this->assertEquals((float) $article->final_price, (float) $fila->price);
+        // La columna article_provider.price es integer: se compara el precio redondeado.
+        $this->assertEquals(round((float) $article->final_price), (float) $fila->price);
 
         // CA3: el proveedor de la ficha sigue siendo P, P sigue borrado y no hay filas de mas.
         $this->assertEquals($this->provider->id, $article->provider_id);
