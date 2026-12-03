@@ -875,6 +875,8 @@ class CatalogoDeEscrituraIaHelper
      * @var array<string, string>
      */
     const EXCLUIDAS = [
+        // Mision api-datos-tableros (f2): `POST api/data-api-keys`.
+        'data_api_keys'                => 'claves de acceso a datos: las crea el dueño desde Tableros externos, la IA no',
         // Del plan: tienen tool dedicada.
         'combo'                        => 'tiene su herramienta (proponer_combo); su store() delega el request entero',
         'client_offer'                 => 'tiene su herramienta (proponer_oferta)',

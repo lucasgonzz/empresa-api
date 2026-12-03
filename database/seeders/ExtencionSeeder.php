@@ -544,6 +544,13 @@ class ExtencionSeeder extends Seeder
                 'slug' => 'aviso_precio_compras',
             ],
             [
+                // Mision api-datos-tableros (f2): claves de solo lectura para conectar Power BI, Excel y Looker Studio.
+                // Va acá por la misma razón que la de arriba: UserSetupHelper/DemoSetupHelper corren SOLO este seeder.
+                // Queda APAGADA (la prende el admin por cliente). Para bases existentes: ExtencionApiDatosSeeder.
+                'name' => 'Acceso a datos para tableros',
+                'slug' => 'api_datos',
+            ],
+            [
                 // Mision fce-mipyme: seguimiento de Facturas de Crédito MiPyME. Queda APAGADA (la prende el admin
                 // por cliente). Para bases existentes: ExtencionFceMipymeSeeder.
                 'name' => 'Facturas de crédito MiPyME',

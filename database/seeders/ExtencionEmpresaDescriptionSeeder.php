@@ -132,6 +132,13 @@ class ExtencionEmpresaDescriptionSeeder extends Seeder
     {
         return [
             [
+                // Misión api-datos-tableros (f2): la descripción vive en el seeder standalone.
+                'slug'        => 'api_datos',
+                'modulo'      => 'Tienda e integraciones',
+                'en_desuso'   => false,
+                'description' => ExtencionApiDatosSeeder::DESCRIPCION,
+            ],
+            [
                 // Misión centros-de-costo (d1): la descripción vive en el seeder standalone.
                 'slug'        => 'centros_de_costo',
                 'modulo'      => 'Contabilidad',
