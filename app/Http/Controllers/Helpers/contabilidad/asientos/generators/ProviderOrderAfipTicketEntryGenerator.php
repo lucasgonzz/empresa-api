@@ -41,10 +41,10 @@ class ProviderOrderAfipTicketEntryGenerator
             return null;
         }
 
-        $rate = ((int) $order->moneda_id > 1) ? PaymentRowsResolver::owner_dollar($owner_id) : 1.0;
+        $rate = PaymentRowsResolver::document_rate($order->moneda_id, null, $owner_id, PaymentRowsResolver::date_of($ticket->issued_at, $ticket->created_at));
 
         if (is_null($rate)) {
-            throw new \DomainException('La factura de compra N° '.$ticket->id.' está en dólares y no hay cotización del dólar cargada');
+            throw new \DomainException('La factura de compra N° '.$ticket->id.' está en dólares y no hay una cotización del dólar registrada a su fecha');
         }
 
         $vat = round((float) $ticket->total_iva * $rate, 2);

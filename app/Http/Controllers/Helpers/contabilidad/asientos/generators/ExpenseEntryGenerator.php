@@ -33,10 +33,10 @@ class ExpenseEntryGenerator
         }
 
         $number = PaymentRowsResolver::number_of($expense);
-        $rate = ((int) $expense->moneda_id > 1) ? PaymentRowsResolver::owner_dollar($owner_id) : 1.0;
+        $rate = PaymentRowsResolver::document_rate($expense->moneda_id, null, $owner_id, $expense->created_at);
 
         if (is_null($rate)) {
-            throw new \DomainException('El gasto N° '.$number.' está en dólares y no hay cotización del dólar cargada');
+            throw new \DomainException('El gasto N° '.$number.' está en dólares y no hay una cotización del dólar registrada a su fecha');
         }
 
         $amount = round((float) $expense->amount * $rate, 2);
@@ -56,7 +56,7 @@ class ExpenseEntryGenerator
 
         $draft->add_line('vat_input', $vat, 0);
 
-        $rows = PaymentRowsResolver::rows('expense_current_acount_payment_method', 'expense_id', $expense->id);
+        $rows = PaymentRowsResolver::rows('expense_current_acount_payment_method', 'expense_id', $expense->id, $expense->moneda_id, $rate);
 
         if (count($rows) === 0) {
             $draft->add_line('cash', 0, $amount);
@@ -68,7 +68,8 @@ class ExpenseEntryGenerator
 
         foreach ($rows as $row) {
 
-            $value = round($row['amount'] * $rate, 2);
+            // La fila ya viene en pesos.
+            $value = $row['amount'];
 
             if ($row['kind'] === 'cheque') {
 

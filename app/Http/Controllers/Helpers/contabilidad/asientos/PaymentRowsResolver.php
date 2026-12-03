@@ -15,30 +15,51 @@ use Illuminate\Support\Facades\DB;
 class PaymentRowsResolver
 {
     /**
-     * Filas de medios de pago de un documento.
+     * Filas de medios de pago de un documento, con cada importe ya EN PESOS.
+     *
+     * Una fila en pesos vale su `amount`. Una fila en otra moneda vale `amount` por su cotizacion; si la
+     * fila no la trae, se usa la del documento (`$fallback_rate`) y, en una fila que cruza a una cuenta en
+     * pesos, el cotizado. La moneda de la fila es la suya si la tiene y, si no, la del documento.
      *
      * @param string $pivot_table  Tabla pivot.
      * @param string $foreign_key  Columna que apunta al documento.
      * @param int $document_id
-     * @return array
+     * @param int|null $document_currency  Moneda del documento (o de su cuenta corriente); null = pesos.
+     * @param float|null $fallback_rate    Cotizacion del documento para las filas en otra moneda.
+     * @return array  Filas con amount (pesos), caja_id, kind y method.
+     *
+     * @throws \DomainException  Si una fila en dolares no tiene con que convertirse.
      */
-    public static function rows($pivot_table, $foreign_key, $document_id)
+    public static function rows($pivot_table, $foreign_key, $document_id, $document_currency = null, $fallback_rate = null)
     {
+        $document_currency = ((int) $document_currency > 0) ? (int) $document_currency : 1;
+
         $records = DB::table($pivot_table.' as p')
             ->leftJoin('current_acount_payment_methods as m', 'm.id', '=', 'p.current_acount_payment_method_id')
             ->leftJoin('c_a_payment_method_types as t', 't.id', '=', 'm.c_a_payment_method_type_id')
             ->where('p.'.$foreign_key, $document_id)
             ->orderBy('p.id')
-            ->get(['p.amount', 'p.amount_cotizado', 'p.caja_id', 'm.name as method_name', 't.slug as type_slug']);
+            ->get(['p.amount', 'p.amount_cotizado', 'p.cotizacion', 'p.moneda_id', 'p.caja_id', 'm.name as method_name', 't.slug as type_slug']);
 
         $rows = [];
 
         foreach ($records as $record) {
 
-            // Si la fila trae el importe cotizado (otra moneda), es lo que impacto en pesos.
-            $amount = (!is_null($record->amount_cotizado) && $record->amount_cotizado !== '' && (float) $record->amount_cotizado > 0)
-                ? (float) $record->amount_cotizado
-                : (float) $record->amount;
+            $row_currency = ((int) $record->moneda_id > 0) ? (int) $record->moneda_id : $document_currency;
+            $amount = (float) $record->amount;
+
+            if ($row_currency > 1) {
+
+                if ((float) $record->cotizacion > 0) {
+                    $amount = $amount * (float) $record->cotizacion;
+                } elseif ($document_currency <= 1 && (float) $record->amount_cotizado > 0) {
+                    $amount = (float) $record->amount_cotizado;
+                } elseif (!is_null($fallback_rate) && $fallback_rate > 0) {
+                    $amount = $amount * $fallback_rate;
+                } else {
+                    throw new \DomainException('Un medio de pago está en dólares y no tiene cotización');
+                }
+            }
 
             if ($record->type_slug === 'cheque') {
                 $kind = 'cheque';
@@ -59,6 +80,55 @@ class PaymentRowsResolver
         }
 
         return $rows;
+    }
+
+    /**
+     * Cotizacion del dolar del dueño registrada a una fecha: la ultima de `dolar_cotizacion_registros`
+     * anterior o igual al momento del documento; si no hay ninguna anterior, la primera registrada. NUNCA
+     * `users.dollar` (cambia todos los dias y haria cambiar el hash de asientos ya generados).
+     *
+     * @param int $owner_id
+     * @param string $moment  'Y-m-d' (se toma el fin del dia) o 'Y-m-d H:i:s'.
+     * @return float|null  null si el dueño nunca registro una cotizacion.
+     */
+    public static function rate_at($owner_id, $moment)
+    {
+        $moment = (string) $moment;
+
+        if (strlen($moment) === 10) {
+            $moment .= ' 23:59:59';
+        }
+
+        $base = DB::table('dolar_cotizacion_registros')->where('user_id', $owner_id)->where('valor_dolar', '>', 0);
+
+        $value = (clone $base)->where('created_at', '<=', $moment)->orderBy('created_at', 'DESC')->orderBy('id', 'DESC')->value('valor_dolar');
+
+        if (is_null($value)) {
+            $value = $base->orderBy('created_at')->orderBy('id')->value('valor_dolar');
+        }
+
+        return is_null($value) ? null : (float) $value;
+    }
+
+    /**
+     * Cotizacion para pasar a pesos un documento: 1 para pesos; la que el propio documento guarda si la
+     * tiene; si no, la registrada a su fecha.
+     *
+     * @param int|null $currency_id
+     * @param float|null $document_rate
+     * @param int $owner_id
+     * @param string $moment  Fecha o fecha-hora del documento.
+     * @return float|null  null si no hay ninguna.
+     */
+    public static function document_rate($currency_id, $document_rate, $owner_id, $moment)
+    {
+        $rate = self::exchange_rate($currency_id, $document_rate, $owner_id);
+
+        if (!is_null($rate)) {
+            return $rate;
+        }
+
+        return self::rate_at($owner_id, $moment);
     }
 
     /**

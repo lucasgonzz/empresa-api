@@ -54,15 +54,17 @@ class SaleEntryGenerator
             && (int) $sale->save_current_acount === 1 && (int) $sale->omitir_en_cuenta_corriente !== 1;
 
         $debit_lines = [];
+        $surplus = 0.0;
 
         if ($has_current_account) {
             $debit_lines[] = ['receivables', $total, null, null];
         } else {
             $paid = 0.0;
 
-            foreach (PaymentRowsResolver::rows('current_acount_payment_method_sale', 'sale_id', $sale->id) as $row) {
+            // Cada fila ya viene en pesos (una sola conversion, con su cotizacion o la de la venta).
+            foreach (PaymentRowsResolver::rows('current_acount_payment_method_sale', 'sale_id', $sale->id, $sale->moneda_id, $rate) as $row) {
 
-                $amount = round($row['amount'] * $rate, 2);
+                $amount = $row['amount'];
                 $paid += $amount;
 
                 if ($row['kind'] === 'cheque') {
@@ -83,13 +85,17 @@ class SaleEntryGenerator
                 $debit_lines[] = ['receivables', round($total - $paid, 2), null, null];
             }
 
-            // Si los medios de pago superan el total (recargo de tarjeta), el excedente tambien es venta.
-            if ($paid - $total > 0.05) {
-                $total = round($paid, 2);
-            }
+            // Ventas tiene que cuadrar con `sales.total` (el reporte): si los medios de pago suman mas
+            // (el pivote guarda el total mas el descuento o recargo del medio), el excedente queda a
+            // clasificar y no infla las ventas.
+            $surplus = round($paid - $total, 2);
         }
 
         $draft->add_line('sales', 0, $total);
+
+        if (!$has_current_account && $surplus > 0.05) {
+            $draft->add_line('cash_to_classify', 0, $surplus);
+        }
 
         foreach ($debit_lines as $line) {
             $draft->add_line($line[0], $line[1], 0, $line[2], $line[3]);

@@ -32,10 +32,10 @@ class ProviderOrderEntryGenerator
         }
 
         $number = PaymentRowsResolver::number_of($order);
-        $rate = ((int) $order->moneda_id > 1) ? PaymentRowsResolver::owner_dollar($owner_id) : 1.0;
+        $rate = PaymentRowsResolver::document_rate($order->moneda_id, null, $owner_id, $order->created_at);
 
         if (is_null($rate)) {
-            throw new \DomainException('La compra N° '.$number.' está en dólares y no hay cotización del dólar cargada');
+            throw new \DomainException('La compra N° '.$number.' está en dólares y no hay una cotización del dólar registrada a su fecha');
         }
 
         $total = round((float) $order->total * $rate, 2);

@@ -113,7 +113,7 @@ class Ronda_2_moneda_devoluciones_y_lotes_Test extends ContabilidadTestCase
 
         // Cambia el dolar vigente: el asiento de la compra no se rehace.
         DB::table('users')->where('id', $this->usuario()->id)->update(['dollar' => 2000]);
-        $this->registrar_dolar(2000, '2030-06-01 09:30:00');
+        $this->registrar_dolar(2000, '2030-06-01 11:00:00');
         $this->conciliar('2030-06-01');
 
         $this->assertEquals($primero, $this->asientos_de('provider_orders', $compra->id)->pluck('hash')->all());
