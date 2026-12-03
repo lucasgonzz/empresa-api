@@ -5308,8 +5308,14 @@ CONFIRMACION;
             $anterior = $this->respuesta_anterior_del_asistente($conversation, $assistant_message);
 
             // Misión asistente-diario-20261201 (P1): la aclaración de un pedido de carga también cuenta.
+            /*
+             * Misión asistente-diario-20261203 (D1): la oferta de ejecutar una carga («¿La cobro igual…?», «…o decirme
+             * si aplico el 5%…») también cuenta. Caso real: Truvari, conv 93, 02/12/2026, msgs 1041 y 1053: «Quedó
+             * registrada la venta nueva…» sin ninguna acción tras un «Sí» a esas ofertas.
+             */
             if (is_null($anterior)
                 || (! CargaSinPropuestaIaHelper::termina_pidiendo_confirmar((string) $anterior->contenido)
+                    && ! CargaSinPropuestaIaHelper::termina_ofreciendo_ejecutar_una_carga((string) $anterior->contenido)
                     && ! $this->responde_a_una_aclaracion_de_carga($conversation, $assistant_message))) {
                 return '';
             }
