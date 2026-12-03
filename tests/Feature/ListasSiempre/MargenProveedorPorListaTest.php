@@ -7,6 +7,8 @@ use App\Http\Controllers\Helpers\DesglosePrecioHelper;
 use App\Http\Controllers\Helpers\article\ArticlePriceTypeMonedaHelper;
 use App\Http\Controllers\Helpers\article\ArticlePriceTypeHelper;
 use App\Http\Controllers\Helpers\import\article\motor\PreciosEnLote;
+use App\Http\Controllers\Helpers\article\precios\PrecioFinalEnMasivaHelper;
+use App\Http\Controllers\Helpers\article\precios\PrecioPorListaEnMasivaHelper;
 use App\Models\Article;
 use App\Models\Provider;
 use App\Models\ProviderPriceList;
@@ -181,5 +183,33 @@ class MargenProveedorPorListaTest extends ListasSiempreTestCase
         $this->assertSame(170.0, (float) $this->pivote($articulo, $propia)->final_price);
         $this->assertSame(100.0, (float) $this->pivote($articulo, $precio_final)->final_price);
         $this->assertNull($this->pivote($articulo, $ajena));
+    }
+
+    /** Las operaciones masivas detectan el margen del proveedor y conservan el propio. */
+    public function test_una_suba_masiva_omite_el_margen_del_proveedor_y_si_hay_precio_manual_lo_sube(): void
+    {
+        [$dueno, $final] = $this->con_precio_final($this->dueno_nuevo());
+        $propia = $this->otra_lista($dueno, 'Mayorista', 30);
+        $proveedor = Provider::create(['user_id' => $dueno->id, 'name' => 'Proveedor', 'percentage_gain' => 70]);
+        $articulo = $this->articulo($dueno, 'Artículo', [
+            'cost' => 100, 'provider_id' => $proveedor->id, 'percentage_gain' => 20, 'aplicar_iva' => 0,
+        ]);
+        $articulo->price_types()->attach([
+            $final->id => ['percentage' => 20, 'use_provider_margin' => 1],
+            $propia->id => ['percentage' => 30, 'use_provider_margin' => 1],
+        ]);
+        $articulo = $this->recalcular($articulo, $dueno);
+
+        $form = ['type' => PrecioFinalEnMasivaHelper::TIPO, 'key' => PrecioFinalEnMasivaHelper::SUBIR, 'value' => 10];
+        $this->assertNull(PrecioFinalEnMasivaHelper::aplicar($articulo, $form, $dueno));
+        $lista_form = ['key' => 'increment_percentage_gain_lista_'.$propia->id, 'value' => 10];
+        $this->assertNull(PrecioPorListaEnMasivaHelper::aplicar_en_masiva($articulo, $lista_form, $dueno));
+        $this->assertSame(20.0, (float) $articulo->percentage_gain);
+        $this->assertSame(30.0, (float) $this->pivote($articulo, $propia)->percentage);
+
+        $articulo->update(['price' => 200]);
+        $change = PrecioFinalEnMasivaHelper::aplicar($articulo, $form, $dueno);
+        $this->assertSame('price', $change['prop_key']);
+        $this->assertSame(220.0, (float) $articulo->price);
     }
 }
