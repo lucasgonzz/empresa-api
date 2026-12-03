@@ -62,6 +62,8 @@ class CatalogoDeTablasDelResetHelper
         'fce_trackings', 'fce_tracking_events',
         // Bienes de uso (d2): bienes, cuotas de amortizacion y corridas son datos de negocio.
         'fixed_assets', 'fixed_asset_depreciations', 'fixed_asset_depreciation_runs',
+        // Importaciones (d3): despachos, renglones, gastos y liquidaciones son datos de negocio.
+        'import_dispatches', 'import_dispatch_items', 'import_dispatch_costs', 'import_dispatch_settlements',
         // Contabilidad por partida doble (extension contabilidad): asientos, bandeja de eventos y la configuracion
         // (marcas de agua, cierre, numeracion) son datos de negocio; el plan de cuentas y sus roles se conservan abajo.
         'journal_entries', 'journal_entry_lines', 'accounting_events', 'accounting_settings',

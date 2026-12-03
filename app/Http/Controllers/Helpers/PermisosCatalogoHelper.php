@@ -272,6 +272,16 @@ class PermisosCatalogoHelper
                 'bienes_uso.editar'                             => 'Bienes de uso: cargar, editar, dar de baja y amortizar',
             ],
 
+            /*
+                Importaciones: despachos con costo puesto (misión importaciones-despachos, d3). `importaciones.index` deja
+                ver los despachos y su vista previa; `importaciones.editar` deja cargar, editar, liquidar, deshacer y borrar.
+                Standalone para bases existentes: PermissionImportacionesSeeder.
+            */
+            'Importaciones' => [
+                'importaciones.index'                           => 'Entrar a Importaciones (despachos y vista previa)',
+                'importaciones.editar'                          => 'Importaciones: cargar, editar, liquidar y borrar despachos',
+            ],
+
             'Configuración (ABM)' => [
                 'abm'                                           => 'Usar el módulo ABM (categorías, marcas, precios, etc.)',
             ],

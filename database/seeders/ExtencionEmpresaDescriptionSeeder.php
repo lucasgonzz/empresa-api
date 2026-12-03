@@ -132,6 +132,13 @@ class ExtencionEmpresaDescriptionSeeder extends Seeder
     {
         return [
             [
+                // Misión importaciones-despachos (d3): la descripción vive en el seeder standalone.
+                'slug'        => 'importaciones',
+                'modulo'      => 'Compras y proveedores',
+                'en_desuso'   => false,
+                'description' => ExtencionImportacionesSeeder::DESCRIPCION,
+            ],
+            [
                 // Misión api-datos-tableros (f2): la descripción vive en el seeder standalone.
                 'slug'        => 'api_datos',
                 'modulo'      => 'Tienda e integraciones',

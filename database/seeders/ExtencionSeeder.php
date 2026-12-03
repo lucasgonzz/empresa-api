@@ -568,6 +568,12 @@ class ExtencionSeeder extends Seeder
                 'name' => 'Centros de costo',
                 'slug' => 'centros_de_costo',
             ],
+            [
+                // Mision importaciones-despachos (d3): despachos de importacion con costo puesto. Queda APAGADA (la
+                // prende el admin por cliente). Para bases existentes: ExtencionImportacionesSeeder.
+                'name' => 'Importaciones',
+                'slug' => 'importaciones',
+            ],
 
         ];
         foreach ($extencions as $extencion) {
