@@ -266,7 +266,8 @@ class PrecioFinalEnMasivaHelper
 
         $proveedor = self::datos_del_proveedor($article, $memoria);
 
-        if (!is_null($proveedor) && $proveedor['price_from_cost_mas_iva']) {
+        // La modalidad del proveedor sólo omite el margen en el modo anterior a la preferencia por lista.
+        if (is_null($provider_margin_preference) && !is_null($proveedor) && $proveedor['price_from_cost_mas_iva']) {
             return self::PALANCA_COSTO;
         }
 
