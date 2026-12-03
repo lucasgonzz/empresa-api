@@ -51,6 +51,10 @@ class AfipNotaCreditoHelper
         if (abs((float) $analisis['total'] - (float) $venta->total_facturado) > 0.01) {
             FacturaDeVentaHelper::rechazar('El total facturado de la venta no coincide con sus comprobantes autorizados. Pedí a soporte revisar y reparar el acumulado antes de emitir la nota de crédito.');
         }
+        // La NC de una FCE también informa el CBU del emisor: se frena antes de crear nada ni llamar a ARCA.
+        if ($this->getTipoCbte() > 200) {
+            FceCbuHelper::exigir($this->afip_ticket->afip_information);
+        }
         $this->create_afip_ticket();
 
         $this->notaCredito();
@@ -711,18 +715,15 @@ class AfipNotaCreditoHelper
         return null;
     }
 
+    /**
+     * Opcionales de ARCA de la FCE: CBU/alias de la razón social emisora y opción SCA.
+     * Sin CBU cargado lanza excepción (nunca se manda un CBU ajeno).
+     *
+     * @return array|null null si el comprobante no es FCE.
+     */
     function getOpcionales() {
         if ($this->getTipoCbte() > 200) {
-            return [
-                [
-                    'Id'    => '2101',
-                    'Valor' => '0070177420000002704140',
-                ],
-                [
-                    'Id'    => 27,
-                    'Valor' => 'SCA',
-                ],
-            ];
+            return FceCbuHelper::opcionales($this->afip_ticket->afip_information);
         }
         return null;
     }
