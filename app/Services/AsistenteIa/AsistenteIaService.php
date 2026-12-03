@@ -8152,6 +8152,21 @@ CONFIRMACION;
                     $content = $resultado_de_carga['content'];
                     $error_de_la_herramienta = (bool) $resultado_de_carga['is_error'];
 
+                    // Misión asistente-empleados (ronda 3): el conteo de artículos por lista no le devuelve el margen al
+                    // empleado sin `article.cost` (con el margen y el precio de la lista se deduce el costo).
+                    if ($tool_name === 'contar_articulos_por_filtro' && is_string($content)) {
+
+                        $contenido_decodificado = json_decode($content, true);
+
+                        if (is_array($contenido_decodificado)) {
+
+                            $content = json_encode(
+                                PermisosDeLecturaIaHelper::recortar_costos($conversation, $tool_name, $contenido_decodificado),
+                                JSON_UNESCAPED_UNICODE
+                            );
+                        }
+                    }
+
                     // F1 de la ronda de arreglos (31/10/2026): la venta ya registrada que vio, para la guarda de la carga.
                     $this->juntar_venta_repetida($tool_name, $content);
                 } elseif ($this->manual_de_prueba && $tool_name === HerramientaDeManualDePrueba::NOMBRE) {

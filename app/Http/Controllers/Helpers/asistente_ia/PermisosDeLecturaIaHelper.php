@@ -132,6 +132,24 @@ class PermisosDeLecturaIaHelper
     ];
 
     /**
+     * Claves que se sacan de la RESPUESTA del conteo de artículos por filtro: con un filtro por lista, la
+     * muestra por lista trae el `margen` y el `precio` de cada artículo en cada lista, y con los dos se deduce el costo.
+     *
+     * @var array<int, string>
+     */
+    const CLAVES_DE_COSTO_DEL_CONTEO_DE_ARTICULOS = ['margen'];
+
+    /**
+     * Columnas que son costo o margen SÓLO en una tabla puntual (no se vuelven patrón global): el margen de la
+     * lista de precios es `price_types.percentage`, pero `percentage` en otras tablas (un IVA, por ejemplo) no lo es.
+     *
+     * @var array<string, array<int, string>>
+     */
+    const COLUMNAS_DE_COSTO_POR_TABLA = [
+        'price_types' => ['percentage'],
+    ];
+
+    /**
      * Claves que se sacan de la RESPUESTA de los artículos sin rotación para quien no ve costos.
      *
      * @var array<int, string>
@@ -230,7 +248,7 @@ class PermisosDeLecturaIaHelper
 
         foreach ($declaracion['campos_por_defecto'] as $campo) {
 
-            if (!self::es_columna_de_costo($campo)) {
+            if (!self::es_columna_de_costo($campo, (string) $declaracion['tabla'])) {
 
                 $campos[] = $campo;
             }
@@ -574,9 +592,13 @@ class PermisosDeLecturaIaHelper
             }
         }
 
+        /** Tabla de la entidad pedida (para las columnas que son costo sólo en una tabla). */
+        $declaracion = isset($input['entidad']) ? EsquemaDeDatosIaHelper::declaracion((string) $input['entidad']) : null;
+        $tabla = is_null($declaracion) ? null : (string) $declaracion['tabla'];
+
         foreach ($nombres as $nombre) {
 
-            if (is_string($nombre) && self::es_columna_de_costo($nombre)) {
+            if (is_string($nombre) && self::es_columna_de_costo($nombre, $tabla)) {
 
                 return true;
             }
@@ -590,15 +612,22 @@ class PermisosDeLecturaIaHelper
      * patrón por nombre, salvo las excepciones declaradas. Acepta alias de métrica (`suma_cost`).
      *
      * @param  string  $nombre  Nombre de columna o alias de métrica.
+     * @param  string|null  $tabla  Tabla de la entidad, para las columnas que son costo sólo ahí (`price_types.percentage`).
      * @return bool
      */
-    public static function es_columna_de_costo($nombre)
+    public static function es_columna_de_costo($nombre, $tabla = null)
     {
         /** El nombre en minúsculas y sin el prefijo del alias de una métrica (suma_, promedio_…). */
         $completo = mb_strtolower(trim((string) $nombre));
         $base = preg_replace('/^(suma|promedio|minimo|maximo)_/', '', $completo);
 
         foreach ([$completo, $base] as $candidato) {
+
+            if (!is_null($tabla) && isset(self::COLUMNAS_DE_COSTO_POR_TABLA[$tabla])
+                && in_array($candidato, self::COLUMNAS_DE_COSTO_POR_TABLA[$tabla], true)) {
+
+                return true;
+            }
 
             if (in_array($candidato, self::COLUMNAS_QUE_NO_SON_COSTO, true)) {
 
@@ -637,6 +666,10 @@ class PermisosDeLecturaIaHelper
         if ((string) $tool === 'consultar_resumen_de_ventas') {
 
             $claves = self::CLAVES_DE_COSTO_DEL_RESUMEN_DE_VENTAS;
+
+        } elseif ((string) $tool === 'contar_articulos_por_filtro') {
+
+            $claves = self::CLAVES_DE_COSTO_DEL_CONTEO_DE_ARTICULOS;
 
         } elseif ((string) $tool === 'consultar_articulos_sin_rotacion') {
 
