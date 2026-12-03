@@ -83,6 +83,9 @@ class Umbral_configurable_Test extends AvisoPrecioComprasTestCase
         /* Un empleado administrador guarda el formulario con otro valor: el del dueño no se mueve. */
         $empleado = $this->crear_empleado(1);
 
+        /* El guard de Sanctum guarda al usuario de la peticion anterior: se lo olvida para que mande el empleado. */
+        app('auth')->forgetGuards();
+
         $this->actingAs($empleado, 'web');
 
         $payload_empleado = $empleado->fresh()->toArray();
@@ -91,6 +94,8 @@ class Umbral_configurable_Test extends AvisoPrecioComprasTestCase
         $this->putJson('api/user/' . $empleado->id, $payload_empleado)->assertStatus(200);
 
         $this->assertEqualsWithDelta(20.00, $this->umbral_en_base(), 0.001, 'Un empleado no cambia el umbral del comercio.');
+
+        app('auth')->forgetGuards();
 
         $this->actingAs($this->owner->fresh(), 'web');
 

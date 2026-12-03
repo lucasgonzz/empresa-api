@@ -216,6 +216,9 @@ class Vista_previa_del_aviso_Test extends AvisoPrecioComprasTestCase
         /* Empleado sin permiso de costos. */
         $empleado = $this->crear_empleado(0);
 
+        /* El guard de Sanctum guarda al usuario de la peticion anterior (dueño): se lo olvida para que mande el empleado. */
+        app('auth')->forgetGuards();
+
         $this->actingAs($empleado, 'web');
 
         $respuesta = $this->pedir_avisos([$this->renglon($azucar, 1500)]);
