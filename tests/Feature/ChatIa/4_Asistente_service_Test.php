@@ -58,6 +58,11 @@ class Asistente_service_Test extends TestCase
             'owner_id' => $this->comercio->id,
         ]);
 
+        // Fixture: el gate de lectura de asistente-empleados exige el permiso de la herramienta (article.index para el stock); este archivo mide el loop, no el permiso de ver.
+        $permiso_de_ver_articulos = \App\Models\PermissionEmpresa::where('slug', 'article.index')->first()
+            ?: \App\Models\PermissionEmpresa::forceCreate(['slug' => 'article.index', 'name' => 'article.index', 'model_name' => 'Asistente']);
+        $this->empleado->permissions()->sync([$permiso_de_ver_articulos->id]);
+
         $this->service = new AsistenteIaService();
     }
 

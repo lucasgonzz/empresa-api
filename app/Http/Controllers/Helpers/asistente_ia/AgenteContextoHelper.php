@@ -1015,9 +1015,11 @@ REGLAS;
      * cadena vacía y deja el log.
      *
      * @param  \App\Models\User|null  $owner
+     * @param  bool  $con_privado  false = sin `dueno/como_responder.md`, la parte privada del dueño (el prompt de un
+     *                             empleado sin acceso de administrador, misión asistente-empleados). Default true.
      * @return string
      */
-    public static function bloque_para_prompt($owner)
+    public static function bloque_para_prompt($owner, $con_privado = true)
     {
         try {
 
@@ -1066,6 +1068,11 @@ REGLAS;
             $queda = self::TOPE_DE_LO_APRENDIDO;
 
             foreach ([self::COMO_RESPONDER, self::CORRECCIONES] as $ruta) {
+
+                // Lo privado del dueño no se le muestra a quien no es dueño ni administrador.
+                if (!$con_privado && $ruta === self::COMO_RESPONDER) {
+                    continue;
+                }
 
                 if (!isset($archivos[$ruta]) || self::esta_vacio((string) $archivos[$ruta]->contenido) || $queda <= 200) {
                     continue;
