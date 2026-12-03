@@ -193,7 +193,7 @@ class HistorialPreciosService
             if ($bloquear) {
                 $consulta->lockForUpdate();
             }
-            $articulos = $consulta->get(['id', 'user_id', 'cost', 'price', 'final_price', 'costo_real', 'unidades_individuales', 'cost_in_dollars']);
+            $articulos = $consulta->get(['id', 'user_id', 'cost', 'price', 'final_price']);
             // Misma consulta de extensiones, ahora tambien con formulas de produccion (a2b).
             $con_moneda = [];
             $con_formulas = [];
@@ -215,10 +215,14 @@ class HistorialPreciosService
                     'final_comparable' => self::decimal($articulo->final_price),
                     'user_id' => $articulo->user_id,
                     'con_formulas' => isset($con_formulas[$articulo->user_id]),
-                    'costos_de_insumo' => [$articulo->cost, $articulo->costo_real, $articulo->unidades_individuales, $articulo->cost_in_dollars],
+                    'costos_de_insumo' => [$articulo->cost],
                     'listas' => [],
                     'pivotes' => [],
                 ];
+            }
+            // a2b: solo para dueños con formulas se leen los demas componentes del costo (cero consultas para el resto).
+            foreach ($con_formulas ? DB::table('articles')->whereIn('id', $tanda)->whereIn('user_id', array_keys($con_formulas))->get(['id', 'cost', 'costo_real', 'unidades_individuales', 'cost_in_dollars']) : [] as $componentes) {
+                $foto[$componentes->id]['costos_de_insumo'] = [$componentes->cost, $componentes->costo_real, $componentes->unidades_individuales, $componentes->cost_in_dollars];
             }
             $pivotes = DB::table('article_price_type as apt')
                 ->join('price_types as pt', 'pt.id', '=', 'apt.price_type_id')
@@ -283,7 +287,7 @@ class HistorialPreciosService
             $previo = self::$contexto['antes'][$id] ?? ['final_price' => null, 'final_comparable' => null, 'listas' => []];
             // a2b: costo (o lo que lo compone) cambiado en un dueño con formulas.
             foreach (!empty($actual['con_formulas']) && isset($previo['costos_de_insumo']) ? $actual['costos_de_insumo'] : [] as $pos => $valor) {
-                if (self::costo_cambio($previo['costos_de_insumo'][$pos], $valor)) {
+                if (self::costo_cambio(isset($previo['costos_de_insumo'][$pos]) ? $previo['costos_de_insumo'][$pos] : null, $valor)) {
                     self::$cambios_de_costo_para_formulas[$actual['user_id']][] = $id;
                     break;
                 }
