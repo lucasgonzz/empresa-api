@@ -1627,6 +1627,17 @@ Route::middleware(['auth:sanctum', 'check_extencion_empresa:lotes_vencimientos']
     Route::put('article-lots/{id}', 'ArticleLotController@update');
 });
 
+// Centros de costo (mision centros-de-costo, d1): gateados por Sanctum + la extension 'centros_de_costo'
+// (ver ExtencionCentrosDeCostoSeeder). Las rutas fijas van antes de `{id}`.
+Route::middleware(['auth:sanctum', 'check_extencion_empresa:centros_de_costo'])->group(function () {
+    Route::get('cost-center-report', 'CostCenterController@report');
+    Route::get('cost-center-allocations/{tipo}/{id}', 'CostCenterController@allocations');
+    Route::get('cost-center', 'CostCenterController@index');
+    Route::post('cost-center', 'CostCenterController@store');
+    Route::put('cost-center/{id}', 'CostCenterController@update');
+    Route::delete('cost-center/{id}', 'CostCenterController@destroy');
+});
+
 // Contabilidad por partida doble (mision contabilidad-nucleo, b1), gateada por Sanctum + la extension
 // 'contabilidad' (ver ExtencionContabilidadSeeder). Las rutas fijas van antes de `{id}`.
 Route::middleware(['auth:sanctum', 'check_extencion_empresa:contabilidad'])->prefix('contabilidad')->group(function () {
