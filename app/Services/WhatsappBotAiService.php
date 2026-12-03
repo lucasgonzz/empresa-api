@@ -579,8 +579,9 @@ RULE;
             }
 
             // Capa de mixes, combos y promos (ticket 190): modo ('' | 'soft' | 'strict') y bloque de nota del turno.
+            // 5.º argumento: opción por negocio de búsqueda estricta de promos (null/ausente = apagada).
             // En modo estricto (el cliente dijo «mix» o «combo») los artículos ajenos al pedido no llegan al modelo.
-            $promos_layer = WhatsappAgentPromosHelper::for_turn($history, $pending_customer_messages, (int) $chat->user_id, $owner_user);
+            $promos_layer = WhatsappAgentPromosHelper::for_turn($history, $pending_customer_messages, (int) $chat->user_id, $owner_user, (bool) $config->ai_promos_search_enabled);
             // Si el modo se heredó del mensaje anterior y el cliente pide otro producto, el turno va sin capa (P6).
             if (WhatsappAgentPromosHelper::changed_topic($articles, $promos_layer)) {
                 Log::info('WhatsappBotAiService: el cliente cambió de tema después de un mix o combo; el turno va sin la capa de promos.', ['whatsapp_chat_id' => $chat->id]);
