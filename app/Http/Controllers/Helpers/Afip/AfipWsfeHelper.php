@@ -32,6 +32,15 @@ class AfipWsfeHelper extends Controller
     public $errors;
     public $observations;
     public $afip_fecha_emision;
+
+    /**
+     * Fecha (`Y-m-d`) que `solicitar_cae()` mandó a ARCA como `CbteFch` en el último pedido. Si ARCA
+     * autoriza y no repite `CbteFch` en la respuesta, `update_afip_ticket()` guarda ésta (la que de
+     * verdad se envió) y no la del momento de la respuesta, que puede ser otro día.
+     *
+     * @var string|null
+     */
+    protected $fecha_enviada_a_arca;
     public $monto_minimo_para_factura_de_credito = 1357480;
 
     /**
@@ -882,6 +891,9 @@ class AfipWsfeHelper extends Controller
 
         $afip_fecha_emision = !is_null($this->afip_ticket->afip_fecha_emision) ? Carbon::parse($this->afip_ticket->afip_fecha_emision)->format('Ymd') : date('Ymd');
 
+        // Se recuerda la fecha enviada (Y-m-d) para `update_afip_ticket()`, por si la respuesta no trae `CbteFch`.
+        $this->fecha_enviada_a_arca = Carbon::createFromFormat('Ymd', $afip_fecha_emision)->format('Y-m-d');
+
         Log::info('afip_fecha_emision');
         Log::info($afip_fecha_emision);
 
@@ -1263,7 +1275,8 @@ class AfipWsfeHelper extends Controller
              * `afip_fecha_emision` quedaba NULL para siempre. Se escribe SOLO si falta (la fecha que
              * eligió el usuario manda y la conciliación del intento la compara) y SOLO en la rama `A`
              * (un rechazo no autoriza nada). Sale de la respuesta de ARCA y, si no vino, de la fecha
-             * que se envió (`date('Y-m-d')`, el mismo default de `solicitar_cae()`).
+             * que se envió en `solicitar_cae()` (`$this->fecha_enviada_a_arca`; sólo si ese método no corrió en
+     * este objeto, la de hoy).
              */
             if (is_null($this->afip_ticket->afip_fecha_emision)) {
 
@@ -1273,7 +1286,9 @@ class AfipWsfeHelper extends Controller
                         : null
                 );
 
-                $campos_autorizados['afip_fecha_emision'] = !is_null($fecha_respondida) ? $fecha_respondida : date('Y-m-d');
+                $campos_autorizados['afip_fecha_emision'] = !is_null($fecha_respondida)
+                    ? $fecha_respondida
+                    : (!is_null($this->fecha_enviada_a_arca) ? $this->fecha_enviada_a_arca : date('Y-m-d'));
             }
 
             $this->afip_ticket->update($campos_autorizados);
