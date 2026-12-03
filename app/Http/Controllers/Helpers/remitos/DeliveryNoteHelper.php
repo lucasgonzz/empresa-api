@@ -195,6 +195,13 @@ class DeliveryNoteHelper
                 throw new InvalidArgumentException('El remito N° '.$remito->num.' ya está anulado');
             }
 
+            // Un remito facturado no se anula: la factura se corrige con una nota de credito.
+            $factura = DeliveryNoteInvoiceHelper::factura_viva_de_remito($remito);
+
+            if (!is_null($factura)) {
+                throw new InvalidArgumentException('El remito N° '.$remito->num.' está en la factura de remitos N° '.(!is_null($factura->num) ? $factura->num : $factura->id).': para corregirla hacé una nota de crédito sobre esa factura');
+            }
+
             $motor = new StockMovementController();
 
             foreach (DeliveryNoteItem::where('delivery_note_id', $remito->id)->orderBy('id')->get() as $renglon) {
@@ -250,7 +257,7 @@ class DeliveryNoteHelper
      */
     public static function listar($filtros, $owner_id)
     {
-        $consulta = DeliveryNote::where('user_id', $owner_id)->with('items.article', 'client', 'sale:id,num');
+        $consulta = DeliveryNote::where('user_id', $owner_id)->with('items.article', 'client', 'sale:id,num', 'invoice:id,num', 'invoice.afip_tickets:id,sale_id,cae,resultado,cbte_numero');
 
         if (!empty($filtros['from'])) {
             $consulta->whereDate('created_at', '>=', $filtros['from']);

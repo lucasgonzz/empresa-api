@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Helpers\sale;
 
 use App\Http\Controllers\Helpers\CreditAccountHelper;
+use App\Http\Controllers\Helpers\remitos\DeliveryNoteInvoiceHelper;
 use App\Models\Client;
 use App\Models\CreditAccount;
 use App\Models\CurrentAcount;
@@ -250,6 +251,25 @@ class CambioDeCuentaDeVentaHelper
                 'combos',
                 'La venta tiene combos y su costo quedó guardado en la moneda original, así que no se le puede cambiar la moneda con esos combos adentro. Sacá los combos de la venta para cambiarle la moneda, o eliminala y volvé a cargarla.'
             );
+        }
+
+        /*
+            Remitos facturados (misión remitos-factura-agrupada, a3b): la factura agrupada salió a nombre
+            del cliente y en la moneda de esta venta. Va ANTES del corte por cuenta corriente: vale también para
+            una venta de contado. Solo mira la base si la venta es por remitos
+            (atributo ya cargado): las ventas comunes no pagan ninguna consulta.
+        */
+        if (!empty($sale->uses_delivery_notes) && (self::cambia_el_cliente($request, $sale) || self::cambia_la_moneda($sale, $moneda_que_queda))) {
+
+            $factura_de_remitos = DeliveryNoteInvoiceHelper::factura_viva_de_venta($sale);
+
+            if (!is_null($factura_de_remitos)) {
+
+                return self::rechazo(
+                    'remitos_facturados',
+                    'La venta tiene remitos en la factura de remitos N° '.(!is_null($factura_de_remitos->num) ? $factura_de_remitos->num : $factura_de_remitos->id).': esa factura salió con el cliente y la moneda que tiene esta venta. Por eso no se le puede cambiar el cliente ni la moneda.'
+                );
+            }
         }
 
         if (!self::el_debito_se_muda($request, $sale, $moneda_que_queda)) {
