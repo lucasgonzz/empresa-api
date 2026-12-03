@@ -9,6 +9,7 @@ use App\Http\Controllers\Stock\StockMovementController;
 use App\Models\Address;
 use App\Models\Article;
 use App\Models\ArticleLot;
+use App\Models\ArticleVariant;
 use App\Models\Client;
 use App\Models\DeliveryNote;
 use App\Models\DeliveryNoteItem;
@@ -121,7 +122,7 @@ class DeliveryNoteHelper
                 self::validar_contra_pedido($venta, $renglones);
             }
 
-            $articulos = self::cargar_articulos($renglones);
+            $articulos = self::cargar_articulos($renglones, $owner_id);
 
             self::validar_lotes($renglones, $articulos, $address_id);
 
@@ -204,8 +205,11 @@ class DeliveryNoteHelper
 
                 $vuelta = self::devolver($motor, $remito, $renglon);
 
-                $renglon->annul_stock_movement_id = $vuelta->id;
-                $renglon->save();
+                // Sin movimiento (la NC ya repuso todo): el renglon se anula sin mover stock.
+                if (!is_null($vuelta)) {
+                    $renglon->annul_stock_movement_id = $vuelta->id;
+                    $renglon->save();
+                }
             }
 
             $remito->annulled_at = Carbon::now();
@@ -446,11 +450,12 @@ class DeliveryNoteHelper
      * Articulos de los renglones por id.
      *
      * @param array $renglones
+     * @param int $owner_id  Dueño de la sesion: solo sus articulos se pueden remitir.
      * @return array  article_id => \App\Models\Article
      *
-     * @throws \InvalidArgumentException  Si algun articulo no existe.
+     * @throws \InvalidArgumentException  Si algun articulo no existe o es de otro comercio, o una variante no es del articulo.
      */
-    protected static function cargar_articulos($renglones)
+    protected static function cargar_articulos($renglones, $owner_id)
     {
         $ids = [];
 
@@ -460,13 +465,22 @@ class DeliveryNoteHelper
 
         $articulos = [];
 
-        foreach (Article::withTrashed()->whereIn('id', array_keys($ids))->get() as $articulo) {
+        // Solo articulos del dueño de la sesion: uno ajeno es lo mismo que uno que no existe.
+        foreach (Article::withTrashed()->where('user_id', $owner_id)->whereIn('id', array_keys($ids))->get() as $articulo) {
             $articulos[(int) $articulo->id] = $articulo;
         }
 
         foreach (array_keys($ids) as $article_id) {
             if (!isset($articulos[$article_id])) {
                 throw new InvalidArgumentException('El artículo N° '.$article_id.' no existe.');
+            }
+        }
+
+        // La variante tiene que ser del articulo del renglon.
+        foreach ($renglones as $renglon) {
+            if (!is_null($renglon['article_variant_id'])
+                && !ArticleVariant::where('id', $renglon['article_variant_id'])->where('article_id', $renglon['article_id'])->exists()) {
+                throw new InvalidArgumentException('La variante elegida no es del artículo '.$articulos[$renglon['article_id']]->name.'.');
             }
         }
 
@@ -503,6 +517,7 @@ class DeliveryNoteHelper
 
                 $lote = ArticleLot::where('id', $pedido['article_lot_id'])->first();
 
+                // El articulo ya es del dueño (cargar_articulos): un lote de ese articulo tambien.
                 if (is_null($lote) || (int) $lote->article_id !== (int) $articulo->id) {
                     throw new InvalidArgumentException('El lote elegido no es del artículo '.$articulo->name.'.');
                 }
@@ -610,7 +625,7 @@ class DeliveryNoteHelper
      * @param \App\Http\Controllers\Stock\StockMovementController $motor
      * @param \App\Models\DeliveryNote $remito
      * @param \App\Models\DeliveryNoteItem $renglon
-     * @return \App\Models\StockMovement
+     * @return \App\Models\StockMovement|null  null si no habia nada que devolver.
      *
      * @throws \InvalidArgumentException  Si el motor no pudo mover el stock.
      */
@@ -618,9 +633,23 @@ class DeliveryNoteHelper
     {
         $articulo = Article::withTrashed()->find($renglon->article_id);
 
+        // Lo que se devuelve nunca pasa de lo que todavia falta reponer de la venta para ese
+        // articulo/variante: una nota de credito sobre la misma venta ya repuso parte (o todo).
+        $a_devolver = (float) $renglon->amount;
+
+        if (!is_null($remito->sale_id)) {
+            $a_devolver = min($a_devolver, self::neto_por_reponer($remito->sale_id, $renglon->article_id, $renglon->article_variant_id));
+        }
+
+        $a_devolver = round($a_devolver, 2);
+
+        if ($a_devolver <= 0) {
+            return null;
+        }
+
         $data = [
             'model_id'                     => $renglon->article_id,
-            'amount'                       => (float) $renglon->amount,
+            'amount'                       => $a_devolver,
             'concepto_stock_movement_name' => self::CONCEPTO_ANULACION,
             'observations'                 => 'Anulación del remito N° '.$remito->num,
             'article_variant_id'           => $renglon->article_variant_id,
@@ -643,8 +672,19 @@ class DeliveryNoteHelper
                 ->orderBy('id')
                 ->get();
 
+            // Firma invertida, limitada a lo que de verdad se devuelve.
+            $falta = $a_devolver;
+
             foreach ($firma as $parte) {
-                $data['lots'][] = ['article_lot_id' => (int) $parte->article_lot_id, 'amount' => abs((float) $parte->amount)];
+
+                $cantidad = min(abs((float) $parte->amount), $falta);
+
+                if ($cantidad <= 0) {
+                    break;
+                }
+
+                $data['lots'][] = ['article_lot_id' => (int) $parte->article_lot_id, 'amount' => round($cantidad, 2)];
+                $falta = round($falta - $cantidad, 2);
             }
         }
 
@@ -655,6 +695,31 @@ class DeliveryNoteHelper
         }
 
         return $movimiento;
+    }
+
+    /**
+     * Unidades de un articulo (y variante) que la venta todavia tiene afuera del stock segun su libro:
+     * lo descontado (remitos) menos lo repuesto (notas de credito, otras anulaciones). Es el tope de
+     * lo que puede devolver la anulacion de un remito.
+     *
+     * @param int $sale_id
+     * @param int $article_id
+     * @param int|null $article_variant_id
+     * @return float  Nunca negativo.
+     */
+    protected static function neto_por_reponer($sale_id, $article_id, $article_variant_id)
+    {
+        $consulta = DB::table('stock_movements')->where('sale_id', $sale_id)->where('article_id', $article_id);
+
+        if (is_null($article_variant_id)) {
+            $consulta->where(function ($donde) {
+                $donde->whereNull('article_variant_id')->orWhere('article_variant_id', 0);
+            });
+        } else {
+            $consulta->where('article_variant_id', $article_variant_id);
+        }
+
+        return max(0.0, -round((float) $consulta->sum('amount'), 2));
     }
 
     /**

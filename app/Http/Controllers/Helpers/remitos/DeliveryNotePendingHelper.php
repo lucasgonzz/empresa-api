@@ -68,6 +68,20 @@ class DeliveryNotePendingHelper
             ->whereNull('n.annulled_at')
             ->get(['n.sale_id', 'i.article_id', 'i.article_variant_id', 'i.amount']);
 
+        // Lo que una nota de credito ya repuso al stock de la venta: no se puede volver a remitir.
+        $acreditado = [];
+
+        foreach (DB::table('stock_movements as m')
+            ->join('concepto_stock_movements as c', 'c.id', '=', 'm.concepto_stock_movement_id')
+            ->where('c.name', 'Nota de credito')
+            ->whereIn('m.sale_id', $sale_ids)
+            ->get(['m.sale_id', 'm.article_id', 'm.article_variant_id', 'm.amount']) as $fila) {
+
+            $clave = $fila->sale_id.'#'.self::key($fila->article_id, $fila->article_variant_id);
+
+            $acreditado[$clave] = (isset($acreditado[$clave]) ? $acreditado[$clave] : 0.0) + (float) $fila->amount;
+        }
+
         $entregado = [];
 
         foreach ($remitido as $fila) {
@@ -119,6 +133,7 @@ class DeliveryNotePendingHelper
                 $articulo = isset($articulos[$renglon['article_id']]) ? $articulos[$renglon['article_id']] : null;
                 $remitido_aca = isset($entregado[$sale_id.'#'.$clave]) ? round($entregado[$sale_id.'#'.$clave], 2) : 0.0;
                 $pedido = round($renglon['ordered'], 2);
+                $acreditado_aca = isset($acreditado[$sale_id.'#'.$clave]) ? max(round($acreditado[$sale_id.'#'.$clave], 2), 0.0) : 0.0;
 
                 $lista[] = [
                     'article_id'         => $renglon['article_id'],
@@ -126,7 +141,9 @@ class DeliveryNotePendingHelper
                     'article_variant_id' => $renglon['article_variant_id'],
                     'ordered'            => $pedido,
                     'delivered'          => $remitido_aca,
-                    'pending'            => max(round($pedido - $remitido_aca, 2), 0.0),
+                    'credited'           => $acreditado_aca,
+                    // Pendiente = pedido - entregado vigente - acreditado por nota de credito (minimo 0).
+                    'pending'            => max(round($pedido - $remitido_aca - $acreditado_aca, 2), 0.0),
                     'usa_lotes'          => !is_null($articulo) && (int) $articulo->usa_lotes === 1,
                     // Precio unitario ponderado por cantidad (varias filas con distinto precio).
                     'price'              => $renglon['ordered'] > 0 ? round($renglon['importe'] / $renglon['ordered'], 2) : 0.0,
