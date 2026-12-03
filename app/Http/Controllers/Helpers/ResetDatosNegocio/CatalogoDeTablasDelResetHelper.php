@@ -52,6 +52,8 @@ class CatalogoDeTablasDelResetHelper
         'article_discounts', 'article_image_search_attempts', 'article_import_result_observations', 'article_import_results',
         'article_inventory_performance', 'article_me_li_order', 'article_meli_attribute', 'article_order',
         'article_order_production', 'article_order_production_finished', 'article_performances', 'article_pre_import_ranges',
+        // Lotes y vencimientos (extension lotes_vencimientos): saldos y trazabilidad son datos de negocio.
+        'article_lot_address', 'article_lots',
         'article_price_ranges', 'article_price_type', 'article_price_type_monedas', 'article_prices', 'article_prices_list',
         'article_promocion_vinoteca', 'article_properties', 'article_property_article_property_value', 'article_property_value_article_variant',
         'article_provider', 'article_provider_order', 'article_purchases', 'article_recipe', 'article_recipe_route',
@@ -104,7 +106,7 @@ class CatalogoDeTablasDelResetHelper
         'road_map_client_positions', 'road_map_sale', 'road_maps', 'sale_article_attachments', 'sale_delivery_infos',
         'sale_modifications', 'sale_pdf_access_tokens', 'sale_service', 'sale_surchage', 'sale_taxes',
         'sales', 'seller_commission_current_acount_payment_method', 'seller_commissions', 'semilla_registros',
-        'services', 'stock_movements', 'stock_suggestion_articles', 'stock_suggestions', 'sub_categories',
+        'services', 'stock_movement_lots', 'stock_movements', 'stock_suggestion_articles', 'stock_suggestions', 'sub_categories',
         'super_budget_feature_items', 'super_budget_features', 'super_budget_titles', 'super_budgets',
         'sync_from_meli_article_article', 'sync_from_meli_articles', 'sync_from_meli_orders', 'sync_to_meli_articles',
         'sync_to_t_n_articles', 'tags', 'task_user', 'tasks', 'tienda_nube_orders', 'tipo_envases',
