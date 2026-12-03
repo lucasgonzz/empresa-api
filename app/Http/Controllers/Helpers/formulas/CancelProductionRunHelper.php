@@ -45,6 +45,16 @@ class CancelProductionRunHelper
                 throw new InvalidArgumentException('La orden ya está anulada.');
             }
 
+            // Orden planificada desde pedidos (estado abierto): todavia no movio stock, solo se marca anulada.
+            if ((int) $orden->production_batch_status_id === ProductionRunHelper::status_id('open', $user_id)) {
+
+                $orden->production_batch_status_id = ProductionRunHelper::status_id('canceled', $user_id);
+                $orden->canceled_at = now();
+                $orden->save();
+
+                return $orden;
+            }
+
             $producto = Article::find($orden->article_id);
 
             $obtenido = round((float) $orden->obtained_amount, 2);
