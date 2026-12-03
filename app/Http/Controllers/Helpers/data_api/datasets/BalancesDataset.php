@@ -42,7 +42,7 @@ class BalancesDataset extends BaseDataset
             $this->col('entidad_id', 'entero', 'Identificador del cliente o del proveedor.'),
             $this->col('nombre', 'texto', 'Nombre del cliente o del proveedor.'),
             $this->col('moneda_id', 'entero', 'Identificador de la moneda del saldo.'),
-            $this->col('saldo', 'importe', 'Saldo actual (positivo: te deben; negativo: debés).'),
+            $this->col('saldo', 'importe', 'Saldo actual. Positivo si te deben y negativo si debés.'),
         ];
     }
 
