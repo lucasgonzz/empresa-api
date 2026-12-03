@@ -266,9 +266,9 @@ class FiscalYearHelper
             $without_entry = count(FixedAssetDepreciationHelper::runs_without_entry($owner_id, $end));
 
             if ($missing > 0) {
-                $message = 'Faltan registrar amortizaciones de '.$missing.' bien(es) de uso hasta el '.$end_text.'. Usá «Amortizar» en Bienes de uso antes de cerrar.';
+                $message = 'Faltan registrar amortizaciones de '.$missing.' bien(es) de uso hasta el '.$end_text.'. Usá «Amortizar hasta…» en Bienes de uso antes de cerrar.';
             } elseif ($without_entry > 0) {
-                $message = 'Hay '.$without_entry.' corrida(s) de amortización de bienes de uso sin asiento hasta el '.$end_text.'. Usá «Amortizar» en Bienes de uso para generarlos antes de cerrar.';
+                $message = 'Hay '.$without_entry.' corrida(s) de amortización de bienes de uso sin asiento hasta el '.$end_text.'. Usá «Amortizar hasta…» en Bienes de uso para generarlos antes de cerrar.';
             } else {
                 $message = 'Las amortizaciones de bienes de uso están al día.';
             }

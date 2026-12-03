@@ -19,7 +19,7 @@ use Illuminate\Support\Facades\DB;
 class Ronda_2_asientos_anuales_y_baja_Test extends BienesDeUsoTestCase
 {
     /** Texto exacto del chequeo cuando hay corridas sin asiento vigente. */
-    const MENSAJE_SIN_ASIENTO = 'Hay 1 corrida(s) de amortización de bienes de uso sin asiento hasta el 31/12/2027. Usá «Amortizar» en Bienes de uso para generarlos antes de cerrar.';
+    const MENSAJE_SIN_ASIENTO = 'Hay 1 corrida(s) de amortización de bienes de uso sin asiento hasta el 31/12/2027. Usá «Amortizar hasta…» en Bienes de uso para generarlos antes de cerrar.';
 
     /**
      * Escenario del revisor: contabilidad activada el 01/01/2027, frecuencia anual, freezer de 20.000 por mes vendido

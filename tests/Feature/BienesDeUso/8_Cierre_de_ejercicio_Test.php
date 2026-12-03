@@ -17,7 +17,7 @@ use Illuminate\Support\Facades\DB;
 class Cierre_de_ejercicio_Test extends BienesDeUsoTestCase
 {
     /** Texto exacto del chequeo cuando faltan amortizaciones de un bien. */
-    const MENSAJE_FALTAN = 'Faltan registrar amortizaciones de 1 bien(es) de uso hasta el 31/12/2027. Usá «Amortizar» en Bienes de uso antes de cerrar.';
+    const MENSAJE_FALTAN = 'Faltan registrar amortizaciones de 1 bien(es) de uso hasta el 31/12/2027. Usá «Amortizar hasta…» en Bienes de uso antes de cerrar.';
 
     /** Claves de los chequeos de b2, en orden. */
     const CHEQUEOS_DE_B2 = ['fecha', 'anterior_cerrado', 'pendientes', 'balancea', 'cotizacion'];
