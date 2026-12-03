@@ -428,7 +428,7 @@ abstract class ApiDatosTestCase extends ContabilidadTestCase
             $valores[(string) $fila[$columna]] = true;
         }
 
-        return array_keys($valores);
+        return array_map('strval', array_keys($valores));
     }
 
     /**
