@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\Helpers\contabilidad\cierre;
 
+use App\Http\Controllers\Helpers\fixed_assets\FixedAssetDepreciationHelper;
+use App\Http\Controllers\Helpers\fixed_assets\FixedAssetGate;
 use App\Http\Controllers\Helpers\contabilidad\asientos\AccountingProcessor;
 use App\Http\Controllers\Helpers\contabilidad\asientos\AccountingReportHelper;
 use App\Http\Controllers\Helpers\contabilidad\asientos\OpeningBalanceHelper;
@@ -252,6 +254,21 @@ class FiscalYearHelper
                 ? 'No hay cotización del dólar registrada al '.$end_text.'. Cargala antes de cerrar.'
                 : ($revaluation['has_foreign_balances'] ? 'Hay cotización del dólar para revaluar los saldos en moneda extranjera.' : 'No hay saldos en moneda extranjera para revaluar.'),
         ];
+
+        // 6. Bienes de uso (mision bienes-de-uso, d2): solo si el dueño tiene la extension (sin ella la lista de
+        // chequeos queda identica a la de b2 y no se consulta ninguna tabla nueva).
+        if (FixedAssetGate::owner_enabled($owner_id)) {
+
+            $missing = FixedAssetDepreciationHelper::missing_until($owner_id, $end);
+
+            $checks[] = [
+                'key'     => 'amortizaciones',
+                'ok'      => $missing === 0,
+                'message' => $missing === 0
+                    ? 'Las amortizaciones de bienes de uso están al día.'
+                    : 'Faltan registrar amortizaciones de '.$missing.' bien(es) de uso hasta el '.$end_text.'. Usá «Amortizar» en Bienes de uso antes de cerrar.',
+            ];
+        }
 
         return $checks;
     }
