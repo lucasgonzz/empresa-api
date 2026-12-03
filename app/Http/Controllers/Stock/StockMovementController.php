@@ -175,6 +175,18 @@ class StockMovementController extends Controller
         if (is_null($data)) return null;
 
         /*
+         * Lotes y vencimientos: un articulo con lotes nunca lleva stock global ni saldos sin deposito.
+         * Si se quedo sin depositos (dato anterior o sucursal eliminada) su stock pasa a la principal
+         * ANTES de la red de la principal, asi un movimiento sin deposito termina ahi. Sin lotes: 0 consultas.
+         */
+        if ($article->usa_lotes && empty($data['sin_materializar']) && empty($data['article_variant_id'])) {
+
+            if (ActivarLotesHelper::pasar_stock_a_principal($article->id, $this->user_id, $employee_id)) {
+                $article = Article::find($data['model_id']);
+            }
+        }
+
+        /*
          * Misión sucursal-siempre (23/10/2026). Los dos pasos van DESPUÉS de la guarda de sucursales
          * muertas (trabajan sobre sucursales ya resueltas) y ANTES de crear el renglón del libro (así
          * la materialización queda primero en el libro y la foto de "antes" del movimiento ya la ve).
@@ -185,18 +197,6 @@ class StockMovementController extends Controller
          *    entero a la principal ("Creacion de deposito"), después el movimiento. Ver MaterializarGlobal.
          */
         $data = SucursalVigenteHelper::aplicar_red_de_la_principal($data, $article, $concepto_id, $this->user_id);
-
-        /*
-         * Lotes y vencimientos: un articulo con lotes nunca lleva stock global (ni saldos de lotes sin
-         * deposito). Prender los lotes ya le pasa el stock a la principal; esto cubre al que, por un
-         * dato anterior, siguiera sin depositos. Sin lotes (lo normal) no ejecuta ninguna consulta.
-         */
-        if ($article->usa_lotes && empty($data['sin_materializar']) && empty($data['article_variant_id'])) {
-
-            if (ActivarLotesHelper::pasar_stock_a_principal($article->id, $this->user_id, $employee_id)) {
-                $article = Article::find($data['model_id']);
-            }
-        }
 
         if (MaterializarGlobal::materializar_si_hace_falta($data, $article, $concepto_id, $this->user_id, $employee_id, $set_updated_at)) {
 
