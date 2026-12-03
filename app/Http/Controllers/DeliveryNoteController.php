@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\Helpers\remitos\DeliveryNoteHelper;
+use App\Http\Controllers\Helpers\remitos\DeliveryNoteInvoiceHelper;
 use App\Http\Controllers\Helpers\remitos\DeliveryNotePendingHelper;
 use App\Http\Controllers\Pdf\DeliveryNotePdf;
 use App\Models\DeliveryNote;
@@ -88,6 +89,67 @@ class DeliveryNoteController extends Controller
         }
 
         return response()->json(['model' => $this->fullModel('DeliveryNote', $remito->id)], $creado ? 201 : 200);
+    }
+
+    /**
+     * Clientes con remitos facturables y, por cliente, sus remitos con el importe estimado.
+     *
+     * @return \Illuminate\Http\JsonResponse  ['models' => clientes con sus remitos].
+     */
+    public function invoiceable()
+    {
+        return response()->json(['models' => DeliveryNoteInvoiceHelper::facturables($this->userId())], 200);
+    }
+
+    /**
+     * Vista previa de la factura de remitos (no graba nada).
+     *
+     * @param \Illuminate\Http\Request $request  client_id y delivery_note_ids.
+     * @return \Illuminate\Http\JsonResponse  Renglones, servicios, total y avisos; 404 si un remito no es del dueño; 422 con `message`.
+     */
+    public function invoice_preview(Request $request)
+    {
+        try {
+            return response()->json(DeliveryNoteInvoiceHelper::vista_previa((int) $request->client_id, (array) $request->delivery_note_ids, $this->userId()), 200);
+        } catch (ModelNotFoundException $e) {
+            return response()->json(['message' => 'No encontramos alguno de los remitos'], 404);
+        } catch (\Throwable $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+    }
+
+    /**
+     * Factura los remitos elegidos en una sola factura electronica (venta contenedora): 201 con la
+     * contenedora y su comprobante; 404 si un remito no es del dueño; 422 con `message` si algo lo
+     * impide (nada se graba) o si ARCA falla despues de crear la contenedora (queda creada).
+     *
+     * @param \Illuminate\Http\Request $request  client_id, delivery_note_ids, afip_information_id, afip_tipo_comprobante_id, afip_fecha_emision, forma_de_pago.
+     * @return \Illuminate\Http\JsonResponse  ['model' => venta contenedora].
+     */
+    public function invoice(Request $request)
+    {
+        try {
+            $contenedora = DeliveryNoteInvoiceHelper::facturar(
+                (int) $request->client_id,
+                (array) $request->delivery_note_ids,
+                [
+                    'afip_information_id'      => $request->afip_information_id,
+                    'afip_tipo_comprobante_id' => $request->afip_tipo_comprobante_id,
+                    'afip_fecha_emision'       => $request->afip_fecha_emision,
+                    'forma_de_pago'            => $request->forma_de_pago,
+                ],
+                $this->userId()
+            );
+        } catch (ModelNotFoundException $e) {
+            return response()->json(['message' => 'No encontramos alguno de los remitos'], 404);
+        } catch (\Throwable $e) {
+            $mensaje = $e instanceof \Illuminate\Validation\ValidationException
+                ? ($e->errors()['facturacion'][0] ?? $e->errors()['message'][0] ?? $e->getMessage())
+                : $e->getMessage();
+            return response()->json(['message' => $mensaje], 422);
+        }
+
+        return response()->json(['model' => $this->fullModel('Sale', $contenedora->id)], 201);
     }
 
     /**

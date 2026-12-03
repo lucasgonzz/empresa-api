@@ -7,6 +7,7 @@ use App\Http\Controllers\Helpers\Afip\MakeAfipTicket;
 use App\Http\Controllers\Helpers\Afip\CandadoDeFacturaHelper;
 use App\Http\Controllers\Helpers\Afip\FacturaDeVentaHelper;
 use App\Http\Controllers\Helpers\currentAcount\CuentaCorrienteLock;
+use App\Http\Controllers\Helpers\remitos\DeliveryNoteInvoiceHelper;
 use App\Http\Controllers\Helpers\SaleHelper;
 use App\Models\Sale;
 use Carbon\Carbon;
@@ -115,7 +116,7 @@ class ConsolidarFacturacionHelper extends Controller
         return hash_hmac('sha256', $datos->toJson(), config('app.key'));
     }
 
-    private static function validar_moneda($ventas): void
+    public static function validar_moneda($ventas): void
     {
         if ($ventas->isEmpty()) {
             throw new Exception('Ya no hay ventas disponibles para consolidar.');
@@ -196,6 +197,11 @@ class ConsolidarFacturacionHelper extends Controller
                 }
             }
 
+            /** Una venta con remitos ya facturados (factura agrupada de remitos) no se consolida entera. */
+            if (!empty($sale->uses_delivery_notes) && ($facturada_por_remitos = DeliveryNoteInvoiceHelper::factura_viva_de_venta($sale))) {
+                throw new Exception(DeliveryNoteInvoiceHelper::texto_de_venta_con_remitos_facturados($sale, $facturada_por_remitos));
+            }
+
             /** No se puede consolidar una venta que ya es ella misma una contenedora de facturación. */
             if ($sale->is_consolidacion_facturacion) {
                 throw new Exception("La venta #{$etiqueta} es una consolidación y no puede volver a consolidarse.");
@@ -234,6 +240,12 @@ class ConsolidarFacturacionHelper extends Controller
      */
     public static function motivo_por_el_que_no_se_puede_facturar_suelta($sale)
     {
+        // Venta por remitos con remitos ya facturados en una factura agrupada: no se factura por separado.
+        // Solo mira la base si la venta esta marcada (atributo ya cargado): las ventas comunes no pagan SQL.
+        if (!empty($sale->uses_delivery_notes) && ($facturada_por_remitos = DeliveryNoteInvoiceHelper::factura_viva_de_venta($sale))) {
+            return DeliveryNoteInvoiceHelper::texto_de_venta_con_remitos_facturados($sale, $facturada_por_remitos);
+        }
+
         if (is_null($sale->consolidacion_facturacion_id)) {
             return null;
         }
@@ -490,7 +502,7 @@ class ConsolidarFacturacionHelper extends Controller
      * Materializa los ajustes de cada remito sobre su propia base.
      * Los ajustes directos ya vienen en el precio de los renglones originales.
      */
-    private static function factores_de_recargo(Sale $venta, bool $materializar_redondeo = false): array
+    public static function factores_de_recargo(Sale $venta, bool $materializar_redondeo = false): array
     {
         $recargo = 1.0;
         if (!$venta->aplicar_recargos_directo_a_items) {
@@ -667,7 +679,7 @@ class ConsolidarFacturacionHelper extends Controller
      * @param object $pivot      Pivot del renglón original (article_sale).
      * @return array Datos del renglón, con `article_id` para el attach.
      */
-    private static function item_desde_pivot($article_id, $pivot, float $factor): array
+    public static function item_desde_pivot($article_id, $pivot, float $factor): array
     {
         return [
             'article_id'                  => $article_id,
@@ -732,7 +744,7 @@ class ConsolidarFacturacionHelper extends Controller
      *                                       y la relación `iva` cargada.
      * @return string
      */
-    private static function clave_de_agrupacion($article, float $precio): string
+    public static function clave_de_agrupacion($article, float $precio): string
     {
         $pivot = $article->pivot;
 
@@ -882,7 +894,7 @@ class ConsolidarFacturacionHelper extends Controller
      * @param Sale       $consolidada       Venta contenedora destino.
      * @param Collection $ventas_originales Colección de ventas originales cargadas con 'services'.
      */
-    private static function copiar_services(Sale $consolidada, $ventas_originales, array $factores): void
+    public static function copiar_services(Sale $consolidada, $ventas_originales, array $factores): void
     {
         $relacion = $consolidada->services();
         foreach ($ventas_originales as $venta) {

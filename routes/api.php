@@ -1684,6 +1684,10 @@ Route::middleware(['auth:sanctum', 'check_extencion_empresa:remitos_entregas'])-
     Route::get('delivery-notes', 'DeliveryNoteController@index');
     Route::get('delivery-notes/pending-sales', 'DeliveryNoteController@pending_sales');
     Route::get('delivery-notes/sale/{sale_id}', 'DeliveryNoteController@sale');
+    // Factura agrupada de remitos (mision remitos-factura-agrupada, a3b): rutas fijas antes de `{id}`.
+    Route::get('delivery-notes/invoiceable', 'DeliveryNoteController@invoiceable');
+    Route::post('delivery-notes/invoice/preview', 'DeliveryNoteController@invoice_preview');
+    Route::post('delivery-notes/invoice', 'DeliveryNoteController@invoice');
     Route::post('delivery-notes', 'DeliveryNoteController@store');
     Route::post('delivery-notes/{id}/annul', 'DeliveryNoteController@annul');
     Route::get('delivery-notes/{id}', 'DeliveryNoteController@show');
