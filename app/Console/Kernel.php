@@ -407,6 +407,28 @@ class Kernel extends ConsoleKernel
                 ->withoutOverlapping(30);
         }
 
+        // Contabilidad por partida doble (misión contabilidad-nucleo, b1): genera los asientos de lo que
+        // cambió (cada minuto, solo si hay eventos pendientes) y concilia por hash de noche (04:20, sin
+        // pisar a los comandos de 04:10 y 04:30). Costo permanente sin la extensión: CERO (ni se agenda).
+        if ($company_owner && UserHelper::hasExtencion('contabilidad', $company_owner)) {
+            $schedule->command('contabilidad:procesar')
+                ->everyMinute()
+                ->withoutOverlapping(10)
+                ->runInBackground()
+                ->when(function () {
+                    return $this->gate_de_datos(function () {
+                        return \Illuminate\Support\Facades\DB::table('accounting_events')
+                            ->whereNull('processed_at')
+                            ->where('attempts', '<', 5)
+                            ->exists();
+                    });
+                });
+
+            $schedule->command('contabilidad:conciliar')
+                ->dailyAt('04:20')
+                ->withoutOverlapping(60);
+        }
+
         // Reporte de inventario (stock mínimo, sin stock, valuación) de cada comercio, una vez por
         // noche (misión optimizacion-vps-fase1, 4.0.24). 04:00: después del backup nocturno del VPS
         // (03:15) y con el servidor sin uso — sigue siendo el único momento en que conviene disparar
