@@ -89,7 +89,7 @@ class ManualJournalEntryHelper
 
         self::assert_open($settings, $date);
 
-        $lines = self::valid_lines($owner_id, $data);
+        $lines = self::valid_lines($owner_id, $data, $entry->id);
 
         DB::transaction(function () use ($entry, $date, $data, $lines) {
 
@@ -216,7 +216,7 @@ class ManualJournalEntryHelper
      *
      * @throws \DomainException
      */
-    protected static function valid_lines($owner_id, array $data)
+    protected static function valid_lines($owner_id, array $data, $entry_id = null)
     {
         $raw = isset($data['lines']) && is_array($data['lines']) ? $data['lines'] : [];
 
@@ -230,7 +230,7 @@ class ManualJournalEntryHelper
 
         // Centros de costo (d1): se validan juntos y sólo si algún renglón trae `cost_center_id` (sin ninguno,
         // no se consulta nada de centros).
-        $centers = self::valid_cost_centers($owner_id, $raw);
+        $centers = self::valid_cost_centers($owner_id, $raw, $entry_id);
 
         foreach ($raw as $index => $line) {
 
@@ -288,11 +288,12 @@ class ManualJournalEntryHelper
      *
      * @param int $owner_id
      * @param array $raw  Renglones como llegan.
+     * @param int|null $entry_id  Asiento que se edita: un centro desactivado que ya figura en sus renglones se acepta.
      * @return array  índice del renglón => id del centro (sólo los renglones con centro).
      *
      * @throws \DomainException
      */
-    protected static function valid_cost_centers($owner_id, array $raw)
+    protected static function valid_cost_centers($owner_id, array $raw, $entry_id = null)
     {
         $wanted = [];
 
@@ -313,13 +314,22 @@ class ManualJournalEntryHelper
 
         $centers = DB::table('cost_centers')->where('user_id', $owner_id)->whereIn('id', array_values($wanted))->get()->keyBy('id');
 
+        // Centros que el asiento ya usaba: si hoy están desactivados igual se aceptan (se rechazan sólo como nuevos).
+        $already_used = is_null($entry_id) ? [] : DB::table('journal_entry_lines')
+            ->where('journal_entry_id', $entry_id)
+            ->whereNotNull('cost_center_id')
+            ->pluck('cost_center_id')
+            ->map(function ($id) {
+                return (int) $id;
+            })->all();
+
         foreach ($wanted as $id) {
 
             if (!isset($centers[$id])) {
                 throw new \DomainException('Elegí un centro de costo válido en cada renglón.');
             }
 
-            if (!(int) $centers[$id]->is_active) {
+            if (!(int) $centers[$id]->is_active && !in_array($id, $already_used, true)) {
                 throw new \DomainException('El centro de costo '.$centers[$id]->name.' está desactivado.');
             }
         }

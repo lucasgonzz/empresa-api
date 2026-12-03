@@ -31,8 +31,10 @@ class CostCenterReportHelper
             ->where('created_at', '<=', $to.' 23:59:59')
             ->get(['id', 'amount', 'importe_iva', 'moneda_id']);
 
+        $expense_shares = CostCenterAllocationHelper::shares_for_many('expense', $expenses->pluck('id')->all());
+
         foreach ($expenses as $expense) {
-            self::accumulate($acc, 'expense', $expense, 'gastos');
+            self::accumulate($acc, 'expense', $expense, 'gastos', isset($expense_shares[$expense->id]) ? $expense_shares[$expense->id] : []);
         }
 
         $orders = DB::table('provider_orders')
@@ -42,8 +44,10 @@ class CostCenterReportHelper
             ->where('created_at', '<=', $to.' 23:59:59')
             ->get(['id', 'total', 'moneda_id']);
 
+        $order_shares = CostCenterAllocationHelper::shares_for_many('provider_order', $orders->pluck('id')->all());
+
         foreach ($orders as $order) {
-            self::accumulate($acc, 'provider_order', $order, 'compras');
+            self::accumulate($acc, 'provider_order', $order, 'compras', isset($order_shares[$order->id]) ? $order_shares[$order->id] : []);
         }
 
         $centers = DB::table('cost_centers')->where('user_id', $owner_id)->get()->keyBy('id');
@@ -97,15 +101,16 @@ class CostCenterReportHelper
      * @param string $type  expense | provider_order
      * @param object $document
      * @param string $column  'gastos' | 'compras'
+     * @param array $shares  Participaciones del documento (ya leídas en lote).
      * @return void
      */
-    protected static function accumulate(array &$acc, $type, $document, $column)
+    protected static function accumulate(array &$acc, $type, $document, $column, array $shares)
     {
         $currency_id = (int) $document->moneda_id > 0 ? (int) $document->moneda_id : 1;
 
         $parts = CostCenterAllocationHelper::split(
             CostCenterAllocationHelper::base_of($type, $document),
-            CostCenterAllocationHelper::shares($type, $document->id)
+            $shares
         );
 
         foreach ($parts as $part) {

@@ -59,9 +59,11 @@ class CostCenterAllocationHelper
      * @param string $type  'expense' | 'provider_order'
      * @param int $owner_id
      * @param callable $inner  Vuelve a llamar a la acción del controlador (con la marca puesta).
+     * @param int|string|null $document_id  Id del documento que se edita (null en un alta): de ahí salen la
+     *                                      distribución guardada y la base anterior.
      * @return \Illuminate\Http\JsonResponse
      */
-    public static function run_wrapped(Request $request, $type, $owner_id, callable $inner)
+    public static function run_wrapped(Request $request, $type, $owner_id, callable $inner, $document_id = null)
     {
         $request->attributes->set(self::MARK, true);
 
@@ -79,11 +81,14 @@ class CostCenterAllocationHelper
         } else {
 
             try {
-                $rows = self::validate_structure($owner_id, $raw);
+                $rows = self::validate_structure($owner_id, $raw, $type, $document_id);
             } catch (\DomainException $e) {
                 return response()->json(['message' => $e->getMessage()], 422);
             }
         }
+
+        // Foto del documento ANTES de editarlo: importes guardados y base imputable de entonces.
+        $previous = is_null($document_id) ? null : self::snapshot($type, $document_id, $owner_id);
 
         DB::beginTransaction();
 
@@ -107,6 +112,8 @@ class CostCenterAllocationHelper
                 DB::rollBack();
                 return $response;
             }
+
+            $rows = self::rescale_if_base_changed($type, $document, $rows, $previous);
 
             self::validate_total($type, $document, $rows);
 
@@ -135,11 +142,13 @@ class CostCenterAllocationHelper
      *
      * @param int $owner_id
      * @param array $raw  Renglones como llegan: cost_center_id y percentage o amount.
+     * @param string|null $type  Tipo del documento que se edita (para saber qué centros ya tenía).
+     * @param int|string|null $document_id  Id del documento que se edita (null en un alta).
      * @return array  Renglones normalizados: cost_center_id, percentage, amount (uno de los dos en null).
      *
      * @throws \DomainException  Con el mensaje exacto que ve el usuario.
      */
-    public static function validate_structure($owner_id, array $raw)
+    public static function validate_structure($owner_id, array $raw, $type = null, $document_id = null)
     {
         if (!UserHelper::hasExtencion(self::EXTENSION)) {
             throw new \DomainException('Los centros de costo no están habilitados para tu comercio.');
@@ -209,14 +218,100 @@ class CostCenterAllocationHelper
             $seen[$row['cost_center_id']] = true;
         }
 
+        // Un centro desactivado se acepta si YA figuraba en la distribución guardada de ESE documento (la SPA
+        // reenvía lo guardado en cada edición); se rechaza sólo si entra como nuevo.
+        $already_in_document = [];
+
+        if (!is_null($type) && !is_null($document_id)) {
+            $already_in_document = DB::table('cost_center_allocations')
+                ->where('allocatable_type', $type)
+                ->where('allocatable_id', $document_id)
+                ->pluck('cost_center_id')
+                ->map(function ($id) {
+                    return (int) $id;
+                })->all();
+        }
+
         foreach ($rows as $row) {
 
-            if (!(int) $centers[$row['cost_center_id']]->is_active) {
+            if (!(int) $centers[$row['cost_center_id']]->is_active && !in_array($row['cost_center_id'], $already_in_document, true)) {
                 throw new \DomainException('El centro de costo '.$centers[$row['cost_center_id']]->name.' está desactivado.');
             }
         }
 
         return $rows;
+    }
+
+    /**
+     * Foto de un documento antes de editarlo: su distribución guardada y su base imputable.
+     *
+     * @param string $type
+     * @param int|string $document_id
+     * @param int $owner_id
+     * @return array|null  null si el documento no es del dueño.
+     */
+    protected static function snapshot($type, $document_id, $owner_id)
+    {
+        $document = DB::table(self::TABLES[$type])->where('id', $document_id)->where('user_id', $owner_id)->first();
+
+        if (is_null($document)) {
+            return null;
+        }
+
+        $amounts = [];
+
+        $saved = DB::table('cost_center_allocations')->where('allocatable_type', $type)->where('allocatable_id', $document_id)->get();
+
+        foreach ($saved as $row) {
+            if (!is_null($row->amount)) {
+                $amounts[(int) $row->cost_center_id] = round((float) $row->amount, 2);
+            }
+        }
+
+        return ['base' => self::base_of($type, $document), 'amounts' => $amounts];
+    }
+
+    /**
+     * Modo importe: si los importes que llegan son IDÉNTICOS a los guardados y la base del documento cambió, se
+     * reescalan en proporción (la SPA reenvía lo guardado en cada edición). Si el usuario cambió los importes,
+     * se devuelven tal cual para validarlos contra la base nueva.
+     *
+     * @param string $type
+     * @param object $document  Fila del documento ya editado.
+     * @param array $rows  Renglones normalizados que llegan.
+     * @param array|null $previous  Salida de `snapshot()` antes de la edición.
+     * @return array  Renglones (reescalados o los mismos).
+     */
+    protected static function rescale_if_base_changed($type, $document, array $rows, $previous)
+    {
+        if (is_null($previous) || count($rows) === 0 || is_null($rows[0]['amount']) || count($previous['amounts']) !== count($rows)) {
+            return $rows;
+        }
+
+        $new_base = self::base_of($type, $document);
+
+        if (abs($new_base - $previous['base']) < 0.005) {
+            return $rows;
+        }
+
+        $shares = [];
+
+        foreach ($rows as $row) {
+
+            if (!isset($previous['amounts'][$row['cost_center_id']]) || abs($previous['amounts'][$row['cost_center_id']] - $row['amount']) >= 0.005) {
+                return $rows;
+            }
+
+            $shares[] = ['cost_center_id' => $row['cost_center_id'], 'weight' => $row['amount']];
+        }
+
+        $rescaled = [];
+
+        foreach (self::split($new_base, $shares) as $part) {
+            $rescaled[] = ['cost_center_id' => $part['cost_center_id'], 'percentage' => null, 'amount' => $part['amount']];
+        }
+
+        return $rescaled;
     }
 
     /**
@@ -367,6 +462,41 @@ class CostCenterAllocationHelper
         }
 
         return $shares;
+    }
+
+    /**
+     * Participaciones de VARIOS documentos de un tipo con una sola consulta (el informe no puede consultar por
+     * documento): `[id_documento => shares()]`.
+     *
+     * @param string $type
+     * @param array $ids  Ids de documentos.
+     * @return array
+     */
+    public static function shares_for_many($type, array $ids)
+    {
+        $by_document = [];
+
+        if (count($ids) === 0) {
+            return $by_document;
+        }
+
+        foreach (array_chunk($ids, 1000) as $chunk) {
+
+            $rows = DB::table('cost_center_allocations')
+                ->where('allocatable_type', $type)
+                ->whereIn('allocatable_id', $chunk)
+                ->orderBy('id')
+                ->get();
+
+            foreach ($rows as $row) {
+                $by_document[(int) $row->allocatable_id][] = [
+                    'cost_center_id' => (int) $row->cost_center_id,
+                    'weight'         => (float) (is_null($row->percentage) ? $row->amount : $row->percentage),
+                ];
+            }
+        }
+
+        return $by_document;
     }
 
     /**

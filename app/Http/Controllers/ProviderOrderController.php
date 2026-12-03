@@ -323,7 +323,7 @@ class ProviderOrderController extends Controller
         if (CostCenterAllocationHelper::applies($request)) {
             return CostCenterAllocationHelper::run_wrapped($request, 'provider_order', $this->userId(), function () use ($request, $id) {
                 return $this->update($request, $id);
-            });
+            }, $id);
         }
 
         // Tenencia ANTES de abrir la transacción y de pedir candados: sobre la compra de otro

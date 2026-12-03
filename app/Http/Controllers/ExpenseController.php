@@ -202,7 +202,7 @@ class ExpenseController extends Controller
         if (CostCenterAllocationHelper::applies($request)) {
             return CostCenterAllocationHelper::run_wrapped($request, 'expense', $this->userId(), function () use ($request, $id) {
                 return $this->update($request, $id);
-            });
+            }, $id);
         }
         return DB::transaction(function () use ($request, $id) {
             $model = Expense::find($id);
