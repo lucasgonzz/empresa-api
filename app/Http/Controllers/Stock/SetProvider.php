@@ -40,7 +40,10 @@ class SetProvider  {
 
             $provider_id = $stock_movement->provider_id;
 
+            // withTrashed: el vínculo puede existir con un proveedor borrado (SoftDeletes);
+            // si no se lo ve, el attach() choca con el índice único uniq_article_provider.
             $existe_relacion = $article->providers()
+                                    ->withTrashed()
                                     ->where('provider_id', $provider_id)
                                     ->exists();
 

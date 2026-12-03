@@ -547,7 +547,10 @@ class ArticleController extends Controller
             $article->provider_id
         ) {
 
-            $exist = $article->providers()->where('provider_id', $article->provider_id)->first();
+            // Se incluyen proveedores borrados (SoftDeletes): el vínculo puede existir en
+            // article_provider aunque el proveedor esté borrado, y un attach() chocaría
+            // con el índice único uniq_article_provider (error 500).
+            $exist = $article->providers()->withTrashed()->where('provider_id', $article->provider_id)->first();
 
             if ($exist) {
                 
