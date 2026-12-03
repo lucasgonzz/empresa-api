@@ -19,6 +19,8 @@ use Illuminate\Support\Facades\DB;
  *
  * Invariante que sostiene: por deposito, `address_article.amount` = suma de los saldos de los
  * lotes del articulo en ese deposito.
+ * Un articulo con lotes nunca lleva stock global: al prender los lotes (`ActivarLotesHelper`) su stock
+ * pasa a la sucursal principal, asi que los saldos con `address_id` NULL no se crean.
  *
  * GUARDA DE RENDIMIENTO (CA15): la primera linea de `aplicar()` corta si el articulo no tiene
  * `usa_lotes` (o el movimiento es de una variante). Esa columna ya viene en el `Article::find` del
@@ -39,13 +41,6 @@ class LoteStockHelper
 {
     /** Conceptos que mueven stock de un deposito a otro (el monto del origen se invierte). */
     const CONCEPTOS_TRANSFERENCIA = ['Mov entre depositos', 'Mov manual entre depositos'];
-
-    /**
-     * Concepto con el que el motor de stock pasa el stock global de un articulo a la sucursal
-     * principal (`MaterializarGlobal` y el comando `MigrarASucursalPrincipal`). Junto con la marca
-     * `sin_materializar` del movimiento identifica ese traslado.
-     */
-    const CONCEPTO_MATERIALIZACION = 'Creacion de deposito';
 
     /**
      * Punto de entrada del motor. No hace nada si el articulo no lleva lotes.
@@ -97,9 +92,6 @@ class LoteStockHelper
         // true si el movimiento es una transferencia entre depositos.
         $es_transferencia = self::es_transferencia($stock_movement);
 
-        // true si el movimiento pasa el stock global a la sucursal principal (ver CONCEPTO_MATERIALIZACION).
-        $es_materializacion = self::es_materializacion($stock_movement, $data);
-
         // Reparto de la salida del origen, que la entrada del destino copia en una transferencia.
         $partes_de_salida = null;
 
@@ -120,10 +112,6 @@ class LoteStockHelper
                     $partes[] = ['article_lot_id' => $parte['article_lot_id'], 'amount' => abs($parte['amount'])];
                     self::sumar_saldo($parte['article_lot_id'], $lado['address_id'], abs($parte['amount']));
                 }
-            } elseif ($es_materializacion && $delta > 0 && !is_null($lado['address_id'])) {
-
-                // Los lotes del stock global viajan con el a la principal (invariante por deposito).
-                $partes = self::trasladar_global_a_deposito($stock_movement, $article, $lado['address_id'], $delta);
             } else {
 
                 $partes = self::repartir($stock_movement, $article, $lado['address_id'], $delta, $lotes_pedidos);
@@ -148,87 +136,6 @@ class LoteStockHelper
         $concepto = $stock_movement->concepto_movement;
 
         return !is_null($concepto) && in_array($concepto->name, self::CONCEPTOS_TRANSFERENCIA);
-    }
-
-    /**
-     * Si el movimiento es el traslado del stock global a la sucursal principal que hace el motor de
-     * stock antes del primer movimiento por sucursal de un articulo (concepto "Creacion de
-     * deposito" con la marca `sin_materializar`).
-     *
-     * @param \App\Models\StockMovement $stock_movement
-     * @param array $data  Datos con los que se creo el movimiento.
-     * @return bool
-     */
-    protected static function es_materializacion($stock_movement, $data)
-    {
-        if (empty($data['sin_materializar'])) {
-            return false;
-        }
-
-        $concepto = $stock_movement->concepto_movement;
-
-        return !is_null($concepto) && $concepto->name === self::CONCEPTO_MATERIALIZACION;
-    }
-
-    /**
-     * Pasa todos los saldos de lotes SIN deposito (address_id NULL, el stock global) del articulo
-     * al deposito que recibe la materializacion: mismos lotes, misma cantidad. Asi el stock del
-     * deposito sigue siendo la suma de sus lotes y un lote comprado cuando el articulo era global
-     * no queda varado sin deposito.
-     *
-     * Lo que el global no cubre (el movimiento trae mas cantidad que la suma de esos lotes, por un
-     * desfasaje previo) va a "Sin identificar" del deposito, con signo, para que el deposito
-     * cierre exacto con la cantidad que recibio. Deja la firma de la salida del global
-     * (address NULL, negativa); la de la entrada la registra quien llama.
-     *
-     * @param \App\Models\StockMovement $stock_movement
-     * @param \App\Models\Article $article
-     * @param int $address_id  Deposito que recibe (la principal).
-     * @param float $delta  Cantidad que recibe el deposito (positiva).
-     * @return array  Partes de la entrada al deposito: [['article_lot_id', 'amount'], ...].
-     */
-    protected static function trasladar_global_a_deposito($stock_movement, $article, $address_id, $delta)
-    {
-        // Saldos sin deposito del articulo (con candado), los lotes mas viejos primero.
-        $filas = DB::table('article_lot_address')
-            ->join('article_lots', 'article_lots.id', '=', 'article_lot_address.article_lot_id')
-            ->where('article_lots.article_id', $article->id)
-            ->whereNull('article_lot_address.address_id')
-            ->where('article_lot_address.amount', '!=', 0)
-            ->orderBy('article_lots.id')
-            ->select('article_lots.id as article_lot_id', 'article_lot_address.amount as saldo')
-            ->lockForUpdate()
-            ->get();
-
-        // Partes que salen del global (negativas) y entran al deposito (positivas).
-        $partes_salida = [];
-        $partes_entrada = [];
-
-        // Total trasladado.
-        $trasladado = 0;
-
-        foreach ($filas as $fila) {
-
-            $saldo = round((float) $fila->saldo, 2);
-
-            $partes_salida[] = self::aplicar_parte((int) $fila->article_lot_id, null, -$saldo);
-            $partes_entrada[] = self::aplicar_parte((int) $fila->article_lot_id, $address_id, $saldo);
-
-            $trasladado = round($trasladado + $saldo, 2);
-        }
-
-        // Diferencia contra lo que recibe el deposito: a "Sin identificar".
-        $resto = round($delta - $trasladado, 2);
-
-        if ($resto != 0) {
-            $sin_identificar_id = self::sin_identificar_id($article, $stock_movement->user_id);
-
-            $partes_entrada[] = self::aplicar_parte($sin_identificar_id, $address_id, $resto);
-        }
-
-        self::registrar_firma($stock_movement, null, $partes_salida);
-
-        return $partes_entrada;
     }
 
     /**
