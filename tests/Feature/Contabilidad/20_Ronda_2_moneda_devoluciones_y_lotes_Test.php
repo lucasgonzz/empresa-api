@@ -396,8 +396,9 @@ class Ronda_2_moneda_devoluciones_y_lotes_Test extends ContabilidadTestCase
     }
 
     /**
-     * Medicion (a): el IVA de una factura de una venta en dolares viene en la moneda del comprobante y se
-     * asienta en pesos con la cotizacion de la venta.
+     * Medicion (a): el IVA de una factura de una venta en dolares ya esta en PESOS en `afip_tickets` (la
+     * emision informa MonId PES con MonCotiz 1 y el calculador convierte antes), asi que se asienta tal
+     * cual, sin volver a multiplicar por la cotizacion, y coincide con el IVA debito del reporte.
      *
      * @group contabilidad
      * @test
@@ -411,11 +412,18 @@ class Ronda_2_moneda_devoluciones_y_lotes_Test extends ContabilidadTestCase
 
         DB::table('sales')->where('id', $venta->id)->update(['moneda_id' => 2, 'valor_dolar' => 1000]);
 
-        $ticket = $this->facturar_venta($venta, 21);
+        // u$s21 de IVA = $21.000, como lo guarda la emision real.
+        $this->facturar_venta($venta, 21000);
 
         $this->procesar();
 
-        $this->assertEqualsWithDelta(-21000, $this->delta('2.1.03'), self::DELTA, 'IVA debito: u$s21 x 1000');
+        $this->assertEqualsWithDelta(-21000, $this->delta('2.1.03'), self::DELTA, 'IVA debito fiscal 21.000');
+        $this->assertEqualsWithDelta(
+            \App\Http\Controllers\Helpers\contabilidad\ContabilidadRepository::iva_debito($this->usuario()->id, self::DESDE, self::HASTA),
+            -$this->delta('2.1.03'),
+            self::DELTA,
+            'El IVA debito asentado coincide con el del reporte'
+        );
         $this->assertEqualsWithDelta(-100000, $this->delta('4.1'), self::DELTA, 'Ventas: 121.000 - 21.000');
     }
 
