@@ -1611,6 +1611,19 @@ Route::middleware(['auth:sanctum', 'check_extencion_empresa:agentes_ia'])->group
     Route::post('purchase-suggestion/{id}/create-provider-order', 'PurchaseSuggestionController@create_provider_order');
 });
 
+// Lotes y vencimientos (mision lotes-formulas-remitos, a1), gateado por Sanctum + la extension
+// 'lotes_vencimientos' (ver ExtencionLotesVencimientosSeeder). `fefo` y `article/{id}/usa-lotes`
+// van antes de `{id}` para que no los capture el comodin.
+Route::middleware(['auth:sanctum', 'check_extencion_empresa:lotes_vencimientos'])->group(function () {
+    Route::get('article-lots', 'ArticleLotController@index');
+    Route::get('article-lots/fefo', 'ArticleLotController@fefo');
+    Route::put('article-lots/article/{article_id}/usa-lotes', 'ArticleLotController@usa_lotes');
+    Route::get('article-lots/{id}/trazabilidad', 'ArticleLotController@trazabilidad');
+    Route::post('article-lots/{id}/baja', 'ArticleLotController@baja');
+    Route::get('article-lots/{id}', 'ArticleLotController@show');
+    Route::put('article-lots/{id}', 'ArticleLotController@update');
+});
+
 // Motor de ofertas por cliente, gateado por Sanctum + 'motor_de_ofertas' (ExtencionMotorDeOfertasSeeder).
 // 🔴 POST client-offer es el ÚNICO escritor de client_offers, la tabla que LEE LA TIENDA por SQL.
 Route::middleware(['auth:sanctum', 'check_extencion_empresa:motor_de_ofertas'])->group(function () {

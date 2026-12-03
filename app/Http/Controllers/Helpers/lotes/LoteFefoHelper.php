@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\Helpers\lotes;
 
+use App\Models\ArticleLot;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -83,5 +85,91 @@ class LoteFefoHelper
         }
 
         return ['partes' => $partes, 'faltante' => max(0.0, $restante)];
+    }
+
+    /**
+     * Listado paginado de lotes con sus saldos (consulta de lectura de la pantalla "Lotes y
+     * vencimientos").
+     *
+     * Filtros del request: `estado` = vencidos | por_vencer_7 | por_vencer_30 | todos (default
+     * todos), `article_id`, `address_id`, `con_saldo` (default 1: solo lotes con saldo distinto de
+     * 0; con 0 aparecen tambien los vacios), `per_page` (default 50).
+     *
+     * @param \Illuminate\Http\Request $request
+     * @param int $user_id  Dueño.
+     * @return \Illuminate\Pagination\LengthAwarePaginator  Cada lote con `article`, `balances`,
+     *         `saldo_total` y `dias_para_vencer` (null sin vencimiento; negativo = ya vencio).
+     */
+    public static function listar($request, $user_id)
+    {
+        // Hoy, sin hora (en test queda fijo con Carbon::setTestNow).
+        $hoy = Carbon::today();
+
+        $estado = $request->input('estado', 'todos');
+
+        // Si se filtra por deposito, el saldo que cuenta es el de ese deposito.
+        $address_id = $request->input('address_id');
+        $filtra_deposito = !is_null($address_id) && $address_id !== '' && $address_id != 0;
+
+        $consulta = ArticleLot::where('article_lots.user_id', $user_id)->with('article:id,name,bar_code,provider_code', 'balances');
+
+        if ($request->filled('article_id')) {
+            $consulta->where('article_lots.article_id', $request->input('article_id'));
+        }
+
+        if ($estado == 'vencidos') {
+            $consulta->whereDate('article_lots.expiration_date', '<', $hoy->toDateString());
+        } elseif ($estado == 'por_vencer_7') {
+            $consulta->whereDate('article_lots.expiration_date', '>=', $hoy->toDateString())
+                ->whereDate('article_lots.expiration_date', '<=', $hoy->copy()->addDays(7)->toDateString());
+        } elseif ($estado == 'por_vencer_30') {
+            $consulta->whereDate('article_lots.expiration_date', '>=', $hoy->toDateString())
+                ->whereDate('article_lots.expiration_date', '<=', $hoy->copy()->addDays(30)->toDateString());
+        }
+
+        $con_saldo = (string) $request->input('con_saldo', '1') !== '0';
+
+        if ($con_saldo || $filtra_deposito) {
+
+            $consulta->whereIn('article_lots.id', function ($subconsulta) use ($address_id, $filtra_deposito, $con_saldo) {
+
+                $subconsulta->select('article_lot_address.article_lot_id')->from('article_lot_address');
+
+                if ($filtra_deposito) {
+                    $subconsulta->where('article_lot_address.address_id', $address_id);
+                }
+
+                if ($con_saldo) {
+                    $subconsulta->where('article_lot_address.amount', '<>', 0);
+                }
+            });
+        }
+
+        $consulta
+            ->orderByRaw('article_lots.expiration_date IS NULL')
+            ->orderBy('article_lots.expiration_date')
+            ->orderBy('article_lots.id');
+
+        $lotes = $consulta->paginate((int) $request->input('per_page', 50));
+
+        // Campos calculados de cada lote de la pagina.
+        foreach ($lotes->items() as $lote) {
+
+            $saldo_total = 0;
+
+            foreach ($lote->balances as $saldo) {
+                if (!$filtra_deposito || $saldo->address_id == $address_id) {
+                    $saldo_total += (float) $saldo->amount;
+                }
+            }
+
+            $lote->saldo_total = round($saldo_total, 2);
+
+            $lote->dias_para_vencer = is_null($lote->expiration_date)
+                ? null
+                : $hoy->diffInDays(Carbon::parse($lote->expiration_date)->startOfDay(), false);
+        }
+
+        return $lotes;
     }
 }
