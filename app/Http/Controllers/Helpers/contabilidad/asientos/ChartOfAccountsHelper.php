@@ -305,7 +305,7 @@ class ChartOfAccountsHelper
     // ------------------------------------------------------------------------------------------
 
     /**
-     * Plan de cuentas del dueño ordenado por codigo (natural: 1.1.2 antes que 1.1.10).
+     * Plan de cuentas del dueño ordenado por codigo (orden natural, 1.1.2 antes que 1.1.10).
      *
      * @param int $owner_id
      * @return array  Modelos AccountingAccount.
