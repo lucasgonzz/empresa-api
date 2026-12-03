@@ -1,0 +1,168 @@
+<?php
+
+namespace App\Http\Controllers\Helpers\contabilidad\asientos;
+
+use Carbon\Carbon;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * Conciliacion y regeneracion de asientos (mision contabilidad-nucleo, b1).
+ *
+ * Reencola los documentos del dueño con fecha reciente (o modificados desde la ultima conciliacion) y
+ * los asientos vigentes cuyo documento ya no existe, y despues procesa la bandeja. Recupera lo que
+ * escapa a los observers (escrituras con el query builder, importaciones) y es idempotente: correrla
+ * dos veces no duplica nada porque cada asiento se compara por hash.
+ */
+class AccountingReconciler
+{
+    /** Dias hacia atras que revisa por defecto. */
+    const DEFAULT_DAYS = 45;
+
+    /**
+     * Concilia a un dueño.
+     *
+     * @param int $owner_id
+     * @param string|null $since  'Y-m-d' desde donde revisar; null = ultimos 45 dias.
+     * @return int  Documentos reencolados.
+     */
+    public static function reconcile($owner_id, $since = null)
+    {
+        $settings = OpeningBalanceHelper::ensure_activated($owner_id);
+
+        $since = is_null($since) ? Carbon::now()->subDays(self::DEFAULT_DAYS)->format('Y-m-d') : $since;
+        $last = empty($settings->last_reconciled_at) ? null : (string) $settings->last_reconciled_at;
+
+        $queued = 0;
+
+        foreach (self::sources($owner_id) as $type => $source) {
+
+            $rows = [];
+
+            $query = DB::table($type)->select($type.'.id');
+            $source['scope']($query, $owner_id);
+
+            $query->where(function ($q) use ($type, $source, $since, $last) {
+                $q->where($source['date'], '>=', $since)->orWhere($type.'.updated_at', '>=', $since);
+
+                if (!is_null($last)) {
+                    $q->orWhere($type.'.updated_at', '>=', $last);
+                }
+            });
+
+            foreach ($query->pluck($type.'.id') as $id) {
+                $rows[] = ['user_id' => $owner_id, 'source_type' => $type, 'source_id' => $id];
+            }
+
+            // Asientos vigentes de documentos que ya no existen o salieron del universo.
+            $orphans = DB::table('journal_entries')
+                ->where('user_id', $owner_id)
+                ->where('source_type', $type)
+                ->where('status', 'active')
+                ->whereNotExists(function ($sub) use ($type, $source) {
+                    $sub->select(DB::raw(1))->from($type)->whereColumn($type.'.id', 'journal_entries.source_id');
+                    if ($source['soft_delete']) {
+                        $sub->whereNull($type.'.deleted_at');
+                    }
+                })
+                ->pluck('source_id');
+
+            foreach ($orphans as $id) {
+                $rows[] = ['user_id' => $owner_id, 'source_type' => $type, 'source_id' => $id];
+            }
+
+            AccountingEventRecorder::record_many($rows);
+            $queued += count($rows);
+        }
+
+        // Procesa la bandeja de a lotes; sigue solo mientras el lote venga lleno (un evento que falla
+        // no se reintenta en la misma pasada).
+        $guard = 0;
+
+        while (AccountingProcessor::process_pending($owner_id, 500) >= 500 && $guard++ < 200) {
+            // Cada pasada toma otro lote de pendientes.
+        }
+
+        DB::table('accounting_settings')->where('id', $settings->id)->update(['last_reconciled_at' => date('Y-m-d H:i:s')]);
+
+        return $queued;
+    }
+
+    /**
+     * Como encontrar los documentos de un dueño en cada tabla: su filtro, la columna de fecha y si
+     * la tabla borra con SoftDeletes.
+     *
+     * @return array
+     */
+    protected static function sources()
+    {
+        return [
+            'sales' => [
+                'date' => 'sales.created_at', 'soft_delete' => true,
+                'scope' => function ($q, $owner) {
+                    $q->where('sales.user_id', $owner)->whereNull('sales.deleted_at');
+                },
+            ],
+            'afip_tickets' => [
+                'date' => 'afip_tickets.created_at', 'soft_delete' => true,
+                'scope' => function ($q, $owner) {
+                    $q->whereNull('afip_tickets.deleted_at')->where(function ($w) use ($owner) {
+                        $w->whereIn('afip_tickets.sale_id', function ($s) use ($owner) {
+                            $s->select('id')->from('sales')->where('user_id', $owner);
+                        })->orWhereIn('afip_tickets.nota_credito_id', function ($s) use ($owner) {
+                            $s->select('id')->from('current_acounts')->where('user_id', $owner);
+                        });
+                    });
+                },
+            ],
+            'current_acounts' => [
+                'date' => 'current_acounts.created_at', 'soft_delete' => false,
+                'scope' => function ($q, $owner) {
+                    $q->where('current_acounts.user_id', $owner);
+                },
+            ],
+            'provider_orders' => [
+                'date' => 'provider_orders.created_at', 'soft_delete' => false,
+                'scope' => function ($q, $owner) {
+                    $q->where('provider_orders.user_id', $owner);
+                },
+            ],
+            'provider_order_afip_tickets' => [
+                'date' => 'provider_order_afip_tickets.created_at', 'soft_delete' => false,
+                'scope' => function ($q, $owner) {
+                    $q->whereIn('provider_order_afip_tickets.provider_order_id', function ($s) use ($owner) {
+                        $s->select('id')->from('provider_orders')->where('user_id', $owner);
+                    });
+                },
+            ],
+            'expenses' => [
+                'date' => 'expenses.created_at', 'soft_delete' => false,
+                'scope' => function ($q, $owner) {
+                    $q->where('expenses.user_id', $owner);
+                },
+            ],
+            'cheques' => [
+                'date' => 'cheques.created_at', 'soft_delete' => false,
+                'scope' => function ($q, $owner) {
+                    $q->where('cheques.user_id', $owner)->whereNotNull('cheques.estado_manual');
+                },
+            ],
+            'movimiento_cajas' => [
+                'date' => 'movimiento_cajas.created_at', 'soft_delete' => false,
+                'scope' => function ($q, $owner) {
+                    $q->whereIn('movimiento_cajas.caja_id', function ($s) use ($owner) {
+                        $s->select('id')->from('cajas')->where('user_id', $owner);
+                    })
+                    ->whereNull('movimiento_cajas.sale_id')
+                    ->whereNull('movimiento_cajas.expense_id')
+                    ->whereNotIn('movimiento_cajas.concepto_movimiento_caja_id', [1, 2, 3, 4, 5, 7, 8, 9, 10]);
+                },
+            ],
+            'movimiento_entre_cajas' => [
+                'date' => 'movimiento_entre_cajas.created_at', 'soft_delete' => false,
+                'scope' => function ($q, $owner) {
+                    $q->where('movimiento_entre_cajas.user_id', $owner);
+                },
+            ],
+        ];
+    }
+}

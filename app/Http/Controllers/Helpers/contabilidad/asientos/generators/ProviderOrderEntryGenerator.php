@@ -1,0 +1,50 @@
+<?php
+
+namespace App\Http\Controllers\Helpers\contabilidad\asientos\generators;
+
+use App\Http\Controllers\Helpers\contabilidad\asientos\EntryDraft;
+use App\Http\Controllers\Helpers\contabilidad\asientos\PaymentRowsResolver;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * Asiento de una COMPRA (mision contabilidad-nucleo, b1). Solo lectura.
+ *
+ * Mercaderias (debe) contra Proveedores (haber) por el total de la compra. Si la compra no genero
+ * cuenta corriente, el haber va a "Movimientos de caja a imputar" para que el contador lo clasifique.
+ * El IVA y las percepciones los saca de Mercaderias la factura de compra.
+ */
+class ProviderOrderEntryGenerator
+{
+    /**
+     * @param int $owner_id
+     * @param int $id
+     * @param object $settings
+     * @return \App\Http\Controllers\Helpers\contabilidad\asientos\EntryDraft|null
+     *
+     * @throws \DomainException  Si esta en dolares y no hay cotizacion.
+     */
+    public static function build($owner_id, $id, $settings)
+    {
+        $order = DB::table('provider_orders')->where('id', $id)->first();
+
+        if (is_null($order) || (int) $order->user_id !== (int) $owner_id || (float) $order->total == 0.0) {
+            return null;
+        }
+
+        $number = PaymentRowsResolver::number_of($order);
+        $rate = ((int) $order->moneda_id > 1) ? PaymentRowsResolver::owner_dollar($owner_id) : 1.0;
+
+        if (is_null($rate)) {
+            throw new \DomainException('La compra N° '.$number.' está en dólares y no hay cotización del dólar cargada');
+        }
+
+        $total = round((float) $order->total * $rate, 2);
+
+        $draft = new EntryDraft(PaymentRowsResolver::date_of($order->created_at), 'Compra N° '.$number);
+
+        $draft->add_line('inventory', $total, 0);
+        $draft->add_line((int) $order->generate_current_acount === 1 ? 'payables' : 'cash_to_classify', 0, $total);
+
+        return $draft;
+    }
+}
