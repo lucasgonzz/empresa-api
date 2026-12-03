@@ -51,7 +51,7 @@ class AccountingReportController extends Controller
         list($from, $to) = $this->rango($request);
 
         try {
-            $result = AccountingReportHelper::ledger($this->userId(), (int) $request->input('cuenta_id'), $from, $to, (int) $request->input('page', 1));
+            $result = AccountingReportHelper::ledger($this->userId(), (int) $request->input('cuenta_id'), $from, $to, (int) $request->input('page', 1), $this->centro($request));
         } catch (\DomainException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }
@@ -132,6 +132,19 @@ class AccountingReportController extends Controller
         }
 
         return [$from, $to];
+    }
+
+    /**
+     * Filtro opcional de centro de costo del request: null si no viene, 0 = sin centro, id = ese centro.
+     *
+     * @param \Illuminate\Http\Request $request
+     * @return int|null
+     */
+    protected function centro(Request $request)
+    {
+        $value = $request->input('cost_center_id');
+
+        return ($value === null || $value === '') ? null : (int) $value;
     }
 
     /**

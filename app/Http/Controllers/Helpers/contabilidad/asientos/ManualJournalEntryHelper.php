@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Helpers\contabilidad\asientos;
 
+use App\Http\Controllers\Helpers\UserHelper;
 use App\Models\AccountingAccount;
 use App\Models\AccountingSetting;
 use App\Models\JournalEntry;
@@ -227,7 +228,11 @@ class ManualJournalEntryHelper
         $debit_total = 0.0;
         $credit_total = 0.0;
 
-        foreach ($raw as $line) {
+        // Centros de costo (d1): se validan juntos y sólo si algún renglón trae `cost_center_id` (sin ninguno,
+        // no se consulta nada de centros).
+        $centers = self::valid_cost_centers($owner_id, $raw);
+
+        foreach ($raw as $index => $line) {
 
             $debit = EntryDraft::money(isset($line['debit']) ? $line['debit'] : 0);
             $credit = EntryDraft::money(isset($line['credit']) ? $line['credit'] : 0);
@@ -264,6 +269,7 @@ class ManualJournalEntryHelper
                 'debit'                 => $debit,
                 'credit'                => $credit,
                 'detail'                => isset($line['detail']) ? mb_substr((string) $line['detail'], 0, 255) : null,
+                'cost_center_id'        => isset($centers[$index]) ? $centers[$index] : null,
             ];
         }
 
@@ -274,5 +280,50 @@ class ManualJournalEntryHelper
         }
 
         return $lines;
+    }
+
+    /**
+     * Centros de costo de los renglones de un asiento manual (misión centros-de-costo, d1): cada renglón puede
+     * traer `cost_center_id`. Exige la extensión, que el centro sea del dueño y que esté activo.
+     *
+     * @param int $owner_id
+     * @param array $raw  Renglones como llegan.
+     * @return array  índice del renglón => id del centro (sólo los renglones con centro).
+     *
+     * @throws \DomainException
+     */
+    protected static function valid_cost_centers($owner_id, array $raw)
+    {
+        $wanted = [];
+
+        foreach ($raw as $index => $line) {
+
+            if (is_array($line) && isset($line['cost_center_id']) && $line['cost_center_id'] !== '' && (int) $line['cost_center_id'] !== 0) {
+                $wanted[$index] = (int) $line['cost_center_id'];
+            }
+        }
+
+        if (count($wanted) === 0) {
+            return [];
+        }
+
+        if (!UserHelper::hasExtencion('centros_de_costo')) {
+            throw new \DomainException('Los centros de costo no están habilitados para tu comercio.');
+        }
+
+        $centers = DB::table('cost_centers')->where('user_id', $owner_id)->whereIn('id', array_values($wanted))->get()->keyBy('id');
+
+        foreach ($wanted as $id) {
+
+            if (!isset($centers[$id])) {
+                throw new \DomainException('Elegí un centro de costo válido en cada renglón.');
+            }
+
+            if (!(int) $centers[$id]->is_active) {
+                throw new \DomainException('El centro de costo '.$centers[$id]->name.' está desactivado.');
+            }
+        }
+
+        return $wanted;
     }
 }

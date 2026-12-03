@@ -1666,6 +1666,8 @@ Route::middleware(['auth:sanctum', 'check_extencion_empresa:contabilidad'])->pre
     Route::get('posicion-iva', 'AccountingVatBookController@position');
     // Estados contables y ejercicios (mision contabilidad-libros-cierre, b2).
     Route::get('estado-de-resultados', 'AccountingStatementController@income');
+    // Resultados por centro de costo (mision centros-de-costo, d1): pide ademas la extension de centros.
+    Route::get('resultados-por-centro', 'AccountingStatementController@results_by_cost_center')->middleware('check_extencion_empresa:centros_de_costo');
     Route::get('balance', 'AccountingStatementController@balance');
     Route::get('ejercicios', 'AccountingFiscalYearController@index');
     Route::put('ejercicios/{id}', 'AccountingFiscalYearController@update');
