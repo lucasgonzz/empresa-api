@@ -148,7 +148,7 @@ class ArticleLotController extends Controller
     /**
      * Prende o apaga "Controla lotes y vencimientos" en un articulo.
      *
-     * @param \Illuminate\Http\Request $request  usa_lotes: 1 | 0, vida_util_dias (opcional).
+     * @param \Illuminate\Http\Request $request  usa_lotes: 1 | 0 (opcional: sin el, no cambia el estado de los lotes), vida_util_dias (opcional).
      * @param int $article_id
      * @return \Illuminate\Http\JsonResponse
      */
@@ -160,13 +160,23 @@ class ArticleLotController extends Controller
             return response()->json(['message' => 'No encontramos el artículo'], 404);
         }
 
-        // La vida util solo se guarda en a1 (la usa a2); no depende de prender o apagar.
-        if ($request->has('vida_util_dias')) {
-            $article->vida_util_dias = $request->vida_util_dias ? (int) $request->vida_util_dias : null;
-            $article->save();
+        // Sin `usa_lotes` en el pedido el estado de los lotes no se toca: solo se guarda la vida util.
+        if ($request->has('usa_lotes')) {
+            $resultado = ActivarLotesHelper::cambiar($article, (bool) $request->usa_lotes, $this->userId());
+        } else {
+            $resultado = ['status' => 200, 'body' => ['model' => $article]];
         }
 
-        $resultado = ActivarLotesHelper::cambiar($article, (bool) $request->usa_lotes, $this->userId());
+        // La vida util se guarda recien cuando lo anterior salio bien: un 422 no deja nada escrito.
+        // En a1 solo se guarda (la usa a2); no depende de prender o apagar.
+        if ($resultado['status'] == 200 && $request->has('vida_util_dias')) {
+
+            Article::where('id', $article->id)->update([
+                'vida_util_dias' => $request->vida_util_dias ? (int) $request->vida_util_dias : null,
+            ]);
+
+            $resultado['body'] = ['model' => Article::find($article->id)];
+        }
 
         return response()->json($resultado['body'], $resultado['status']);
     }
