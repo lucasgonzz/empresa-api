@@ -266,6 +266,16 @@ class Article extends Model
         return $this->belongsToMany(Address::class)->withPivot('amount', 'stock_min', 'stock_max');
     }
 
+    /**
+     * Lotes del articulo (extension `lotes_vencimientos`). NO se agrega a `withAll`: se pide
+     * explicitamente donde hace falta, asi los articulos sin lotes no pagan nada.
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\HasMany
+     */
+    function article_lots() {
+        return $this->hasMany(ArticleLot::class);
+    }
+
     function article_properties() {
         return $this->hasMany(ArticleProperty::class);
     }

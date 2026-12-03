@@ -25,6 +25,15 @@ class StockMovement extends Model
         return $this->belongsTo(Article::class);
     }
 
+    /**
+     * Firma por lote del movimiento (extension `lotes_vencimientos`). Vacia para articulos sin lotes.
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\HasMany
+     */
+    function lots() {
+        return $this->hasMany(StockMovementLot::class);
+    }
+
     function concepto_movement() {
         return $this->belongsTo(ConceptoStockMovement::class, 'concepto_stock_movement_id');
     }
