@@ -153,6 +153,11 @@ class FacturaDeVentaHelper
             self::rechazar('La fecha de emisión no es válida.');
         }
         $codigo = (int) $tipo->codigo;
+        // Una contenedora de factura de remitos no emite FCE (tambien en el reintento desde Ventas).
+        $motivo_fce_de_remitos = \App\Http\Controllers\Helpers\remitos\DeliveryNoteInvoiceHelper::motivo_si_es_fce_sobre_contenedora_de_remitos($venta, $tipo);
+        if ($motivo_fce_de_remitos !== null) {
+            self::rechazar($motivo_fce_de_remitos);
+        }
         // Las SPA anteriores guardaban 0 como ausencia. También se valida el dato persistido:
         // recuperarlo de la venta no puede saltear las guardas del pedido.
         $data['incoterms'] = $data['incoterms'] ?? self::normalizar_opcional('incoterms', $venta->incoterms, true);

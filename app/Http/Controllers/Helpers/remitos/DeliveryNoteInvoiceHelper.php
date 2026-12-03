@@ -284,6 +284,9 @@ class DeliveryNoteInvoiceHelper
         });
     }
 
+    /** Texto del rechazo de una FCE sobre una factura de remitos. */
+    const MENSAJE_SIN_FCE = 'La factura de remitos todavía no puede ser una Factura de Crédito Electrónica MiPyME. Elegí Factura A o B.';
+
     /**
      * Por ahora la factura de remitos NO emite Factura de Credito Electronica MiPyME: el seguimiento de
      * FCE busca la deuda de una consolidada por `consolidacion_facturacion_id` y esta factura se une a sus
@@ -303,9 +306,37 @@ class DeliveryNoteInvoiceHelper
 
         $tipo = AfipTipoComprobante::find($tipo_comprobante_id);
 
-        if (!is_null($tipo) && in_array((string) $tipo->codigo, FceTrackingHelper::TIPOS_FCE, true)) {
-            throw new InvalidArgumentException('La factura de remitos todavía no puede ser una Factura de Crédito Electrónica MiPyME. Elegí Factura A o B.');
+        if (!is_null($tipo) && self::es_fce($tipo)) {
+            throw new InvalidArgumentException(self::MENSAJE_SIN_FCE);
         }
+    }
+
+    /**
+     * Texto del rechazo si se quiere emitir una FCE sobre una venta que es contenedora de remitos (el
+     * reintento desde Ventas, `POST api/afip-ticket`, toma el tipo tal cual). Solo consulta la base si la
+     * venta es una contenedora de facturacion (`is_consolidacion_facturacion`): las ventas comunes no
+     * suman consultas.
+     *
+     * @param \App\Models\Sale $venta
+     * @param \App\Models\AfipTipoComprobante $tipo
+     * @return string|null  El mensaje, o null si se puede emitir.
+     */
+    public static function motivo_si_es_fce_sobre_contenedora_de_remitos($venta, $tipo)
+    {
+        if (empty($venta->is_consolidacion_facturacion) || is_null($tipo) || !self::es_fce($tipo)) {
+            return null;
+        }
+
+        return DeliveryNote::where('invoice_sale_id', $venta->id)->exists() ? self::MENSAJE_SIN_FCE : null;
+    }
+
+    /**
+     * @param \App\Models\AfipTipoComprobante $tipo
+     * @return bool  Si es una Factura de Credito Electronica (criterio de `FceTrackingHelper::TIPOS_FCE`).
+     */
+    protected static function es_fce($tipo)
+    {
+        return in_array((string) $tipo->codigo, FceTrackingHelper::TIPOS_FCE, true);
     }
 
     // ------------------------------------------------------------------------------------------
