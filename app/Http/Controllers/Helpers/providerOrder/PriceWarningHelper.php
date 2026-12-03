@@ -97,7 +97,7 @@ class PriceWarningHelper
         // Cotización del dólar como la hace el sistema (ArticleHelper::cotizar y get_total_article): primero el
         // dólar del PROVEEDOR si tiene uno mayor a 0 y, si no, el del dueño. Para el costo nuevo y las ofertas
         // manda el proveedor de la compra; para el costo actual, el del artículo (ver `fila`).
-        $proveedor_de_la_compra = is_null($provider_id) ? null : Provider::find($provider_id);
+        $proveedor_de_la_compra = is_null($provider_id) ? null : Provider::where('id', $provider_id)->where('user_id', $owner->id)->first();
         $cotizacion = self::cotizacion($proveedor_de_la_compra, $owner);
         $en_dolares_la_compra = $moneda_id === 2;
         $costo_cargado_es_bruto = ArticlePricesHelper::el_costo_cargado_es_bruto($owner, $precios_incluyen_iva);
@@ -164,7 +164,9 @@ class PriceWarningHelper
      */
     protected static function cotizacion($proveedor, $owner)
     {
-        if (!is_null($proveedor) && !is_null($proveedor->dolar) && (float) $proveedor->dolar > 0) {
+        // Sólo vale el dólar de un proveedor del dueño: uno de otro comercio nunca influye.
+        if (!is_null($proveedor) && (int) $proveedor->user_id === (int) $owner->id
+            && !is_null($proveedor->dolar) && (float) $proveedor->dolar > 0) {
             return (float) $proveedor->dolar;
         }
 
@@ -279,7 +281,7 @@ class PriceWarningHelper
     {
         // Dólar de la compra (costo nuevo y ofertas) y dólar del proveedor del artículo (costo actual).
         $cotizacion_compra   = $contexto['cotizacion'];
-        $cotizacion_articulo = self::cotizacion($articulo->provider, (object) ['dollar' => $contexto['dolar_del_duenio']]);
+        $cotizacion_articulo = self::cotizacion($articulo->provider, (object) ['id' => $articulo->user_id, 'dollar' => $contexto['dolar_del_duenio']]);
 
         // Costo nuevo, neto y en la moneda en que se cargó.
         $costo_cargado = isset($renglon['cost']) && $renglon['cost'] !== '' ? $renglon['cost'] : null;
