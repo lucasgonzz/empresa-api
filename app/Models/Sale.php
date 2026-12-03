@@ -284,6 +284,17 @@ class Sale extends Model
         return $this->belongsTo('App\Models\Client')->withTrashed();
     }
 
+    /**
+     * Remitos de la venta (mision remitos-entregas, a3a). Solo tiene sentido en una venta con
+     * `uses_delivery_notes = 1`; nunca se carga en `withAll`, para que una venta comun no ejecute
+     * ninguna consulta de remitos.
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\HasMany
+     */
+    public function delivery_notes() {
+        return $this->hasMany(DeliveryNote::class);
+    }
+
     public function buyer() {
         return $this->belongsTo('App\Models\Buyer');
     }
