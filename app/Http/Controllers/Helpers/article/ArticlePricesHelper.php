@@ -664,7 +664,11 @@ class ArticlePricesHelper {
             $cost = (float) $cost;
 
             // Normalizo porcentaje por si viene null/string
-            $percentage = is_null($percentage) ? 0 : (float) $percentage;
+            $stored_percentage = is_null($percentage) ? 0 : (float) $percentage;
+            $uses_provider_margin = !is_null($relation) && (int) $relation->pivot->use_provider_margin === 1;
+            $provider_percentage = $uses_provider_margin && !$precio_de_lista_fijado_a_mano
+                ? ArticlePriceTypeHelper::provider_margin_percentage($article) : null;
+            $percentage = $provider_percentage ?? $stored_percentage;
 
             if ($describir) {
                 $des_lista[] = DesglosePrecioHelper::linea(
@@ -749,7 +753,15 @@ class ArticlePricesHelper {
                         */
                         $percentage_por_defecto = is_null($price_type->percentage) ? 0 : (float) $price_type->percentage;
 
-                        if (abs($percentage - $percentage_por_defecto) > 0.00001) {
+                        if (!is_null($provider_percentage)) {
+                            $des_lista[] = DesglosePrecioHelper::linea(
+                                DesglosePrecioHelper::MARGEN,
+                                'Margen del proveedor',
+                                'asignado a esta lista',
+                                $provider_percentage.'%',
+                                'Margen del proveedor en esta lista: '.$provider_percentage.'%'
+                            );
+                        } else if (abs($percentage - $percentage_por_defecto) > 0.00001) {
                             $des_lista[] = DesglosePrecioHelper::linea(
                                 DesglosePrecioHelper::MARGEN,
                                 'Margen',
@@ -883,7 +895,7 @@ class ArticlePricesHelper {
 
 
             $columnas_del_pivot = [
-                'percentage'            => $percentage,
+                'percentage'            => $uses_provider_margin ? $stored_percentage : $percentage,
                 // 'price'                 => $price,
                 'final_price'           => $final_price,
                 'previus_final_price'   => $previus_final_price,
@@ -1256,6 +1268,7 @@ class ArticlePricesHelper {
                 'final_price'         => $fila->final_price,
                 'previus_final_price' => $fila->previus_final_price,
                 'percentage'          => $fila->percentage,
+                'use_provider_margin' => $fila->use_provider_margin,
             ];
         }
 
@@ -1381,6 +1394,14 @@ class ArticlePricesHelper {
 
         if (!ArticleHelper::costo_real_sin_cambio(self::$foto_de_monedas['costo_real'], $article->costo_real)) {
             return false;
+        }
+
+        // Cambiar la fuente del margen también es una edición de lista, aunque ambos porcentajes coincidan.
+        $pivot_before = self::$foto_de_pivots['filas'] ?? [];
+        foreach (self::foto_de_pivots($article) as $price_type_id => $row) {
+            if ($row['use_provider_margin'] !== ($pivot_before[$price_type_id]['use_provider_margin'] ?? null)) {
+                return false;
+            }
         }
 
         $actuales = self::foto_de_monedas($article);

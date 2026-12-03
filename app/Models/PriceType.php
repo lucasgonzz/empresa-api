@@ -8,6 +8,14 @@ class PriceType extends Model
 {
     protected $guarded = [];
 
+    protected $appends = ['supports_article_price_type_provider_margin'];
+
+    /** Anuncia al formulario que esta API admite el margen del proveedor por lista y artículo. */
+    public function getSupportsArticlePriceTypeProviderMarginAttribute(): bool
+    {
+        return true;
+    }
+
     function scopeWithAll($q) {
         $q->with('categories', 'sub_categories', 'price_type_surchages');
     }

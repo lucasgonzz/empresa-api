@@ -467,7 +467,7 @@ class ArticleController extends Controller
 
         $model->addresses()->sync([]);
         
-        ArticlePriceTypeMonedaHelper::attach_price_type_monedas($model, $request->price_type_monedas);
+        ArticlePriceTypeMonedaHelper::attach_price_type_monedas($model, $request->price_type_monedas, null, $request->price_types);
 
         ArticlePriceTypeHelper::attach_price_types($model, $request->price_types);
 
@@ -744,7 +744,7 @@ class ArticleController extends Controller
         $foto_de_pivots  = ArticlePricesHelper::foto_de_pivots($model);
         $foto_de_monedas = ArticlePricesHelper::foto_de_monedas($model);
 
-        ArticlePriceTypeMonedaHelper::attach_price_type_monedas($model, $request->price_type_monedas);
+        ArticlePriceTypeMonedaHelper::attach_price_type_monedas($model, $request->price_type_monedas, null, $request->price_types);
         
         ArticlePriceTypeHelper::attach_price_types($model, $request->price_types);
 

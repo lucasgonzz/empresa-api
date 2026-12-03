@@ -302,6 +302,7 @@ class DuplicarRecetaHelper
                 // Misión catalogo-por-lista-tienda (5/10/2026): duplicar una receta es copiar su
                 // configuración, incluida en qué listas restringidas se ve en la tienda.
                 'visible_en_tienda'              => $price_type->pivot->visible_en_tienda,
+                'use_provider_margin'           => $price_type->pivot->use_provider_margin,
             ]);
         }
     }
