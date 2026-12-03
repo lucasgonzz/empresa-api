@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Helpers\providerOrder;
 use App\Http\Controllers\Helpers\article\ArticlePricesHelper;
 use App\Http\Controllers\Helpers\UserHelper;
 use App\Models\Article;
+use App\Models\Iva;
+use App\Models\Provider;
 use App\Models\ProviderOrder;
 use Illuminate\Support\Facades\DB;
 
@@ -81,7 +83,7 @@ class PriceWarningHelper
         // UNA consulta a artículos del dueño (con su IVA): los ajenos no aparecen.
         $articulos = empty($article_ids)
             ? collect()
-            : Article::where('user_id', $owner->id)->whereIn('id', $article_ids)->with('iva')->get()->keyBy('id');
+            : Article::where('user_id', $owner->id)->whereIn('id', $article_ids)->with(['iva', 'provider'])->get()->keyBy('id');
 
         $ofertas  = self::ofertas_por_articulo($owner, $provider_id, array_keys($articulos->all()), $compra_id);
         $formulas = self::formulas_por_insumo($owner, array_keys($articulos->all()));
@@ -92,9 +94,31 @@ class PriceWarningHelper
             $umbral = self::UMBRAL_POR_DEFECTO;
         }
 
-        $cotizacion = (float) $owner->dollar;
+        // Cotización del dólar como la hace el sistema (ArticleHelper::cotizar y get_total_article): primero el
+        // dólar del PROVEEDOR si tiene uno mayor a 0 y, si no, el del dueño. Para el costo nuevo y las ofertas
+        // manda el proveedor de la compra; para el costo actual, el del artículo (ver `fila`).
+        $proveedor_de_la_compra = is_null($provider_id) ? null : Provider::find($provider_id);
+        $cotizacion = self::cotizacion($proveedor_de_la_compra, $owner);
         $en_dolares_la_compra = $moneda_id === 2;
         $costo_cargado_es_bruto = ArticlePricesHelper::el_costo_cargado_es_bruto($owner, $precios_incluyen_iva);
+
+        // IVA que manda el renglón (el mismo `iva_id` que usa update_article): UNA consulta, sólo si hace falta.
+        $ivas_de_renglones = [];
+
+        if ($costo_cargado_es_bruto) {
+
+            $iva_ids = [];
+
+            foreach ($renglones as $renglon) {
+                if (!empty($renglon['iva_id'])) {
+                    $iva_ids[(int) $renglon['iva_id']] = (int) $renglon['iva_id'];
+                }
+            }
+
+            if (!empty($iva_ids)) {
+                $ivas_de_renglones = Iva::whereIn('id', array_values($iva_ids))->get()->keyBy('id');
+            }
+        }
 
         $filas = [];
 
@@ -114,6 +138,8 @@ class PriceWarningHelper
                 [
                     'umbral'                 => $umbral,
                     'cotizacion'             => $cotizacion,
+                    'dolar_del_duenio'       => (float) $owner->dollar,
+                    'ivas_de_renglones'      => $ivas_de_renglones,
                     'en_dolares_la_compra'   => $en_dolares_la_compra,
                     'costo_cargado_es_bruto' => $costo_cargado_es_bruto,
                     'can_see_cost'           => $can_see_cost,
@@ -127,6 +153,22 @@ class PriceWarningHelper
             'can_see_cost' => $can_see_cost,
             'rows'         => $filas,
         ];
+    }
+
+    /**
+     * Cotización del dólar para un proveedor: el suyo si es mayor a 0 y, si no, el del dueño.
+     *
+     * @param \App\Models\Provider|null $proveedor
+     * @param \App\Models\User $owner
+     * @return float 0 si no hay ninguna cotización.
+     */
+    protected static function cotizacion($proveedor, $owner)
+    {
+        if (!is_null($proveedor) && !is_null($proveedor->dolar) && (float) $proveedor->dolar > 0) {
+            return (float) $proveedor->dolar;
+        }
+
+        return (float) $owner->dollar;
     }
 
     /**
@@ -235,7 +277,9 @@ class PriceWarningHelper
      */
     protected static function fila($articulo, $renglon, $ofertas, $formulas, $contexto)
     {
-        $cotizacion = $contexto['cotizacion'];
+        // Dólar de la compra (costo nuevo y ofertas) y dólar del proveedor del artículo (costo actual).
+        $cotizacion_compra   = $contexto['cotizacion'];
+        $cotizacion_articulo = self::cotizacion($articulo->provider, (object) ['dollar' => $contexto['dolar_del_duenio']]);
 
         // Costo nuevo, neto y en la moneda en que se cargó.
         $costo_cargado = isset($renglon['cost']) && $renglon['cost'] !== '' ? $renglon['cost'] : null;
@@ -248,8 +292,16 @@ class PriceWarningHelper
             $nuevo = (float) $costo_cargado;
 
             // Mismo back-out que NewProviderOrderHelper::update_cost, pero con el IVA ya cargado.
-            if ($contexto['costo_cargado_es_bruto'] && ArticlePricesHelper::hasIva($articulo)) {
-                $nuevo = $nuevo / (1 + ((float) $articulo->iva->percentage / 100));
+            // El IVA del renglón (si viene) manda sobre el del catálogo, igual que en update_article.
+            $iva = $articulo->iva;
+
+            if (!empty($renglon['iva_id']) && isset($contexto['ivas_de_renglones'][(int) $renglon['iva_id']])) {
+                $iva = $contexto['ivas_de_renglones'][(int) $renglon['iva_id']];
+            }
+
+            if ($contexto['costo_cargado_es_bruto'] && !is_null($iva)
+                && $iva->percentage != '0' && $iva->percentage != 'Exento' && $iva->percentage != 'No Gravado') {
+                $nuevo = $nuevo / (1 + ((float) $iva->percentage / 100));
             }
         }
 
@@ -271,7 +323,7 @@ class PriceWarningHelper
         // Conversión a pesos; sin cotización no se puede comparar lo que esté en dólares.
         $sin_cotizacion = false;
 
-        $a_pesos = function ($valor, $en_dolares) use ($cotizacion, &$sin_cotizacion) {
+        $a_pesos = function ($valor, $en_dolares, $cotizacion) use (&$sin_cotizacion) {
 
             if (is_null($valor) || !$en_dolares) {
                 return $valor;
@@ -285,9 +337,9 @@ class PriceWarningHelper
             return $valor * $cotizacion;
         };
 
-        $nuevo_pesos  = $a_pesos($nuevo, $nuevo_en_dolares);
-        $actual_pesos = $a_pesos($actual, $actual_en_dolares);
-        $ultimo_pesos = $a_pesos($ultimo, $ultimo_en_dolares);
+        $nuevo_pesos  = $a_pesos($nuevo, $nuevo_en_dolares, $cotizacion_compra);
+        $actual_pesos = $a_pesos($actual, $actual_en_dolares, $cotizacion_articulo);
+        $ultimo_pesos = $a_pesos($ultimo, $ultimo_en_dolares, $cotizacion_compra);
 
         $variacion = null;
         $variacion_proveedor = null;
