@@ -411,6 +411,12 @@ class DeleteSaleHelper {
 		$instance->sendDeleteModelNotification('sale', $model->id);
 
 		Self::regresar_stock($model);
+
+		// Remitos (a3a): sus movimientos llevan el sale_id y ya se repusieron arriba; los remitos quedan anulados
+		// SIN movimientos propios (si no, la mercaderia volveria dos veces). Una venta comun no consulta nada.
+		if (!empty($model->uses_delivery_notes)) {
+			\App\Http\Controllers\Helpers\remitos\DeliveryNoteHelper::anular_por_borrado_de_venta($model);
+		}
 	}
 
 	/**

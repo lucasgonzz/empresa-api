@@ -30,6 +30,7 @@ use App\Http\Controllers\Helpers\sale\AcopioHelper;
 use App\Http\Controllers\Helpers\sale\CambioDeCuentaDeVentaHelper;
 use App\Http\Controllers\Helpers\sale\DescuentosEnPreciosEsquemaHelper;
 use App\Http\Controllers\Helpers\sale\ForzarTotalEsquemaHelper;
+use App\Http\Controllers\Helpers\remitos\DeliveryNoteSaleGuardHelper;
 use App\Http\Controllers\Helpers\sale\IvaEnArticulosSinIvaEsquemaHelper;
 use App\Http\Controllers\Helpers\sale\OfflineUuidEsquemaHelper;
 use App\Http\Controllers\Helpers\sale\VentaOfflineHelper;
@@ -589,6 +590,14 @@ class SaleController extends Controller
             /** Checkbox "Enviar correo" en vender: sin extensión no se persiste ni se encola mail. */
             $can_enviar_mail_a_clientes = UserHelper::hasExtencion('enviar_mail_a_clientes');
 
+            /*
+             * Remitos (misión remitos-entregas, a3a): ¿la venta se entrega por remitos? Sin el flag
+             * `uses_delivery_notes` en el request esto no ejecuta ninguna consulta. Si es por remitos nace con
+             * `discount_stock = 0` (el stock sale con cada remito) y se marca después de crearla; la clave
+             * NO va en el array del create para no romper el INSERT en la ventana del deploy.
+             */
+            $por_remitos = DeliveryNoteSaleGuardHelper::es_venta_por_remitos($request);
+
             // La guarda de iva_en_articulos_sin_iva envuelve todo: saca la clave si la columna no está (ventana del deploy).
             // Y la de aplicar_descuentos_directo_a_items envuelve a esa: mismo motivo, otra columna (ver la clave, más abajo).
             // Y la de offline_uuid envuelve a todas: mismo motivo, otra columna (ver OfflineUuidEsquemaHelper).
@@ -682,7 +691,7 @@ class SaleController extends Controller
                 'aplicar_descuentos_directo_a_items' => $request->aplicar_descuentos_directo_a_items,
                 'sale_status_id'                    => $request->sale_status_id,
                 // Si no se envía el campo, se asume true (comportamiento por defecto: descontar stock)
-                'discount_stock'                    => !is_null($request->discount_stock) ? $request->discount_stock : 1,
+                'discount_stock'                    => $por_remitos ? 0 : (!is_null($request->discount_stock) ? $request->discount_stock : 1),
                 // Si no se envía el campo, se asume true (comportamiento por defecto: precios con IVA).
                 'iva_aplicado'                      => !is_null($request->iva_aplicado) ? $request->iva_aplicado : 1,
                 // Check de Vender "Sumar IVA a los artículos sin IVA": si no se envía (SPA vieja), queda apagado.
@@ -749,6 +758,10 @@ class SaleController extends Controller
              * `sales.total` ya viene neteado por el front; lo que escribe aplicar() son las dos
              * columnas que explican esa diferencia y el movimiento negativo con su consumo FIFO.
              */
+            if ($por_remitos) {
+                DeliveryNoteSaleGuardHelper::marcar_venta($model);
+            }
+
             PuntosCanjeHelper::aplicar($model, $request);
 
             SaleHelper::attachProperies($model, $request);
@@ -1082,6 +1095,18 @@ class SaleController extends Controller
             }
 
             /*
+             * Remitos (misión remitos-entregas, a3a): una venta por remitos no puede llevar combos ni
+             * promociones ni quedar con menos de lo ya remitido. Una venta común no consulta nada: la marca
+             * `uses_delivery_notes` ya viene con la fila bloqueada de arriba.
+             */
+            $motivo_remitos = DeliveryNoteSaleGuardHelper::motivo_por_el_que_no_se_puede_editar($model, $request);
+
+            if (!is_null($motivo_remitos)) {
+                DB::rollBack();
+                return response()->json(['message' => $motivo_remitos], 422);
+            }
+
+            /*
              * 🔴 Candado de la cuenta corriente, inmediatamente después del de la venta y antes de
              * cualquier lectura común (misión cuenta-corriente-carrera-y-velocidad, 23/9/2026). El
              * orden es fijo en todos los caminos: primero la venta, después la cuenta. Es la carrera
@@ -1280,7 +1305,8 @@ class SaleController extends Controller
              * entero. Una SPA que no manda la clave no puede cambiar el comportamiento de la venta;
              * mismo patrón que `BudgetController::update()`.
              */
-            if (!$old_discount_stock) {
+            // Una venta por remitos (a3a) conserva discount_stock en 0: el stock sale con cada remito.
+            if (!$old_discount_stock && !$model->uses_delivery_notes) {
                 $model->discount_stock = !is_null($request->discount_stock) ? $request->discount_stock : $model->discount_stock;
             }
             
@@ -2595,6 +2621,13 @@ class SaleController extends Controller
 
     function unidades_entregadas(Request $request, $sale_id) {
         $sale = Sale::find($sale_id);
+
+        // Una venta por remitos (a3a) se entrega con Remitos, no con el acopio.
+        $motivo_remitos = DeliveryNoteSaleGuardHelper::motivo_por_el_que_no_hay_acopio($sale);
+
+        if (!is_null($motivo_remitos)) {
+            return response()->json(['message' => $motivo_remitos], 422);
+        }
 
         AcopioHelper::set_delivered_amount($sale, $request->articles);
 
