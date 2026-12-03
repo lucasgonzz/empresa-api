@@ -18,6 +18,9 @@ class ProviderOrderPriceWarningController extends Controller
     /**
      * POST provider-order/price-warnings
      *
+     * Importes: `costo_nuevo`, `costo_actual` y `ultimo_costo_proveedor` viajan SIEMPRE en PESOS (lo que está en
+     * dólares se convierte con la cotización del dueño) y son netos de IVA; sin permiso de costos van en null.
+     *
      * @param \Illuminate\Http\Request $request provider_order_id, provider_id, precios_incluyen_iva, moneda_id, rows.
      * @return \Illuminate\Http\JsonResponse {umbral, update_prices, can_see_cost, rows} o 422 si hay demasiados renglones.
      */
