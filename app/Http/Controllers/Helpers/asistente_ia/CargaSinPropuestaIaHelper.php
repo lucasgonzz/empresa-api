@@ -139,7 +139,8 @@ class CargaSinPropuestaIaHelper
      *   - la pregunta que arranca con el verbo y el pronombre del objeto: «¿La cobro…?», «¿Lo aplico…?»;
      *   - «decime / decirme / avisame si aplico / cobro / cargo / registro…» (el condicional de la oferta).
      * No cuenta una pregunta por un dato («¿A qué caja la cobro?») ni una que elige entre dos («¿La cobro en
-     * efectivo o con tarjeta?»), ni un envío.
+     * efectivo o con tarjeta?»), ni un envío, ni la oferta de OTRA carga («Avisame si cargo otra»). Tampoco cuenta
+     * si esa respuesta ya ejecutó una carga: eso lo decide el servicio (revisión 1, 03/12/2026).
      *
      * @param  string  $texto  La respuesta anterior del asistente.
      * @return bool
@@ -149,7 +150,17 @@ class CargaSinPropuestaIaHelper
         /* Los verbos de la oferta, en primera persona del presente, normalizados. */
         $verbo = '(?:cobro|aplico|cargo|registro|facturo|anulo|dejo|guardo)';
 
+        /*
+         * Revisión 1 (asistente-diario-20261203): ofrecer OTRA carga («Avisame si cargo otra», «Decime si cargo otra
+         * venta», «una más») es un cierre de cortesía tras una carga hecha, no algo que el «Sí» deje pendiente.
+         */
+        $otra = '/\b(?:otra|otro|otras|otros|mas)\b/';
+
         foreach (array_slice(VeracidadDelTurnoIaHelper::oraciones($texto), -self::ORACIONES_DEL_FINAL) as $oracion) {
+
+            if (preg_match($otra, VeracidadDelTurnoIaHelper::normalizar($oracion))) {
+                continue;
+            }
 
             if (VeracidadDelTurnoIaHelper::es_pregunta($oracion)) {
 
