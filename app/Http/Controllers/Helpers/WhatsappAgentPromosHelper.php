@@ -126,7 +126,7 @@ class WhatsappAgentPromosHelper
             if ($on) {
                 // Prendida: el modo se hereda de los últimos bloques entrantes (el flujo «¿mix?» → «¿cuál?» →
                 // «el de Ernesto» → «¿cuántos?» → «4» pierde la disparadora a los dos mensajes).
-                $mode = self::inherited_mode($history);
+                $mode = self::inherited_mode($history, (int) $user_id);
                 $from_previous = ($mode !== '');
             } else {
                 $previous_incoming = self::previous_exchange_text($history, true);
@@ -560,11 +560,18 @@ class WhatsappAgentPromosHelper
      * pendiente, del más cercano al más lejano; gana el primero con disparadora. Los salientes (agente, operador,
      * campaña) nunca activan el modo (CA14 del 27/11): se saltean.
      *
-     * @param \Illuminate\Support\Collection $history Mensajes del chat en orden cronológico.
+     * 🔴 La herencia más allá del bloque entrante inmediato anterior sólo vale mientras la charla SIGUE sobre mixes:
+     * el último bloque saliente (el que está justo antes del pendiente) tiene que contener una palabra disparadora
+     * (mix, combo, promo…) o una palabra del nombre de alguna promo del negocio. Si no, el cliente ya cambió de tema
+     * («Ninguno por ahora, gracias» → «Hola de nuevo» → «¿Me recomendás un tinto?») y la consulta normal conserva el
+     * catálogo habitual: sin bloque NONE y sin filtrar artículos. El bloque inmediato anterior hereda como siempre.
      *
-     * @return string 'strict' | 'soft' | '' si ninguno dispara.
+     * @param \Illuminate\Support\Collection $history Mensajes del chat en orden cronológico.
+     * @param int                            $user_id Dueño del chat (para leer los nombres de sus promos).
+     *
+     * @return string 'strict' | 'soft' | '' si ninguno dispara o la charla ya no es sobre mixes.
      */
-    protected static function inherited_mode($history): string
+    protected static function inherited_mode($history, int $user_id): string
     {
         $index = $history->count() - 1;
 
@@ -575,10 +582,17 @@ class WhatsappAgentPromosHelper
 
         // Cantidad de bloques entrantes ya revisados.
         $blocks_seen = 0;
+        // null = todavía no se calculó si la charla sigue sobre mixes; true/false = resultado (se calcula una vez).
+        $still_about_mixes = null;
         while ($index >= 0 && $blocks_seen < self::ON_INHERIT_INCOMING_BLOCKS) {
-            // Se saltea el bloque saliente.
+            // Texto del bloque saliente que se saltea (el primero es el que está justo antes del pendiente).
+            $out_bodies = [];
             while ($index >= 0 && $history->get($index)->direction !== 'in') {
+                array_unshift($out_bodies, trim((string) $history->get($index)->body));
                 $index--;
+            }
+            if ($blocks_seen === 0) {
+                $last_out_text = implode("\n", $out_bodies);
             }
 
             // Texto del bloque entrante.
@@ -593,12 +607,50 @@ class WhatsappAgentPromosHelper
 
             $blocks_seen++;
             $block_mode = self::mode_of_text(implode("\n", $bodies));
-            if ($block_mode !== '') {
-                return $block_mode;
+            if ($block_mode === '') {
+                continue;
             }
+
+            // El bloque inmediato anterior hereda como siempre; los más lejanos, sólo si la charla sigue sobre mixes.
+            if ($blocks_seen > 1) {
+                if ($still_about_mixes === null) {
+                    $still_about_mixes = self::text_is_about_mixes((string) $last_out_text, $user_id);
+                }
+                if (! $still_about_mixes) {
+                    return '';
+                }
+            }
+
+            return $block_mode;
         }
 
         return '';
+    }
+
+    /**
+     * true si un texto (el último mensaje del agente) habla de mixes: trae una palabra disparadora (mix, combo, promo…)
+     * o una palabra del nombre de alguna promo de vinoteca del negocio.
+     *
+     * @param string $text    Texto del último bloque saliente.
+     * @param int    $user_id Dueño del chat (aislamiento entre negocios).
+     *
+     * @return bool
+     */
+    protected static function text_is_about_mixes(string $text, int $user_id): bool
+    {
+        if ($text === '') {
+            return false;
+        }
+
+        // Disparadora (mix/mixes/combo/combos o promo/promos/promocion/promociones).
+        if (self::mode_of_text($text) !== '') {
+            return true;
+        }
+
+        // Palabra de alguna promo del negocio («Ernesto», «Zapata»…).
+        $name_tokens = self::promo_name_tokens([], $user_id, true, false);
+
+        return ! empty($name_tokens) && self::has_word_of($text, $name_tokens);
     }
 
     /**
@@ -721,9 +773,13 @@ class WhatsappAgentPromosHelper
     }
 
     /**
-     * Cantidad de mixes que pidió el cliente en el texto pendiente. Toma enteros 1..999 (o «dos»…«diez», «docena»),
-     * descarta los que son parte del nombre de la promo y devuelve null si no hay ninguno o hay más de un valor
-     * distinto (entonces se le pregunta). «un/una/uno» no cuentan.
+     * Cantidad de mixes que pidió el cliente en el texto pendiente. Un número sólo cuenta como cantidad si:
+     *  (i) va inmediatamente antes de mix/mixes/promo/promos/caja/cajas/unidad/unidades («2 mix Ernesto»), o
+     *  (ii) el mensaje, sacando el nombre de la promo, las palabras disparadoras y el relleno («quiero», «por favor»,
+     *       «unidades»…), queda reducido a ese único número o palabra numérica (el «4» de «¿cuántos?»).
+     * Nunca cuenta si lo precede `$`, si tiene separador de miles o decimales, si lo sigue una unidad ajena (botellas,
+     * ml, litros, kg, cm, horas…) o un mes («24 de enero»), o si viene con día/fecha/hora («el 24», «sábado 20», «a las 5»).
+     * «docena»/«media docena» no cuentan (ambiguo): se pregunta. En la duda devuelve null y el turno pregunta cuántos.
      *
      * @param string $pending    Texto pendiente del cliente.
      * @param string $promo_name Nombre de la promo elegida.
@@ -732,30 +788,84 @@ class WhatsappAgentPromosHelper
      */
     protected static function requested_quantity(string $pending, string $promo_name)
     {
-        // Palabras que valen como número.
-        $number_words = ['dos' => 2, 'tres' => 3, 'cuatro' => 4, 'cinco' => 5, 'seis' => 6, 'siete' => 7, 'ocho' => 8, 'nueve' => 9, 'diez' => 10, 'docena' => 12];
+        // Palabras que valen como número (sin «docena»: es ambigua).
+        $number_words = ['dos' => 2, 'tres' => 3, 'cuatro' => 4, 'cinco' => 5, 'seis' => 6, 'siete' => 7, 'ocho' => 8, 'nueve' => 9, 'diez' => 10];
+        // Palabras que, justo después del número, lo confirman como cantidad de mixes.
+        $sale_units = ['mix', 'mixes', 'promo', 'promos', 'caja', 'cajas', 'unidad', 'unidades'];
+        // Palabras que, justo después del número, lo vuelven otra cosa (volumen, peso, hora, botellas).
+        $other_units = ['botella', 'botellas', 'ml', 'cc', 'l', 'lt', 'lts', 'litro', 'litros', 'kg', 'kgs', 'kilo', 'kilos', 'g', 'gr', 'grs', 'gramo', 'gramos', 'cm', 'mm', 'm', 'mts', 'metros', 'hs', 'h', 'hora', 'horas', 'am', 'pm', 'años', 'anos', 'pesos', 'dolares', 'usd', 'porciento'];
+        // Meses: «24 de enero» o «24 enero» es una fecha.
+        $months = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'setiembre', 'octubre', 'noviembre', 'diciembre'];
+        // Palabras que, justo antes del número, lo vuelven día, hora o fecha.
+        $date_before = ['el', 'dia', 'día', 'las', 'a', 'hasta', 'lunes', 'martes', 'miercoles', 'miércoles', 'jueves', 'viernes', 'sabado', 'sábado', 'domingo', 'del', 'al', 'desde', 'hora', 'nro', 'numero', 'número', 'n'];
+        // Relleno que no cambia el sentido de «sólo la cantidad».
+        $filler = ['quiero', 'quisiera', 'necesito', 'me', 'llevo', 'llevaria', 'llevaría', 'dame', 'dejame', 'deme', 'son', 'seria', 'serian', 'serían', 'sería', 'por', 'favor', 'porfa', 'gracias', 'x', 'de', 'los', 'las', 'el', 'la', 'unidades', 'unidad', 'ok', 'dale', 'si', 'sí', 'entonces', 'seria', 'pues', 'y'];
 
-        // Tokens del nombre de la promo: un número que es parte del nombre no es una cantidad.
-        $name_tokens = preg_split('/[^\pL\pN]+/u', mb_strtolower($promo_name, 'UTF-8'), -1, PREG_SPLIT_NO_EMPTY);
-
-        $values = [];
-        $tokens = preg_split('/[^\pL\pN]+/u', mb_strtolower($pending, 'UTF-8'), -1, PREG_SPLIT_NO_EMPTY);
-        foreach ($tokens as $token) {
-            if (in_array($token, $name_tokens, true)) {
-                continue;
-            }
-            $value = null;
-            if (preg_match('/^\d{1,3}$/', $token) === 1) {
-                $value = (int) $token;
-            } elseif (isset($number_words[$token])) {
-                $value = $number_words[$token];
-            }
-            if ($value !== null && $value >= 1 && ! in_array($value, $values, true)) {
-                $values[] = $value;
+        // Tokens: números (con su `$` y separadores, para poder descartarlos) y palabras de letras.
+        $tokens = [];
+        if (preg_match_all('/(\$\s*)?(\d[\d.,]*)|\pL+/u', mb_strtolower($pending, 'UTF-8'), $matches, PREG_SET_ORDER)) {
+            foreach ($matches as $match) {
+                if (isset($match[2]) && $match[2] !== '') {
+                    // Un punto o coma al final es puntuación de la oración, no separador de miles.
+                    $digits = rtrim($match[2], '.,');
+                    $valid  = (trim((string) $match[1]) === '' && preg_match('/^\d{1,3}$/', $digits) === 1 && (int) $digits >= 1);
+                    $tokens[] = ['type' => 'number', 'text' => $digits, 'value' => $valid ? (int) $digits : null];
+                } else {
+                    $word = $match[0];
+                    $tokens[] = ['type' => 'word', 'text' => $word, 'value' => isset($number_words[$word]) ? $number_words[$word] : null];
+                }
             }
         }
 
-        return count($values) === 1 ? $values[0] : null;
+        // Tokens del nombre de la promo y palabras disparadoras: no son relleno ni cantidad.
+        $name_tokens = preg_split('/[^\pL\pN]+/u', mb_strtolower($promo_name, 'UTF-8'), -1, PREG_SPLIT_NO_EMPTY);
+        $trigger_words = array_merge(self::STRICT_WORDS, self::SOFT_WORDS);
+
+        // Candidatos que valen como cantidad (sin repetidos) y lo que queda del mensaje sin nombre ni relleno.
+        $accepted  = [];
+        $remaining = [];
+        $count     = count($tokens);
+        foreach ($tokens as $position => $token) {
+            $previous_text = $position > 0 ? $tokens[$position - 1]['text'] : '';
+            $next_text     = $position + 1 < $count ? $tokens[$position + 1]['text'] : '';
+            $after_next    = $position + 2 < $count ? $tokens[$position + 2]['text'] : '';
+
+            // Palabras del nombre, disparadoras y relleno: se sacan para el criterio (ii).
+            if ($token['type'] === 'word' && $token['value'] === null
+                && (in_array($token['text'], $name_tokens, true) || in_array($token['text'], $trigger_words, true) || in_array($token['text'], $filler, true))) {
+                continue;
+            }
+            // Un número que es parte del nombre de la promo tampoco es cantidad.
+            if ($token['type'] === 'number' && in_array($token['text'], $name_tokens, true)) {
+                continue;
+            }
+
+            // Lo que queda; si es número válido o palabra numérica, es candidato.
+            $remaining[] = $token;
+            if ($token['value'] === null) {
+                continue;
+            }
+
+            // Descartes: unidad ajena, mes, día/fecha/hora antes.
+            $discard = in_array($next_text, $other_units, true)
+                || in_array($next_text, $months, true)
+                || ($next_text === 'de' && in_array($after_next, $months, true))
+                || in_array($previous_text, $date_before, true);
+            $token['discard'] = $discard;
+            $remaining[count($remaining) - 1] = $token;
+
+            // (i) Seguido de mix/mixes/promo/caja/unidad.
+            if (! $discard && in_array($next_text, $sale_units, true)) {
+                $accepted[$token['value']] = true;
+            }
+        }
+
+        // (ii) El mensaje queda reducido a un único número o palabra numérica, sin descartes.
+        if (count($remaining) === 1 && $remaining[0]['value'] !== null && empty($remaining[0]['discard'])) {
+            $accepted[$remaining[0]['value']] = true;
+        }
+
+        return count($accepted) === 1 ? (int) array_keys($accepted)[0] : null;
     }
 
     /**
@@ -769,7 +879,8 @@ class WhatsappAgentPromosHelper
     {
         $number = (float) $stock;
 
-        return floor($number) == $number ? (string) (int) $number : (string) $number;
+        // Entero sin decimales; con decimales, coma decimal como en el resto de los mensajes al cliente.
+        return floor($number) == $number ? (string) (int) $number : str_replace('.', ',', (string) $number);
     }
 
     /**
