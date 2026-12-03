@@ -166,7 +166,9 @@ class FacturaDeVentaHelper
             self::rechazar('Este tipo de comprobante necesita un cliente con CUIT válido. Revisá el cliente o elegí el tipo que corresponda.');
         }
         // La FCE informa a ARCA el CBU del emisor: sin CBU propio válido no se emite (ni se crea el ticket).
-        if (in_array($codigo, [201, 206, 211], true)) {
+        // Salvo que la venta tenga un intento ya numerado y sin resolver: ese sólo se consulta/concilia
+        // (no vuelve a armar opcionales) y tiene que poder resolverse aunque no haya CBU cargado.
+        if (in_array($codigo, [201, 206, 211], true) && !self::intento_incierto($venta->id)) {
             FceCbuHelper::exigir($emisor);
         }
         if ($codigo === 19 && (!$cliente || !$cliente->pais_exportacion || !$cliente->pais_exportacion->codigo_afip
@@ -306,7 +308,9 @@ class FacturaDeVentaHelper
         }
         $datos = [
             $atributos_venta, $venta->client ? $venta->client->getAttributes() : null,
-            $emisor->getAttributes(), $emisor->iva_condition->getAttributes(),
+            // El CBU/alias no forman parte de la firma: agregar esas columnas no puede invalidar los
+            // intentos pendientes firmados antes (ni cambiar el CBU después los destraba o traba).
+            array_diff_key($emisor->getAttributes(), ['cbu' => 1, 'cbu_alias' => 1]), $emisor->iva_condition->getAttributes(),
             $venta->client && $venta->client->iva_condition ? $venta->client->iva_condition->getAttributes() : null,
             (int) $tipo->codigo === 19 && $venta->client && $venta->client->pais_exportacion ? $venta->client->pais_exportacion->getAttributes() : null,
             $tipo->getAttributes(), $data, $importe, $detalle,

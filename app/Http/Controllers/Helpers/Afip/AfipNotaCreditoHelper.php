@@ -55,7 +55,7 @@ class AfipNotaCreditoHelper
         if ($this->getTipoCbte() > 200) {
             FceCbuHelper::exigir($this->afip_ticket->afip_information);
         }
-                $this->create_afip_ticket();
+        $this->create_afip_ticket();
 
         $this->notaCredito();
     }

@@ -184,6 +184,24 @@ class Fce_Usa_El_Cbu_De_La_Razon_Social_Test extends EmpresaTestCase
         $this->assertSame(self::CBU_PROPIO, $emisor->fresh()->cbu);
     }
 
+    /** Un intento pendiente firmado antes del CBU sigue pudiendo consultarse: la firma ignora el CBU. */
+    public function test_la_firma_no_depende_del_cbu_y_un_intento_pendiente_no_pide_cbu()
+    {
+        $emisor = $this->emisor();
+        $venta = $this->venta();
+        AfipTicket::create([
+            'sale_id' => $venta->id, 'afip_information_id' => $emisor->id, 'cbte_numero' => 77,
+            'afip_tipo_comprobante_id' => $this->tipo(201)->id, 'cbte_tipo' => 201,
+        ]);
+        $datos = ['sale_id' => $venta->id, 'afip_information_id' => $emisor->id,
+            'afip_tipo_comprobante_id' => $this->tipo(201)->id, 'afip_fecha_emision' => date('Y-m-d')];
+        // Sin CBU cargado: no se rechaza porque el intento ya salió con número.
+        $sin = \App\Http\Controllers\Helpers\Afip\FacturaDeVentaHelper::preparar($datos, $this->dueno->id);
+        $emisor->update(['cbu' => self::CBU_PROPIO, 'cbu_alias' => 'otro.alias']);
+        $con = \App\Http\Controllers\Helpers\Afip\FacturaDeVentaHelper::preparar($datos, $this->dueno->id);
+        $this->assertSame($sin['firma_contenido'], $con['firma_contenido']);
+    }
+
     /** CA3: el CBU de otro negocio no puede quedar escrito en el código. */
     public function test_el_cbu_fijo_no_esta_en_el_codigo()
     {
