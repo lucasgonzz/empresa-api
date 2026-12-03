@@ -273,6 +273,7 @@ class ProductionRunHelper
             'formula_amount' => (float) $linea['formula_amount'],
             'formula_unit'   => $linea['formula_unit'],
             'stock_unit'     => $etiqueta,
+            'unidad_medida_id' => $article->unidad_medida_id,
             'exact_amount'   => $exacta,
             'amount'         => $a_descontar,
             'uses_lots'      => (bool) $article->usa_lotes,

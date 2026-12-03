@@ -399,6 +399,7 @@ class FormulaHelper
             $item['article_name'] = is_null($receta->article) ? $receta->name : $receta->article->name;
             $item['inputs_count'] = count($parsed['lines']);
             $item['cost'] = $costo;
+            $item['unit_cost'] = $costo['unit_cost'];
 
             $modelos[] = $item;
         }
@@ -439,5 +440,30 @@ class FormulaHelper
         ArticleHelper::setFinalPrice($article, $user_id);
 
         return $costo;
+    }
+
+    /**
+     * Insumos de una formula tal como los lee la pantalla de edicion: articulo, cantidad y unidad
+     * de la formula, y la unidad de medida y el contenido del insumo (para mostrar "2,90 litro").
+     *
+     * @param \App\Models\Recipe $recipe
+     * @return array  [['article_id', 'name', 'formula_amount', 'formula_unit', 'unidad_medida_id', 'medida']]
+     */
+    public static function inputs_of_recipe($recipe)
+    {
+        $insumos = [];
+
+        foreach (self::parsed_from_recipe($recipe)['lines'] as $linea) {
+            $insumos[] = [
+                'article_id'       => (int) $linea['article']->id,
+                'name'             => $linea['article']->name,
+                'formula_amount'   => (float) $linea['formula_amount'],
+                'formula_unit'     => $linea['formula_unit'],
+                'unidad_medida_id' => $linea['article']->unidad_medida_id,
+                'medida'           => $linea['article']->medida,
+            ];
+        }
+
+        return $insumos;
     }
 }

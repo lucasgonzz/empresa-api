@@ -149,6 +149,11 @@ class FormulaController extends Controller
     {
         $costo = FormulaHelper::cost(FormulaHelper::parsed_from_recipe($receta), User::find($this->userId()));
 
-        return ['model' => $this->fullModel('Recipe', $receta->id), 'cost' => $costo];
+        $modelo = $this->fullModel('Recipe', $receta->id);
+
+        // Insumos con unidad de la formula y de stock, que lee la pantalla de edicion.
+        $modelo->setAttribute('inputs', FormulaHelper::inputs_of_recipe($receta));
+
+        return ['model' => $modelo, 'cost' => $costo];
     }
 }

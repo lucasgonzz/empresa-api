@@ -21,20 +21,22 @@ use InvalidArgumentException;
 class ProductionRunController extends Controller
 {
     /**
-     * Listado de ordenes del dueño, las mas nuevas primero.
+     * Listado paginado (`page`, `per_page`) de ordenes del dueño, las mas nuevas primero.
      *
+     * @param \Illuminate\Http\Request $request
      * @return \Illuminate\Http\JsonResponse  ['models' => ordenes con producto y estado].
      */
-    public function index()
+    public function index(Request $request)
     {
         $ordenes = ProductionBatch::where('user_id', $this->userId())
             ->where('is_production_run', 1)
-            ->with('article:id,name', 'production_batch_status', 'output_lot')
+            ->with('article:id,name', 'production_batch_status', 'inputs.article:id,name', 'output_lot')
             ->orderBy('run_number', 'DESC')
-            ->get();
+            ->paginate((int) $request->input('per_page', 20));
 
-        foreach ($ordenes as $orden) {
+        foreach ($ordenes->items() as $orden) {
             $orden->makeHidden(['amounts_by_status', 'amounts_by_provider']);
+            $this->sumar_lotes_a_insumos($orden);
         }
 
         return response()->json(['models' => $ordenes], 200);
@@ -162,6 +164,40 @@ class ProductionRunController extends Controller
 
         $orden->makeHidden(['amounts_by_status', 'amounts_by_provider']);
 
+        $this->sumar_lotes_a_insumos($orden);
+
         return $orden;
+    }
+
+    /**
+     * Le agrega a cada insumo de la orden `lots` = [{code, expiration_date, amount}]: los lotes de
+     * los que salio, leidos de la firma de su movimiento de stock (vacio si el insumo no usa lotes).
+     *
+     * @param \App\Models\ProductionBatch $orden  Con la relacion `inputs` cargada.
+     * @return void
+     */
+    protected function sumar_lotes_a_insumos($orden)
+    {
+        foreach ($orden->inputs as $insumo) {
+
+            $lotes = [];
+
+            if (!is_null($insumo->stock_movement_id)) {
+
+                $filas = \Illuminate\Support\Facades\DB::table('stock_movement_lots as sml')
+                    ->join('article_lots as lote', 'lote.id', '=', 'sml.article_lot_id')
+                    ->where('sml.stock_movement_id', $insumo->stock_movement_id)
+                    ->where('sml.amount', '<', 0)
+                    ->orderBy('sml.id')
+                    ->select('lote.code', 'lote.expiration_date', 'sml.amount')
+                    ->get();
+
+                foreach ($filas as $fila) {
+                    $lotes[] = ['code' => $fila->code, 'expiration_date' => $fila->expiration_date, 'amount' => abs((float) $fila->amount)];
+                }
+            }
+
+            $insumo->setAttribute('lots', $lotes);
+        }
     }
 }
