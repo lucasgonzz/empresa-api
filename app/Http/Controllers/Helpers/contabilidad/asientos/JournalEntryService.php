@@ -45,6 +45,8 @@ class JournalEntryService
         'movimiento_cajas'            => CashMovementEntryGenerator::class,
         'movimiento_entre_cajas'      => CashTransferEntryGenerator::class,
         'delivery_notes'              => DeliveryNoteEntryGenerator::class,
+        'fixed_asset_depreciation_runs' => \App\Http\Controllers\Helpers\contabilidad\asientos\generators\FixedAssetDepreciationEntryGenerator::class,
+        'fixed_assets'                => \App\Http\Controllers\Helpers\contabilidad\asientos\generators\FixedAssetDisposalEntryGenerator::class,
     ];
 
     /**
@@ -344,6 +346,7 @@ class JournalEntryService
                 'role'                  => $line->role,
                 'reference_type'        => $line->reference_type,
                 'reference_id'          => $line->reference_id,
+                'cost_center_id'        => $line->cost_center_id,
                 'debit'                 => (float) $line->credit,
                 'credit'                => (float) $line->debit,
                 'currency_id'           => $line->currency_id,
@@ -420,6 +423,7 @@ class JournalEntryService
                 'role'                  => isset($line['role']) ? $line['role'] : null,
                 'reference_type'        => isset($line['reference_type']) ? $line['reference_type'] : null,
                 'reference_id'          => isset($line['reference_id']) ? $line['reference_id'] : null,
+                'cost_center_id'        => isset($line['cost_center_id']) ? $line['cost_center_id'] : null,
                 'currency_id'           => isset($line['currency_id']) ? $line['currency_id'] : null,
                 'exchange_rate'         => isset($line['exchange_rate']) ? $line['exchange_rate'] : null,
                 'currency_amount'       => isset($line['currency_amount']) ? $line['currency_amount'] : null,

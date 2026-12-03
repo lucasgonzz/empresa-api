@@ -54,6 +54,9 @@ class DeliveryNotePdf extends fpdf {
 		$this->is_sample = $delivery_note->type === 'sample';
 		$this->with_prices = $with_prices && !$this->is_sample;
 		$this->user = User::find($delivery_note->user_id);
+		// Total acumulado de los renglones: se inicializa acá para que total() nunca lea una
+		// propiedad sin asignar (items() la vuelve a poner en 0 antes de sumar).
+		$this->total_amount = 0;
 
 		$this->AddPage();
 		$this->items();

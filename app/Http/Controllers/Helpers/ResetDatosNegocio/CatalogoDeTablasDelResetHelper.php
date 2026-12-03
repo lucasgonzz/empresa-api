@@ -60,9 +60,13 @@ class CatalogoDeTablasDelResetHelper
         'delivery_notes', 'delivery_note_items',
         // FCE MiPyME con seguimiento (extension fce_mipyme): el seguimiento y su historial son datos de negocio.
         'fce_trackings', 'fce_tracking_events',
+        // Bienes de uso (d2): bienes, cuotas de amortizacion y corridas son datos de negocio.
+        'fixed_assets', 'fixed_asset_depreciations', 'fixed_asset_depreciation_runs',
         // Contabilidad por partida doble (extension contabilidad): asientos, bandeja de eventos y la configuracion
         // (marcas de agua, cierre, numeracion) son datos de negocio; el plan de cuentas y sus roles se conservan abajo.
         'journal_entries', 'journal_entry_lines', 'accounting_events', 'accounting_settings',
+        // Centros de costo: la distribucion de gastos y compras es dato de negocio.
+        'cost_center_allocations',
         // Libros de IVA y cierre de ejercicio (b2): los datos fiscales del libro de compras, los ejercicios y el historial
         // de cierres y reaperturas son datos contables del negocio.
         'accounting_vat_book_documents', 'accounting_fiscal_years', 'accounting_period_logs',
@@ -144,6 +148,10 @@ class CatalogoDeTablasDelResetHelper
         'accounting_accounts', 'accounting_account_roles',
         // API de datos para tableros: las claves son del dueño (configuracion, se conservan); su uso es dato.
         'data_api_keys',
+        // Bienes de uso (d2): los rubros son configuracion del dueño.
+        'fixed_asset_categories',
+        // Centros de costo: los centros son configuracion del dueño (las imputaciones se vacian, ver TABLAS_A_VACIAR).
+        'cost_centers',
         'acceso_soporte_tokens', 'addresses', 'afip_information', 'afip_selected_payment_methods', 'afip_tipo_comprobantes',
         'agente_contexto_archivos', 'agente_contexto_revisiones', 'ai_conocimiento_del_negocio', 'article_pdf_observations', 'article_pdfs',
         'article_price_type_groups', 'article_property_types', 'article_property_values', 'article_ticket_designs',

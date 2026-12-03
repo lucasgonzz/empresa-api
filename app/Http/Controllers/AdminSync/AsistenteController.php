@@ -160,6 +160,84 @@ class AsistenteController extends Controller
 
         $dueno = AsistenteCanalHelper::dueno();
 
+        // La ruta del dueño siempre corre el turno como el dueño: ningún campo del request cambia la persona.
+        return $this->recibir_turno($request, $dueno, $dueno);
+    }
+
+    /**
+     * POST admin-sync/asistente/empleados/mensajes  (multipart/form-data)
+     *
+     * Misión asistente-empleados (3/12/2026, §D3/§D4 del plan). El turno de un EMPLEADO del comercio
+     * hablando por WhatsApp: mismos campos que `mensajes()` más `empresa_user_id` (el id del `User`
+     * empleado), obligatorio.
+     *
+     * 🔴 RUTA NUEVA A PROPÓSITO. Un campo opcional en `asistente/mensajes` lo ignoraría un empresa
+     * viejo y correría el turno COMO EL DUEÑO, abriéndole todo el negocio al empleado. Con una ruta
+     * nueva, el empresa viejo contesta 404 y nunca corre el turno.
+     *
+     * Con un `empresa_user_id` que no es un empleado de ESTE dueño (ausente, cero, inexistente, el
+     * mismo dueño u otro comercio de la base) contesta 422 `empleado_invalido` sin crear nada.
+     *
+     * @param  Request  $request
+     * @return JsonResponse  202 · 401 sin clave · 403 sin extensión · 409 sin dueño resuelto · 422 empleado_invalido o validación
+     */
+    public function mensajes_de_empleado(Request $request): JsonResponse
+    {
+        $rechazo = $this->rechazo_de_acceso($request);
+
+        if (!is_null($rechazo)) {
+
+            return $rechazo;
+        }
+
+        $dueno = AsistenteCanalHelper::dueno();
+
+        /** Id pedido por el admin: entero positivo o 0 si falta o no es un número. */
+        $empleado_id = (int) $request->input('empresa_user_id');
+
+        /** El empleado, sólo si existe y cuelga de ESTE dueño. */
+        $empleado = $empleado_id > 0 ? User::find($empleado_id) : null;
+
+        if (is_null($empleado) || (int) $empleado->owner_id !== (int) $dueno->id) {
+
+            return response()->json([
+                'code'    => 'empleado_invalido',
+                'message' => 'El usuario no es un empleado de este comercio.',
+            ], 422);
+        }
+
+        /** Respuesta del turno, corrido con el empleado como persona. */
+        $respuesta = $this->recibir_turno($request, $dueno, $empleado);
+
+        /*
+         * El 202 de esta ruta devuelve además el id del empleado (contrato §12.2), para que el admin
+         * confirme a quién atendió. Las demás respuestas (409, 422) quedan tal cual.
+         */
+        if ($respuesta->getStatusCode() === 202) {
+
+            $datos = $respuesta->getData(true);
+            $datos['empresa_user_id'] = (int) $empleado->id;
+
+            return response()->json($datos, 202);
+        }
+
+        return $respuesta;
+    }
+
+    /**
+     * El cuerpo del turno de WhatsApp, compartido por el dueño y por un empleado.
+     *
+     * `$dueno` pone el negocio (datos, plan, tope, extensión y credenciales) y `$persona` es quien
+     * habla: su hilo, su idempotencia y su `auth_user_id`. Con `$persona = $dueno` es exactamente el
+     * comportamiento de siempre.
+     *
+     * @param  Request  $request
+     * @param  \App\Models\User  $dueno  Dueño del comercio.
+     * @param  \App\Models\User  $persona  Quien escribe (el dueño o uno de sus empleados).
+     * @return JsonResponse
+     */
+    protected function recibir_turno(Request $request, User $dueno, User $persona): JsonResponse
+    {
         /*
          * Misión asistente-aviso-escaneo-factura (16/10/2026): el admin nuevo anuncia en CADA mensaje
          * que consulta los avisos (`avisos = 1`) y con qué URL se abre el sistema de este cliente
@@ -215,7 +293,7 @@ class AsistenteController extends Controller
          * segundo job y un SEGUNDO WhatsApp con la misma respuesta. Se devuelven los ids de la
          * primera vez, que es lo que el admin necesita para seguir con su polling.
          */
-        $ya_estaba = $this->mensaje_ya_recibido($dueno, $whatsapp_message_id);
+        $ya_estaba = $this->mensaje_ya_recibido($dueno, $persona, $whatsapp_message_id);
 
         if (!is_null($ya_estaba)) {
 
@@ -246,12 +324,12 @@ class AsistenteController extends Controller
         $texto_del_tema = ($sin_transcribir || $supero_el_tope) ? '' : $texto;
 
         $cita = (int) $request->input('ai_conversation_id');
-        $seleccionada = AsistenteCanalHelper::elegir_conversacion($dueno, $cita, $texto_del_tema);
+        $seleccionada = AsistenteCanalHelper::elegir_conversacion($dueno, $cita, $texto_del_tema, $persona);
 
-        $turno = DB::transaction(function () use ($dueno, $cita, $seleccionada, $whatsapp_message_id, $texto, $tipo, $imagenes) {
+        $turno = DB::transaction(function () use ($dueno, $persona, $cita, $seleccionada, $whatsapp_message_id, $texto, $tipo, $imagenes) {
             // Dos reintentos simultáneos del mismo wamid comparten esta reserva del dueño.
             User::whereKey($dueno->id)->lockForUpdate()->firstOrFail();
-            $existente = $this->mensaje_ya_recibido($dueno, $whatsapp_message_id);
+            $existente = $this->mensaje_ya_recibido($dueno, $persona, $whatsapp_message_id);
             if ($existente) {
                 return $this->respuesta_del_turno($existente);
             }
@@ -279,14 +357,14 @@ class AsistenteController extends Controller
             $es_la_citada = $conversation && $cita > 0 && $cita === (int) $conversation->id;
 
             if (!$es_la_citada) {
-                $de_la_rafaga = AsistenteCanalHelper::conversacion_de_la_rafaga($dueno);
+                $de_la_rafaga = AsistenteCanalHelper::conversacion_de_la_rafaga($dueno, $persona);
 
                 if ($de_la_rafaga && (!$conversation || (int) $de_la_rafaga->id !== (int) $conversation->id)) {
                     $conversation = $de_la_rafaga;
                 }
             }
             if (!$conversation || $conversation->sistema_exclusivo_at !== null) {
-                $conversation = AsistenteCanalHelper::nueva_conversacion($dueno);
+                $conversation = AsistenteCanalHelper::nueva_conversacion($dueno, $persona);
             }
 
             return $this->guardar_turno($dueno, $conversation, $whatsapp_message_id, $texto, $tipo, $imagenes);
@@ -487,10 +565,11 @@ class AsistenteController extends Controller
      * simplemente no tiene idempotencia (mejor eso que colapsar dos mensajes distintos en uno).
      *
      * @param  \App\Models\User  $dueno
+     * @param  \App\Models\User  $persona  Quien escribió: el dueño o un empleado (misión asistente-empleados).
      * @param  string|null  $whatsapp_message_id
      * @return \App\Models\AiMessage|null
      */
-    protected function mensaje_ya_recibido($dueno, $whatsapp_message_id)
+    protected function mensaje_ya_recibido($dueno, $persona, $whatsapp_message_id)
     {
         if (is_null($whatsapp_message_id)) {
 
@@ -499,11 +578,11 @@ class AsistenteController extends Controller
 
         return AiMessage::where('ai_messages.whatsapp_message_id', $whatsapp_message_id)
                         ->where('ai_messages.rol', 'assistant')
-                        ->whereIn('ai_messages.ai_conversation_id', function ($query) use ($dueno) {
+                        ->whereIn('ai_messages.ai_conversation_id', function ($query) use ($dueno, $persona) {
                             $query->select('id')
                                     ->from('ai_conversations')
                                     ->where('user_id', $dueno->id)
-                                    ->where('auth_user_id', $dueno->id);
+                                    ->where('auth_user_id', $persona->id);
                         })
                         ->orderBy('ai_messages.id')
                         ->first();
@@ -661,13 +740,22 @@ class AsistenteController extends Controller
         return response()->json(['ok' => true]);
     }
 
+    /**
+     * El mensaje de WhatsApp del negocio del dueño con ese id, de cualquier persona del comercio.
+     *
+     * Misión asistente-empleados: ya no exige `auth_user_id = dueño`, así el admin puede hacer polling
+     * y liberar la entrega del mensaje de un empleado. Sigue acotado al negocio (`user_id = dueño`).
+     *
+     * @param  mixed  $id
+     * @return \App\Models\AiMessage|null
+     */
     private function mensaje_de_whatsapp_del_dueno($id): ?AiMessage
     {
         $dueno = AsistenteCanalHelper::dueno();
 
         return AiMessage::whereKey((int) $id)->where('canal', AiMessage::CANAL_WHATSAPP)
             ->whereHas('conversation', function ($consulta) use ($dueno) {
-                $consulta->where('user_id', $dueno->id)->where('auth_user_id', $dueno->id);
+                $consulta->where('user_id', $dueno->id);
             })->first();
     }
 

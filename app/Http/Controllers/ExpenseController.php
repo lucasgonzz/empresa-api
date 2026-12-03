@@ -9,6 +9,7 @@ use App\Http\Controllers\Helpers\ChequeHelper;
 use App\Http\Controllers\Helpers\currentAcount\CurrentAcountCajaHelper;
 use App\Http\Controllers\Helpers\expense\ExpenseCajaHelper;
 use App\Http\Controllers\Helpers\expense\ExpenseHelper;
+use App\Http\Controllers\Helpers\cost_centers\CostCenterAllocationHelper;
 use App\Models\Expense;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -107,6 +108,14 @@ class ExpenseController extends Controller
 
     public function store(Request $request) {
 
+        // Centros de costo (d1): con la clave `cost_center_allocations` el alta/edición corre dentro de una
+        // transacción que valida y guarda la distribución (sin la clave este bloque no ejecuta nada).
+        if (CostCenterAllocationHelper::applies($request)) {
+            return CostCenterAllocationHelper::run_wrapped($request, 'expense', $this->userId(), function () use ($request) {
+                return $this->store($request);
+            });
+        }
+
         /*
          * El alta en sí (transacción, desglose de métodos de pago, movimientos de caja) vive en
          * ExpenseHelper::crear() desde la misión agenda-tareas-calendario (14/9/2026), porque la
@@ -187,6 +196,14 @@ class ExpenseController extends Controller
     }
 
     public function update(Request $request, $id) {
+
+        // Centros de costo (d1): con la clave `cost_center_allocations` el alta/edición corre dentro de una
+        // transacción que valida y guarda la distribución (sin la clave este bloque no ejecuta nada).
+        if (CostCenterAllocationHelper::applies($request)) {
+            return CostCenterAllocationHelper::run_wrapped($request, 'expense', $this->userId(), function () use ($request, $id) {
+                return $this->update($request, $id);
+            }, $id);
+        }
         return DB::transaction(function () use ($request, $id) {
             $model = Expense::find($id);
             $model->expense_concept_id                    = $request->expense_concept_id;

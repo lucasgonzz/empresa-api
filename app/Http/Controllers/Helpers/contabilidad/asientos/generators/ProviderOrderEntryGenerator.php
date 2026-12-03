@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Helpers\contabilidad\asientos\generators;
 
 use App\Http\Controllers\Helpers\contabilidad\asientos\EntryDraft;
 use App\Http\Controllers\Helpers\contabilidad\asientos\PaymentRowsResolver;
+use App\Http\Controllers\Helpers\cost_centers\CostCenterAllocationHelper;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -42,7 +43,20 @@ class ProviderOrderEntryGenerator
 
         $draft = new EntryDraft(PaymentRowsResolver::date_of($order->created_at), 'Compra N° '.$number);
 
-        $draft->add_line('inventory', $total, 0);
+        $cost_center_parts = (isset($order->cost_center_allocated) && (int) $order->cost_center_allocated === 1)
+            ? CostCenterAllocationHelper::split($total, CostCenterAllocationHelper::shares('provider_order', $order->id))
+            : [];
+
+        if (count($cost_center_parts) > 0) {
+
+            // Centros de costo (d1): Mercaderias se abre por centro; Proveedores queda entera, sin centro.
+            foreach ($cost_center_parts as $part) {
+                $draft->add_line('inventory', $part['amount'], 0, null, null, $part['cost_center_id']);
+            }
+
+        } else {
+            $draft->add_line('inventory', $total, 0);
+        }
         if ((int) $order->generate_current_acount === 1) {
 
             // En moneda extranjera la linea referencia la cuenta corriente y guarda moneda y cotizacion:

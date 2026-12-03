@@ -57,8 +57,8 @@ class Seeders_permisos_y_reset_Test extends ContabilidadTestCase
 
         $padron = ExtencionEmpresaDescriptionSeeder::padron();
 
-        // Union de seis misiones: el padron suma formulas_produccion, contabilidad, remitos_entregas, fce_mipyme, aviso_precio_compras y api_datos (104).
-        $this->assertCount(104, $padron, 'El padron suma formulas_produccion, contabilidad, remitos_entregas, fce_mipyme, aviso_precio_compras y api_datos a las 98 anteriores.');
+        // Union de siete misiones: el padron suma formulas_produccion, contabilidad, remitos_entregas, fce_mipyme, aviso_precio_compras y bienes_de_uso y centros_de_costo (106).
+        $this->assertCount(106, $padron, 'El padron suma formulas_produccion, contabilidad, remitos_entregas, fce_mipyme, aviso_precio_compras y bienes_de_uso y centros_de_costo a las 98 anteriores.');
 
         $entrada = null;
 

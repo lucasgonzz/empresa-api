@@ -139,6 +139,13 @@ class ExtencionEmpresaDescriptionSeeder extends Seeder
                 'description' => ExtencionApiDatosSeeder::DESCRIPCION,
             ],
             [
+                // Misión centros-de-costo (d1): la descripción vive en el seeder standalone.
+                'slug'        => 'centros_de_costo',
+                'modulo'      => 'Contabilidad',
+                'en_desuso'   => false,
+                'description' => ExtencionCentrosDeCostoSeeder::DESCRIPCION,
+            ],
+            [
                 // Misión aviso-precio-compras (f1): la descripción vive en el seeder standalone.
                 'slug'        => 'aviso_precio_compras',
                 'modulo'      => 'Compras y proveedores',
@@ -151,6 +158,13 @@ class ExtencionEmpresaDescriptionSeeder extends Seeder
                 'modulo'      => 'Ventas y comprobantes',
                 'en_desuso'   => false,
                 'description' => ExtencionFceMipymeSeeder::DESCRIPCION,
+            ],
+            [
+                // Misión bienes-de-uso (d2): la descripción vive en el seeder standalone.
+                'slug'        => 'bienes_de_uso',
+                'modulo'      => 'Contabilidad',
+                'en_desuso'   => false,
+                'description' => ExtencionBienesDeUsoSeeder::DESCRIPCION,
             ],
             [
                 // Misión remitos-entregas (a3a): la descripción vive en el seeder standalone.

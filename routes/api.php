@@ -1638,6 +1638,17 @@ Route::middleware(['auth:sanctum', 'check_extencion_empresa:lotes_vencimientos']
     Route::put('article-lots/{id}', 'ArticleLotController@update');
 });
 
+// Centros de costo (mision centros-de-costo, d1): gateados por Sanctum + la extension 'centros_de_costo'
+// (ver ExtencionCentrosDeCostoSeeder). Las rutas fijas van antes de `{id}`.
+Route::middleware(['auth:sanctum', 'check_extencion_empresa:centros_de_costo'])->group(function () {
+    Route::get('cost-center-report', 'CostCenterController@report');
+    Route::get('cost-center-allocations/{tipo}/{id}', 'CostCenterController@allocations');
+    Route::get('cost-center', 'CostCenterController@index');
+    Route::post('cost-center', 'CostCenterController@store');
+    Route::put('cost-center/{id}', 'CostCenterController@update');
+    Route::delete('cost-center/{id}', 'CostCenterController@destroy');
+});
+
 // Contabilidad por partida doble (mision contabilidad-nucleo, b1), gateada por Sanctum + la extension
 // 'contabilidad' (ver ExtencionContabilidadSeeder). Las rutas fijas van antes de `{id}`.
 Route::middleware(['auth:sanctum', 'check_extencion_empresa:contabilidad'])->prefix('contabilidad')->group(function () {
@@ -1666,12 +1677,34 @@ Route::middleware(['auth:sanctum', 'check_extencion_empresa:contabilidad'])->pre
     Route::get('posicion-iva', 'AccountingVatBookController@position');
     // Estados contables y ejercicios (mision contabilidad-libros-cierre, b2).
     Route::get('estado-de-resultados', 'AccountingStatementController@income');
+    // Resultados por centro de costo (mision centros-de-costo, d1): pide ademas la extension de centros.
+    Route::get('resultados-por-centro', 'AccountingStatementController@results_by_cost_center')->middleware('check_extencion_empresa:centros_de_costo');
     Route::get('balance', 'AccountingStatementController@balance');
     Route::get('ejercicios', 'AccountingFiscalYearController@index');
     Route::put('ejercicios/{id}', 'AccountingFiscalYearController@update');
     Route::get('ejercicios/{id}/vista-previa', 'AccountingFiscalYearController@preview');
     Route::post('ejercicios/{id}/cerrar', 'AccountingFiscalYearController@close');
     Route::post('ejercicios/{id}/reabrir', 'AccountingFiscalYearController@reopen');
+});
+
+// Bienes de uso y amortizaciones (mision bienes-de-uso, d2), gateado por Sanctum + la extension 'bienes_de_uso'
+// (ver ExtencionBienesDeUsoSeeder). Las rutas fijas (settings, categories, depreciate) van antes de `{id}`.
+Route::middleware(['auth:sanctum', 'check_extencion_empresa:bienes_de_uso'])->prefix('fixed-assets')->group(function () {
+    Route::get('/', 'FixedAssetController@index');
+    Route::post('/', 'FixedAssetController@store');
+    Route::post('depreciate', 'FixedAssetController@depreciate');
+    Route::get('settings', 'FixedAssetController@settings');
+    Route::put('settings', 'FixedAssetController@update_settings');
+    Route::get('categories', 'FixedAssetCategoryController@index');
+    Route::post('categories', 'FixedAssetCategoryController@store');
+    Route::put('categories/{id}', 'FixedAssetCategoryController@update');
+    Route::delete('categories/{id}', 'FixedAssetCategoryController@destroy');
+    Route::get('{id}', 'FixedAssetController@show');
+    Route::put('{id}', 'FixedAssetController@update');
+    Route::delete('{id}', 'FixedAssetController@destroy');
+    Route::get('{id}/disposal-preview', 'FixedAssetController@disposal_preview');
+    Route::post('{id}/dispose', 'FixedAssetController@dispose');
+    Route::post('{id}/undo-disposal', 'FixedAssetController@undo_disposal');
 });
 
 // Formulas y produccion (mision formulas-produccion-lotes, a2a), gateado por Sanctum + la extension
@@ -1975,6 +2008,9 @@ Route::middleware('admin.api.key')
         // carga compras, gastos y pagos y no puede quedar abierto. Y el gate de la extensión
         // agentes_ia va a mano, porque admin-sync no pasa por auth:sanctum.
         Route::post('asistente/mensajes', 'AdminSync\\AsistenteController@mensajes');
+        // Misión asistente-empleados (3/12/2026): el turno de un EMPLEADO del comercio por WhatsApp. Ruta
+        // NUEVA a propósito: un empresa viejo contesta 404 y nunca corre el turno como el dueño.
+        Route::post('asistente/empleados/mensajes', 'AdminSync\\AsistenteController@mensajes_de_empleado');
         Route::get('asistente/disponibilidad', 'AdminSync\\AsistenteController@disponibilidad');
         Route::get('asistente/mensajes/{id}', 'AdminSync\\AsistenteController@mostrar_mensaje');
         Route::post('asistente/mensajes/{id}/liberar-entrega', 'AdminSync\\AsistenteController@liberar_entrega');

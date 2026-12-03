@@ -98,6 +98,16 @@ class MigracionesIdempotentesTest extends TestCase
             '2026_12_07_100000_create_data_api_keys_table',
             '2026_12_07_100100_create_data_api_requests_table',
             '2026_12_07_100200_add_data_api_indexes',
+            // Mision bienes-de-uso (d2): todas con guardas hasTable/hasColumn.
+            '2026_12_07_100000_create_fixed_asset_categories_table',
+            '2026_12_07_100100_create_fixed_assets_table',
+            '2026_12_07_100200_create_fixed_asset_depreciation_runs_table',
+            '2026_12_07_100300_create_fixed_asset_depreciations_table',
+            '2026_12_07_100400_add_fixed_asset_entry_frequency_to_users_table',
+            // Mision centros-de-costo (d1): las tres con guardas hasTable/hasColumn.
+            '2026_12_07_100000_create_cost_centers_table',
+            '2026_12_07_100100_create_cost_center_allocations_table',
+            '2026_12_07_100200_add_cost_center_allocated_to_expenses_and_provider_orders',
         ];
 
         $casos = [];

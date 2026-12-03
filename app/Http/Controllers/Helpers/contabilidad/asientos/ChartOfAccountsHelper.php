@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Helpers\contabilidad\asientos;
 
+use App\Http\Controllers\Helpers\fixed_assets\FixedAssetAccountsHelper;
 use App\Models\AccountingAccount;
 use App\Models\AccountingAccountRole;
 use App\Models\Caja;
@@ -240,6 +241,11 @@ class ChartOfAccountsHelper
         // La cuenta de muestras (remitos, a3a) tambien nace la primera vez que hace falta: no esta en el plan base.
         if (!isset($map[$key]) && $role === 'samples') {
             return self::create_samples_account($owner_id);
+        }
+
+        // Las cuentas de bienes de uso (mision bienes-de-uso, d2) tambien nacen la primera vez que hacen falta.
+        if (!isset($map[$key]) && in_array($role, FixedAssetAccountsHelper::ROLES, true)) {
+            return FixedAssetAccountsHelper::create_default_account($owner_id, $role);
         }
 
         if (!isset($map[$key])) {
@@ -542,6 +548,11 @@ class ChartOfAccountsHelper
         $cajas = Caja::where('user_id', $owner_id)->pluck('name', 'id')->all();
         $concepts = ExpenseConcept::where('user_id', $owner_id)->pluck('name', 'id')->all();
 
+        // Rubros de bienes de uso: solo se consultan si alguna fila los referencia.
+        $categories = $models->contains('reference_type', FixedAssetAccountsHelper::REFERENCE_TYPE)
+            ? \App\Models\FixedAssetCategory::where('user_id', $owner_id)->pluck('name', 'id')->all()
+            : [];
+
         foreach ($models as $model) {
 
             $name = null;
@@ -550,6 +561,9 @@ class ChartOfAccountsHelper
                 $name = $cajas[$model->reference_id];
             } elseif ($model->reference_type === 'expense_concept' && isset($concepts[$model->reference_id])) {
                 $name = $concepts[$model->reference_id];
+            }
+            elseif ($model->reference_type === FixedAssetAccountsHelper::REFERENCE_TYPE && isset($categories[$model->reference_id])) {
+                $name = $categories[$model->reference_id];
             }
 
             $model->setAttribute('reference_name', $name);

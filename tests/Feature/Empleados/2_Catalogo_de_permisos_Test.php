@@ -197,6 +197,11 @@ class Catalogo_de_permisos_Test extends EmpresaTestCase
         'contabilidad.editar',
         // Mision remitos-entregas (a3a): permiso nuevo para emitir remitos de muestra.
         'remitos.muestras',
+        // Mision bienes-de-uso (d2): permisos nuevos de la extension de bienes de uso y amortizaciones.
+        'bienes_uso.index',
+        'bienes_uso.editar',
+        // Mision centros-de-costo (d1): permiso nuevo de la extension de centros de costo.
+        'centros_de_costo.index',
     ];
 
     protected function setUp(): void

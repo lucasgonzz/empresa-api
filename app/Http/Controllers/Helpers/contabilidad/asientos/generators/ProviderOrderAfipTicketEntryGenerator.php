@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Helpers\contabilidad\asientos\generators;
 
 use App\Http\Controllers\Helpers\contabilidad\asientos\EntryDraft;
 use App\Http\Controllers\Helpers\contabilidad\asientos\PaymentRowsResolver;
+use App\Http\Controllers\Helpers\cost_centers\CostCenterAllocationHelper;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -60,7 +61,23 @@ class ProviderOrderAfipTicketEntryGenerator
         $draft->add_line('vat_input', $vat, 0);
         $draft->add_line('vat_perceptions', $vat_perception, 0);
         $draft->add_line('iibb_perceptions', $iibb_perception, 0);
-        $draft->add_line('inventory', 0, $vat + $vat_perception + $iibb_perception);
+
+        $inventory_out = round($vat + $vat_perception + $iibb_perception, 2);
+
+        $cost_center_parts = (isset($order->cost_center_allocated) && (int) $order->cost_center_allocated === 1)
+            ? CostCenterAllocationHelper::split($inventory_out, CostCenterAllocationHelper::shares('provider_order', $order->id))
+            : [];
+
+        if (count($cost_center_parts) > 0) {
+
+            // Centros de costo (d1): lo que sale de Mercaderias (IVA y percepciones) se abre con los mismos shares de la compra.
+            foreach ($cost_center_parts as $part) {
+                $draft->add_line('inventory', 0, $part['amount'], null, null, $part['cost_center_id']);
+            }
+
+        } else {
+            $draft->add_line('inventory', 0, $vat + $vat_perception + $iibb_perception);
+        }
 
         return $draft;
     }
