@@ -126,7 +126,7 @@ class WhatsappAgentPromosHelper
             if ($on) {
                 // Prendida: el modo se hereda de los últimos bloques entrantes (el flujo «¿mix?» → «¿cuál?» →
                 // «el de Ernesto» → «¿cuántos?» → «4» pierde la disparadora a los dos mensajes).
-                $mode = self::inherited_mode($history, (int) $user_id);
+                $mode = self::inherited_mode($history);
                 $from_previous = ($mode !== '');
             } else {
                 $previous_incoming = self::previous_exchange_text($history, true);
@@ -562,16 +562,15 @@ class WhatsappAgentPromosHelper
      *
      * 🔴 La herencia más allá del bloque entrante inmediato anterior sólo vale mientras la charla SIGUE sobre mixes:
      * el último bloque saliente (el que está justo antes del pendiente) tiene que contener una palabra disparadora
-     * (mix, combo, promo…) o una palabra del nombre de alguna promo del negocio. Si no, el cliente ya cambió de tema
+     * entera (mix, mixes, combo, combos, promo, promos). Las palabras del nombre de las promos no cuentan. Si no, el cliente ya cambió de tema
      * («Ninguno por ahora, gracias» → «Hola de nuevo» → «¿Me recomendás un tinto?») y la consulta normal conserva el
      * catálogo habitual: sin bloque NONE y sin filtrar artículos. El bloque inmediato anterior hereda como siempre.
      *
      * @param \Illuminate\Support\Collection $history Mensajes del chat en orden cronológico.
-     * @param int                            $user_id Dueño del chat (para leer los nombres de sus promos).
      *
      * @return string 'strict' | 'soft' | '' si ninguno dispara o la charla ya no es sobre mixes.
      */
-    protected static function inherited_mode($history, int $user_id): string
+    protected static function inherited_mode($history): string
     {
         $index = $history->count() - 1;
 
@@ -614,7 +613,7 @@ class WhatsappAgentPromosHelper
             // El bloque inmediato anterior hereda como siempre; los más lejanos, sólo si la charla sigue sobre mixes.
             if ($blocks_seen > 1) {
                 if ($still_about_mixes === null) {
-                    $still_about_mixes = self::text_is_about_mixes((string) $last_out_text, $user_id);
+                    $still_about_mixes = self::text_is_about_mixes((string) $last_out_text);
                 }
                 if (! $still_about_mixes) {
                     return '';
@@ -628,29 +627,20 @@ class WhatsappAgentPromosHelper
     }
 
     /**
-     * true si un texto (el último mensaje del agente) habla de mixes: trae una palabra disparadora (mix, combo, promo…)
-     * o una palabra del nombre de alguna promo de vinoteca del negocio.
+     * true si un texto (el último mensaje del agente) habla de mixes: trae una palabra DISPARADORA entera (mix, mixes,
+     * combo, combos, promo, promos…), con la misma normalización que `mode_of_text`.
      *
-     * @param string $text    Texto del último bloque saliente.
-     * @param int    $user_id Dueño del chat (aislamiento entre negocios).
+     * 🔴 NO se miran las palabras del nombre de las promos: incluyen marcas que comparten los vinos sueltos («Catena»,
+     * «Zapata», «Ernesto») y palabras vacías («de», «vinos»), así que un agente que habla de vinos sueltos o saluda
+     * pasaría por «charla sobre mixes» y arrastraría la capa a una consulta normal.
+     *
+     * @param string $text Texto del último bloque saliente.
      *
      * @return bool
      */
-    protected static function text_is_about_mixes(string $text, int $user_id): bool
+    protected static function text_is_about_mixes(string $text): bool
     {
-        if ($text === '') {
-            return false;
-        }
-
-        // Disparadora (mix/mixes/combo/combos o promo/promos/promocion/promociones).
-        if (self::mode_of_text($text) !== '') {
-            return true;
-        }
-
-        // Palabra de alguna promo del negocio («Ernesto», «Zapata»…).
-        $name_tokens = self::promo_name_tokens([], $user_id, true, false);
-
-        return ! empty($name_tokens) && self::has_word_of($text, $name_tokens);
+        return $text !== '' && self::mode_of_text($text) !== '';
     }
 
     /**
