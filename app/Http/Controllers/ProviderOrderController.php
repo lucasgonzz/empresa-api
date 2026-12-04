@@ -7,6 +7,7 @@ use App\Http\Controllers\CommonLaravel\Helpers\ImportHelper;
 use App\Http\Controllers\CommonLaravel\ImageController;
 use App\Http\Controllers\Helpers\BackgroundProcessHelper;
 use App\Http\Controllers\Helpers\ChequeHelper;
+use App\Http\Controllers\Helpers\import_dispatches\ImportDispatchHelper;
 use App\Http\Controllers\Helpers\import\article\ImportFailureHandler;
 use App\Http\Controllers\Helpers\ProviderOrderHelper;
 use App\Http\Controllers\Helpers\SaleHelper;
@@ -334,6 +335,13 @@ class ProviderOrderController extends Controller
             return $no_es_del_dueno;
         }
 
+        // Importaciones (d3): la compra que genero un despacho se modifica desde Proveedores -> Importaciones.
+        $guarda_del_despacho = ImportDispatchHelper::guard_message_for_order($id);
+
+        if (!is_null($guarda_del_despacho)) {
+            return response()->json(['message' => $guarda_del_despacho], 422);
+        }
+
         $cuerpo_ajeno = $this->cuerpo_ajeno_o_404($request, ProviderOrder::where('id', $id)->value('provider_id'));
 
         if (!is_null($cuerpo_ajeno)) {
@@ -441,6 +449,13 @@ class ProviderOrderController extends Controller
 
         if (!is_null($no_es_del_dueno)) {
             return $no_es_del_dueno;
+        }
+
+        // Importaciones (d3): la compra que genero un despacho se borra desde Proveedores -> Importaciones.
+        $guarda_del_despacho = ImportDispatchHelper::guard_message_for_order($id);
+
+        if (!is_null($guarda_del_despacho)) {
+            return response()->json(['message' => $guarda_del_despacho], 422);
         }
 
         $model = ProviderOrder::find((int) $id);

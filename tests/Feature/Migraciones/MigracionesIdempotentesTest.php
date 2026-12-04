@@ -108,6 +108,14 @@ class MigracionesIdempotentesTest extends TestCase
             '2026_12_07_100000_create_cost_centers_table',
             '2026_12_07_100100_create_cost_center_allocations_table',
             '2026_12_07_100200_add_cost_center_allocated_to_expenses_and_provider_orders',
+            // Mision importaciones-despachos (d3): las cinco con guardas hasTable/hasColumn.
+            '2026_12_08_120000_create_import_dispatches_table',
+            '2026_12_08_120100_create_import_dispatch_items_table',
+            '2026_12_08_120200_create_import_dispatch_costs_table',
+            '2026_12_08_120300_create_import_dispatch_settlements_table',
+            '2026_12_08_120400_add_import_dispatch_id_to_provider_orders_table',
+            // Ronda 2: tipo de cambio propio de cada gasto del despacho (con guarda hasColumn).
+            '2026_12_08_120500_add_exchange_rate_to_import_dispatch_costs_table',
             // Mision produccion-desde-pedidos (a2b): las tres con guardas hasTable/hasColumn.
             '2026_12_08_150000_add_cost_follows_formula_to_recipes_table',
             '2026_12_08_150100_add_planning_columns_to_production_batches_table',

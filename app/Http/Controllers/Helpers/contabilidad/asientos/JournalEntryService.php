@@ -49,6 +49,8 @@ class JournalEntryService
         'fixed_assets'                => \App\Http\Controllers\Helpers\contabilidad\asientos\generators\FixedAssetDisposalEntryGenerator::class,
         // Mermas de las transferencias entre unidades (mision transferencias-entre-unidades, c2): solo la merma asienta.
         'deposit_movement_differences' => \App\Http\Controllers\Helpers\contabilidad\asientos\generators\DepositMovementDifferenceEntryGenerator::class,
+        'import_dispatches'           => \App\Http\Controllers\Helpers\contabilidad\asientos\generators\ImportDispatchEntryGenerator::class,
+        'import_dispatch_settlements' => \App\Http\Controllers\Helpers\contabilidad\asientos\generators\ImportDispatchSettlementEntryGenerator::class,
     ];
 
     /**

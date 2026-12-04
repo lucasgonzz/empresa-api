@@ -273,6 +273,16 @@ class PermisosCatalogoHelper
             ],
 
             /*
+                Importaciones: despachos con costo puesto (misión importaciones-despachos, d3). `importaciones.index` deja
+                ver los despachos y su vista previa; `importaciones.editar` deja cargar, editar, liquidar, deshacer y borrar.
+                Standalone para bases existentes: PermissionImportacionesSeeder.
+            */
+            'Importaciones' => [
+                'importaciones.index'                           => 'Entrar a Importaciones (despachos y vista previa)',
+                'importaciones.editar'                          => 'Importaciones: cargar, editar, liquidar y borrar despachos',
+            ],
+
+            /*
                 Unidades de negocio / multiempresa (misión unidades-de-negocio, c1). `unidades_negocio.index` abre el
                 tablero y el listado; `unidades_negocio.editar` deja crear, editar y borrar unidades y asignar sus
                 sucursales, cajas y puntos de venta. Standalone para bases existentes: PermissionUnidadesNegocioSeeder.
