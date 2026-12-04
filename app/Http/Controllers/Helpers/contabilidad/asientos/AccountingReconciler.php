@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Helpers\contabilidad\asientos;
 
 use App\Http\Controllers\Helpers\fixed_assets\FixedAssetGate;
 use App\Http\Controllers\Helpers\import_dispatches\ImportDispatchGate;
+use App\Http\Controllers\Helpers\unit_transfers\UnitTransferGate;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -201,13 +202,6 @@ class AccountingReconciler
                     $q->where('delivery_notes.user_id', $owner)->where('delivery_notes.type', 'sample');
                 },
             ],
-            // Mermas de las transferencias entre unidades (c2): el faltante, el sobrante y la devolucion no asientan.
-            'deposit_movement_differences' => [
-                'date' => 'deposit_movement_differences.created_at', 'soft_delete' => false,
-                'scope' => function ($q, $owner) {
-                    $q->where('deposit_movement_differences.user_id', $owner)->where('deposit_movement_differences.kind', 'merma');
-                },
-            ],
         ];
 
         // Bienes de uso (d2): la corrida anual no se vuelve a pedir sola cuando llega su fecha, y la baja puede
@@ -244,6 +238,18 @@ class AccountingReconciler
                 'date' => 'import_dispatch_settlements.settled_at', 'soft_delete' => false,
                 'scope' => function ($q, $owner) {
                     $q->where('import_dispatch_settlements.user_id', $owner);
+                },
+            ];
+        }
+
+        // Mermas de las transferencias entre unidades (c2): el faltante, el sobrante y la devolucion no asientan. Solo para
+        // quien tiene `multiempresa` (el resto no consulta ni la tabla: puede no existir todavia en su base).
+        if (UnitTransferGate::owner_enabled($owner_id)) {
+
+            $sources['deposit_movement_differences'] = [
+                'date' => 'deposit_movement_differences.created_at', 'soft_delete' => false,
+                'scope' => function ($q, $owner) {
+                    $q->where('deposit_movement_differences.user_id', $owner)->where('deposit_movement_differences.kind', 'merma');
                 },
             ];
         }
