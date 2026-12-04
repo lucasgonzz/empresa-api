@@ -33,7 +33,7 @@ class ImportDispatchAllocationCalculator
      *                      'iibb_perception'], ...].
      * @param bool $vat_is_cost  true cuando la cuenta NO recupera IVA (el IVA suma al costo a repartir).
      * @param float|null $fob_total_pesos  Total FOB en pesos con el que se asienta la compra (total de la compra x tipo
-     *                      de cambio, redondeado): si viene y difiere de la suma de los renglones, el ULTIMO renglon absorbe
+     *                      de cambio, redondeado): si viene y difiere de la suma de los renglones, el renglon de MAYOR FOB absorbe
      *                      la diferencia, asi la liquidacion y el asiento de la compra salen de la misma base.
      * @return array  ['rows' => [...], 'credits' => [...], 'cost_to_allocate' => float]. Cada fila trae article_id,
      *                amount, fob_pesos, allocated_by_type (tipo => monto), allocated_cost, total_cost y unit_cost.
@@ -64,18 +64,21 @@ class ImportDispatchAllocationCalculator
                 : $fob_pesos[$index];
         }
 
-        // Misma base que el asiento de la compra: el ultimo renglon absorbe el residuo de redondeo.
+        // Misma base que el asiento de la compra: la diferencia de redondeo (el total de la compra se redondea a 2
+        // decimales en la moneda del despacho, o sea hasta medio centavo por el tipo de cambio) se absorbe SIEMPRE en el
+        // renglon de MAYOR FOB en pesos (el primero si empatan), para no deformar el unitario de uno chico.
         if (!is_null($fob_total_pesos) && count($fob_pesos) > 0) {
 
-            $last = count($fob_pesos) - 1;
             $difference = round((float) $fob_total_pesos - array_sum($fob_pesos), 2);
 
-            if (abs($difference) > 0 && abs($difference) < 1) {
+            if ($difference != 0) {
 
-                $fob_pesos[$last] = round($fob_pesos[$last] + $difference, 2);
+                $biggest = array_keys($fob_pesos, max($fob_pesos))[0];
+
+                $fob_pesos[$biggest] = round($fob_pesos[$biggest] + $difference, 2);
 
                 if ($method !== self::METHOD_WEIGHT) {
-                    $bases[$last] = $fob_pesos[$last];
+                    $bases[$biggest] = $fob_pesos[$biggest];
                 }
             }
         }
