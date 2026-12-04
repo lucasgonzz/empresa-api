@@ -209,7 +209,8 @@ class U200_Destacado_de_articulo_por_asistente_Test extends TestCase
     public function test_la_herramienta_esta_declarada_al_final_y_la_estrella_del_listado_usa_la_misma_cuenta()
     {
         $this->assertTrue(HerramientasDeCarga::maneja('proponer_destacado_articulo'));
-        $this->assertSame('proponer_destacado_articulo', HerramientasDeCarga::nombres()[count(HerramientasDeCarga::nombres()) - 1]);
+        // Detrás va proponer_cambios_en_presupuesto (asistente-diario-20261204, U4): esta sigue en su lugar, la anteúltima.
+        $this->assertSame('proponer_destacado_articulo', HerramientasDeCarga::nombres()[count(HerramientasDeCarga::nombres()) - 2]);
 
         // La pantalla: GET api/article/set-featured/{id} alterna con la misma cuenta del helper.
         $uno = $this->articulo('Zz Estrella Uno U200');
