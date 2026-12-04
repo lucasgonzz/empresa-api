@@ -78,6 +78,26 @@ class Ronda_2_Test extends ProduccionDesdePedidosTestCase
     }
 
     /**
+     * Ronda 2 (nota del revisor): el dolar que cambia junto con otro parametro del usuario sale con el
+     * origen `configuracion_usuario` y tambien recalcula el producto.
+     *
+     * @group formulas
+     * @test
+     */
+    public function test_dolar_junto_con_otro_parametro_recalcula_el_producto()
+    {
+        $e = $this->escenario_en_dolares();
+
+        DB::table('users')->where('id', $this->usuario()->id)->update(['dollar' => 1100]);
+
+        $job = new ProcessSetFinalPrices($this->usuario()->id, null, null, false, 'configuracion_usuario');
+
+        $job->handle();
+
+        $this->assertEqualsWithDelta(2725.25, $this->costo_de($e['producto']), 0.005, 'El Balde sigue al dolar aunque la corrida sea de configuracion.');
+    }
+
+    /**
      * Ronda 2 (A1): el dolar del proveedor del insumo manda sobre el del usuario.
      *
      * @group formulas

@@ -104,12 +104,13 @@ class FormulaCostPropagationHelper
      * el historial de precios no lo ve. Sin la extension no hace nada.
      *
      * @param int $owner_id  Dueño de la corrida.
-     * @param string|null $origen  Origen de la corrida ('dolar' o 'proveedor' interesan).
+     * @param string|null $origen  Origen de la corrida: 'dolar', 'proveedor' o 'configuracion_usuario' (el guardado del
+     *        usuario que cambia el dolar junto con otro parametro sale con ese origen).
      * @return void
      */
     public static function propagate_after_dollar_run($owner_id, $origen)
     {
-        if (!in_array($origen, ['dolar', 'proveedor'], true)) {
+        if (!in_array($origen, ['dolar', 'proveedor', 'configuracion_usuario'], true)) {
             return;
         }
 
