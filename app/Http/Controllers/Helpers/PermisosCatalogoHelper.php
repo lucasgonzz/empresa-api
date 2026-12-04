@@ -280,6 +280,12 @@ class PermisosCatalogoHelper
             'Unidades de negocio' => [
                 'unidades_negocio.index'                        => 'Entrar a Unidades de negocio (tablero y unidades)',
                 'unidades_negocio.editar'                       => 'Unidades de negocio: crear, editar y borrar unidades y asignar sucursales, cajas y puntos de venta',
+
+                // Transferencias entre unidades (mision transferencias-entre-unidades, c2). Standalone para bases
+                // existentes: PermissionTransferenciasUnidadesSeeder.
+                'unidades_transferencias.index'                 => 'Ver las transferencias entre unidades',
+                'unidades_transferencias.enviar'                => 'Transferencias entre unidades: pedir, borrar un pedido y enviar mercadería',
+                'unidades_transferencias.recibir'               => 'Transferencias entre unidades: recibir, rechazar y resolver faltantes',
             ],
 
             'Configuración (ABM)' => [
