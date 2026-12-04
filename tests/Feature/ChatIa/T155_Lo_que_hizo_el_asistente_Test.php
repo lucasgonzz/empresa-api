@@ -235,7 +235,8 @@ class T155_Lo_que_hizo_el_asistente_Test extends TestCase
         $this->assertSame(1, $contenido['acciones_en_total'], 'Por el registro también se recorta por persona.');
 
         $nombres = $service->nombres_de_lectura();
-        $this->assertSame('consultar_lo_que_hizo_el_asistente', end($nombres), 'Al final del registro (prefijo del caché).');
+        // Detrás va consultar_faltantes (asistente-diario-20261204, U1): esta sigue en su lugar, la anteúltima.
+        $this->assertSame('consultar_lo_que_hizo_el_asistente', $nombres[count($nombres) - 2], 'Al final del registro (prefijo del caché).');
 
         $sin_persona = AccionesHechasPorElAsistenteIaHelper::consultar($this->comercio->id, null, []);
         $this->assertFalse($sin_persona['ok']);

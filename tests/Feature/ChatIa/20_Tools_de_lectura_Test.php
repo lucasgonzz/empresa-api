@@ -158,6 +158,8 @@ class Tools_de_lectura_Test extends TestCase
             // Misión asistente-diario-20261117 (parte B, A2): lo que el asistente ejecutó, sobre el comercio de
             // prueba (el alcance por negocio y por persona lo cubre T155).
             'consultar_lo_que_hizo_el_asistente'       => ['limite' => 5],
+            // Misión asistente-diario-20261204 (U1, E1): qué falta de un proveedor en un depósito (el cálculo lo cubre U230).
+            'consultar_faltantes'                      => ['proveedor' => 'Proveedor tools B'],
         ];
 
         $nombres = $this->service->nombres_de_lectura();

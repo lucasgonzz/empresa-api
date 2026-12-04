@@ -199,6 +199,140 @@ class ValorizacionDeStockIaHelper
         return $respuesta;
     }
 
+    /** Los recortes de consultar_faltantes: sin stock, bajo el mínimo, o las dos cosas juntas (el default). */
+    const SOLO_FALTANTES = ['faltantes', 'sin_stock', 'bajo_minimo'];
+
+    /** Cuántas filas devuelve consultar_faltantes si no se pide otra cantidad. */
+    const LIMITE_FALTANTES = 50;
+
+    /** Tope de filas de consultar_faltantes (el total y la cantidad encontrada son siempre de todas). */
+    const MAX_LIMITE_FALTANTES = 200;
+
+    /**
+     * Herramienta consultar_faltantes (misión asistente-diario-20261204, U1, problema E1).
+     *
+     * 🔴 EL CASO REAL (San Cayetano, conversación 11): «qué me falta de Lekons en la sucursal Pje. Carmen Frías».
+     * No había una consulta de «qué falta de un proveedor en un depósito»: el modelo sumaba a mano sobre
+     * páginas de otras herramientas y dio un total («23.356») que ningún dato respaldaba. Acá la lista y el
+     * total los calcula el servidor, en una consulta, sobre TODOS los artículos que cumplen.
+     *
+     * Qué es «lo que falta» (`solo`):
+     *  - `sin_stock`: stock vacío o en cero (sin fila en el depósito = sin stock en ese depósito).
+     *  - `bajo_minimo`: hay un mínimo mayor a cero y el stock está por debajo. El mínimo es el del DEPÓSITO
+     *    (`address_article.stock_min`) cuando se pregunta por un depósito, y el del artículo (`articles.stock_min`)
+     *    cuando no: el mínimo global es del total, no de un local, así que con depósito no se usa.
+     *  - `faltantes` (default): las dos cosas juntas.
+     * `faltan` de cada fila es mínimo − stock (null si no hay mínimo con qué comparar) y `total_faltante` es la suma
+     * de todos los `faltan`, también de los que no entran en el límite de filas.
+     *
+     * Sin costos ni precios: no necesita el gate del permiso de costo. Es SOLO LECTURA.
+     *
+     * @param  int  $owner_id  Dueño. Nunca Auth.
+     * @param  AiConversation|null  $conversation  Para saber QUIÉN pregunta (el empleado de una sola sucursal).
+     * @param  array  $input  proveedor, deposito, solo, limite.
+     * @return array<string, mixed>
+     */
+    public static function faltantes($owner_id, $conversation, array $input): array
+    {
+        $proveedor = isset($input['proveedor']) ? trim((string) $input['proveedor']) : '';
+        $deposito  = isset($input['deposito']) ? trim((string) $input['deposito']) : '';
+
+        // Sin ningún filtro sería listar todo el catálogo: se pide al menos un proveedor o un depósito.
+        if ($proveedor === '' && ($deposito === '' || mb_strtolower($deposito) === 'todos')) {
+
+            return RespuestaDeCargaIa::error('Decime de qué proveedor o de qué depósito querés saber lo que falta: sin proveedor ni depósito sería listar todo el catálogo.');
+        }
+
+        $solo = isset($input['solo']) && trim((string) $input['solo']) !== '' ? (string) $input['solo'] : 'faltantes';
+
+        if (!in_array($solo, self::SOLO_FALTANTES, true)) {
+
+            return RespuestaDeCargaIa::error('solo tiene que ser ' . implode(', ', self::SOLO_FALTANTES) . '.');
+        }
+
+        $limite = isset($input['limite']) ? (int) $input['limite'] : self::LIMITE_FALTANTES;
+        $limite = max(1, min(self::MAX_LIMITE_FALTANTES, $limite > 0 ? $limite : self::LIMITE_FALTANTES));
+
+        // El proveedor entra como el mismo filtro de valorizar_stock (por nombre, sin adivinar si hay varios).
+        $para_preparar = ['deposito' => $deposito];
+
+        if ($proveedor !== '') {
+
+            $para_preparar['filtros'] = [['campo' => 'proveedor', 'operador' => 'igual', 'valor' => $proveedor]];
+        }
+
+        $preparado = self::preparar((int) $owner_id, $conversation, $para_preparar);
+
+        if (isset($preparado['ok']) && $preparado['ok'] === false) {
+
+            return $preparado;
+        }
+
+        // Stock y mínimo de lo que se mira: los del depósito elegido, o los del artículo.
+        $stock  = 'COALESCE(' . self::expresion_stock($preparado) . ', 0)';
+        $minimo = is_null($preparado['deposito']) ? 'articles.stock_min' : 'stock_del_deposito.stock_min';
+
+        $sin_stock   = '(' . $stock . ' <= 0)';
+        $bajo_minimo = '(' . $minimo . ' > 0 AND ' . $stock . ' < ' . $minimo . ')';
+        $faltan      = '(CASE WHEN ' . $bajo_minimo . ' THEN ' . $minimo . ' - ' . $stock . ' ELSE 0 END)';
+
+        $condiciones = [
+            'sin_stock'   => $sin_stock,
+            'bajo_minimo' => $bajo_minimo,
+            'faltantes'   => '(' . $sin_stock . ' OR ' . $bajo_minimo . ')',
+        ];
+
+        // La base con los filtros del proveedor y el join del stock del depósito, sin ningún recorte de `solo`.
+        $consulta = self::con_el_stock(clone $preparado['base_filtrada'], $preparado)
+            ->whereRaw($condiciones[$solo]);
+
+        $totales = (clone $consulta)->selectRaw('COUNT(*) as articulos, COALESCE(SUM(' . $faltan . '), 0) as total_faltante')->first();
+
+        $filas_crudas = (clone $consulta)
+            ->selectRaw(
+                'articles.id as id, articles.name as nombre, articles.bar_code as codigo, providers.name as proveedor,'
+                . ' ' . $stock . ' as stock, ' . $minimo . ' as stock_minimo'
+            )
+            ->orderByRaw($faltan . ' DESC')
+            ->orderBy('articles.name')
+            ->limit($limite)
+            ->get();
+
+        $filas = [];
+
+        foreach ($filas_crudas as $fila) {
+
+            // Sin mínimo con qué comparar no hay «cuánto falta»: null, no 0 (no es lo mismo que «no falta nada»).
+            $con_minimo = !is_null($fila->stock_minimo) && (float) $fila->stock_minimo > 0;
+
+            $filas[] = [
+                'articulo_id'  => (int) $fila->id,
+                'articulo'     => (string) $fila->nombre,
+                'codigo'       => is_null($fila->codigo) ? '' : (string) $fila->codigo,
+                'proveedor'    => is_null($fila->proveedor) ? '' : (string) $fila->proveedor,
+                'stock'        => round((float) $fila->stock, 2),
+                'stock_minimo' => $con_minimo ? round((float) $fila->stock_minimo, 2) : null,
+                'faltan'       => $con_minimo ? max(0, round((float) $fila->stock_minimo - (float) $fila->stock, 2)) : null,
+            ];
+        }
+
+        $encontrados = (int) $totales->articulos;
+
+        return [
+            'ok'               => true,
+            'deposito'         => is_null($preparado['deposito']) ? 'todos (stock total del artículo)' : $preparado['deposito']['nombre'],
+            'filtros_legibles' => $preparado['legibles'],
+            'recorte'          => $solo,
+            'articulos'        => $encontrados,
+            'total_faltante'   => round((float) $totales->total_faltante, 2),
+            'hay_mas'          => $encontrados > count($filas),
+            'faltantes'        => $filas,
+            'nota'             => 'articulos y total_faltante son de TODOS los que cumplen, no solo de las filas que vienen. faltan es mínimo menos stock; es null cuando el artículo no tiene mínimo cargado'
+                . (is_null($preparado['deposito']) ? ' (sin depósito se usa el mínimo del artículo)' : ' en ese depósito (el mínimo global del artículo no se usa para un depósito)')
+                . '. Contestá con estos números, sin sumar ni recalcular.',
+        ];
+    }
+
     /**
      * Herramienta exportar_articulos_excel: el .xlsx de los artículos que cumplen el filtro, armado en
      * el servidor (las filas nunca pasan por el modelo).
@@ -490,14 +624,15 @@ class ValorizacionDeStockIaHelper
             ->orderBy('id')
             ->get(['id', 'street']);
 
-        $pedido = self::sin_tildes($texto);
+        // Sin tildes y sin puntuación: «Pje, Carmen Frías» encuentra «LOCAL (PJE CARMEN FRIAS)» (misión asistente-diario-20261204, U1).
+        $pedido = self::sin_puntuacion($texto);
 
         $exactas = [];
         $parecidas = [];
 
         foreach ($sucursales as $sucursal) {
 
-            $nombre = self::sin_tildes((string) $sucursal->street);
+            $nombre = self::sin_puntuacion((string) $sucursal->street);
 
             if ($nombre === $pedido) {
                 $exactas[] = $sucursal;
@@ -1190,6 +1325,20 @@ class ValorizacionDeStockIaHelper
         }
 
         return trim($nota . 'Si quieren la lista artículo por artículo, ofrecé el Excel con exportar_articulos_excel (mismos filtros).');
+    }
+
+    /**
+     * Como sin_tildes() y además sin la puntuación que separa palabras (. , ; : ( ) -): cada signo vale un espacio.
+     * Sirve para comparar el nombre de un depósito con cómo lo dice una persona.
+     *
+     * @param  string  $texto
+     * @return string
+     */
+    protected static function sin_puntuacion($texto)
+    {
+        $limpio = (string) preg_replace('/[.,;:()\-]+/u', ' ', self::sin_tildes($texto));
+
+        return trim((string) preg_replace('/\s+/u', ' ', $limpio));
     }
 
     /**

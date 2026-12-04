@@ -382,8 +382,10 @@ class T191_Foto_a_medida_Test extends TestCase
     {
         $this->assertTrue(HerramientasDeCarga::maneja('ajustar_foto_a_medida'));
         // asistente-diario-20261121 agrega proponer_destacado_articulo detrás: la foto a medida pasa a ser la anteúltima.
-        $this->assertSame('ajustar_foto_a_medida', array_slice(HerramientasDeCarga::nombres(), -2, 1)[0]);
-        $this->assertSame('proponer_destacado_articulo', array_slice(HerramientasDeCarga::nombres(), -1)[0]);
+        $this->assertSame('ajustar_foto_a_medida', array_slice(HerramientasDeCarga::nombres(), -3, 1)[0]);
+        $this->assertSame('proponer_destacado_articulo', array_slice(HerramientasDeCarga::nombres(), -2, 1)[0]);
+        // asistente-diario-20261204 (U4, D2) agrega proponer_cambios_en_presupuesto al final de todo.
+        $this->assertSame('proponer_cambios_en_presupuesto', array_slice(HerramientasDeCarga::nombres(), -1)[0]);
         $this->assertContains('ajustar_foto_a_medida', McpHerramientasHelper::EXCLUIDAS);
         $this->assertFalse(McpHerramientasHelper::existe('ajustar_foto_a_medida'));
     }

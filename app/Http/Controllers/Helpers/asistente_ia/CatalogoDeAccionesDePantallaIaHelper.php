@@ -316,6 +316,8 @@ class CatalogoDeAccionesDePantallaIaHelper
         'PUT api/article-update-addresses' => 'proponer_stock_en_deposito',
         'POST api/pending-completed'       => 'proponer_marcar_tarea_hecha',
         'POST api/budget'                  => 'proponer_presupuesto',
+        // U4 de asistente-diario-20261204 (D2): editar un presupuesto va por su herramienta, que arma el PUT desde el presupuesto completo.
+        'PUT api/budget/{budget}'          => 'proponer_cambios_en_presupuesto',
         // `UpdateController` ES la actualización masiva (MasiveUpdateHelper::encolar_actualizacion()).
         'PUT api/update/{model_name}'      => 'proponer_actualizacion_masiva',
         // Doble puerta (verificador, 23/9/2026): el pago de cuenta corriente y el alta de artículo.

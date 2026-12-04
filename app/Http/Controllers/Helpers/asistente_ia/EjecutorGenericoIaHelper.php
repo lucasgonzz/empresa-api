@@ -3,8 +3,10 @@
 namespace App\Http\Controllers\Helpers\asistente_ia;
 
 use App\Http\Controllers\CommonLaravel\Helpers\GeneralHelper;
+use App\Http\Controllers\Helpers\ArticleHelper;
 use App\Http\Controllers\Helpers\asistente_ia\CatalogoDeEscrituraIaHelper as Catalogo;
 use App\Models\AiMessageAction;
+use App\Models\Article;
 use Carbon\Carbon;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
@@ -281,7 +283,10 @@ class EjecutorGenericoIaHelper
     {
         try {
 
-            $articulo = DB::table('articles')->where('id', $article_id)->first(['final_price', 'cost', 'cost_in_dollars', 'price']);
+            $articulo = DB::table('articles')->where('id', $article_id)->first(['final_price', 'cost', 'cost_in_dollars', 'price', 'presentacion']);
+
+            // U3 de asistente-diario-20261204 (E2): las unidades de la caja si el artículo se vende por caja, o null.
+            $caja_de = self::unidades_de_la_caja($contexto, $article_id, $articulo);
 
             if (is_null($articulo)) {
 
@@ -339,14 +344,14 @@ class EjecutorGenericoIaHelper
                 if ($ya_dijo_las_listas) {
 
                     // El texto ya trae los precios por lista: solo se suma el aviso del margen cero.
-                    $resultado['precio_de_venta_texto'] = $sin_margen ? $aviso_sin_margen : null;
+                    $resultado['precio_de_venta_texto'] = self::con_el_sufijo_de_caja($sin_margen ? $aviso_sin_margen : null, $caja_de, $articulo);
 
                     return $resultado;
                 }
 
                 $resultado['precios_por_lista'] = $precios;
                 $resultado['precio_de_venta_texto'] = count($partes)
-                    ? 'precios de venta por lista: '.implode(', ', $partes).($sin_margen ? ' ('.$aviso_sin_margen.')' : '')
+                    ? self::con_el_sufijo_de_caja('precios de venta por lista: '.implode(', ', $partes).($sin_margen ? ' ('.$aviso_sin_margen.')' : ''), $caja_de, $articulo)
                     : null;
 
                 return $resultado;
@@ -366,6 +371,16 @@ class EjecutorGenericoIaHelper
             }
 
             $texto = 'precio de venta '.FormatoIaHelper::monto($final);
+
+            // U3 (E2): el precio es el de la CAJA y el costo el de UNA unidad; el texto lo dice con los dos y el margen del sistema.
+            if (!is_null($caja_de) && !is_null($articulo->cost) && (float) $articulo->cost > 0) {
+
+                $resultado['precio_de_venta'] = round($final, 2);
+                $resultado['precio_de_venta_texto'] = $texto.' la caja de '.$caja_de.' ('.FormatoIaHelper::monto($final / $caja_de).' por unidad) '
+                    .self::costo_y_margen_por_unidad($article_id, $articulo);
+
+                return $resultado;
+            }
 
             if (!is_null($articulo->cost) && (float) $articulo->cost > 0) {
 
@@ -395,6 +410,138 @@ class EjecutorGenericoIaHelper
         }
 
         return $resultado;
+    }
+
+    /**
+     * Las unidades de la caja del artículo recién guardado si se vende por caja (vinoteca + presentación de 2 o más que
+     * multiplica el precio), o null (U3 de asistente-diario-20261204, E2). Un artículo sin presentación no lee nada más.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  int  $article_id
+     * @param  object  $articulo  La fila releída (con `presentacion`).
+     * @return int|null
+     */
+    protected static function unidades_de_la_caja(ContextoDeCargaIa $contexto, int $article_id, $articulo)
+    {
+        if (!is_numeric($articulo->presentacion) || (int) $articulo->presentacion < 2) {
+
+            return null;
+        }
+
+        $modelo = Article::find($article_id);
+
+        if (is_null($modelo)) {
+
+            return null;
+        }
+
+        return ArticleHelper::presentacion_multiplica_el_precio($modelo, $contexto->owner) ? (int) $articulo->presentacion : null;
+    }
+
+    /**
+     * El costo por unidad y, si el sistema lo sabe, el margen: «(costo $ 1.100 por unidad, margen 20 %)». El margen sólo va
+     * cuando el precio sale únicamente del `percentage_gain` del artículo; si sale de otras fuentes (proveedor, categoría,
+     * ganancia general, precio manual) no se inventa uno, y el modelo no tiene que dividir precios para calcularlo.
+     *
+     * @param  int  $article_id
+     * @param  object  $articulo  La fila releída (cost, cost_in_dollars).
+     * @return string
+     */
+    protected static function costo_y_margen_por_unidad(int $article_id, $articulo): string
+    {
+        $costo = filter_var($articulo->cost_in_dollars, FILTER_VALIDATE_BOOLEAN)
+            ? 'US$ '.number_format((float) $articulo->cost, 2, ',', '.')
+            : FormatoIaHelper::monto($articulo->cost);
+
+        $detalle = 'costo '.$costo.' por unidad';
+
+        if (self::sin_margen($article_id, $articulo)) {
+
+            return '('.$detalle.', SIN margen de ganancia: se vende al costo más impuestos)';
+        }
+
+        $margen = self::margen_propio_unico($article_id);
+
+        if (!is_null($margen)) {
+
+            // 20 y no 20,00: el margen cargado es un número que la persona escribió.
+            $detalle .= ', margen '.rtrim(rtrim(number_format($margen, 2, ',', ''), '0'), ',').' %';
+        }
+
+        return '('.$detalle.')';
+    }
+
+    /**
+     * El `percentage_gain` del artículo cuando es la ÚNICA fuente de margen del precio: sin precio manual, sin margen de
+     * proveedor aplicado, sin margen de la categoría ni ganancia general de la cuenta. Con otra fuente null (no se sabe).
+     *
+     * @param  int  $article_id
+     * @return float|null
+     */
+    protected static function margen_propio_unico(int $article_id)
+    {
+        $fila = DB::table('articles')
+                    ->where('id', $article_id)
+                    ->first(['user_id', 'price', 'percentage_gain', 'apply_provider_percentage_gain', 'provider_id', 'provider_price_list_id', 'category_id']);
+
+        if (is_null($fila) || is_null($fila->percentage_gain) || (float) $fila->percentage_gain <= 0) {
+
+            return null;
+        }
+
+        if (!is_null($fila->price) && (float) $fila->price > 0) {
+
+            return null;
+        }
+
+        if (!empty($fila->apply_provider_percentage_gain)
+            && (!empty($fila->provider_price_list_id)
+                || (!empty($fila->provider_id) && (float) DB::table('providers')->where('id', (int) $fila->provider_id)->value('percentage_gain') > 0))) {
+
+            return null;
+        }
+
+        if (!empty($fila->category_id) && (float) DB::table('categories')->where('id', (int) $fila->category_id)->value('percentage_gain') > 0) {
+
+            return null;
+        }
+
+        if (!empty($fila->user_id) && (float) DB::table('users')->where('id', (int) $fila->user_id)->value('percentage_gain') > 0) {
+
+            return null;
+        }
+
+        return (float) $fila->percentage_gain;
+    }
+
+    /**
+     * Con listas de precio y un artículo que se vende por caja, aclara que los precios son los de la caja y el costo el de
+     * una unidad. Sin caja, el texto tal cual (U3 de asistente-diario-20261204).
+     *
+     * @param  string|null  $texto  Lo que ya decía el resultado (puede ser null).
+     * @param  int|null  $caja_de  Las unidades de la caja, o null.
+     * @param  object  $articulo  La fila releída (cost, cost_in_dollars).
+     * @return string|null
+     */
+    protected static function con_el_sufijo_de_caja($texto, $caja_de, $articulo)
+    {
+        if (is_null($caja_de)) {
+
+            return $texto;
+        }
+
+        $sufijo = 'precios de la caja de '.$caja_de;
+
+        if (!is_null($articulo->cost) && (float) $articulo->cost > 0) {
+
+            $costo = filter_var($articulo->cost_in_dollars, FILTER_VALIDATE_BOOLEAN)
+                ? 'US$ '.number_format((float) $articulo->cost, 2, ',', '.')
+                : FormatoIaHelper::monto($articulo->cost);
+
+            $sufijo .= '; costo '.$costo.' por unidad';
+        }
+
+        return is_null($texto) ? $sufijo : $texto.' ('.$sufijo.')';
     }
 
     /**

@@ -166,17 +166,7 @@ class CifrasDeArticulosIaHelper
     public static function sin_respaldo(string $texto, array $cifras, array $enteros_de_contexto = [], array $stocks = []): array
     {
         // Los posibles multiplicadores: enteros de 2 a 10.000, de las cifras y del contexto, sin repetir.
-        $multiplicadores = [];
-
-        foreach (array_merge($cifras, $enteros_de_contexto) as $cifra) {
-
-            $entero = (int) round((float) $cifra);
-
-            if ($entero >= 2 && $entero <= 10000 && abs((float) $cifra - $entero) < 0.0001) {
-
-                $multiplicadores[$entero] = $entero;
-            }
-        }
+        $multiplicadores = self::multiplicadores_de($cifras, $enteros_de_contexto);
 
         $sumas = self::sumas_de_stock($stocks);
 
@@ -201,6 +191,92 @@ class CifrasDeArticulosIaHelper
     }
 
     /**
+     * Misión asistente-diario-20261204 (U2, E1). Las cifras que el reintento por cifras marcó y que el texto final
+     * REPITE sin unidad.
+     *
+     * 🔴 EL CASO REAL (San Cayetano, conv. 11): marcada «23.356 unidades», el modelo contestó «el 23.356 no salió de
+     * una consulta…»: sin unidad no es una afirmación de stock para afirmaciones() y la cifra pasaba. Acá se busca el
+     * mismo número, escrito en cualquier formato («23.356», «23356», «23.356,00»), en las oraciones del texto final.
+     *
+     * Sólo se mira lo que se marcó de tipo `stock` Y que sigue sin respaldo (mismo criterio que sin_respaldo()): sin
+     * reintento por cifras no se llama a esto, así que un número suelto de otro turno nunca se toca. Un importe
+     * («$23.356») no cuenta: es dinero, no una cantidad.
+     *
+     * @param  string  $texto  El texto final.
+     * @param  array<int, array{tipo: string, valor: float, unidad: string, escrita: string}>  $marcadas  Lo que marcó el reintento.
+     * @param  array<int, float|int>  $cifras  Lo que devolvieron las herramientas del turno (y lo que dijo la persona).
+     * @param  array<int, float|int>  $enteros_de_contexto  Enteros que valen sólo como multiplicador o divisor.
+     * @param  array<int, float|int>  $stocks  Los stocks que devolvieron las consultas del turno.
+     * @return array<int, array{tipo: string, valor: float, unidad: string, escrita: string}> Misma forma que sin_respaldo().
+     */
+    public static function repetidas_sin_unidad(string $texto, array $marcadas, array $cifras, array $enteros_de_contexto = [], array $stocks = []): array
+    {
+        $multiplicadores = self::multiplicadores_de($cifras, $enteros_de_contexto);
+        $sumas           = self::sumas_de_stock($stocks);
+
+        // Los valores marcados que siguen sin respaldo (los respaldados no se buscan: no hay nada que sacar).
+        $valores = [];
+
+        foreach ($marcadas as $marcada) {
+
+            if ($marcada['tipo'] !== 'stock') {
+
+                continue;
+            }
+
+            $valor = (float) $marcada['valor'];
+
+            if (self::es_una_suma($valor, $sumas, self::TOLERANCIA_DE_STOCK)
+                || self::tiene_respaldo($valor, $cifras, $multiplicadores, self::TOLERANCIA_DE_STOCK)) {
+
+                continue;
+            }
+
+            $valores[] = $valor;
+        }
+
+        $repetidas = [];
+
+        if (! count($valores)) {
+
+            return $repetidas;
+        }
+
+        foreach (self::unidades_del_texto($texto) as $unidad) {
+
+            // Sin los símbolos de formato de WhatsApp y de markdown, igual que afirmaciones().
+            $plana = str_replace(['*', '_', '`', '~'], '', $unidad);
+
+            // Un número que no es parte de otro ni de un importe ($), y que no sigue con decimales pegados.
+            if (preg_match_all('/(?<![\p{L}\d$.,])(' . self::NUMERO . ')(?![\p{L}\d])(?![.,]\d)/u', $plana, $coincidencias, PREG_SET_ORDER | PREG_OFFSET_CAPTURE) < 1) {
+
+                continue;
+            }
+
+            foreach ($coincidencias as $coincidencia) {
+
+                // «$ 23.356» (con espacio) también es un importe: el número va precedido de $ y espacios.
+                if (preg_match('/\$\s*$/u', substr($plana, 0, $coincidencia[1][1])) === 1) {
+
+                    continue;
+                }
+
+                $coincidencia = [1 => $coincidencia[1][0]];
+
+                foreach ($valores as $valor) {
+
+                    if (abs(self::numero_argentino($coincidencia[1]) - $valor) <= self::TOLERANCIA_DE_STOCK) {
+
+                        $repetidas[] = ['tipo' => 'stock', 'valor' => $valor, 'unidad' => $unidad, 'escrita' => $coincidencia[1]];
+                    }
+                }
+            }
+        }
+
+        return $repetidas;
+    }
+
+    /**
      * La nota que se le agrega al modelo para el reintento: le dice qué cifras no salieron de ninguna
      * consulta y qué tiene que hacer.
      *
@@ -216,9 +292,16 @@ class CifrasDeArticulosIaHelper
             $escritas[$afirmacion['escrita']] = $afirmacion['escrita'];
         }
 
+        /*
+         * Misión asistente-diario-20261204 (U2, E1): la nota ya no manda «decí que el dato anterior estaba mal». La
+         * persona nunca vio el borrador y el modelo calcaba la nota («el 23.356 no salió de una consulta…»): la
+         * jerga de la guarda llegaba al dueño. Ahora cierra con la cola de las demás guardas (la respuesta completa,
+         * sin disculparse ni mencionar el aviso) y nombra la consulta que da el total de un proveedor o depósito.
+         */
         return '[El sistema detectó stock o precios de artículos que no salen de ninguna consulta de esta respuesta: ' . implode(', ', $escritas)
-            . '. Antes de contestar, consultá cada artículo que nombrás con consultar_stock_de_articulos y usá solo los números que devuelva.'
-            . ' Si no coinciden con lo que dijiste antes, decí que el dato anterior estaba mal y dá el verificado, sin inventar por qué.]';
+            . '. Antes de contestar, consultalos: para el total de lo que falta de un proveedor o de un depósito usá consultar_faltantes,'
+            . ' y para artículos puntuales consultar_stock_de_articulos; usá solo los números que devuelvan. '
+            . VeracidadDelTurnoIaHelper::FRASE_DE_LA_RESPUESTA_COMPLETA;
     }
 
     /**
@@ -275,6 +358,31 @@ class CifrasDeArticulosIaHelper
     // ---------------------------------------------------------------------
     // Internos
     // ---------------------------------------------------------------------
+
+    /**
+     * Los posibles multiplicadores de un respaldo: los enteros de 2 a 10.000 que hay entre las cifras y el contexto,
+     * sin repetir (una presentación: 5 cajas = 30 botellas).
+     *
+     * @param  array<int, float|int>  $cifras
+     * @param  array<int, float|int>  $enteros_de_contexto
+     * @return array<int, int>
+     */
+    protected static function multiplicadores_de(array $cifras, array $enteros_de_contexto): array
+    {
+        $multiplicadores = [];
+
+        foreach (array_merge($cifras, $enteros_de_contexto) as $cifra) {
+
+            $entero = (int) round((float) $cifra);
+
+            if ($entero >= 2 && $entero <= 10000 && abs((float) $cifra - $entero) < 0.0001) {
+
+                $multiplicadores[$entero] = $entero;
+            }
+        }
+
+        return $multiplicadores;
+    }
 
     /**
      * Las sumas posibles de los stocks consultados: la de cualquier subconjunto si son hasta 12, y si son más sólo

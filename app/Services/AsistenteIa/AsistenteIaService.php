@@ -973,6 +973,10 @@ class AsistenteIaService
          * más nunca le puede llegar a la persona como un error que antes no tenía.
          */
         $texto_antes_del_reintento = null;
+        // U6 de asistente-diario-20261204 (P4): true cuando ya se repitió en silencio una primera vuelta vacía (se repite una sola vez).
+        $reintento_de_vuelta_vacia_usado = false;
+        // U2 de asistente-diario-20261204: las cifras que marcó el reintento por cifras (si hubo), para no dejarlas pasar sin unidad.
+        $cifras_marcadas_en_el_reintento = [];
 
         /* El stop_reason de la última respuesta del modelo, para el log de la guarda. */
         $stop_reason = '';
@@ -1566,6 +1570,36 @@ class AsistenteIaService
                 continue;
             }
 
+            /*
+             * Misión asistente-diario-20261204 (U6, problema P4; Ferre Total, conv. 100, msgs 982-985): una PRIMERA vuelta sin
+             * texto y sin ninguna herramienta usada no tiene nada que rescatar (la rama de arriba exige rondas de herramientas) y
+             * terminaba directo en «el loop terminó sin texto final»: el dueño leía el error por un saludo que el modelo había
+             * dejado vacío una sola vez. Se repite la MISMA llamada una vez, en silencio (sin agregar mensajes ni nota). Si vuelve
+             * vacía otra vez, el error de siempre. Sin reintento de guarda en curso, con vueltas y tiempo disponibles.
+             */
+            if (! $cerrando
+                && $rondas_de_herramientas === 0
+                && ! $reintento_de_vuelta_vacia_usado
+                && is_null($texto_antes_del_reintento)
+                && $iterations < $max_iterations
+                && ($this->ahora() - $inicio_del_loop) <= self::PRESUPUESTO_SEGUNDOS
+                && trim(TextoFinalIaHelper::limpiar($final_text, $this->nombres_de_herramientas($tools))) === '') {
+
+                Log::warning('AsistenteIaService: la primera vuelta volvió sin texto y sin herramientas; se repite la misma llamada una vez.', [
+                    'ai_conversation_id' => $conversation->id,
+                    'ai_message_id'      => $assistant_message->id,
+                    'iterations'         => $iterations,
+                    'stop_reason'        => $stop_reason,
+                    'tipos_de_bloque'    => $tipos_de_bloque,
+                    'modelo'             => $model,
+                ]);
+
+                $reintento_de_vuelta_vacia_usado = true;
+                $final_text = '';
+
+                continue;
+            }
+
             if (TextoFinalIaHelper::contiene_prosa_cjk($final_text)) {
                 if (! $cerrando && $rondas_de_herramientas === 0 && is_null($confirmacion_determinista)
                     && is_null($texto_antes_del_reintento) && $iterations < $max_iterations
@@ -1849,7 +1883,8 @@ class AsistenteIaService
                         'modelo'             => $model,
                     ]);
 
-                    $texto_antes_del_reintento = $final_text;
+                    $texto_antes_del_reintento       = $final_text;
+                    $cifras_marcadas_en_el_reintento = $cifras_sin_respaldo;
 
                     $messages[] = ['role' => 'assistant', 'content' => $final_text];
                     $messages[] = ['role' => 'user', 'content' => \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::nota_para_reintentar($cifras_sin_respaldo)];
@@ -2220,6 +2255,15 @@ class AsistenteIaService
             // P1 de asistente-diario-20261130: lo que sigue sin respaldo en una consulta del turno no se manda; va el aviso.
             $cifras_permitidas   = $this->cifras_permitidas($conversation, $assistant_message, $confirmacion_determinista);
             $cifras_sin_respaldo = \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::sin_respaldo($final_text, $cifras_permitidas, $cifras_permitidas, $this->stocks_del_turno);
+
+            /*
+             * U2 de asistente-diario-20261204 (E1): si hubo reintento por cifras, la cifra marcada que el modelo repite SIN unidad
+             * («el 23.356 no salió de una consulta…») tampoco pasa: su oración sale con el aviso. Sin reintento, no se toca nada.
+             */
+            if (count($cifras_marcadas_en_el_reintento)) {
+
+                $cifras_sin_respaldo = array_merge($cifras_sin_respaldo, \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::repetidas_sin_unidad($final_text, $cifras_marcadas_en_el_reintento, $cifras_permitidas, $cifras_permitidas, $this->stocks_del_turno));
+            }
 
             if (count($cifras_sin_respaldo)) {
 
@@ -3485,6 +3529,8 @@ AUTO_RESUELTO;
   persona confirme, y ofrecé lo que sí se puede. Nunca armes ejemplos, ni pidas el sí, de algo que
   después no vas a poder aplicar.
 - 🔴 Para no duplicar lo que ya está: antes de proponer cargar artículos, clientes o proveedores «de cero», consultá cuántos hay (contar_articulos_por_filtro, consultar_proveedores, el listado de clientes); si ya hay importados, no propongas altas: proponé revisarlos.
+- 🔴 «Qué falta» o «qué hay que reponer» de un proveedor o de un depósito: consultar_faltantes, que da la lista y el
+  total calculados por el sistema. No lo sumes a mano con consultar_datos ni resumir_datos.
 - Diseños de PDF: mirá consultar_disenos_de_pdf antes de proponer un cambio. Si la persona
   no dijo dónde va la columna nueva (al final, al principio, antes o después de cuál),
   preguntale. La herramienta acomoda los anchos sola y te dice qué achicó: contáselo.
@@ -3530,6 +3576,9 @@ CARGA;
   con TODOS los renglones y con_lo_que_encuentres: true. No le pidas los códigos ni le preguntes
   renglón por renglón. Contale cuántos entraron, los interpretados (lo que pidió → lo que pusiste)
   y los que no encontraste, por su texto, para que los revise.
+- 🔴 Cambiar un presupuesto que ya existe y no está confirmado («sacale la bonificación al 26», «poné 3 del Malbec»):
+  proponer_cambios_en_presupuesto, por el número del presupuesto y el nombre del renglón. Nunca armes ese PUT a mano
+  con accion_pantalla ni crees otro presupuesto. Decile a la persona el total nuevo que trae la tarjeta.
 - 🔴 «A cada uno», «a ambos», «a esos», «a los dos» se resuelven contra la ÚLTIMA lista de
   artículos de tus mensajes recientes, incluidos los avisos automáticos que mandaste vos («Se
   quedaron sin stock: X e Y»). Un recordatorio o un aviso de otra cosa en el medio no la tapa.
@@ -6741,7 +6790,7 @@ CONFIRMACION;
             ],
             [
                 'name' => 'consultar_clientes',
-                'description' => 'Devuelve clientes del negocio con su teléfono, su email y su saldo de cuenta corriente. Saldo positivo significa que el cliente debe plata. Usala cuando te pregunten por un cliente puntual o por su saldo.',
+                'description' => 'Devuelve clientes del negocio con su teléfono, su email, su CUIT, su razón social, su condición de IVA y su saldo de cuenta corriente. Saldo positivo significa que el cliente debe plata. Usala cuando te pregunten por un cliente puntual, por su saldo o por sus datos fiscales (CUIT, condición de IVA). cuit vacío significa que no lo tiene cargado.',
                 'input_schema' => [
                     'type' => 'object',
                     'properties' => [
@@ -7271,7 +7320,7 @@ CONFIRMACION;
             ],
             [
                 'name' => 'consultar_resumen_de_ventas',
-                'description' => 'Cuánto vendió el negocio en un rango de fechas: cantidad de ventas, total, ticket promedio, unidades, lo que fue a cuenta corriente y las devoluciones, y opcionalmente agrupado por dia, semana, mes, sucursal, vendedor, metodo_de_pago, cliente, articulo, rubro, proveedor o facturada. 🔴 Es EL MISMO NÚMERO que el reporte de Rendimiento del sistema: para "cuánto vendí" va esta, no consultar_datos ni resumir_datos. Por defecto en pesos; ventas_en_otra_moneda dice cuántas quedaron afuera por estar en dólares (podés volver a llamar con moneda dolares). Tope 400 días. Qué significa cada agrupación cuando no es obvia: "vendedor" es el USUARIO QUE CARGÓ la venta, no el vendedor comisionista (si carga siempre la misma persona vas a ver un solo grupo, y eso no significa que venda una sola persona); "sucursal" es opcional en cada venta, así que todo lo que se cargó sin sucursal cae en "Sin sucursal" y en un negocio de una sola sucursal eso puede ser el 100%; "facturada" es si la venta tiene comprobante de ARCA con CAE (no si se cobró), y una venta incluida en una consolidación AFIP cuenta como facturada aunque el comprobante lo tenga la venta que la agrupa; "metodo_de_pago" reparte la plata de las ventas de mostrador y mete TODO lo vendido a cuenta corriente en un grupo único llamado "Cuenta corriente", que NO se desglosa por cómo se cobró después — en el momento de la venta no hay método de pago, hay una deuda. Cuando la respuesta trae "nota", decí lo que dice antes de que te lo pregunten. 🔴 Margen o ganancia por artículo ("cuál me dejó más margen hoy", "hay ventas con margen negativo", "los que menos vendí") = agrupar_por articulo (o rubro o proveedor) con orden ganancia (o total, o cantidad) y direccion desc o asc: cada grupo trae su total con los descuentos de la venta repartidos, costo, ganancia y article_id, y "sobre cuánto vendido" es total_del_periodo, que cuadra con el total del día. Un grupo con sin_costo true tiene renglones vendidos SIN costo cargado: su ganancia es solo la de la parte con costo (null si no tiene ninguno); no lo presentes como el de más margen: decí que a esos artículos les falta el costo. Un ranking pedido "en unidades y en pesos" son DOS rankings: uno con orden cantidad y otro con orden total. 🔴 Las ventas cambian minuto a minuto: cada "cómo van", "actualizá", "revisalo" o "de nuevo" es una llamada NUEVA, nunca el número de una respuesta anterior; decí la hora de consultado_a_las. "caja" (ventas por caja) reparte lo que las ventas hicieron entrar a cada caja, con un grupo aparte para lo vendido a cuenta corriente, que no entra a ninguna: no es el saldo de la caja (eso es flujo_caja de consultar_reporte_contable).',
+                'description' => 'Cuánto vendió el negocio en un rango de fechas: cantidad de ventas, total, ticket promedio, unidades, lo que fue a cuenta corriente y las devoluciones, y opcionalmente agrupado por dia, semana, mes, sucursal, vendedor, metodo_de_pago, cliente, articulo, rubro, proveedor o facturada. 🔴 Es EL MISMO NÚMERO que el reporte de Rendimiento del sistema: para "cuánto vendí" va esta, no consultar_datos ni resumir_datos. Por defecto en pesos; ventas_en_otra_moneda dice cuántas quedaron afuera por estar en dólares (podés volver a llamar con moneda dolares). Tope 400 días. Qué significa cada agrupación cuando no es obvia: "vendedor" es el USUARIO QUE CARGÓ la venta, no el vendedor comisionista (si carga siempre la misma persona vas a ver un solo grupo, y eso no significa que venda una sola persona); "sucursal" es opcional en cada venta, así que todo lo que se cargó sin sucursal cae en "Sin sucursal" y en un negocio de una sola sucursal eso puede ser el 100%; "facturada" es si la venta tiene comprobante de ARCA con CAE (no si se cobró), y una venta incluida en una consolidación AFIP cuenta como facturada aunque el comprobante lo tenga la venta que la agrupa; "metodo_de_pago" reparte la plata de las ventas de mostrador y mete TODO lo vendido a cuenta corriente en un grupo único llamado "Cuenta corriente", que NO se desglosa por cómo se cobró después — en el momento de la venta no hay método de pago, hay una deuda. Cuando la respuesta trae "nota", decí lo que dice antes de que te lo pregunten. 🔴 Margen o ganancia por artículo ("cuál me dejó más margen hoy", "hay ventas con margen negativo", "los que menos vendí") = agrupar_por articulo (o rubro o proveedor) con orden ganancia (o total, o cantidad) y direccion desc o asc: cada grupo trae su total con los descuentos de la venta repartidos, costo, ganancia y article_id, y "sobre cuánto vendido" es total_del_periodo, que cuadra con el total del día. Un grupo con sin_costo true tiene renglones vendidos SIN costo cargado: su ganancia es solo la de la parte con costo (null si no tiene ninguno); no lo presentes como el de más margen: decí que a esos artículos les falta el costo. Un ranking pedido "en unidades y en pesos" son DOS rankings: uno con orden cantidad y otro con orden total. 🔴 Las ventas cambian minuto a minuto: cada "cómo van", "actualizá", "revisalo" o "de nuevo" es una llamada NUEVA, nunca el número de una respuesta anterior; decí la hora de consultado_a_las. "caja" (ventas por caja) reparte lo que las ventas hicieron entrar a cada caja, con un grupo aparte para lo vendido a cuenta corriente, que no entra a ninguna: no es el saldo de la caja (eso es flujo_caja de consultar_reporte_contable). Si el nombre que da la persona es el de una sucursal y no dice período («las ventas de Palermo»), contestá las ventas de HOY agrupadas por sucursal (agrupar_por sucursal) mostrando esa sucursal, y ofrecé en una línea lo otro (otro período, o los clientes de esa localidad).',
                 'input_schema' => [
                     'type' => 'object',
                     'properties' => [
@@ -7625,13 +7674,16 @@ CONFIRMACION;
             ],
             [
                 'name' => 'buscar_ficha_de_articulo',
-                'description' => 'BUSCA EN INTERNET información verificable de un artículo YA EXISTENTE, por nombre, código o articulo_id; acepta un enlace público del productor. Sirve para notas de cata, elaboración, origen/terroir y ficha técnica. OBLIGATORIO decidir preparar_descripcion: true cuando la persona pidió buscar Y agregar/asignar la información a Descripción (la búsqueda ya prepara una propuesta REAL con los extractos y las fuentes, sin guardarla); false si pidió sólo información. Con true no pidas primero permiso para preparar la propuesta ni llames a proponer_descripcion_verificada otra vez: presentá lo preparado y esperá un único sí para guardar. Sí tenés búsqueda web también por WhatsApp y para artículos existentes sin código de barras. Nunca uses características típicas ni conocimientos propios. found=false/error se informa tal cual, no es falta permanente de capacidad.',
+                'description' => 'BUSCA EN INTERNET información verificable de un artículo YA EXISTENTE, por nombre, código o articulo_id; acepta un enlace público del productor. Sirve para notas de cata, elaboración, origen/terroir y ficha técnica. OBLIGATORIO decidir preparar_descripcion: true cuando la persona pidió buscar Y agregar/asignar la información a Descripción (la búsqueda ya prepara una propuesta REAL con los extractos y las fuentes, sin guardarla); false si pidió sólo información. Con true no pidas primero permiso para preparar la propuesta ni llames a proponer_descripcion_verificada otra vez: presentá lo preparado y esperá un único sí para guardar. Sí tenés búsqueda web también por WhatsApp y para artículos existentes sin código de barras. Nunca uses características típicas ni conocimientos propios en la ficha. Para el MARIDAJE usá seccion: maridaje (con la cepa): es una sugerencia general por cepa, armada por el sistema desde fuentes verificadas; no digas que no se puede. found=false/error se informa tal cual, no es falta permanente de capacidad.',
                 'input_schema' => ['type' => 'object', 'properties' => [
                     'articulo_id' => ['type' => 'integer', 'description' => 'ID real del artículo que devolvió una consulta anterior.'],
                     'articulo' => ['type' => 'string', 'description' => 'Nombre o código si todavía no tenés articulo_id.'],
                     'pedido' => ['type' => 'string', 'description' => 'Qué información pidió la persona, por ejemplo elaboración, origen y nota de cata.'],
                     'preparar_descripcion' => ['type' => 'boolean', 'description' => 'true si la persona pidió agregar/asignar/completar Descripción; false si sólo consulta información. Preparar no guarda: siempre espera la confirmación.'],
                     'url' => ['type' => 'string', 'description' => 'Opcional: enlace público de la ficha del productor indicado por la persona.'],
+                    // U5 de asistente-diario-20261204 (P3): al final del esquema por el prefijo del caché.
+                    'seccion' => ['type' => 'string', 'enum' => ['ficha', 'maridaje'], 'description' => 'ficha (default) o maridaje: el maridaje sugerido de la CEPA del vino, para sumarlo a la ficha.'],
+                    'cepa' => ['type' => 'string', 'description' => 'Sólo con seccion maridaje: la cepa (Malbec). Si no la mandás, se usa la del artículo.'],
                 ], 'required' => ['preparar_descripcion']],
                 'handler' => function (array $input, $owner_id, $conversation = null, $assistant_message = null) {
                     if (!($conversation instanceof AiConversation)) {
@@ -7785,6 +7837,46 @@ CONFIRMACION;
                 ],
                 'handler' => function (array $input, $owner_id, $conversation = null) {
                     return \App\Http\Controllers\Helpers\asistente_ia\AccionesHechasPorElAsistenteIaHelper::consultar(
+                        (int) $owner_id,
+                        ($conversation instanceof AiConversation) ? $conversation : null,
+                        $input
+                    );
+                },
+            ],
+            /*
+             * Misión asistente-diario-20261204 (U1, problema E1), AL FINAL del registro por el prefijo del caché.
+             * San Cayetano preguntó «qué me falta de Lekons en la sucursal Pje. Carmen Frías» y no había consulta
+             * para eso: el modelo sumó a mano y dio un total sin respaldo. La lista y el total los calcula el
+             * SERVIDOR: ValorizacionDeStockIaHelper::faltantes(). De lectura, en los tres canales.
+             */
+            [
+                'name' => 'consultar_faltantes',
+                'description' => 'QUÉ FALTA / QUÉ HAY QUE REPONER de un proveedor y/o en un depósito: la lista de artículos sin stock o por debajo de su mínimo y el total que falta, calculados por el sistema sobre TODOS los artículos que cumplen (no una muestra). Es LA herramienta de "qué me falta de Lekons en la sucursal X", "qué tengo que reponer en el depósito central" y "cuántas unidades me faltan de tal proveedor". Hace falta al menos un proveedor o un depósito. faltan es el mínimo menos el stock (null si el artículo no tiene mínimo cargado en ese depósito: no es un cero); total_faltante y articulos son de TODOS los que cumplen aunque las filas se corten con hay_mas. 🔴 No sumes a mano con consultar_datos, resumir_datos ni consultar_stock_de_articulos: contestá con los números que trae, sin recalcular. Si trae "error" o "faltan", contá eso.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'proveedor' => [
+                            'type'        => 'string',
+                            'description' => 'Opcional: el proveedor por su nombre ("Lekons").',
+                        ],
+                        'deposito' => [
+                            'type'        => 'string',
+                            'description' => 'Opcional: el depósito o sucursal por su nombre, tal como lo diga la persona ("Pje. Carmen Frías"): el stock y el mínimo son los de ese depósito. Sin esto, el stock y el mínimo totales del artículo.',
+                        ],
+                        'solo' => [
+                            'type'        => 'string',
+                            'enum'        => \App\Http\Controllers\Helpers\asistente_ia\ValorizacionDeStockIaHelper::SOLO_FALTANTES,
+                            'description' => 'faltantes (default: sin stock o bajo el mínimo), sin_stock (en cero o sin cargar) o bajo_minimo (con mínimo y por debajo).',
+                        ],
+                        'limite' => [
+                            'type'        => 'integer',
+                            'description' => 'Cuántos artículos listar (default 50, hasta 200). El total es siempre de todos.',
+                        ],
+                    ],
+                    'required' => [],
+                ],
+                'handler' => function (array $input, $owner_id, $conversation = null) {
+                    return \App\Http\Controllers\Helpers\asistente_ia\ValorizacionDeStockIaHelper::faltantes(
                         (int) $owner_id,
                         ($conversation instanceof AiConversation) ? $conversation : null,
                         $input
