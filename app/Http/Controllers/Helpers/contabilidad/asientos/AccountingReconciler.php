@@ -200,6 +200,13 @@ class AccountingReconciler
                     $q->where('delivery_notes.user_id', $owner)->where('delivery_notes.type', 'sample');
                 },
             ],
+            // Mermas de las transferencias entre unidades (c2): el faltante, el sobrante y la devolucion no asientan.
+            'deposit_movement_differences' => [
+                'date' => 'deposit_movement_differences.created_at', 'soft_delete' => false,
+                'scope' => function ($q, $owner) {
+                    $q->where('deposit_movement_differences.user_id', $owner)->where('deposit_movement_differences.kind', 'merma');
+                },
+            ],
         ];
 
         // Bienes de uso (d2): la corrida anual no se vuelve a pedir sola cuando llega su fecha, y la baja puede
