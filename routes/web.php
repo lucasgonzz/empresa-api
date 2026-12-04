@@ -270,6 +270,10 @@ Route::get('sale/delivered-articles-pdf/{id}', 'SaleController@deliveredArticles
 Route::get('delivery-note/pdf/{id}', function (\Illuminate\Http\Request $request, $id) {
     return app(\App\Http\Controllers\DeliveryNoteController::class)->pdf($request, $id);
 })->middleware('descarga.comercio:delivery_note,id');
+// Parte de produccion (mision produccion-desde-pedidos, a2b): `?day=1` imprime todas las ordenes del dia. Mismo patron que el remito.
+Route::get('production-run/pdf/{id}', function (\Illuminate\Http\Request $request, $id) {
+    return app(\App\Http\Controllers\ProductionRunController::class)->pdf($request, $id);
+})->middleware('descarga.comercio:production_run,id');
 Route::get('sale/etiqueta-envio/pdf/{sale_id}', 'SaleController@etiqueta_envio')->middleware('descarga.comercio:sale,sale_id');
 
 

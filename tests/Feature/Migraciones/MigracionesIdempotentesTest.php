@@ -108,6 +108,10 @@ class MigracionesIdempotentesTest extends TestCase
             '2026_12_07_100000_create_cost_centers_table',
             '2026_12_07_100100_create_cost_center_allocations_table',
             '2026_12_07_100200_add_cost_center_allocated_to_expenses_and_provider_orders',
+            // Mision produccion-desde-pedidos (a2b): las tres con guardas hasTable/hasColumn.
+            '2026_12_08_150000_add_cost_follows_formula_to_recipes_table',
+            '2026_12_08_150100_add_planning_columns_to_production_batches_table',
+            '2026_12_08_150200_create_production_batch_sales_table',
             // Mision unidades-de-negocio (c1): la tabla nueva y la columna en tres tablas, con guardas hasTable/hasColumn.
             '2026_12_08_120000_create_business_units_table',
             '2026_12_08_120100_add_business_unit_id_to_addresses_cajas_and_afip_information',

@@ -84,24 +84,7 @@ class ProductionRunHelper
         $tandas = round($cantidad / $rendimiento, 6);
 
         // Depositos: el del pedido, si no el de la ruta por defecto, si no la sucursal principal.
-        $ruta = FormulaHelper::default_route($recipe);
-
-        $principal = Address::principal_de($user_id);
-
-        $principal_id = is_null($principal) ? null : $principal->id;
-
-        $address_id = self::primero_con_valor([
-            isset($data['address_id']) ? $data['address_id'] : null,
-            is_null($ruta) ? null : $ruta->from_address_id,
-            $recipe->address_id,
-            $principal_id,
-        ]);
-
-        $to_address_id = self::primero_con_valor([
-            isset($data['to_address_id']) ? $data['to_address_id'] : null,
-            is_null($ruta) ? null : $ruta->to_address_id,
-            $address_id,
-        ]);
+        list($address_id, $to_address_id) = self::default_addresses($recipe, $data, $user_id);
 
         $fecha = !empty($data['production_date']) ? Carbon::parse($data['production_date'])->startOfDay() : Carbon::today();
 
@@ -181,6 +164,40 @@ class ProductionRunHelper
             'warnings'        => $avisos,
             'errors'          => $errores,
         ];
+    }
+
+    /**
+     * Depositos de una orden: el del pedido, si no el de la ruta por defecto de la formula, si no el
+     * de la receta, si no la sucursal principal (el de destino cae al de origen). La usan `plan` y la
+     * planificacion desde pedidos, para que las dos resuelvan lo mismo.
+     *
+     * @param \App\Models\Recipe $recipe
+     * @param array $data  address_id, to_address_id (opcionales).
+     * @param int $user_id  Dueño.
+     * @return array  [address_id de origen, to_address_id de destino] (pueden ser null).
+     */
+    public static function default_addresses($recipe, $data, $user_id)
+    {
+        $ruta = FormulaHelper::default_route($recipe);
+
+        $principal = Address::principal_de($user_id);
+
+        $principal_id = is_null($principal) ? null : $principal->id;
+
+        $address_id = self::primero_con_valor([
+            isset($data['address_id']) ? $data['address_id'] : null,
+            is_null($ruta) ? null : $ruta->from_address_id,
+            $recipe->address_id,
+            $principal_id,
+        ]);
+
+        $to_address_id = self::primero_con_valor([
+            isset($data['to_address_id']) ? $data['to_address_id'] : null,
+            is_null($ruta) ? null : $ruta->to_address_id,
+            $address_id,
+        ]);
+
+        return [$address_id, $to_address_id];
     }
 
     /**
@@ -454,7 +471,7 @@ class ProductionRunHelper
      * @param int|null $address_id
      * @return float
      */
-    protected static function stock_disponible($article, $address_id)
+    public static function stock_disponible($article, $address_id)
     {
         $filas = DB::table('address_article')->where('article_id', $article->id);
 
@@ -582,6 +599,41 @@ class ProductionRunHelper
                 }
             }
 
+            // Orden planificada desde pedidos que se produce ahora (a2b): se bloquea y se validan sus reglas.
+            $planificada = null;
+
+            if (!empty($data['planned_run_id'])) {
+
+                $planificada = ProductionBatch::where('id', $data['planned_run_id'])
+                    ->where('user_id', $user_id)
+                    ->where('is_production_run', 1)
+                    ->lockForUpdate()
+                    ->first();
+
+                if (is_null($planificada)) {
+                    throw new InvalidArgumentException('No encontramos la orden planificada.');
+                }
+
+                // Ya producida (doble clic): se devuelve tal cual, sin tocar stock.
+                if ((int) $planificada->production_batch_status_id === self::status_id('closed', $user_id)) {
+                    return [$planificada, false];
+                }
+
+                if (!is_null($planificada->canceled_at)) {
+                    throw new InvalidArgumentException('La orden N° '.$planificada->run_number.' está anulada.');
+                }
+
+                if ((int) $planificada->recipe_id !== (int) $recipe->id) {
+                    throw new InvalidArgumentException('La orden planificada es de otra fórmula.');
+                }
+
+                // Lo que no se pidio sale de la orden: cantidad, fecha y depositos.
+                $data['amount'] = isset($data['amount']) && $data['amount'] !== '' ? $data['amount'] : $planificada->planned_amount;
+                $data['production_date'] = !empty($data['production_date']) ? $data['production_date'] : substr((string) $planificada->production_date, 0, 10);
+                $data['address_id'] = !empty($data['address_id']) ? $data['address_id'] : $planificada->address_id;
+                $data['to_address_id'] = !empty($data['to_address_id']) ? $data['to_address_id'] : $planificada->to_address_id;
+            }
+
             $plan = self::plan($recipe, $data, $user_id, true);
 
             if (!empty($plan['errors'])) {
@@ -594,7 +646,7 @@ class ProductionRunHelper
                 throw new InvalidArgumentException($mensaje_de_faltantes);
             }
 
-            return [self::aplicar($recipe, $plan, $token, $user_id), true];
+            return [self::aplicar($recipe, $plan, $token, $user_id, $planificada), true];
         });
     }
 
@@ -606,9 +658,10 @@ class ProductionRunHelper
      * @param array $plan  Resultado de `plan` sin errores.
      * @param string $token  `client_token` ('' = sin token).
      * @param int $user_id
+     * @param \App\Models\ProductionBatch|null $planificada  Orden planificada a producir (null = crea una nueva).
      * @return \App\Models\ProductionBatch
      */
-    protected static function aplicar($recipe, $plan, $token, $user_id)
+    protected static function aplicar($recipe, $plan, $token, $user_id, $planificada = null)
     {
         $owner = User::find($user_id);
 
@@ -616,10 +669,7 @@ class ProductionRunHelper
 
         $ruta = FormulaHelper::default_route($recipe);
 
-        // Numero correlativo de la orden dentro del dueño (el candado del dueño ya esta tomado).
-        $numero = (int) ProductionBatch::where('user_id', $user_id)->where('is_production_run', 1)->max('run_number') + 1;
-
-        $orden = ProductionBatch::create([
+        $campos = [
             'article_id'                 => $recipe->article_id,
             'recipe_id'                  => $recipe->id,
             'recipe_route_id'            => is_null($ruta) ? null : $ruta->id,
@@ -628,15 +678,33 @@ class ProductionRunHelper
             'employee_id'                => \App\Http\Controllers\Helpers\UserHelper::userId(false),
             'user_id'                    => $user_id,
             'is_production_run'          => 1,
-            'run_number'                 => $numero,
             'production_date'            => $plan['production_date'],
             'lot_code'                   => $plan['lot_code'],
             'expiration_date'            => $plan['expiration_date'],
             'obtained_amount'            => $plan['obtained_amount'],
-            'client_token'               => $token === '' ? null : $token,
             'address_id'                 => $plan['address_id'],
             'to_address_id'              => $plan['to_address_id'],
-        ]);
+            'batch_count'                => $plan['tandas'],
+        ];
+
+        if (is_null($planificada)) {
+
+            // Numero correlativo de la orden dentro del dueño (el candado del dueño ya esta tomado).
+            $numero = (int) ProductionBatch::where('user_id', $user_id)->where('is_production_run', 1)->max('run_number') + 1;
+
+            $orden = ProductionBatch::create(array_merge($campos, [
+                'run_number'   => $numero,
+                'client_token' => $token === '' ? null : $token,
+                'source'       => 'manual',
+            ]));
+
+        } else {
+
+            // Producir una planificada: la MISMA orden pasa a cerrada, con su numero y su token.
+            $orden = $planificada;
+            $orden->update($campos);
+            $numero = (int) $orden->run_number;
+        }
 
         $motor = new StockMovementController();
 

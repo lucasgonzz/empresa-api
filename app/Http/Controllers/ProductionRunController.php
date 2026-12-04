@@ -3,7 +3,11 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\Helpers\formulas\CancelProductionRunHelper;
+use App\Http\Controllers\Helpers\formulas\ProductionPlanHelper;
 use App\Http\Controllers\Helpers\formulas\ProductionRunHelper;
+use App\Http\Controllers\Helpers\formulas\ProductionRunSheetHelper;
+use App\Http\Controllers\Helpers\UserHelper;
+use App\Http\Controllers\Pdf\ProductionRunPdf;
 use App\Models\ProductionBatch;
 use App\Models\Recipe;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -122,6 +126,40 @@ class ProductionRunController extends Controller
     }
 
     /**
+     * Parte de produccion en PDF (ruta web `production-run/pdf/{id}`, tras `descarga.comercio`):
+     * 403 sin la extension de formulas, 404 si no es una orden de un paso del dueño; `?day=1`
+     * imprime las ordenes no anuladas de la misma fecha.
+     *
+     * @param \Illuminate\Http\Request $request
+     * @param int $id  Id de la orden.
+     * @return \Illuminate\Http\Response  El PDF, o el error.
+     */
+    public function pdf(Request $request, $id)
+    {
+        if (!UserHelper::hasExtencion('formulas_produccion')) {
+            return response()->json(['message' => 'No tenés habilitado Fórmulas y producción'], 403);
+        }
+
+        $orden = $this->orden_del_dueno($id);
+
+        if (is_null($orden)) {
+            abort(404);
+        }
+
+        $partes = filter_var($request->input('day'), FILTER_VALIDATE_BOOLEAN)
+            ? ProductionRunSheetHelper::sheets_of_day($orden)
+            : [ProductionRunSheetHelper::sheet($orden)];
+
+        $usuario = UserHelper::user();
+
+        $pdf = new ProductionRunPdf($partes, is_null($usuario) ? '' : $usuario->company_name);
+
+        return response($pdf->render(), 200)
+            ->header('Content-Type', 'application/pdf')
+            ->header('Content-Disposition', 'inline; filename="parte-de-produccion.pdf"');
+    }
+
+    /**
      * Receta del dueño por id (null si no existe o es de otro comercio).
      *
      * @param int|null $id
@@ -165,6 +203,9 @@ class ProductionRunController extends Controller
         $orden->makeHidden(['amounts_by_status', 'amounts_by_provider']);
 
         $this->sumar_lotes_a_insumos($orden);
+
+        // a2b: los pedidos que cubre una orden planificada desde pedidos.
+        $orden->setAttribute('sales', ProductionPlanHelper::sales_of_run($orden->id, $this->userId()));
 
         return $orden;
     }
