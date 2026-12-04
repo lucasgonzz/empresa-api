@@ -3485,6 +3485,8 @@ AUTO_RESUELTO;
   persona confirme, y ofrecé lo que sí se puede. Nunca armes ejemplos, ni pidas el sí, de algo que
   después no vas a poder aplicar.
 - 🔴 Para no duplicar lo que ya está: antes de proponer cargar artículos, clientes o proveedores «de cero», consultá cuántos hay (contar_articulos_por_filtro, consultar_proveedores, el listado de clientes); si ya hay importados, no propongas altas: proponé revisarlos.
+- 🔴 «Qué falta» o «qué hay que reponer» de un proveedor o de un depósito: consultar_faltantes, que da la lista y el
+  total calculados por el sistema. No lo sumes a mano con consultar_datos ni resumir_datos.
 - Diseños de PDF: mirá consultar_disenos_de_pdf antes de proponer un cambio. Si la persona
   no dijo dónde va la columna nueva (al final, al principio, antes o después de cuál),
   preguntale. La herramienta acomoda los anchos sola y te dice qué achicó: contáselo.
@@ -7785,6 +7787,46 @@ CONFIRMACION;
                 ],
                 'handler' => function (array $input, $owner_id, $conversation = null) {
                     return \App\Http\Controllers\Helpers\asistente_ia\AccionesHechasPorElAsistenteIaHelper::consultar(
+                        (int) $owner_id,
+                        ($conversation instanceof AiConversation) ? $conversation : null,
+                        $input
+                    );
+                },
+            ],
+            /*
+             * Misión asistente-diario-20261204 (U1, problema E1), AL FINAL del registro por el prefijo del caché.
+             * San Cayetano preguntó «qué me falta de Lekons en la sucursal Pje. Carmen Frías» y no había consulta
+             * para eso: el modelo sumó a mano y dio un total sin respaldo. La lista y el total los calcula el
+             * SERVIDOR: ValorizacionDeStockIaHelper::faltantes(). De lectura, en los tres canales.
+             */
+            [
+                'name' => 'consultar_faltantes',
+                'description' => 'QUÉ FALTA / QUÉ HAY QUE REPONER de un proveedor y/o en un depósito: la lista de artículos sin stock o por debajo de su mínimo y el total que falta, calculados por el sistema sobre TODOS los artículos que cumplen (no una muestra). Es LA herramienta de "qué me falta de Lekons en la sucursal X", "qué tengo que reponer en el depósito central" y "cuántas unidades me faltan de tal proveedor". Hace falta al menos un proveedor o un depósito. faltan es el mínimo menos el stock (null si el artículo no tiene mínimo cargado en ese depósito: no es un cero); total_faltante y articulos son de TODOS los que cumplen aunque las filas se corten con hay_mas. 🔴 No sumes a mano con consultar_datos, resumir_datos ni consultar_stock_de_articulos: contestá con los números que trae, sin recalcular. Si trae "error" o "faltan", contá eso.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'proveedor' => [
+                            'type'        => 'string',
+                            'description' => 'Opcional: el proveedor por su nombre ("Lekons").',
+                        ],
+                        'deposito' => [
+                            'type'        => 'string',
+                            'description' => 'Opcional: el depósito o sucursal por su nombre, tal como lo diga la persona ("Pje. Carmen Frías"): el stock y el mínimo son los de ese depósito. Sin esto, el stock y el mínimo totales del artículo.',
+                        ],
+                        'solo' => [
+                            'type'        => 'string',
+                            'enum'        => \App\Http\Controllers\Helpers\asistente_ia\ValorizacionDeStockIaHelper::SOLO_FALTANTES,
+                            'description' => 'faltantes (default: sin stock o bajo el mínimo), sin_stock (en cero o sin cargar) o bajo_minimo (con mínimo y por debajo).',
+                        ],
+                        'limite' => [
+                            'type'        => 'integer',
+                            'description' => 'Cuántos artículos listar (default 50, hasta 200). El total es siempre de todos.',
+                        ],
+                    ],
+                    'required' => [],
+                ],
+                'handler' => function (array $input, $owner_id, $conversation = null) {
+                    return \App\Http\Controllers\Helpers\asistente_ia\ValorizacionDeStockIaHelper::faltantes(
                         (int) $owner_id,
                         ($conversation instanceof AiConversation) ? $conversation : null,
                         $input

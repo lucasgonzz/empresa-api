@@ -38,6 +38,7 @@ class ProgresoIaHelper
     const ETIQUETAS = [
         'consultar_stock_de_articulos'              => 'Revisando el stock…',
         'consultar_stock_por_deposito'              => 'Revisando el stock por depósito…',
+        'consultar_faltantes'                       => 'Buscando lo que falta…',
         'consultar_clientes'                        => 'Buscando los clientes…',
         'consultar_movimientos_de_cuenta_corriente' => 'Revisando la cuenta corriente…',
         'consultar_cuentas_corrientes'              => 'Revisando las cuentas corrientes…',
