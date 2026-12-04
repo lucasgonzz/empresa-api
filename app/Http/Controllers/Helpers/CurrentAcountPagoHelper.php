@@ -130,6 +130,28 @@ class CurrentAcountPagoHelper {
             Log::info('con to_pay_ids '.implode(',', $ids_dirigidos));
         }
 
+        /*
+         * Cuentas por unidad (mision cuentas-por-unidad, c3): un pago CON unidad solo salda las deudas de esa unidad (el mismo
+         * orden; lo que sobra queda a favor de la unidad). El pago o la NC sin unidad (todo cliente sin la extension) no
+         * entra acá: la cola queda como siempre y no se consulta nada. Va ACÁ, en el constructor, porque es el único punto
+         * por el que pasan el alta y la re-imputación (check_saldos_y_pagos arma un helper por pago leyendo el pago de la base).
+         */
+        // Con la extensión apagada la unidad grabada deja de valer: la imputación vuelve a ser FIFO para todos los cobros (y "Chequear
+        // saldos" re-imputa así). La compuerta (cache, sin SQL) sólo se consulta cuando el cobro trae unidad.
+        if (!is_null($pago->business_unit_id) && \App\Http\Controllers\Helpers\business_units\MultiempresaGate::owner_enabled($this->credit_account->user_id)) {
+
+            $unidades = \App\Http\Controllers\Helpers\business_units\CuentaPorUnidadHelper::unidades_de_movimientos(
+                $this->credit_account->user_id,
+                $this->debitos_pendientes->pluck('id')->all()
+            );
+
+            $this->debitos_pendientes = $this->debitos_pendientes
+                ->filter(function ($d) use ($unidades, $pago) {
+                    return isset($unidades[(int) $d->id]) && (int) $unidades[(int) $d->id] === (int) $pago->business_unit_id;
+                })
+                ->values();
+        }
+
         $this->setSinPagar();
     }
 

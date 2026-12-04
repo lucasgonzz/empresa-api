@@ -138,6 +138,7 @@ class UserExtencionController extends Controller
         // se invalida y, si quedó activa, se activa la contabilidad (plan de cuentas y saldos iniciales).
         \App\Http\Controllers\Helpers\contabilidad\asientos\AccountingGate::forget();
         \App\Http\Controllers\Helpers\import_dispatches\ImportDispatchGate::forget();
+        \App\Http\Controllers\Helpers\business_units\MultiempresaGate::forget();
 
         if ($user->extencions()->where('slug', 'contabilidad')->exists() && is_null($user->owner_id)) {
             try {

@@ -49,6 +49,9 @@ class BusinessUnitHelper
 
             $unidad = BusinessUnit::create(['user_id' => $owner_id, 'name' => 'Principal', 'color' => '#0a84ff']);
 
+            // Cuentas por unidad (c3): la primera unidad del dueño fija, una sola vez, la fecha de activacion (users.multiempresa_desde).
+            CuentaPorUnidadHelper::registrar_activacion($owner_id, $unidad->created_at);
+
             foreach (array_keys(self::RECURSOS) as $tabla) {
                 DB::table($tabla)->where('user_id', $owner_id)->whereNull('business_unit_id')->update(['business_unit_id' => $unidad->id]);
             }
@@ -140,6 +143,10 @@ class BusinessUnitHelper
                 throw new \DomainException('Tiene que quedar al menos una unidad de negocio', 422);
             }
 
+            // Cuentas por unidad (c3): antes de borrar, la fecha de activacion queda grabada (si venia de datos previos sin ella, se
+            // completa con la de la unidad mas vieja): borrar "Principal" no puede correr el corte.
+            CuentaPorUnidadHelper::fecha_de_activacion($owner_id);
+
             foreach (array_keys(self::RECURSOS) as $tabla) {
                 DB::table($tabla)->where('business_unit_id', $unidad->id)->update(['business_unit_id' => null]);
             }
@@ -190,7 +197,15 @@ class BusinessUnitHelper
             $color = isset($data['color']) && $data['color'] !== '' ? mb_substr((string) $data['color'], 0, 20) : null;
 
             if (is_null($unidad)) {
+
+                // Cuentas por unidad (c3): ANTES de crear la nueva, la fecha de activacion queda grabada (si el dueño ya tenia unidades y la
+                // columna estaba vacia, se completa con la mas vieja): la unidad nueva no puede adelantarla.
+                CuentaPorUnidadHelper::fecha_de_activacion($owner_id);
+
                 $unidad = BusinessUnit::create(['user_id' => $owner_id, 'name' => $nombre, 'color' => $color]);
+
+                // Cuentas por unidad (c3): si es la primera unidad del dueño, fija la fecha de activacion (una sola vez).
+                CuentaPorUnidadHelper::registrar_activacion($owner_id, $unidad->created_at);
             } else {
                 $unidad->name = $nombre;
                 $unidad->color = $color;

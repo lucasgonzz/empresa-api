@@ -1893,7 +1893,8 @@ class ChequeHelper {
 
             // Los mismos campos que CurrentAcountController::notaDebito(), con la cuenta DEL PAGO y
             // el monto EN LA MONEDA DE ESA CUENTA.
-            $nota_debito = CurrentAcount::create([
+            // Cuentas por unidad (c3): la nota hereda la unidad del pago de origen (sin unidad, el INSERT de siempre).
+            $nota_debito = CurrentAcount::create(array_merge(is_null($pago->business_unit_id) ? [] : ['business_unit_id' => (int) $pago->business_unit_id], [
                 'detalle'           => 'Nota de debito',
                 'description'       => self::descripcion_de_la_nota_de_debito($cheque),
                 'debe'              => $monto,
@@ -1902,7 +1903,7 @@ class ChequeHelper {
                 'provider_id'       => $pago->provider_id,
                 'user_id'           => $user_id,
                 'credit_account_id' => $pago->credit_account_id,
-            ]);
+            ]));
 
             $nota_debito->saldo = (float) CurrentAcountHelper::getSaldo($pago->credit_account_id, $nota_debito) + $monto;
             $nota_debito->save();

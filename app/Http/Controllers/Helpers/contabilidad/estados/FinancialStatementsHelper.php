@@ -27,13 +27,15 @@ class FinancialStatementsHelper
      * @param bool $compare  Suma el mismo rango un año antes.
      * @param int|null $cost_center_id  Centro de costo (mision centros-de-costo): id = solo ese centro, 0 = sin centro,
      *                                  null = todo (la respuesta de siempre).
+     * @param int|null $business_unit_id  Unidad de negocio (mision cuentas-por-unidad): id = solo esa unidad, 0 = sin unidad,
+     *                                    null = todo (la respuesta de siempre).
      * @return array  desde, hasta, ingresos, egresos, resultado_bruto, resultado, comparativo.
      */
-    public static function income_statement($owner_id, $from, $to, $compare = false, $cost_center_id = null)
+    public static function income_statement($owner_id, $from, $to, $compare = false, $cost_center_id = null, $business_unit_id = null)
     {
         AccountingProcessor::process_pending($owner_id);
 
-        $body = self::income_body($owner_id, $from, $to, $cost_center_id);
+        $body = self::income_body($owner_id, $from, $to, $cost_center_id, $business_unit_id);
 
         $body['comparativo'] = null;
 
@@ -42,7 +44,7 @@ class FinancialStatementsHelper
             $previous_from = Carbon::parse($from)->subYear()->format('Y-m-d');
             $previous_to = Carbon::parse($to)->subYear()->format('Y-m-d');
 
-            $body['comparativo'] = self::income_body($owner_id, $previous_from, $previous_to, $cost_center_id);
+            $body['comparativo'] = self::income_body($owner_id, $previous_from, $previous_to, $cost_center_id, $business_unit_id);
         }
 
         return $body;
@@ -75,16 +77,18 @@ class FinancialStatementsHelper
      * @param string $from
      * @param string $to
      * @param int|null $cost_center_id  Filtro de centro de costo (null = todo).
+     * @param int|null $business_unit_id  Filtro de unidad de negocio (null = todo).
      * @return array
      */
-    protected static function income_body($owner_id, $from, $to, $cost_center_id = null)
+    protected static function income_body($owner_id, $from, $to, $cost_center_id = null, $business_unit_id = null)
     {
         $balances = LedgerBalanceQuery::balances_by_account(
             $owner_id,
             $from,
             $to,
             array_merge(LedgerBalanceQuery::NEUTRAL_TYPES, [LedgerBalanceQuery::RESULT_CLOSING_TYPE]),
-            $cost_center_id
+            $cost_center_id,
+            $business_unit_id
         );
 
         $accounts = AccountingAccount::where('user_id', $owner_id)->get()->keyBy('id');

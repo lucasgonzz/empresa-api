@@ -95,7 +95,7 @@ class BusinessUnitDashboardHelper
         $consolidado['notas_credito'] = round(ContabilidadRepository::devoluciones($owner_id, $desde, $hasta), 2);
         $consolidado['ventas_netas'] = round($consolidado['ventas'] - $consolidado['notas_credito'], 2);
 
-        // Deuda de clientes: solo consolidada (por unidad llega en c3).
+        // Deuda de clientes. El consolidado es la suma de `credit_accounts.saldo` (lo de siempre, no cambia).
         $consolidado['deuda_clientes_pesos'] = 0;
         $consolidado['deuda_clientes_dolares'] = 0;
 
@@ -108,9 +108,34 @@ class BusinessUnitDashboardHelper
         $consolidado['deuda_clientes_pesos'] = round($consolidado['deuda_clientes_pesos'], 2);
         $consolidado['deuda_clientes_dolares'] = round($consolidado['deuda_clientes_dolares'], 2);
 
+        /*
+         * Cuentas por unidad (c3): la deuda de cada unidad sale de los movimientos de las cuentas de clientes (la unidad de cada
+         * uno, por su sucursal o por la unidad que grabó). "Sin unidad" es el consolidado menos lo de las unidades, así que el
+         * total nunca diverge de `credit_accounts.saldo` (saldos anteriores sin movimientos, anclas e historia caen ahí).
+         */
+        $deuda = CuentaPorUnidadHelper::deuda_de_clientes_por_unidad($owner_id);
+        $resto_pesos = $consolidado['deuda_clientes_pesos'];
+        $resto_dolares = $consolidado['deuda_clientes_dolares'];
+
+        foreach ($salida as $indice => $fila) {
+
+            $pesos = isset($deuda[1][$fila['id']]) ? round($deuda[1][$fila['id']], 2) : 0;
+            $dolares = isset($deuda[2][$fila['id']]) ? round($deuda[2][$fila['id']], 2) : 0;
+
+            $salida[$indice]['deuda_clientes_pesos'] = $pesos;
+            $salida[$indice]['deuda_clientes_dolares'] = $dolares;
+
+            $resto_pesos -= $pesos;
+            $resto_dolares -= $dolares;
+        }
+
+        $sin_unidad = self::redondear($sin_unidad);
+        $sin_unidad['deuda_clientes_pesos'] = round($resto_pesos, 2);
+        $sin_unidad['deuda_clientes_dolares'] = round($resto_dolares, 2);
+
         return [
             'unidades'    => $salida,
-            'sin_unidad'  => self::redondear($sin_unidad),
+            'sin_unidad'  => $sin_unidad,
             'consolidado' => $consolidado,
         ];
     }

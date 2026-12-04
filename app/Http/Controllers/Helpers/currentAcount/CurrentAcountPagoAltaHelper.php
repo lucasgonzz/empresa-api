@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Helpers\currentAcount;
 
 use App\Http\Controllers\Helpers\CurrentAcountHelper;
 use App\Http\Controllers\Helpers\CurrentAcountPagoHelper;
+use App\Http\Controllers\Helpers\business_units\CuentaPorUnidadHelper;
 use App\Http\Controllers\Helpers\UserHelper;
 use App\Models\CurrentAcount;
 use Illuminate\Support\Facades\Log;
@@ -54,6 +55,11 @@ class CurrentAcountPagoAltaHelper {
         'to_pay',
         'to_pay_ids',
         'payment_plan_cuota',
+        /*
+         * Cuentas por unidad (mision cuentas-por-unidad, c3): unidad de negocio del cobro. Null (lo que valen la pantalla
+         * sin la extension, el asistente y el endoso) = el pago de siempre, sin ninguna consulta ni columna nueva.
+         */
+        'business_unit_id',
     ];
 
     /**
@@ -87,6 +93,35 @@ class CurrentAcountPagoAltaHelper {
         CuentaCorrienteLock::bloquear($pedido->model_name, $pedido->model_id);
 
         /*
+         * Cuentas por unidad (c3): SOLO si el pedido trae una unidad se valida (es del dueño y el dueño tiene la extension) y
+         * que los movimientos elegidos sean de esa misma unidad. Sin unidad no se ejecuta ni una consulta nueva.
+         */
+        $unidad_del_pago = null;
+
+        if (!is_null($pedido->business_unit_id) && $pedido->business_unit_id !== '') {
+
+            $dueno_id = UserHelper::userId();
+
+            $unidad_del_pago = CuentaPorUnidadHelper::validar_unidad_del_pedido($dueno_id, $pedido->business_unit_id);
+
+            $dirigidos = [];
+
+            if (is_array($pedido->to_pay) && isset($pedido->to_pay['id'])) {
+                $dirigidos[] = (int) $pedido->to_pay['id'];
+            }
+
+            $lista = self::to_pay_ids_normalizados($pedido->to_pay_ids);
+
+            if (!is_null($lista)) {
+                $dirigidos = array_merge($dirigidos, $lista);
+            }
+
+            if (count($dirigidos)) {
+                CuentaPorUnidadHelper::validar_movimientos_dirigidos($dueno_id, $unidad_del_pago, $dirigidos);
+            }
+        }
+
+        /*
          * Ningún pago nace con Haber negativo, venga de donde venga. La pantalla ya rechaza la fila negativa con su
          * mensaje (CurrentAcountPagoMonedaHelper::validar_y_normalizar); el endoso de cheques y el asistente de IA
          * arman sus filas solos y llegaban hasta acá sin chequeo. Va antes de tocar cajas y de crear el pago.
@@ -104,7 +139,13 @@ class CurrentAcountPagoAltaHelper {
             \App\Http\Controllers\Helpers\caja\MovimientoCajaHelper::cajas_del_payload($pedido->current_acount_payment_methods)
         );
 
-        $pago = CurrentAcount::create([
+        /*
+         * La unidad se agrega al create SOLO cuando hay: sin unidad el INSERT es idéntico al de siempre (y no se cae con
+         * "Unknown column" en una base donde la migración todavía no corrió).
+         */
+        $datos_de_unidad = is_null($unidad_del_pago) ? [] : ['business_unit_id' => (int) $unidad_del_pago->id];
+
+        $pago = CurrentAcount::create(array_merge($datos_de_unidad, [
             'haber'                             => self::get_haber($pedido),
             'description'                       => $pedido->description,
             'numero_orden_de_compra'            => $pedido->numero_orden_de_compra,
@@ -124,7 +165,7 @@ class CurrentAcountPagoAltaHelper {
             'provider_id'                       => $pedido->model_name == 'provider' ? $pedido->model_id : null,
             'created_at'                        => CurrentAcountHelper::getCreatedAt($pedido),
             'employee_id'                       => UserHelper::userId(false),
-        ]);
+        ]));
 
         $pago->detalle = 'Pago N°'.$pago->num_receipt;
 
@@ -224,6 +265,11 @@ class CurrentAcountPagoAltaHelper {
 
 
             CurrentAcountCuotaHelper::pagar_cuota($pago, $pedido);
+        }
+
+        // Cuentas por unidad (c3): un cobro con unidad que quedo con sobrante prende el flag que hace re-imputar a las ventas nuevas.
+        if (!is_null($unidad_del_pago)) {
+            CuentaPorUnidadHelper::marcar_cobro_con_unidad($pedido->credit_account_id);
         }
 
         return $pago;

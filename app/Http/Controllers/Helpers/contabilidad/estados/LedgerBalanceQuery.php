@@ -100,11 +100,21 @@ class LedgerBalanceQuery
      * @param array $excluded_types
      * @param int|null $cost_center_id  Centro de costo (mision centros-de-costo): id = solo ese centro, 0 = solo los
      *                                  renglones sin centro, null = todos (el SQL de siempre).
+     * @param int|null $business_unit_id  Unidad de negocio (mision cuentas-por-unidad): id = solo los asientos de esa unidad,
+     *                                    0 = solo los sin unidad, null = todos (el SQL de siempre).
      * @return array  id de cuenta => ['debit' => float, 'credit' => float].
      */
-    public static function balances_by_account($owner_id, $from, $to, array $excluded_types = self::NEUTRAL_TYPES, $cost_center_id = null)
+    public static function balances_by_account($owner_id, $from, $to, array $excluded_types = self::NEUTRAL_TYPES, $cost_center_id = null, $business_unit_id = null)
     {
         $query = self::lines($owner_id, $excluded_types);
+
+        if (!is_null($business_unit_id)) {
+            if ((int) $business_unit_id === 0) {
+                $query->whereNull('e.business_unit_id');
+            } else {
+                $query->where('e.business_unit_id', (int) $business_unit_id);
+            }
+        }
 
         if (!is_null($cost_center_id)) {
             if ((int) $cost_center_id === 0) {
