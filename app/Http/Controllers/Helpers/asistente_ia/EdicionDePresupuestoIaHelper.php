@@ -46,6 +46,9 @@ class EdicionDePresupuestoIaHelper
     /** Permiso de la pantalla para editar presupuestos (PermisosCatalogoHelper: «Editar presupuestos»). */
     const PERMISO = 'budget.update';
 
+    /** Ruta de la SPA donde ver el presupuesto (`src/router/routes.js`: `name: 'budget'`, la misma que el alta). Literal: 64_Rutas_de_ver_en_Test la lee del código. */
+    const RUTA_PRESUPUESTOS = 'budget';
+
     /** Estado «confirmado» de `budget_statuses`: ya generó la venta y no se edita. */
     const ESTADO_CONFIRMADO = 2;
 
@@ -264,7 +267,7 @@ class EdicionDePresupuestoIaHelper
             return [
                 'texto'          => 'Presupuesto N° ' . (int) $presupuesto->num . ' actualizado',
                 'ruta'           => [
-                    'name'   => PropuestaPresupuestoIaHelper::RUTA_PRESUPUESTOS,
+                    'name'   => self::RUTA_PRESUPUESTOS,
                     'params' => new \stdClass(),
                     'texto'  => 'Ver en Presupuestos',
                 ],
