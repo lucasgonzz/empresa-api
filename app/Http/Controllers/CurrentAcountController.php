@@ -505,6 +505,9 @@ class CurrentAcountController extends Controller
          */
         $duenio = $this->duenio_del_movimiento($request);
 
+        // Cuentas por unidad (c3): sólo si el pedido trae unidad; se valida ANTES de abrir la transacción (422 sin escribir).
+        $unidad = $this->unidad_del_pedido($request);
+
         DB::beginTransaction();
 
         try {
@@ -514,6 +517,15 @@ class CurrentAcountController extends Controller
             // notaCredito() ya termina con checkSaldos() de la cuenta entera: el recálculo parcial
             // que venía acá (checkCurrentAcountSaldo, las últimas 3 filas) sobraba.
             $nota_credito = CurrentAcountHelper::notaCredito($request->credit_account_id, $request->form['nota_credito'], $request->form['description'], $request->model_name, $request->model_id);
+
+            // Con unidad, la NC se graba en ella y la cuenta se re-imputa para que la NC (que nació FIFO) salde sólo deudas de su unidad.
+            if (!is_null($unidad)) {
+
+                $nota_credito->business_unit_id = (int) $unidad->id;
+                $nota_credito->save();
+
+                CurrentAcountHelper::checkPagos($request->credit_account_id);
+            }
 
             DB::commit();
 
@@ -539,13 +551,16 @@ class CurrentAcountController extends Controller
         // Mismo tratamiento que notaCredito(): transacción y candado de la cuenta al entrar.
         $duenio = $this->duenio_del_movimiento($request);
 
+        // Cuentas por unidad (c3): sólo si el pedido trae unidad; se valida antes de abrir la transacción.
+        $unidad = $this->unidad_del_pedido($request);
+
         DB::beginTransaction();
 
         try {
 
             CuentaCorrienteLock::bloquear_duenio($duenio);
 
-            $nota_debito = CurrentAcount::create([
+            $nota_debito = CurrentAcount::create(array_merge(is_null($unidad) ? [] : ['business_unit_id' => (int) $unidad->id], [
                 'detalle'           => 'Nota de debito',
                 'description'       => $request->description,
                 'debe'              => $request->debe,
@@ -554,7 +569,7 @@ class CurrentAcountController extends Controller
                 'provider_id'       => $request->model_name == 'provider' ? $request->model_id : null,
                 'user_id'           => $this->userId(),
                 'credit_account_id' => $request->credit_account_id,
-            ]);
+            ]));
             $nota_debito->saldo = CurrentAcountHelper::getSaldo($request->credit_account_id, $nota_debito) + $request->debe;
             $nota_debito->save();
 
@@ -565,7 +580,8 @@ class CurrentAcountController extends Controller
              */
             CurrentAcountHelper::checkSaldos($request->credit_account_id);
 
-            if (\App\Http\Controllers\Helpers\currentAcount\CreditosHistoricosHelper::tiene_creditos($request->credit_account_id)) {
+            if (!is_null($unidad) || \App\Http\Controllers\Helpers\currentAcount\CreditosHistoricosHelper::tiene_creditos($request->credit_account_id)) {
+                // Con unidad se re-imputa siempre: los pagos de esa unidad toman la deuda nueva.
                 CurrentAcountHelper::checkPagos($request->credit_account_id);
             }
 
@@ -598,6 +614,27 @@ class CurrentAcountController extends Controller
      * @param  \Illuminate\Http\Request  $request
      * @return array|null  ['model_name' => ..., 'model_id' => ...]
      */
+    /**
+     * Unidad de negocio que trae el pedido (cuentas por unidad, c3), ya validada.
+     *
+     * Sin `business_unit_id` devuelve null sin consultar nada (el camino de siempre). Con una unidad ajena, o con un dueño
+     * sin la extension `multiempresa`, lanza un 422 sin haber escrito nada.
+     *
+     * @param  \Illuminate\Http\Request  $request
+     * @return \App\Models\BusinessUnit|null
+     * @throws \Illuminate\Validation\ValidationException
+     */
+    protected function unidad_del_pedido(Request $request) {
+
+        $business_unit_id = $request->input('business_unit_id');
+
+        if (is_null($business_unit_id) || $business_unit_id === '') {
+            return null;
+        }
+
+        return \App\Http\Controllers\Helpers\business_units\CuentaPorUnidadHelper::validar_unidad_del_pedido($this->userId(), $business_unit_id);
+    }
+
     protected function duenio_del_movimiento(Request $request) {
 
         if (!empty($request->model_name) && !empty($request->model_id)) {
@@ -672,6 +709,9 @@ class CurrentAcountController extends Controller
             return response()->json(['message' => 'Ingresá un saldo inicial mayor a 0.'], 422);
         }
 
+        // Cuentas por unidad (c3): sólo si el pedido trae unidad; se valida antes de abrir la transacción.
+        $unidad = $this->unidad_del_pedido($request);
+
         // true = el cliente/proveedor debe ese monto; false = lo tiene a favor.
         $is_for_debe = $request->boolean('is_for_debe');
 
@@ -710,7 +750,7 @@ class CurrentAcountController extends Controller
                 ], 422);
             }
 
-            $current_acount = CurrentAcount::create([
+            $current_acount = CurrentAcount::create(array_merge(is_null($unidad) ? [] : ['business_unit_id' => (int) $unidad->id], [
                 'detalle'           => 'Saldo inicial',
                 'status'            => $is_for_debe ? 'sin_pagar' : 'pago_from_client',
                 'client_id'         => $credit_account->model_name == 'client' ? $credit_account->model_id : null,
@@ -731,7 +771,7 @@ class CurrentAcountController extends Controller
                  */
                 'credit_account_id' => $credit_account->id,
                 'moneda_id'         => $credit_account->moneda_id,
-            ]);
+            ]));
 
             // Deja el saldo de la cadena, el de la cuenta y el `saldo_pesos`/`saldo_dolares` del
             // cliente o proveedor. Reemplaza a updateModelSaldo(), que escribía la columna vieja `saldo`.
@@ -744,6 +784,11 @@ class CurrentAcountController extends Controller
             // fuente. Ojo: `ClientController` todavía le asigna a `clients.saldo` lo que venga en el
             // request.
             CurrentAcountHelper::checkSaldos($credit_account->id);
+
+            // Con unidad, la cuenta se re-imputa para que la imputación quede por unidad.
+            if (!is_null($unidad)) {
+                CurrentAcountHelper::checkPagos($credit_account->id);
+            }
 
             DB::commit();
 
