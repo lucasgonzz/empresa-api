@@ -973,6 +973,8 @@ class AsistenteIaService
          * más nunca le puede llegar a la persona como un error que antes no tenía.
          */
         $texto_antes_del_reintento = null;
+        // U2 de asistente-diario-20261204: las cifras que marcó el reintento por cifras (si hubo), para no dejarlas pasar sin unidad.
+        $cifras_marcadas_en_el_reintento = [];
 
         /* El stop_reason de la última respuesta del modelo, para el log de la guarda. */
         $stop_reason = '';
@@ -1849,7 +1851,8 @@ class AsistenteIaService
                         'modelo'             => $model,
                     ]);
 
-                    $texto_antes_del_reintento = $final_text;
+                    $texto_antes_del_reintento       = $final_text;
+                    $cifras_marcadas_en_el_reintento = $cifras_sin_respaldo;
 
                     $messages[] = ['role' => 'assistant', 'content' => $final_text];
                     $messages[] = ['role' => 'user', 'content' => \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::nota_para_reintentar($cifras_sin_respaldo)];
@@ -2220,6 +2223,15 @@ class AsistenteIaService
             // P1 de asistente-diario-20261130: lo que sigue sin respaldo en una consulta del turno no se manda; va el aviso.
             $cifras_permitidas   = $this->cifras_permitidas($conversation, $assistant_message, $confirmacion_determinista);
             $cifras_sin_respaldo = \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::sin_respaldo($final_text, $cifras_permitidas, $cifras_permitidas, $this->stocks_del_turno);
+
+            /*
+             * U2 de asistente-diario-20261204 (E1): si hubo reintento por cifras, la cifra marcada que el modelo repite SIN unidad
+             * («el 23.356 no salió de una consulta…») tampoco pasa: su oración sale con el aviso. Sin reintento, no se toca nada.
+             */
+            if (count($cifras_marcadas_en_el_reintento)) {
+
+                $cifras_sin_respaldo = array_merge($cifras_sin_respaldo, \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::repetidas_sin_unidad($final_text, $cifras_marcadas_en_el_reintento, $cifras_permitidas, $cifras_permitidas, $this->stocks_del_turno));
+            }
 
             if (count($cifras_sin_respaldo)) {
 
