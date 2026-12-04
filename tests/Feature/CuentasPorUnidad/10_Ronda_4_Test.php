@@ -101,4 +101,27 @@ class Ronda_4_Test extends CuentasPorUnidadTestCase
 
         $this->assertSame('2026-11-10 10:00:00', (string) DB::table('users')->where('id', $this->usuario()->id)->value('multiempresa_desde'), 'Con la columna vacia se completa con la unidad mas vieja que habia al borrar.');
     }
+
+    /**
+     * Un dueño con Principal y la columna vacia (datos previos): el alta de otra unidad NO graba su propia fecha; la fecha queda en la de
+     * Principal.
+     *
+     * @test
+     */
+    public function test_el_alta_de_una_unidad_no_adelanta_la_fecha_de_activacion()
+    {
+        $this->assert_esquema_cc();
+
+        $this->dar_extension_multiempresa();
+
+        $this->en_fecha('2026-11-01');
+        $this->crear_unidad('Principal', [$this->crear_sucursal('Sucursal uno')->id]);
+
+        DB::table('users')->where('id', $this->usuario()->id)->update(['multiempresa_desde' => null]);
+
+        $this->en_fecha('2026-11-10');
+        $this->crear_unidad('Otra', [$this->crear_sucursal('Sucursal dos')->id]);
+
+        $this->assertSame('2026-11-01 10:00:00', (string) DB::table('users')->where('id', $this->usuario()->id)->value('multiempresa_desde'), 'La fecha queda en la de Principal, no en la de la unidad nueva.');
+    }
 }
