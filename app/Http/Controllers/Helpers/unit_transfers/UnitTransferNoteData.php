@@ -98,10 +98,20 @@ class UnitTransferNoteData
 
             if ($es_recepcion) {
 
-                $renglon['received'] = (float) $fila->received_amount;
-                $renglon['difference'] = round((float) $fila->sent_amount - (float) $fila->received_amount, 2);
+                // Lo recibido AL MOMENTO de la recepcion: `received_amount` suma despues lo que llega al resolver un faltante
+                // ('llego'), asi que se restan esas llegadas posteriores de la bitacora. El remito no cambia al resolver.
+                $llegadas_posteriores = (float) DB::table('deposit_movement_differences')
+                    ->where('deposit_movement_line_id', $fila->id)
+                    ->where('from_missing', 1)
+                    ->where('kind', 'llego')
+                    ->sum('amount');
 
-                // Destino de la diferencia que se anoto al recibir (las resoluciones posteriores no cambian el remito).
+                $recibido_al_recibir = round((float) $fila->received_amount - $llegadas_posteriores, 2);
+
+                $renglon['received'] = $recibido_al_recibir;
+                $renglon['difference'] = round((float) $fila->sent_amount - $recibido_al_recibir, 2);
+
+                // Destino de la diferencia que se anoto al recibir (sin las resoluciones posteriores: se ven en el detalle, no en el remito).
                 $tipo = DB::table('deposit_movement_differences')
                     ->where('deposit_movement_line_id', $fila->id)
                     ->where('from_missing', 0)
