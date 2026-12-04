@@ -85,6 +85,12 @@ abstract class CuentasPorUnidadTestCase extends UnidadesDeNegocioTestCase
         parent::setUp();
 
         $this->olvidar_el_gate_de_multiempresa();
+
+        /*
+         * La fecha de activacion de las unidades es ESTABLE (cache persistente por dueño, ronda 3) y la cache de los tests es de
+         * archivo: la fecha que dejo un test anterior (con su transaccion ya deshecha) no puede correr el corte de este.
+         */
+        \Illuminate\Support\Facades\Cache::forget('cuentas_por_unidad:activacion:'.$this->usuario()->id);
     }
 
     // ------------------------------------------------------------------------------------------

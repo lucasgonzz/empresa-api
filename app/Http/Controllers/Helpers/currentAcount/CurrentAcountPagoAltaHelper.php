@@ -269,7 +269,7 @@ class CurrentAcountPagoAltaHelper {
 
         // Cuentas por unidad (c3): un cobro con unidad que quedo con sobrante prende el flag que hace re-imputar a las ventas nuevas.
         if (!is_null($unidad_del_pago)) {
-            CuentaPorUnidadHelper::recalcular_sobrante($pedido->credit_account_id);
+            CuentaPorUnidadHelper::marcar_cobro_con_unidad($pedido->credit_account_id);
         }
 
         return $pago;

@@ -31,6 +31,9 @@ class CuentaPorUnidadHelper
     /** Prefijo de la clave de cache del "sobrante por unidad" de una cuenta (flag que decide si una venta nueva re-imputa). */
     const CLAVE_SOBRANTE = 'cuentas_por_unidad:sobrante:';
 
+    /** Prefijo de la clave de cache de la fecha de activacion estable de un dueño. */
+    const CLAVE_ACTIVACION = 'cuentas_por_unidad:activacion:';
+
     /**
      * Fecha de activacion de las unidades de negocio del dueño: la primera `business_units.created_at` (la unidad "Principal"
      * nace en la primera lectura despues de prender la extension). Es el dato de activacion mas preciso que hay.
@@ -45,13 +48,40 @@ class CuentaPorUnidadHelper
      */
     public static function fecha_de_activacion($owner_id)
     {
-        $fecha = BusinessUnit::where('user_id', $owner_id)->min('created_at');
+        $formato = '/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/';
 
-        if (is_null($fecha) || !preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', (string) $fecha)) {
-            return null;
+        $fecha = BusinessUnit::where('user_id', $owner_id)->min('created_at');
+        $fecha = (!is_null($fecha) && preg_match($formato, (string) $fecha)) ? (string) $fecha : null;
+
+        /*
+         * 🔴 La fecha es ESTABLE: se guarda la primera que se vio (cache persistente por dueño) y no se corre hacia adelante si
+         * despues se borra la unidad mas vieja (borrar "Principal" movia el corte y reasignaba toda la historia). Solo puede
+         * correrse hacia atras (una unidad mas vieja que la guardada). Si la cache se vacia y la unidad mas vieja ya no existe, el
+         * corte vuelve a ser la de la unidad mas vieja que quede: limite documentado.
+         */
+        $clave = self::CLAVE_ACTIVACION.(int) $owner_id;
+
+        try {
+            $guardada = Cache::get($clave);
+        } catch (\Throwable $e) {
+            $guardada = null;
         }
 
-        return (string) $fecha;
+        $guardada = (!is_null($guardada) && preg_match($formato, (string) $guardada)) ? (string) $guardada : null;
+
+        if (!is_null($guardada) && (is_null($fecha) || $guardada <= $fecha)) {
+            return $guardada;
+        }
+
+        if (!is_null($fecha)) {
+            try {
+                Cache::forever($clave, $fecha);
+            } catch (\Throwable $e) {
+                // Sin cache la fecha no queda guardada: se usa la de la tabla.
+            }
+        }
+
+        return $fecha;
     }
 
     /**
@@ -169,7 +199,11 @@ class CuentaPorUnidadHelper
             $unidades[] = ['id' => (int) $unidad->id, 'name' => $unidad->name, 'color' => $unidad->color, 'saldo' => $saldo];
         }
 
+        // Fecha de corte de la unidad deducida por sucursal, serializada como `created_at` (ISO, UTC) para que el SPA compare igual.
+        $activacion = self::fecha_de_activacion($owner_id);
+
         return [
+            'activa_desde'      => is_null($activacion) ? null : \Carbon\Carbon::parse($activacion)->toJSON(),
             'credit_account_id' => (int) $cuenta->id,
             'moneda_id'         => is_null($cuenta->moneda_id) ? 1 : (int) $cuenta->moneda_id,
             'unidades'          => $unidades,
@@ -294,17 +328,31 @@ class CuentaPorUnidadHelper
     }
 
     /**
-     * ¿La cuenta tiene un cobro, nota de credito o saldo inicial CON UNIDAD que quedo con sobrante sin imputar? Solo en ese caso una
-     * venta nueva de esa unidad necesita re-imputar la cuenta (el sobrante queda a favor de la unidad aunque el consolidado deba).
+     * Prende el flag MONOTONO "esta cuenta tuvo alguna vez un cobro, nota de credito o saldo inicial con unidad". Se llama al
+     * crear uno. Nunca se apaga solo: asi, aunque el cobro quede imputado del todo, si despues se borra o edita la venta que
+     * saldaba (y se libera un sobrante), la proxima venta de la cuenta lo ve.
      *
-     * 🔴 Se lee de un flag de cache por cuenta (sin SQL en regimen). Sin flag (primera vez o cache vaciada) se calcula una vez y se
-     * guarda; con el flag prendido se recalcula, asi se apaga solo cuando el sobrante se agota. La consulta de datos no nombra la
-     * columna `business_unit_id`: trae los cobros de la cuenta y mira la unidad en PHP (CA12).
+     * @param int $credit_account_id
+     * @return void
+     */
+    public static function marcar_cobro_con_unidad($credit_account_id)
+    {
+        try {
+            Cache::forever(self::CLAVE_SOBRANTE.(int) $credit_account_id, 1);
+        } catch (\Throwable $e) {
+            // Sin cache el flag no se guarda: la proxima lectura lo recalcula desde los datos.
+        }
+    }
+
+    /**
+     * ¿La cuenta tuvo alguna vez un cobro con unidad? Lee el flag de cache (sin SQL); sin flag (primera vez o cache vaciada) lo
+     * calcula una vez con una lectura que NO nombra `business_unit_id` (trae los cobros de la cuenta y mira la unidad en PHP) y
+     * lo guarda. Una cuenta sin cobros con unidad no paga nada mas.
      *
      * @param int $credit_account_id
      * @return bool
      */
-    public static function tiene_sobrante_por_unidad($credit_account_id)
+    public static function cuenta_tuvo_cobro_con_unidad($credit_account_id)
     {
         $clave = self::CLAVE_SOBRANTE.(int) $credit_account_id;
 
@@ -314,56 +362,73 @@ class CuentaPorUnidadHelper
             $guardado = null;
         }
 
-        if ($guardado === 0 || $guardado === '0') {
-            return false;
+        if (!is_null($guardado)) {
+            return (int) $guardado === 1;
         }
 
-        return self::recalcular_sobrante($credit_account_id);
+        $tuvo = self::cobros_con_unidad($credit_account_id)->count() > 0;
+
+        try {
+            Cache::forever($clave, $tuvo ? 1 : 0);
+        } catch (\Throwable $e) {
+            // Sin cache se vuelve a calcular en la proxima lectura.
+        }
+
+        return $tuvo;
     }
 
     /**
-     * Recalcula si la cuenta tiene un cobro con unidad con sobrante y deja el resultado en el flag de cache.
+     * Los cobros (haber) de la cuenta que tienen unidad. La unidad se mira en PHP: la sentencia no nombra la columna.
      *
      * @param int $credit_account_id
-     * @return bool
+     * @return \Illuminate\Support\Collection
      */
-    public static function recalcular_sobrante($credit_account_id)
+    protected static function cobros_con_unidad($credit_account_id)
     {
-        $con_unidad = CurrentAcount::where('credit_account_id', $credit_account_id)
+        return CurrentAcount::where('credit_account_id', $credit_account_id)
             ->whereNotNull('haber')
             ->get()
             ->filter(function ($cobro) {
                 return !is_null($cobro->business_unit_id);
-            });
+            })
+            ->values();
+    }
 
-        $sobra = false;
+    /**
+     * ¿Hay en la cuenta un cobro con unidad con SOBRANTE real (haber - imputado > 0)? Se calcula en cada venta, sin cachear, solo si
+     * la cuenta tuvo alguna vez un cobro con unidad: dos consultas livianas y ningun sobrante queda sin imputar.
+     *
+     * @param int $credit_account_id
+     * @return bool
+     */
+    public static function tiene_sobrante_por_unidad($credit_account_id)
+    {
+        if (!self::cuenta_tuvo_cobro_con_unidad($credit_account_id)) {
+            return false;
+        }
 
-        if ($con_unidad->count()) {
+        $con_unidad = self::cobros_con_unidad($credit_account_id);
 
-            $imputado = DB::table('pagado_por')
-                ->whereIn('haber_id', $con_unidad->pluck('id')->all())
-                ->selectRaw('haber_id, SUM(pagado) as total')
-                ->groupBy('haber_id')
-                ->pluck('total', 'haber_id')
-                ->all();
+        if (!$con_unidad->count()) {
+            return false;
+        }
 
-            foreach ($con_unidad as $cobro) {
+        $imputado = DB::table('pagado_por')
+            ->whereIn('haber_id', $con_unidad->pluck('id')->all())
+            ->selectRaw('haber_id, SUM(pagado) as total')
+            ->groupBy('haber_id')
+            ->pluck('total', 'haber_id')
+            ->all();
 
-                $pagado = isset($imputado[$cobro->id]) ? (float) $imputado[$cobro->id] : 0.0;
+        foreach ($con_unidad as $cobro) {
 
-                if ((float) $cobro->haber - $pagado > 0.005) {
-                    $sobra = true;
-                    break;
-                }
+            $pagado = isset($imputado[$cobro->id]) ? (float) $imputado[$cobro->id] : 0.0;
+
+            if ((float) $cobro->haber - $pagado > 0.005) {
+                return true;
             }
         }
 
-        try {
-            Cache::forever(self::CLAVE_SOBRANTE.(int) $credit_account_id, $sobra ? 1 : 0);
-        } catch (\Throwable $e) {
-            // Sin cache el flag no se guarda: la proxima lectura vuelve a calcular.
-        }
-
-        return $sobra;
+        return false;
     }
 }
