@@ -34,7 +34,7 @@ class AccountingStatementController extends Controller
         $from = $this->fecha($request, 'desde', Carbon::now()->startOfYear()->format('Y-m-d'));
         $to = $this->fecha($request, 'hasta', Carbon::now()->format('Y-m-d'));
 
-        return response()->json(FinancialStatementsHelper::income_statement($this->userId(), $from, $to, $request->boolean('comparar'), $this->centro($request)), 200);
+        return response()->json(FinancialStatementsHelper::income_statement($this->userId(), $from, $to, $request->boolean('comparar'), $this->centro($request), $this->unidad($request)), 200);
     }
 
     /**
@@ -84,6 +84,24 @@ class AccountingStatementController extends Controller
         $value = $request->input('cost_center_id');
 
         return ($value === null || $value === '') ? null : (int) $value;
+    }
+
+    /**
+     * Filtro opcional de unidad de negocio del request (cuentas por unidad, c3): null si no viene o si el dueño no tiene la
+     * extension `multiempresa` (el parametro se ignora), 0 = sin unidad, id = esa unidad.
+     *
+     * @param \Illuminate\Http\Request $request
+     * @return int|null
+     */
+    protected function unidad(Request $request)
+    {
+        $value = $request->input('business_unit_id');
+
+        if ($value === null || $value === '' || !\App\Http\Controllers\Helpers\business_units\MultiempresaGate::owner_enabled($this->userId())) {
+            return null;
+        }
+
+        return (int) $value;
     }
 
     /**

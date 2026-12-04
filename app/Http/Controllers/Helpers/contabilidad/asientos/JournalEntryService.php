@@ -230,7 +230,12 @@ class JournalEntryService
             $date = $first_open;
         }
 
-        self::create_entry($owner_id, $settings, [
+        /*
+         * Cuentas por unidad (mision cuentas-por-unidad, c3): con `multiempresa` el asiento lleva la unidad de su documento.
+         * Va FUERA del hash (`EntryDraft` no se toca): no se regenera ningun asiento existente al prender la extension. Sin
+         * la extension no se agrega la clave ni se consulta nada de unidades.
+         */
+        $header = [
             'date'        => $date,
             'description' => $description,
             'source_type' => $type,
@@ -240,7 +245,18 @@ class JournalEntryService
             'status'      => 'active',
             'hash'        => $hash,
             'is_manual'   => 0,
-        ], $lines);
+        ];
+
+        if (\App\Http\Controllers\Helpers\business_units\MultiempresaGate::owner_enabled($owner_id)) {
+
+            $unidad_id = \App\Http\Controllers\Helpers\business_units\UnidadDeAsientoResolver::resolver($owner_id, $type, $id);
+
+            if (!is_null($unidad_id)) {
+                $header['business_unit_id'] = $unidad_id;
+            }
+        }
+
+        self::create_entry($owner_id, $settings, $header, $lines);
     }
 
     /**
@@ -358,7 +374,7 @@ class JournalEntryService
             ];
         }
 
-        self::create_entry($entry->user_id, $settings, [
+        $header = [
             'date'              => $date,
             'description'       => $description,
             'source_type'       => $entry->source_type,
@@ -369,7 +385,14 @@ class JournalEntryService
             'reverses_entry_id' => $entry->id,
             'hash'              => null,
             'is_manual'         => $entry->is_manual,
-        ], $lines);
+        ];
+
+        // Cuentas por unidad (c3): el contraasiento copia la unidad del original (sin la clave si el original no tiene).
+        if (!is_null($entry->business_unit_id)) {
+            $header['business_unit_id'] = (int) $entry->business_unit_id;
+        }
+
+        self::create_entry($entry->user_id, $settings, $header, $lines);
 
         DB::table('journal_entries')->where('id', $entry->id)->update(['status' => 'reversed', 'updated_at' => date('Y-m-d H:i:s')]);
     }
