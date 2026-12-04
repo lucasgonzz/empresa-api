@@ -31,7 +31,7 @@ class Caja extends Model
      * @return void
      */
     function scopeWithAll($q) {
-        $q->with('current_acount_payment_methods', 'users', 'treasury_users', 'employee', 'expense_concept', 'liquidacion_configs');
+        $q->with('current_acount_payment_methods', 'users', 'treasury_users', 'employee', 'expense_concept', 'liquidacion_configs', 'addresses');
     }
 
     /**
@@ -92,5 +92,15 @@ class Caja extends Model
      */
     function address() {
         return $this->belongsTo(Address::class, 'address_id');
+    }
+
+    /**
+     * Sucursales ADICIONALES donde también se usa la caja (tabla pivote `address_caja`). La sucursal
+     * propia sigue siendo `address_id`; acá van las otras. Sin filas, la caja conserva su alcance.
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\BelongsToMany
+     */
+    function addresses() {
+        return $this->belongsToMany(Address::class);
     }
 }
