@@ -94,7 +94,7 @@ class CatalogoDeTablasDelResetHelper
         'company_performances', 'credit_account_snapshots', 'credit_accounts', 'cuotas', 'cupon_order',
         'cupons', 'current_acount_current_acount_payment_method', 'current_acount_discount', 'current_acount_payment_method_sale',
         'current_acount_seller_commission', 'current_acount_service', 'current_acount_surchage', 'current_acounts',
-        'debt_snapshots', 'deposit_movement_modifications', 'deposit_movements', 'descriptions', 'dimension_search_items',
+        'debt_snapshots', 'deposit_movement_differences', 'deposit_movement_lines', 'deposit_movement_modifications', 'deposit_movements', 'descriptions', 'dimension_search_items',
         'dimension_search_runs', 'discount_order', 'discount_sale', 'embedding_runs', 'envios', 'excel_analysis_runs',
         'expense_current_acount_payment_method', 'expenses', 'export_histories', 'failed_jobs', 'filter_histories',
         'ia_imagen_pedidos', 'image_assignment_items', 'image_assignment_runs', 'images', 'import_conflicts',

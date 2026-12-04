@@ -125,6 +125,10 @@ class MigracionesIdempotentesTest extends TestCase
             '2026_12_08_120100_add_business_unit_id_to_addresses_cajas_and_afip_information',
             // Mision cuentas-por-unidad (c3): la columna nullable de current_acounts, con guarda hasColumn.
             '2026_12_10_100000_add_business_unit_id_to_current_acounts_table',
+            // Mision transferencias-entre-unidades (c2): columnas de transferencia en deposit_movements y las dos tablas nuevas, con guardas hasTable/hasColumn.
+            '2026_12_09_100000_add_transfer_columns_to_deposit_movements_table',
+            '2026_12_09_100100_create_deposit_movement_lines_table',
+            '2026_12_09_100200_create_deposit_movement_differences_table',
         ];
 
         $casos = [];

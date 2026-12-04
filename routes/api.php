@@ -2251,3 +2251,17 @@ Route::middleware(['auth:sanctum', 'check_extencion_empresa:multiempresa'])->pre
     Route::put('{id}', 'BusinessUnitController@update');
     Route::delete('{id}', 'BusinessUnitController@destroy');
 });
+
+// Transferencias entre unidades (mision transferencias-entre-unidades, c2), gateado por Sanctum + la extension 'multiempresa'.
+// La ruta fija `in-transit` va antes de `{id}`. Los permisos se chequean en el controlador.
+Route::middleware(['auth:sanctum', 'check_extencion_empresa:multiempresa'])->prefix('unit-transfers')->group(function () {
+    Route::get('/', 'UnitTransferController@index');
+    Route::get('in-transit', 'UnitTransferController@in_transit');
+    Route::post('/', 'UnitTransferController@store');
+    Route::get('{id}', 'UnitTransferController@show');
+    Route::delete('{id}', 'UnitTransferController@destroy');
+    Route::post('{id}/send', 'UnitTransferController@send');
+    Route::post('{id}/receive', 'UnitTransferController@receive');
+    Route::post('{id}/reject', 'UnitTransferController@reject');
+    Route::post('{id}/resolve-missing', 'UnitTransferController@resolve_missing');
+});
