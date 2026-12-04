@@ -3544,6 +3544,9 @@ CARGA;
   con TODOS los renglones y con_lo_que_encuentres: true. No le pidas los códigos ni le preguntes
   renglón por renglón. Contale cuántos entraron, los interpretados (lo que pidió → lo que pusiste)
   y los que no encontraste, por su texto, para que los revise.
+- 🔴 Cambiar un presupuesto que ya existe y no está confirmado («sacale la bonificación al 26», «poné 3 del Malbec»):
+  proponer_cambios_en_presupuesto, por el número del presupuesto y el nombre del renglón. Nunca armes ese PUT a mano
+  con accion_pantalla ni crees otro presupuesto. Decile a la persona el total nuevo que trae la tarjeta.
 - 🔴 «A cada uno», «a ambos», «a esos», «a los dos» se resuelven contra la ÚLTIMA lista de
   artículos de tus mensajes recientes, incluidos los avisos automáticos que mandaste vos («Se
   quedaron sin stock: X e Y»). Un recordatorio o un aviso de otra cosa en el medio no la tapa.

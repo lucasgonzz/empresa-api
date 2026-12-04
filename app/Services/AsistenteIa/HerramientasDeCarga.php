@@ -32,6 +32,7 @@ use App\Http\Controllers\Helpers\asistente_ia\PropuestaImagenesCategoriasIaHelpe
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaOfertaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaPagoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaPermisoEmpleadoIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\EdicionDePresupuestoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaPresupuestoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaPromocionWhatsappIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaRecordatoriosCobroIaHelper;
@@ -1364,7 +1365,7 @@ class HerramientasDeCarga
             ],
             [
                 'name'         => 'proponer_presupuesto',
-                'description'  => 'Arma la tarjeta de un PRESUPUESTO por el mismo camino que el "guardar como presupuesto" de la pantalla de Vender: NO vende nada y NO descuenta stock. Cada artículo va por su nombre o código (o por su id si otra herramienta lo devolvió) con su cantidad; el precio sale de la lista de precios del cliente (o de la que pidan), salvo que la persona dicte otro. 🔴 El cliente es obligatorio: un presupuesto es para alguien, y de ahí sale la lista de precios. Un presupuesto no toca stock, ni caja, ni cuenta corriente: eso pasa recién cuando la persona lo confirma desde la pantalla de Presupuestos, y eso NO lo hacés vos. Después de crearlo podés pasar el link del PDF con consultar_link_de_pdf. 🔴 Un presupuesto ya creado NO se corrige con esta herramienta: llamarla de nuevo crea uno NUEVO con otro número y el anterior sigue existiendo; si la respuesta trae presupuesto_anterior, decíselo así a la persona (nunca "corregí el N° X") y ofrecé borrar el anterior con proponer_borrado_por_pantalla (ruta api/budget/{budget}, parametros {"numero": N}). Si la respuesta trae "faltan", preguntá eso; si trae "error", contá ese motivo tal cual.',
+                'description'  => 'Arma la tarjeta de un PRESUPUESTO por el mismo camino que el "guardar como presupuesto" de la pantalla de Vender: NO vende nada y NO descuenta stock. Cada artículo va por su nombre o código (o por su id si otra herramienta lo devolvió) con su cantidad; el precio sale de la lista de precios del cliente (o de la que pidan), salvo que la persona dicte otro. 🔴 El cliente es obligatorio: un presupuesto es para alguien, y de ahí sale la lista de precios. Un presupuesto no toca stock, ni caja, ni cuenta corriente: eso pasa recién cuando la persona lo confirma desde la pantalla de Presupuestos, y eso NO lo hacés vos. Después de crearlo podés pasar el link del PDF con consultar_link_de_pdf. 🔴 Un presupuesto ya creado NO se corrige con esta herramienta: llamarla de nuevo crea uno NUEVO con otro número y el anterior sigue existiendo; si la respuesta trae presupuesto_anterior, decíselo así a la persona (nunca "corregí el N° X") y ofrecé borrar el anterior con proponer_borrado_por_pantalla (ruta api/budget/{budget}, parametros {"numero": N}). Para cambiar la bonificación, las cantidades o las observaciones de un presupuesto sin confirmar, usá proponer_cambios_en_presupuesto en vez de crear otro. Si la respuesta trae "faltan", preguntá eso; si trae "error", contá ese motivo tal cual.',
                 'input_schema' => [
                     'type'       => 'object',
                     'properties' => [
@@ -2003,6 +2004,63 @@ class HerramientasDeCarga
             ], 'required' => ['destacado']],
         ];
 
+        /*
+         * Misión asistente-diario-20261204 (U4, problema D2), AL FINAL de la lista por la regla del prefijo del caché.
+         * Truvari pidió «sacale la bonificación al presupuesto» y no había cómo editar uno (proponer_presupuesto sólo
+         * crea): el modelo armó el PUT a mano por accion_pantalla y se rompió. EdicionDePresupuestoIaHelper arma el
+         * PUT desde el presupuesto completo y cambia sólo lo pedido.
+         */
+        $definiciones[] = [
+            'name'         => 'proponer_cambios_en_presupuesto',
+            'description'  => 'Arma la tarjeta para CAMBIAR un PRESUPUESTO que ya existe (todavía sin confirmar): sacar o poner la bonificación a todos los renglones o a algunos, cambiar la cantidad de un renglón, sacar un renglón o cambiar las observaciones. Va por el número del presupuesto y por el NOMBRE del renglón (o una parte): no mandes ids ni armes ningún cuerpo, el sistema lo arma desde el presupuesto guardado y cambia SOLO lo que pedís. La tarjeta muestra qué cambia en cada renglón y el TOTAL nuevo, que calcula el sistema: decile a la persona ese total, no lo calcules vos. Un presupuesto confirmado no se edita (primero hay que anularlo desde Presupuestos). El cliente, los precios, los servicios, las promociones y los combos NO se cambian por acá: eso es desde la pantalla del presupuesto. 🔴 Para un presupuesto NUEVO usá proponer_presupuesto, y no uses accion_pantalla para editar un presupuesto. Si la respuesta trae "faltan" (renglón ambiguo), preguntá cuál; si trae "error", contá ese motivo tal cual.',
+            'input_schema' => [
+                'type'       => 'object',
+                'properties' => [
+                    'numero'             => [
+                        'type'        => 'integer',
+                        'description' => 'El número del presupuesto (el N° que ve la persona).',
+                    ],
+                    'bonificacion_todos' => [
+                        'type'        => 'number',
+                        'description' => 'Opcional: la bonificación (0 a 100 %) que pasan a tener TODOS los renglones. 0 saca la bonificación.',
+                    ],
+                    'renglones'          => [
+                        'type'        => 'array',
+                        'description' => 'Opcional: los renglones que cambian, cada uno por su nombre.',
+                        'maxItems'    => 50,
+                        'items'       => [
+                            'type'       => 'object',
+                            'properties' => [
+                                'renglon'      => [
+                                    'type'        => 'string',
+                                    'description' => 'El nombre del renglón del presupuesto, o una parte (alcanza si es única).',
+                                ],
+                                'cantidad'     => [
+                                    'type'        => 'number',
+                                    'description' => 'La cantidad nueva (mayor a 0), en unidades de venta del renglón.',
+                                ],
+                                'bonificacion' => [
+                                    'type'        => 'number',
+                                    'description' => 'La bonificación nueva de ESE renglón (0 a 100 %); gana sobre bonificacion_todos.',
+                                ],
+                                'quitar'       => [
+                                    'type'        => 'boolean',
+                                    'description' => 'true para sacar el renglón del presupuesto.',
+                                ],
+                            ],
+                            'required'   => ['renglon'],
+                        ],
+                    ],
+                    'observaciones'      => [
+                        'type'        => 'string',
+                        'description' => 'Opcional: las observaciones nuevas del presupuesto (reemplazan a las que tiene).',
+                    ],
+                    'reemplaza_a'        => self::esquema_de_reemplazo(),
+                ],
+                'required'   => ['numero'],
+            ],
+        ];
+
         if ($con_whatsapp) {
 
             foreach (self::definiciones_de_whatsapp() as $definicion) {
@@ -2547,6 +2605,18 @@ class HerramientasDeCarga
                     $conversation,
                     $assistant_message,
                     PropuestaPresupuestoIaHelper::proponer($contexto, $assistant_message, $input)
+                ));
+
+            /*
+             * Cambios en un presupuesto que ya existe (U4 de asistente-diario-20261204, D2): mismo criterio que el alta. No toca
+             * stock, ni caja, ni cuenta corriente, y la tarjeta trae el total nuevo; en «directo» se aplica en el acto.
+             */
+            case 'proponer_cambios_en_presupuesto':
+                return self::resultado(self::quizas_auto_confirmar(
+                    $contexto,
+                    $conversation,
+                    $assistant_message,
+                    EdicionDePresupuestoIaHelper::proponer($contexto, $assistant_message, $input)
                 ));
 
             // 🔴 SIN quizas_auto_confirmar(), a propósito: los permisos de un empleado SIEMPRE dejan
