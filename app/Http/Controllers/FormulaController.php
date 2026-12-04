@@ -143,17 +143,20 @@ class FormulaController extends Controller
      * Respuesta de show / store / update: la receta completa y su costo teorico.
      *
      * @param \App\Models\Recipe $receta
-     * @return array  ['model' => receta con todo, 'cost' => costo].
+     * @return array  ['model' => receta con todo, 'cost' => costo, 'margin' => margen contra el precio].
      */
     protected function respuesta_de($receta)
     {
-        $costo = FormulaHelper::cost(FormulaHelper::parsed_from_recipe($receta), User::find($this->userId()));
+        $owner = User::find($this->userId());
+
+        $costo = FormulaHelper::cost(FormulaHelper::parsed_from_recipe($receta), $owner);
 
         $modelo = $this->fullModel('Recipe', $receta->id);
 
         // Insumos con unidad de la formula y de stock, que lee la pantalla de edicion.
         $modelo->setAttribute('inputs', FormulaHelper::inputs_of_recipe($receta));
 
-        return ['model' => $modelo, 'cost' => $costo];
+        // a2b: margen contra el precio de venta del producto.
+        return ['model' => $modelo, 'cost' => $costo, 'margin' => FormulaHelper::margin_of_recipe($receta, $costo, $owner)];
     }
 }

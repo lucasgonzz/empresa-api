@@ -22,6 +22,7 @@ class ProductionBatch extends Model
     protected $casts = [
         'is_production_run' => 'integer',
         'run_number'        => 'integer',
+        'batch_count'       => 'float',
     ];
 
     protected $appends = ['amounts_by_status', 'amounts_by_provider'];
@@ -65,6 +66,16 @@ class ProductionBatch extends Model
     public function production_batch_movements()
     {
         return $this->hasMany(ProductionBatchMovement::class);
+    }
+
+    /**
+     * Pedidos que cubre una orden planificada desde pedidos (a2b).
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\HasMany
+     */
+    public function sales()
+    {
+        return $this->hasMany(ProductionBatchSale::class, 'production_batch_id');
     }
 
     /**
