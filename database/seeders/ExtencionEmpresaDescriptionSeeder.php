@@ -174,6 +174,13 @@ class ExtencionEmpresaDescriptionSeeder extends Seeder
                 'description' => ExtencionBienesDeUsoSeeder::DESCRIPCION,
             ],
             [
+                // Misión unidades-de-negocio (c1): la descripción vive en el seeder standalone.
+                'slug'        => 'multiempresa',
+                'modulo'      => 'General',
+                'en_desuso'   => false,
+                'description' => ExtencionMultiempresaSeeder::DESCRIPCION,
+            ],
+            [
                 // Misión remitos-entregas (a3a): la descripción vive en el seeder standalone.
                 'slug'        => 'remitos_entregas',
                 'modulo'      => 'Ventas y comprobantes',

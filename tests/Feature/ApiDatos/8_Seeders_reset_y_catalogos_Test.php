@@ -107,7 +107,7 @@ class Seeders_reset_y_catalogos_Test extends ApiDatosTestCase
         $this->assertNotEmpty($entrada['description'], 'La extension lleva descripcion.');
         $this->assertNotEmpty($entrada['modulo'], 'La extension lleva modulo.');
         $this->assertFalse((bool) $entrada['en_desuso'], 'La extension esta vigente.');
-        $this->assertCount(107, ExtencionEmpresaDescriptionSeeder::padron(), 'El padron suma api_datos, centros_de_costo, bienes_de_uso e importaciones (103 a 107).');
+        $this->assertCount(108, ExtencionEmpresaDescriptionSeeder::padron(), 'El padron suma api_datos, centros_de_costo, bienes_de_uso e importaciones y multiempresa (103 a 108).');
         $this->assertSame(18, $en_desuso, 'Las 18 en desuso no cambian.');
 
         $this->assertTrue(class_exists(\Database\Seeders\ExtencionApiDatosSeeder::class), 'Falta el seeder standalone ExtencionApiDatosSeeder.');

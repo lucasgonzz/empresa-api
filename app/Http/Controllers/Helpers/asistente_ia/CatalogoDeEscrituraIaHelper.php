@@ -912,6 +912,8 @@ class CatalogoDeEscrituraIaHelper
          * los anule desde el chat saltearía esa elección.
          */
         'delivery_notes'               => 'remitos: mueven stock y lotes y se emiten desde la pantalla Remitos o desde la venta, eligiendo cantidad y lote por renglón',
+        // Misión unidades-de-negocio (c1): reasignan sucursales, cajas y puntos de venta y cambian el tablero.
+        'business_units'               => 'unidades de negocio: reasignan sucursales, cajas y puntos de venta y cambian el tablero; se editan desde su pantalla',
         // Misión bienes-de-uso (d2): generan amortizaciones y asientos.
         'fixed_assets'                 => 'bienes de uso: generan amortizaciones y asientos; se cargan y dan de baja desde su pantalla',
         // Misión importaciones-despachos (d3): generan una compra en dólares, mueven stock y costo al liquidar y asientan.

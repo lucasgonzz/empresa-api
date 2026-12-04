@@ -282,6 +282,16 @@ class PermisosCatalogoHelper
                 'importaciones.editar'                          => 'Importaciones: cargar, editar, liquidar y borrar despachos',
             ],
 
+            /*
+                Unidades de negocio / multiempresa (misión unidades-de-negocio, c1). `unidades_negocio.index` abre el
+                tablero y el listado; `unidades_negocio.editar` deja crear, editar y borrar unidades y asignar sus
+                sucursales, cajas y puntos de venta. Standalone para bases existentes: PermissionUnidadesNegocioSeeder.
+            */
+            'Unidades de negocio' => [
+                'unidades_negocio.index'                        => 'Entrar a Unidades de negocio (tablero y unidades)',
+                'unidades_negocio.editar'                       => 'Unidades de negocio: crear, editar y borrar unidades y asignar sucursales, cajas y puntos de venta',
+            ],
+
             'Configuración (ABM)' => [
                 'abm'                                           => 'Usar el módulo ABM (categorías, marcas, precios, etc.)',
             ],
