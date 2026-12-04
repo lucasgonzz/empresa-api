@@ -6790,7 +6790,7 @@ CONFIRMACION;
             ],
             [
                 'name' => 'consultar_clientes',
-                'description' => 'Devuelve clientes del negocio con su teléfono, su email y su saldo de cuenta corriente. Saldo positivo significa que el cliente debe plata. Usala cuando te pregunten por un cliente puntual o por su saldo.',
+                'description' => 'Devuelve clientes del negocio con su teléfono, su email, su CUIT, su razón social, su condición de IVA y su saldo de cuenta corriente. Saldo positivo significa que el cliente debe plata. Usala cuando te pregunten por un cliente puntual, por su saldo o por sus datos fiscales (CUIT, condición de IVA). cuit vacío significa que no lo tiene cargado.',
                 'input_schema' => [
                     'type' => 'object',
                     'properties' => [

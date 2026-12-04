@@ -563,7 +563,9 @@ class ConsultasSistemaIaHelper
         $clients = $clients_query
             ->orderBy('name')
             ->limit(self::MAX_RESULTS)
-            ->get(['id', 'name', 'phone', 'email']);
+            // U7 de asistente-diario-20261204 (D4): el CUIT, la razón social y la condición de IVA salen de la ficha del cliente.
+            ->with('iva_condition')
+            ->get(['id', 'name', 'phone', 'email', 'cuit', 'razon_social', 'iva_condition_id']);
 
         $saldos = self::saldos_en_pesos_de_clientes($owner_id, $clients->pluck('id')->all());
 
@@ -576,6 +578,10 @@ class ConsultasSistemaIaHelper
                 'email'     => (string) ($client->email ?? ''),
                 // Sin cuenta corriente, 0 como cuando la columna vieja venía null.
                 'saldo'     => isset($saldos[(int) $client->id]) ? $saldos[(int) $client->id] : 0,
+                // Misión asistente-diario-20261204 (U7, D4), AL FINAL: las claves de siempre no se mueven. '' si el cliente no lo tiene cargado.
+                'cuit'          => (string) ($client->cuit ?? ''),
+                'razon_social'  => (string) ($client->razon_social ?? ''),
+                'condicion_iva' => $client->iva_condition ? (string) $client->iva_condition->name : '',
             ];
         }
 
