@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\Helpers\business_units;
 
 use App\Models\BusinessUnit;
+use App\Models\CurrentAcount;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -26,15 +28,48 @@ class CuentaPorUnidadHelper
     /** Texto del 422 de una unidad que no es del dueño o de un dueño sin la extension. */
     const MSG_UNIDAD_AJENA = 'La unidad de negocio elegida no es de este negocio.';
 
+    /** Prefijo de la clave de cache del "sobrante por unidad" de una cuenta (flag que decide si una venta nueva re-imputa). */
+    const CLAVE_SOBRANTE = 'cuentas_por_unidad:sobrante:';
+
+    /**
+     * Fecha de activacion de las unidades de negocio del dueño: la primera `business_units.created_at` (la unidad "Principal"
+     * nace en la primera lectura despues de prender la extension). Es el dato de activacion mas preciso que hay.
+     *
+     * 🔴 Por que existe: la deduccion de la unidad por la SUCURSAL de una venta o una compra solo vale desde esta fecha. Al
+     * prender la extension todas las sucursales caen en "Principal"; si las ventas viejas se atribuyeran a Principal pero los
+     * cobros viejos (que no tienen unidad grabada) quedaran en "Sin unidad", un cliente que debia 0 mostraria Principal +1.000
+     * y Sin unidad -1.000. Lo anterior queda entero en "Sin unidad" (salvo una fila con la unidad grabada).
+     *
+     * @param int $owner_id
+     * @return string|null  'Y-m-d H:i:s', o null si el dueño no tiene unidades.
+     */
+    public static function fecha_de_activacion($owner_id)
+    {
+        $fecha = BusinessUnit::where('user_id', $owner_id)->min('created_at');
+
+        if (is_null($fecha) || !preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', (string) $fecha)) {
+            return null;
+        }
+
+        return (string) $fecha;
+    }
+
     /**
      * Expresion SQL de la unidad de un movimiento. Requiere los alias de `consulta_con_unidad()`: `ca` (current_acounts),
      * `a_s` (sucursal de la venta) y `a_p` (sucursal de la compra).
      *
+     * La unidad grabada manda siempre; la de la sucursal solo cuenta para movimientos con fecha >= la activacion.
+     *
+     * @param string|null $activacion  Resultado de `fecha_de_activacion()` (ya validado: se escribe como literal).
      * @return string
      */
-    public static function expresion_unidad()
+    public static function expresion_unidad($activacion = null)
     {
-        return 'COALESCE(ca.business_unit_id, a_s.business_unit_id, a_p.business_unit_id)';
+        if (is_null($activacion)) {
+            return 'ca.business_unit_id';
+        }
+
+        return "COALESCE(ca.business_unit_id, CASE WHEN ca.created_at >= '".$activacion."' THEN COALESCE(a_s.business_unit_id, a_p.business_unit_id) END)";
     }
 
     /**
@@ -71,7 +106,7 @@ class CuentaPorUnidadHelper
             ->join('credit_accounts as cr', 'cr.id', '=', 'ca.credit_account_id')
             ->where('cr.user_id', $owner_id)
             ->whereIn('ca.id', $ids)
-            ->selectRaw('ca.id as id, '.self::expresion_unidad().' as unidad')
+            ->selectRaw('ca.id as id, '.self::expresion_unidad(self::fecha_de_activacion($owner_id)).' as unidad')
             ->get();
 
         $resultado = [];
@@ -101,14 +136,16 @@ class CuentaPorUnidadHelper
 
         BusinessUnitHelper::asegurar_inicial($owner_id);
 
+        $expresion = self::expresion_unidad(self::fecha_de_activacion($owner_id));
+
         // Misma cuenta que `aporte_al_saldo()`: debe si hay; si no, menos el haber; las anclas aportan 0.
         $filas = self::consulta_con_unidad()
             ->where('ca.credit_account_id', $cuenta->id)
             ->where(function ($query) {
                 $query->where('ca.is_provisorio', 0)->orWhereNull('ca.is_provisorio');
             })
-            ->selectRaw(self::expresion_unidad().' as unidad, SUM(CASE WHEN ca.debe IS NOT NULL THEN ca.debe WHEN ca.haber IS NOT NULL THEN -ca.haber ELSE 0 END) as total')
-            ->groupBy(DB::raw(self::expresion_unidad()))
+            ->selectRaw($expresion.' as unidad, SUM(CASE WHEN ca.debe IS NOT NULL THEN ca.debe WHEN ca.haber IS NOT NULL THEN -ca.haber ELSE 0 END) as total')
+            ->groupBy(DB::raw($expresion))
             ->get();
 
         $por_unidad = [];
@@ -225,6 +262,8 @@ class CuentaPorUnidadHelper
      */
     public static function deuda_de_clientes_por_unidad($owner_id)
     {
+        $expresion = self::expresion_unidad(self::fecha_de_activacion($owner_id));
+
         $filas = self::consulta_con_unidad()
             ->join('credit_accounts as cr', 'cr.id', '=', 'ca.credit_account_id')
             ->where('cr.user_id', $owner_id)
@@ -232,9 +271,9 @@ class CuentaPorUnidadHelper
             ->where(function ($query) {
                 $query->where('ca.is_provisorio', 0)->orWhereNull('ca.is_provisorio');
             })
-            ->selectRaw('cr.moneda_id as moneda, '.self::expresion_unidad().' as unidad, SUM(CASE WHEN ca.debe IS NOT NULL THEN ca.debe WHEN ca.haber IS NOT NULL THEN -ca.haber ELSE 0 END) as total')
+            ->selectRaw('cr.moneda_id as moneda, '.$expresion.' as unidad, SUM(CASE WHEN ca.debe IS NOT NULL THEN ca.debe WHEN ca.haber IS NOT NULL THEN -ca.haber ELSE 0 END) as total')
             ->groupBy('cr.moneda_id')
-            ->groupBy(DB::raw(self::expresion_unidad()))
+            ->groupBy(DB::raw($expresion))
             ->get();
 
         $resultado = [1 => [], 2 => []];
@@ -252,5 +291,79 @@ class CuentaPorUnidadHelper
         }
 
         return $resultado;
+    }
+
+    /**
+     * ¿La cuenta tiene un cobro, nota de credito o saldo inicial CON UNIDAD que quedo con sobrante sin imputar? Solo en ese caso una
+     * venta nueva de esa unidad necesita re-imputar la cuenta (el sobrante queda a favor de la unidad aunque el consolidado deba).
+     *
+     * 🔴 Se lee de un flag de cache por cuenta (sin SQL en regimen). Sin flag (primera vez o cache vaciada) se calcula una vez y se
+     * guarda; con el flag prendido se recalcula, asi se apaga solo cuando el sobrante se agota. La consulta de datos no nombra la
+     * columna `business_unit_id`: trae los cobros de la cuenta y mira la unidad en PHP (CA12).
+     *
+     * @param int $credit_account_id
+     * @return bool
+     */
+    public static function tiene_sobrante_por_unidad($credit_account_id)
+    {
+        $clave = self::CLAVE_SOBRANTE.(int) $credit_account_id;
+
+        try {
+            $guardado = Cache::get($clave);
+        } catch (\Throwable $e) {
+            $guardado = null;
+        }
+
+        if ($guardado === 0 || $guardado === '0') {
+            return false;
+        }
+
+        return self::recalcular_sobrante($credit_account_id);
+    }
+
+    /**
+     * Recalcula si la cuenta tiene un cobro con unidad con sobrante y deja el resultado en el flag de cache.
+     *
+     * @param int $credit_account_id
+     * @return bool
+     */
+    public static function recalcular_sobrante($credit_account_id)
+    {
+        $con_unidad = CurrentAcount::where('credit_account_id', $credit_account_id)
+            ->whereNotNull('haber')
+            ->get()
+            ->filter(function ($cobro) {
+                return !is_null($cobro->business_unit_id);
+            });
+
+        $sobra = false;
+
+        if ($con_unidad->count()) {
+
+            $imputado = DB::table('pagado_por')
+                ->whereIn('haber_id', $con_unidad->pluck('id')->all())
+                ->selectRaw('haber_id, SUM(pagado) as total')
+                ->groupBy('haber_id')
+                ->pluck('total', 'haber_id')
+                ->all();
+
+            foreach ($con_unidad as $cobro) {
+
+                $pagado = isset($imputado[$cobro->id]) ? (float) $imputado[$cobro->id] : 0.0;
+
+                if ((float) $cobro->haber - $pagado > 0.005) {
+                    $sobra = true;
+                    break;
+                }
+            }
+        }
+
+        try {
+            Cache::forever(self::CLAVE_SOBRANTE.(int) $credit_account_id, $sobra ? 1 : 0);
+        } catch (\Throwable $e) {
+            // Sin cache el flag no se guarda: la proxima lectura vuelve a calcular.
+        }
+
+        return $sobra;
     }
 }

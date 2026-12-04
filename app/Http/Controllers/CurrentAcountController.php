@@ -525,6 +525,7 @@ class CurrentAcountController extends Controller
                 $nota_credito->save();
 
                 CurrentAcountHelper::checkPagos($request->credit_account_id);
+                \App\Http\Controllers\Helpers\business_units\CuentaPorUnidadHelper::recalcular_sobrante($request->credit_account_id);
             }
 
             DB::commit();
@@ -788,6 +789,7 @@ class CurrentAcountController extends Controller
             // Con unidad, la cuenta se re-imputa para que la imputación quede por unidad.
             if (!is_null($unidad)) {
                 CurrentAcountHelper::checkPagos($credit_account->id);
+                \App\Http\Controllers\Helpers\business_units\CuentaPorUnidadHelper::recalcular_sobrante($credit_account->id);
             }
 
             DB::commit();

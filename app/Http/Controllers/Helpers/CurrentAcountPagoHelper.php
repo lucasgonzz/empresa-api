@@ -136,7 +136,9 @@ class CurrentAcountPagoHelper {
          * entra acá: la cola queda como siempre y no se consulta nada. Va ACÁ, en el constructor, porque es el único punto
          * por el que pasan el alta y la re-imputación (check_saldos_y_pagos arma un helper por pago leyendo el pago de la base).
          */
-        if (!is_null($pago->business_unit_id)) {
+        // Con la extensión apagada la unidad grabada deja de valer: la imputación vuelve a ser FIFO para todos los cobros (y "Chequear
+        // saldos" re-imputa así). La compuerta (cache, sin SQL) sólo se consulta cuando el cobro trae unidad.
+        if (!is_null($pago->business_unit_id) && \App\Http\Controllers\Helpers\business_units\MultiempresaGate::owner_enabled($this->credit_account->user_id)) {
 
             $unidades = \App\Http\Controllers\Helpers\business_units\CuentaPorUnidadHelper::unidades_de_movimientos(
                 $this->credit_account->user_id,

@@ -118,7 +118,8 @@ class CurrentAcountFromSaleHelper extends Controller {
      * sobrante, y la condicion `saldo_actual < 0` de arriba no lo ve.
      *
      * 🔴 Costo cero sin la extension: la primera condicion es la compuerta cacheada de `multiempresa` (memo + cache de Laravel,
-     * sin consultas en regimen) y la consulta de datos solo corre despues, con la extension prendida.
+     * sin consultas en regimen). Con la extension, solo se re-imputa si la cuenta tiene un cobro con unidad que quedo con
+     * SOBRANTE (flag de cache por cuenta); un cobro con unidad ya imputado del todo no cuesta nada.
      *
      * @return bool
      */
@@ -128,14 +129,8 @@ class CurrentAcountFromSaleHelper extends Controller {
             return false;
         }
 
-        // Se leen los cobros de la cuenta y la unidad se mira en PHP: la sentencia no nombra la columna (con la extension
-        // prendida y sin unidad en ningun pedido, la cuenta corriente no ejecuta SQL de `business_unit`: CA12).
-        return CurrentAcount::where('credit_account_id', $this->credit_account->id)
-                            ->whereNotNull('haber')
-                            ->get()
-                            ->contains(function ($cobro) {
-                                return !is_null($cobro->business_unit_id);
-                            });
+        // Flag de cache por cuenta ("tiene un cobro con unidad con sobrante"): sin consultas en regimen y sin traer todos los haberes.
+        return \App\Http\Controllers\Helpers\business_units\CuentaPorUnidadHelper::tiene_sobrante_por_unidad($this->credit_account->id);
     }
 
     /**
