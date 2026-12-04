@@ -973,6 +973,8 @@ class AsistenteIaService
          * más nunca le puede llegar a la persona como un error que antes no tenía.
          */
         $texto_antes_del_reintento = null;
+        // U6 de asistente-diario-20261204 (P4): true cuando ya se repitió en silencio una primera vuelta vacía (se repite una sola vez).
+        $reintento_de_vuelta_vacia_usado = false;
         // U2 de asistente-diario-20261204: las cifras que marcó el reintento por cifras (si hubo), para no dejarlas pasar sin unidad.
         $cifras_marcadas_en_el_reintento = [];
 
@@ -1563,6 +1565,36 @@ class AsistenteIaService
                 ]);
 
                 $forzar_el_cierre = true;
+                $final_text = '';
+
+                continue;
+            }
+
+            /*
+             * Misión asistente-diario-20261204 (U6, problema P4; Ferre Total, conv. 100, msgs 982-985): una PRIMERA vuelta sin
+             * texto y sin ninguna herramienta usada no tiene nada que rescatar (la rama de arriba exige rondas de herramientas) y
+             * terminaba directo en «el loop terminó sin texto final»: el dueño leía el error por un saludo que el modelo había
+             * dejado vacío una sola vez. Se repite la MISMA llamada una vez, en silencio (sin agregar mensajes ni nota). Si vuelve
+             * vacía otra vez, el error de siempre. Sin reintento de guarda en curso, con vueltas y tiempo disponibles.
+             */
+            if (! $cerrando
+                && $rondas_de_herramientas === 0
+                && ! $reintento_de_vuelta_vacia_usado
+                && is_null($texto_antes_del_reintento)
+                && $iterations < $max_iterations
+                && ($this->ahora() - $inicio_del_loop) <= self::PRESUPUESTO_SEGUNDOS
+                && trim(TextoFinalIaHelper::limpiar($final_text, $this->nombres_de_herramientas($tools))) === '') {
+
+                Log::warning('AsistenteIaService: la primera vuelta volvió sin texto y sin herramientas; se repite la misma llamada una vez.', [
+                    'ai_conversation_id' => $conversation->id,
+                    'ai_message_id'      => $assistant_message->id,
+                    'iterations'         => $iterations,
+                    'stop_reason'        => $stop_reason,
+                    'tipos_de_bloque'    => $tipos_de_bloque,
+                    'modelo'             => $model,
+                ]);
+
+                $reintento_de_vuelta_vacia_usado = true;
                 $final_text = '';
 
                 continue;
