@@ -1372,9 +1372,11 @@ class PropuestaGenericaIaHelper
          * BOTELLA. La tarjeta dice cuánto queda la caja con ese costo (calculado por el sistema) y, si el número
          * parece el costo de la caja entera, la confirma la persona aun en «directo».
          */
+        $costo_dicho_de_la_caja = null;
+
         if (!is_null($caja_de) && array_key_exists('cost', $cambios_reales)) {
 
-            $de_la_caja = self::avisos_del_costo_por_caja($contexto, $fila, $validado['payload'], $caja_de);
+            $de_la_caja = self::avisos_del_costo_por_caja($contexto, $fila, $validado['payload'], $caja_de, self::costo_ya_aclarado_por_botella($contexto, $reemplaza_a, (int) $fila->id, (float) $validado['payload']['cost']));
 
             if (!is_null($de_la_caja['aviso'])) {
 
@@ -1384,6 +1386,29 @@ class PropuestaGenericaIaHelper
             if ($de_la_caja['requiere_confirmacion']) {
 
                 $requiere_confirmacion = true;
+            }
+
+            /*
+             * 🔴 RONDA 2 (revisión de U3): un costo que parece el de la CAJA se propone POR UNIDAD (costo ÷ unidades). Un «Sí» corto
+             * auto-confirma la tarjeta sin leer `requiere_confirmacion` (ConfirmacionDeterministaIaHelper) y cargaría el costo de la caja
+             * como si fuera por botella, el error real de Truvari. Con el valor por unidad en la tarjeta, el «Sí» confirma lo correcto; si
+             * era por botella, el modelo la rearma con el mismo valor y esta vez se toma tal cual (costo_ya_aclarado_por_botella()).
+             */
+            if (!is_null($de_la_caja['costo_por_unidad'])) {
+
+                $costo_dicho_de_la_caja = (float) $validado['payload']['cost'];
+
+                $cambios_reales['cost'] = $de_la_caja['costo_por_unidad'];
+                $pedidos['cost']        = $de_la_caja['costo_por_unidad'];
+
+                foreach ($renglones as $indice => $renglon) {
+
+                    if ($renglon['etiqueta'] === 'Costo por unidad (caja de '.$caja_de.')') {
+
+                        $renglones[$indice]['valor'] = Catalogo::valor_legible($declaracion['campos']['cost'], isset($fila->cost) ? $fila->cost : null)
+                            .' → '.Catalogo::valor_legible($declaracion['campos']['cost'], $de_la_caja['costo_por_unidad']);
+                    }
+                }
             }
         }
 
@@ -1397,6 +1422,12 @@ class PropuestaGenericaIaHelper
             'cambios'   => $cambios_reales,
             'pedidos'   => $pedidos,
         ];
+
+        // Ronda 2 (U3): el costo de la caja que la persona dijo y se pasó a por unidad, para no volver a preguntar si era por botella.
+        if (!is_null($costo_dicho_de_la_caja)) {
+
+            $datos_de_la_tarjeta['costo_dicho_de_la_caja'] = $costo_dicho_de_la_caja;
+        }
 
         // Solo cuando los hay: una tarjeta de edición sin márgenes queda exactamente como antes.
         if (count($margenes_que_cambian)) {
@@ -1521,10 +1552,11 @@ class PropuestaGenericaIaHelper
      * @param  int  $caja_de  Las unidades de la caja.
      * @return array{aviso: string|null, requiere_confirmacion: bool}
      */
-    protected static function avisos_del_costo_por_caja(ContextoDeCargaIa $contexto, $fila, array $payload, int $caja_de): array
+    protected static function avisos_del_costo_por_caja(ContextoDeCargaIa $contexto, $fila, array $payload, int $caja_de, bool $ya_aclarado_por_botella = false): array
     {
         $avisos = [];
         $requiere_confirmacion = false;
+        $costo_por_unidad = null;
 
         $costo_nuevo  = (float) $payload['cost'];
         $costo_actual = isset($fila->cost) ? (float) $fila->cost : 0.0;
@@ -1536,35 +1568,75 @@ class PropuestaGenericaIaHelper
 
         $moneda_del_costo = $en_dolares ? FormatoIaHelper::MONEDA_DOLARES : null;
 
-        // Con listas de precio el precio de la caja es por lista y articles.final_price no es el que ve la persona.
-        if (!MargenesPorListaIaHelper::aplica($contexto->owner)) {
+        // ¿Parece el costo de la caja? 80 a 125 % de (costo actual × unidades), salvo que la persona ya haya dicho que era por botella.
+        $parece_de_la_caja = !$ya_aclarado_por_botella && $costo_actual > 0 && $costo_nuevo > 0
+            && ($costo_nuevo / ($costo_actual * $caja_de)) >= 0.8 && ($costo_nuevo / ($costo_actual * $caja_de)) <= 1.25;
 
-            $precio_de_la_caja = self::precio_de_la_caja_con_los_cambios($contexto, (int) $fila->id, $payload);
+        // Lo que se carga: el costo por unidad si parecía el de la caja, el pedido tal cual si no.
+        $payload_a_cargar = $payload;
 
-            if (!is_null($precio_de_la_caja)) {
+        if ($parece_de_la_caja) {
 
-                $avisos[] = 'Con este costo la caja de '.$caja_de.' queda en '.FormatoIaHelper::monto($precio_de_la_caja)
-                    .' ('.FormatoIaHelper::monto($precio_de_la_caja / $caja_de).' por unidad).';
-            }
+            $costo_por_unidad = round($costo_nuevo / $caja_de, 2);
+            $payload_a_cargar['cost'] = $costo_por_unidad;
         }
 
-        if ($costo_actual > 0 && $costo_nuevo > 0) {
+        // Con listas de precio el precio de la caja es por lista y articles.final_price no es el que ve la persona.
+        $precio_de_la_caja = MargenesPorListaIaHelper::aplica($contexto->owner)
+            ? null
+            : self::precio_de_la_caja_con_los_cambios($contexto, (int) $fila->id, $payload_a_cargar);
 
-            $razon = $costo_nuevo / ($costo_actual * $caja_de);
+        if ($parece_de_la_caja) {
 
-            if ($razon >= 0.8 && $razon <= 1.25) {
+            $avisos[] = '¿'.FormatoIaHelper::monto($costo_nuevo, $moneda_del_costo).' es el costo de la caja? El costo se carga por unidad: por unidad sería '
+                .FormatoIaHelper::monto($costo_por_unidad, $moneda_del_costo).'. Tomé '.FormatoIaHelper::monto($costo_nuevo, $moneda_del_costo)
+                .' como el costo de la caja de '.$caja_de.': queda '.FormatoIaHelper::monto($costo_por_unidad, $moneda_del_costo).' por unidad'
+                .(is_null($precio_de_la_caja) ? '' : ' y la caja a '.FormatoIaHelper::monto($precio_de_la_caja))
+                .'. ¿Lo cargo así? Si era el costo de una botella, decime «por botella».';
 
-                $avisos[] = '¿'.FormatoIaHelper::monto($costo_nuevo, $moneda_del_costo).' es el costo de la caja? El costo se carga por unidad: por unidad sería '
-                    .FormatoIaHelper::monto($costo_nuevo / $caja_de, $moneda_del_costo).'.';
+            $requiere_confirmacion = true;
 
-                $requiere_confirmacion = true;
-            }
+        } elseif (!is_null($precio_de_la_caja)) {
+
+            $avisos[] = 'Con este costo la caja de '.$caja_de.' queda en '.FormatoIaHelper::monto($precio_de_la_caja)
+                .' ('.FormatoIaHelper::monto($precio_de_la_caja / $caja_de).' por unidad).';
         }
 
         return [
             'aviso'                 => count($avisos) ? implode(' ', $avisos) : null,
             'requiere_confirmacion' => $requiere_confirmacion,
+            'costo_por_unidad'      => $costo_por_unidad,
         ];
+    }
+
+    /**
+     * true si la persona ya aclaró que ese costo era por botella: hay una tarjeta de edición del MISMO artículo, de esta conversación y todavía
+     * viva (o la que esta corrige), que se había pasado de «costo de la caja» a por unidad con ESE mismo valor (`costo_dicho_de_la_caja`).
+     * Rearmarla con el mismo número es decir «por botella»: se toma tal cual y no se vuelve a preguntar.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  mixed  $reemplaza_a
+     * @param  int  $article_id
+     * @param  float  $costo  El costo que pide ahora el modelo.
+     * @return bool
+     */
+    protected static function costo_ya_aclarado_por_botella(ContextoDeCargaIa $contexto, $reemplaza_a, int $article_id, float $costo): bool
+    {
+        $consulta = AiMessageAction::where('ai_conversation_id', $contexto->conversation->id)
+                                    ->where('tipo', AiMessageAction::TIPO_EDICION)
+                                    ->where('clave', 'edicion:'.AltaDeArticuloConFotoIaHelper::ENTIDAD.':'.$article_id)
+                                    ->whereIn('estado', [AiMessageAction::ESTADO_PROPUESTA, AiMessageAction::ESTADO_REEMPLAZADA]);
+
+        if (is_numeric($reemplaza_a) && (int) $reemplaza_a > 0) {
+
+            $consulta->where('id', (int) $reemplaza_a);
+        }
+
+        $anterior = $consulta->orderBy('id', 'DESC')->first();
+
+        return !is_null($anterior) && is_array($anterior->datos)
+            && isset($anterior->datos['costo_dicho_de_la_caja'])
+            && abs((float) $anterior->datos['costo_dicho_de_la_caja'] - $costo) < 0.005;
     }
 
     /**
