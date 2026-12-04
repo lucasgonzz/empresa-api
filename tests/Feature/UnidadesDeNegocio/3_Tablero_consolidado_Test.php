@@ -147,7 +147,7 @@ class Tablero_consolidado_Test extends UnidadesDeNegocioTestCase
 
     /**
      * CA8: la deuda de clientes sale consolidada (dos clientes con 250.000 y 80.000 en pesos y uno con 300 en dolares;
-     * la de otro dueño no entra) y las filas por unidad no traen deuda.
+     * la de otro dueño no entra); desde c3 las filas por unidad traen la deuda (aca 0: son saldos sin movimientos, 'Sin unidad').
      *
      * @test
      */
@@ -171,13 +171,21 @@ class Tablero_consolidado_Test extends UnidadesDeNegocioTestCase
         $this->assertEqualsWithDelta(330000, $tablero['consolidado']['deuda_clientes_pesos'], self::CENTAVO);
         $this->assertEqualsWithDelta(300, $tablero['consolidado']['deuda_clientes_dolares'], self::CENTAVO);
 
-        $filas = $tablero['unidades'];
-        $filas[] = $tablero['sin_unidad'];
-
-        foreach ($filas as $fila) {
-            $this->assertArrayNotHasKey('deuda_clientes_pesos', $fila, 'Las filas por unidad no traen deuda (llega en c3).');
-            $this->assertArrayNotHasKey('deuda_clientes_dolares', $fila);
+        /*
+         * CAMBIO DE ESPECIFICACION DE c3 (mision cuentas-por-unidad, CA13; declarado, no es ajustar para que pase): hasta c1 las
+         * filas por unidad NO traian deuda ("llega en c3"). Ahora cada fila trae `deuda_clientes_pesos` y
+         * `deuda_clientes_dolares`. Estos clientes tienen saldo sin movimientos (saldo anterior): no tienen unidad, asi que la
+         * deuda cae toda en "Sin unidad", las filas de unidad dan 0 y el consolidado no cambia.
+         */
+        foreach ($tablero['unidades'] as $fila) {
+            $this->assertArrayHasKey('deuda_clientes_pesos', $fila, 'Las filas por unidad traen la deuda de clientes (c3).');
+            $this->assertArrayHasKey('deuda_clientes_dolares', $fila);
+            $this->assertEqualsWithDelta(0, $fila['deuda_clientes_pesos'], self::CENTAVO, 'La deuda sin movimientos no es de ninguna unidad.');
+            $this->assertEqualsWithDelta(0, $fila['deuda_clientes_dolares'], self::CENTAVO);
         }
+
+        $this->assertEqualsWithDelta(330000, $tablero['sin_unidad']['deuda_clientes_pesos'], self::CENTAVO, 'Sin unidad: toda la deuda anterior.');
+        $this->assertEqualsWithDelta(300, $tablero['sin_unidad']['deuda_clientes_dolares'], self::CENTAVO);
     }
 
     /**

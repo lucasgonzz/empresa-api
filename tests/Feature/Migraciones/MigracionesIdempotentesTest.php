@@ -123,6 +123,8 @@ class MigracionesIdempotentesTest extends TestCase
             // Mision unidades-de-negocio (c1): la tabla nueva y la columna en tres tablas, con guardas hasTable/hasColumn.
             '2026_12_08_120000_create_business_units_table',
             '2026_12_08_120100_add_business_unit_id_to_addresses_cajas_and_afip_information',
+            // Mision cuentas-por-unidad (c3): la columna nullable de current_acounts, con guarda hasColumn.
+            '2026_12_10_100000_add_business_unit_id_to_current_acounts_table',
         ];
 
         $casos = [];

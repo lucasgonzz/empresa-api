@@ -44,7 +44,7 @@ use Tests\Feature\Contabilidad\ContabilidadTestCase;
  *    -> 200 `{ unidades: [{id, name, color, ventas, cajas_pesos, cajas_dolares}, ...],
  *              sin_unidad: {ventas, cajas_pesos, cajas_dolares},
  *              consolidado: {ventas, cajas_pesos, cajas_dolares, deuda_clientes_pesos, deuda_clientes_dolares} }`.
- *    Los importes son numeros (el test compara con tolerancia de un centavo). Las filas por unidad NO traen deuda.
+ *    Los importes son numeros (el test compara con tolerancia de un centavo). Desde c3 (cuentas-por-unidad) cada fila de unidad y `sin_unidad` traen tambien `deuda_clientes_pesos` y `deuda_clientes_dolares`.
  *  Tabla `business_units` (id, user_id, name, color, timestamps) y columna `business_unit_id` (null) en `addresses`,
  *  `cajas` y `afip_information`.
  *  Permisos: `unidades_negocio.index` (lectura y tablero) y `unidades_negocio.editar` (alta, edicion y baja).
