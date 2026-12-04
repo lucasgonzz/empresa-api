@@ -17,6 +17,9 @@ use Illuminate\Support\Facades\DB;
  *  - compras y sus facturas: la unidad de la sucursal de la compra;
  *  - movimientos de caja y cheques: la unidad de su caja;
  *  - gastos: la unidad de las cajas de sus formas de pago SI es una sola (dos unidades distintas, o ninguna, = sin unidad);
+ *  - mermas de una transferencia entre unidades (`deposit_movement_differences`): la unidad de DESTINO de la transferencia (la
+ *    que recibe y pierde la mercaderia): la que la transferencia fotografio al crearse o, si no la guardo, la de su deposito
+ *    de destino;
  *  - todo lo demas: sin unidad.
  */
 class UnidadDeAsientoResolver
@@ -64,6 +67,9 @@ class UnidadDeAsientoResolver
 
             case 'expenses':
                 return self::unidad_de_gasto($owner_id, $source_id);
+
+            case 'deposit_movement_differences':
+                return self::unidad_de_merma($owner_id, $source_id);
         }
 
         return null;
@@ -181,5 +187,39 @@ class UnidadDeAsientoResolver
         }, $unidades)));
 
         return (count($distintas) === 1 && $distintas[0] !== 0) ? $distintas[0] : null;
+    }
+
+    /**
+     * Unidad de la merma de una transferencia: la de destino de la transferencia (la fotografiada en
+     * `deposit_movements.to_business_unit_id` o, si falta, la de su deposito de destino).
+     *
+     * @param int $owner_id
+     * @param int $diferencia_id  Id de `deposit_movement_differences`.
+     * @return int|null
+     */
+    protected static function unidad_de_merma($owner_id, $diferencia_id)
+    {
+        $transferencia = DB::table('deposit_movement_differences as d')
+            ->join('deposit_movements as m', 'm.id', '=', 'd.deposit_movement_id')
+            ->where('d.id', $diferencia_id)
+            ->where('d.user_id', $owner_id)
+            ->where('m.user_id', $owner_id)
+            ->first(['m.to_business_unit_id', 'm.to_address_id']);
+
+        if (is_null($transferencia)) {
+            return null;
+        }
+
+        if (!is_null($transferencia->to_business_unit_id)) {
+            return (int) $transferencia->to_business_unit_id;
+        }
+
+        if (is_null($transferencia->to_address_id)) {
+            return null;
+        }
+
+        $unidad = DB::table('addresses')->where('id', $transferencia->to_address_id)->where('user_id', $owner_id)->value('business_unit_id');
+
+        return is_null($unidad) ? null : (int) $unidad;
     }
 }
