@@ -1722,6 +1722,10 @@ Route::middleware(['auth:sanctum', 'check_extencion_empresa:formulas_produccion'
     Route::post('production-runs/preview', 'ProductionRunController@preview');
     Route::post('production-runs/{id}/cancel', 'ProductionRunController@cancel');
     Route::get('production-runs/{id}', 'ProductionRunController@show');
+    // Produccion desde pedidos (a2b): rutas fijas, el analisis exige ademas remitos_entregas (lo dice la respuesta).
+    Route::get('production-plans/pending-orders', 'ProductionPlanController@pending_orders');
+    Route::post('production-plans/analyze', 'ProductionPlanController@analyze');
+    Route::post('production-plans', 'ProductionPlanController@store');
 });
 
 // Remitos y entregas (mision remitos-entregas, a3a), gateado por Sanctum + la extension 'remitos_entregas'

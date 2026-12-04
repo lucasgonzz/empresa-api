@@ -129,11 +129,27 @@ class FormulaHelper
             ];
         }
 
+        // a2b: opciones nuevas (null = no vinieron: al actualizar se conserva lo guardado).
+        $sigue_al_costo = array_key_exists('cost_follows_formula', $data) ? (filter_var($data['cost_follows_formula'], FILTER_VALIDATE_BOOLEAN) ? 1 : 0) : null;
+
+        $margen_minimo = null;
+
+        if (isset($data['min_margin_percentage']) && $data['min_margin_percentage'] !== '') {
+            $margen_minimo = (float) $data['min_margin_percentage'];
+
+            if ($margen_minimo < 0 || $margen_minimo >= 100) {
+                throw new InvalidArgumentException('El margen mínimo tiene que estar entre 0 y 100 %.');
+            }
+        }
+
         return [
             'article'               => $producto,
             'yield_amount'          => $rinde,
             'waste_percentage'      => $merma,
             'fixed_cost_percentage' => $fijos,
+            'cost_follows_formula'  => $sigue_al_costo,
+            'min_margin_percentage' => $margen_minimo,
+            'min_margin_sent'       => array_key_exists('min_margin_percentage', $data),
             'lines'                 => $lineas,
         ];
     }
@@ -219,7 +235,7 @@ class FormulaHelper
         // Primero se valida todo: un error no deja nada escrito.
         $parsed = self::parse($data, $user_id);
 
-        return DB::transaction(function () use ($parsed, $user_id, $controller, $recipe) {
+        $guardada = DB::transaction(function () use ($parsed, $user_id, $controller, $recipe) {
 
             $campos = [
                 'name'                  => $parsed['article']->name,
@@ -228,6 +244,19 @@ class FormulaHelper
                 'waste_percentage'      => $parsed['waste_percentage'],
                 'fixed_cost_percentage' => $parsed['fixed_cost_percentage'],
             ];
+
+            // a2b: opciones de costo automatico y margen minimo; la receta V1 no pisa el costo con el precio.
+            if (!is_null($parsed['cost_follows_formula'])) {
+                $campos['cost_follows_formula'] = $parsed['cost_follows_formula'];
+            }
+
+            if ($parsed['cost_follows_formula'] === 1) {
+                $campos['article_cost_from_recipe'] = 0;
+            }
+
+            if ($parsed['min_margin_sent'] || is_null($recipe)) {
+                $campos['min_margin_percentage'] = $parsed['min_margin_percentage'];
+            }
 
             if (is_null($recipe)) {
                 $campos['num'] = $controller->num('recipes', $user_id);
@@ -277,6 +306,14 @@ class FormulaHelper
 
             return $recipe;
         });
+
+        // Con la opcion prendida, el producto toma el costo de la formula en el acto (mismo camino que "Usar
+        // como costo"): el scope propio de setFinalPrice registra el cambio y propaga a las subrecetas.
+        if ((int) $guardada->fresh()->cost_follows_formula === 1) {
+            self::apply_unit_cost($guardada, $user_id);
+        }
+
+        return $guardada;
     }
 
     /**
@@ -402,6 +439,7 @@ class FormulaHelper
             $item['inputs_count'] = count($parsed['lines']);
             $item['cost'] = $costo;
             $item['unit_cost'] = $costo['unit_cost'];
+            $item['margin'] = self::margin_of_recipe($receta, $costo, $owner);
 
             $modelos[] = $item;
         }
@@ -419,6 +457,21 @@ class FormulaHelper
      * @throws \InvalidArgumentException  Si la formula no tiene insumos o el producto no existe.
      */
     public static function use_cost($recipe, $user_id)
+    {
+        return self::apply_unit_cost($recipe, $user_id);
+    }
+
+    /**
+     * Aplica el costo por unidad de la formula al costo del producto (redondeado a 2 decimales) y
+     * recalcula su precio final. Lo usan "Usar como costo", el guardado de una formula con costo
+     * automatico y el recalculo por cambio de un insumo (a2b).
+     *
+     * @param \App\Models\Recipe $recipe
+     * @param int $user_id  Dueño.
+     * @return array  El costo calculado (ver `cost`).
+     * @throws \InvalidArgumentException  Si la formula no tiene insumos o el producto no existe.
+     */
+    public static function apply_unit_cost($recipe, $user_id)
     {
         $owner = User::find($user_id);
 
@@ -442,6 +495,21 @@ class FormulaHelper
         ArticleHelper::setFinalPrice($article, $user_id);
 
         return $costo;
+    }
+
+    /**
+     * Margen de una formula contra el precio de venta de su producto.
+     *
+     * @param \App\Models\Recipe $recipe
+     * @param array $costo  Resultado de `cost` (se usa `unit_cost`).
+     * @param \App\Models\User $owner
+     * @return array  Ver `FormulaMarginHelper::margin`.
+     */
+    public static function margin_of_recipe($recipe, $costo, $owner)
+    {
+        $article = Article::where('id', $recipe->article_id)->where('user_id', $owner->id)->first();
+
+        return FormulaMarginHelper::margin($costo['unit_cost'], $article, $owner, $recipe->min_margin_percentage);
     }
 
     /**

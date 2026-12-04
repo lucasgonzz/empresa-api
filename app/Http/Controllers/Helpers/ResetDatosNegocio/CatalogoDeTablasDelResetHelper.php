@@ -113,7 +113,7 @@ class CatalogoDeTablasDelResetHelper
         'orders', 'pagado_por', 'payment_card_infos', 'payment_plan_cuotas', 'payment_plans', 'payments',
         'pdf_links', 'pending_completeds', 'pendings', 'platelets', 'price_change_price_type', 'price_changes',
         'price_type_sub_category', 'price_update_run_articles', 'price_update_runs', 'prices_lists', 'print_jobs',
-        'product_enrichments', 'production_batch_inputs', 'production_batch_movement_inputs', 'production_batch_movements', 'production_batches',
+        'product_enrichments', 'production_batch_inputs', 'production_batch_sales', 'production_batch_movement_inputs', 'production_batch_movements', 'production_batches',
         'production_movements', 'promocion_vinoteca_sale', 'promocion_vinotecas', 'provider_discounts',
         'provider_import_mappings', 'provider_order_afip_ticket_ivas', 'provider_order_afip_tickets', 'provider_order_discounts',
         'provider_order_extra_costs', 'provider_order_scan_images', 'provider_order_scans', 'provider_orders',
