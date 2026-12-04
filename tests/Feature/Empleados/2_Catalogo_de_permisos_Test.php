@@ -202,6 +202,9 @@ class Catalogo_de_permisos_Test extends EmpresaTestCase
         'bienes_uso.editar',
         // Mision centros-de-costo (d1): permiso nuevo de la extension de centros de costo.
         'centros_de_costo.index',
+        // Mision unidades-de-negocio (c1): permisos nuevos de la extension multiempresa.
+        'unidades_negocio.index',
+        'unidades_negocio.editar',
     ];
 
     protected function setUp(): void

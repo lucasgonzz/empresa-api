@@ -2225,3 +2225,13 @@ Route::middleware(['throttle:print-agent', 'print.agent.token'])->group(function
 Route::middleware('datos.api.clave')->group(function () {
     Route::get('datos/v1/{dataset}', 'DataApiController@show');
 });
+
+// Unidades de negocio / multiempresa (mision unidades-de-negocio, c1), gateado por Sanctum + la extension 'multiempresa'
+// (ver ExtencionMultiempresaSeeder). La ruta fija `dashboard` va antes de `{id}`.
+Route::middleware(['auth:sanctum', 'check_extencion_empresa:multiempresa'])->prefix('business-units')->group(function () {
+    Route::get('/', 'BusinessUnitController@index');
+    Route::post('/', 'BusinessUnitController@store');
+    Route::get('dashboard', 'BusinessUnitController@dashboard');
+    Route::put('{id}', 'BusinessUnitController@update');
+    Route::delete('{id}', 'BusinessUnitController@destroy');
+});

@@ -150,6 +150,8 @@ class CatalogoDeTablasDelResetHelper
         'data_api_keys',
         // Bienes de uso (d2): los rubros son configuracion del dueño.
         'fixed_asset_categories',
+        // Unidades de negocio (c1): las unidades son configuracion del dueño (agrupan sucursales, cajas y puntos de venta).
+        'business_units',
         // Centros de costo: los centros son configuracion del dueño (las imputaciones se vacian, ver TABLAS_A_VACIAR).
         'cost_centers',
         'acceso_soporte_tokens', 'addresses', 'afip_information', 'afip_selected_payment_methods', 'afip_tipo_comprobantes',
