@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Helpers\asistente_ia;
 
+use App\Http\Controllers\Helpers\caja\CajaSucursalHelper;
 use App\Models\Address;
 use App\Models\Caja;
 use App\Models\CurrentAcountPaymentMethod;
@@ -164,7 +165,7 @@ class OpcionesDeCargaIaHelper {
         return Caja::where('user_id', $owner_id)
                     ->orderBy('created_at', 'DESC')
                     ->orderBy('id', 'DESC')
-                    ->with('users', 'employee')
+                    ->with('users', 'employee', 'addresses')
                     ->get();
     }
 
@@ -216,7 +217,7 @@ class OpcionesDeCargaIaHelper {
                 continue;
             }
 
-            if (!empty($address_id) && !empty($caja->address_id) && (int) $caja->address_id !== (int) $address_id) {
+            if (!CajaSucursalHelper::sirve_en_sucursal($caja, $address_id)) {
 
                 continue;
             }
@@ -299,7 +300,7 @@ class OpcionesDeCargaIaHelper {
             return null;
         }
 
-        if (!empty($address_id) && !empty($caja->address_id) && (int) $caja->address_id !== (int) $address_id) {
+        if (!CajaSucursalHelper::sirve_en_sucursal($caja, $address_id)) {
 
             return null;
         }
