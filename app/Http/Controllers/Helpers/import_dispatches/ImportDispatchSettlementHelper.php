@@ -13,6 +13,7 @@ use App\Models\ImportDispatchItem;
 use App\Models\ImportDispatchSettlement;
 use App\Models\ProviderOrder;
 use App\Models\User;
+use App\Services\HistorialPreciosService;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -91,20 +92,34 @@ class ImportDispatchSettlementHelper
                 $item->save();
             }
 
-            // 2) Costo y recargos de los articulos (regla de compras).
-            $price_ids = self::update_costs($owner_id, $dispatch, $items, $calculation, $order);
+            // 2) Costo y recargos de los articulos (regla de compras), DENTRO del scope del historial de precios: el scope
+            // captura el costo de antes, asi al cerrarse detecta el cambio y recalcula los productos cuya formula sigue al
+            // insumo (cost_follows_formula, a2b). Con el costo escrito antes de abrir el scope ese cambio no se veia.
+            $cost_ids = [];
+
+            foreach ($items as $item) {
+
+                if ((int) $item->update_cost) {
+                    $cost_ids[] = (int) $item->article_id;
+                }
+            }
+
+            HistorialPreciosService::ejecutar($cost_ids, null, 'importacion_despacho', function () use ($owner_id, $dispatch, $items, $calculation, $order, $owner) {
+
+                $price_ids = self::update_costs($owner_id, $dispatch, $items, $calculation, $order);
+
+                // Los precios de venta se recalculan una sola vez, con el motor en lote.
+                if (count($price_ids) > 0) {
+                    RecalculoDePreciosEnLote::recalcular($price_ids, $owner);
+                }
+            });
 
             // 3) Stock (y lote) con el costo puesto, por el camino de la compra.
             self::enter_stock($owner_id, $order, $items);
 
             DB::table('provider_orders')->where('id', $order->id)->update(['update_stock' => 1, 'updated_at' => date('Y-m-d H:i:s')]);
 
-            // 4) Los precios de venta se recalculan una sola vez, al final, con el motor en lote.
-            if (count($price_ids) > 0) {
-                RecalculoDePreciosEnLote::recalcular($price_ids, $owner);
-            }
-
-            // 5) Estado y fila de liquidacion.
+            // 4) Estado y fila de liquidacion.
             $total_cost = 0.0;
 
             foreach ($calculation['rows'] as $row) {
