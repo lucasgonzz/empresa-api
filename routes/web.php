@@ -283,6 +283,12 @@ Route::get('road-map/pdf/{id}', 'RoadMapController@pdf')->middleware('descarga.c
 // Deposit Movement
 Route::get('deposit-movement/pdf/{id}', 'DepositMovementController@pdf')->middleware('descarga.comercio:deposit_movement,id');
 
+// Remito de una transferencia entre unidades (mision transferencias-entre-unidades, c2): `?note=salida|recepcion`. Como el de
+// remitos de a3a, resuelve el controlador al atender el pedido (asi un test puede reemplazarlo en el contenedor).
+Route::get('unit-transfer/pdf/{id}', function (\Illuminate\Http\Request $request, $id) {
+    return app(\App\Http\Controllers\UnitTransferController::class)->pdf($request, $id);
+})->middleware('descarga.comercio:deposit_movement,id');
+
 
 // Article
 // {ids} es la lista 12-15-40: la sesión tiene que ser dueña de TODOS los artículos.

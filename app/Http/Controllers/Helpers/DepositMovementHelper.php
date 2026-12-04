@@ -61,6 +61,9 @@ class DepositMovementHelper {
 	 */
 	const MENSAJE_SIN_PERMISO_PARA_CREAR = 'No tenés permiso para crear movimientos de depósito.';
 
+	/** Mensaje del 422 al mover, editar o borrar con el movimiento de siempre una transferencia entre unidades (c2). */
+	const MENSAJE_ES_TRANSFERENCIA = 'Esta es una transferencia entre unidades: se envía y se recibe desde Unidades de negocio > Transferencias.';
+
 	public $deposit_movement;
 	public $previus_articles;
 
@@ -346,6 +349,14 @@ class DepositMovementHelper {
 	 */
 	function error_de_actualizacion($datos, $articulos_cambiaron, $puede_datos, $puede_articulos) {
 
+		// Una transferencia entre unidades no se edita desde el movimiento de siempre (c2).
+		if (!is_null($this->deposit_movement->transfer_status)) {
+			return [
+				'status'	=> 422,
+				'message'	=> self::MENSAJE_ES_TRANSFERENCIA,
+			];
+		}
+
 		if ($articulos_cambiaron) {
 
 			if ($this->stock_movido()) {
@@ -454,6 +465,14 @@ class DepositMovementHelper {
 	 * @return array|null  `['status' => 422, 'message' => '...']`, o null si se puede mover.
 	 */
 	function error_para_mover_stock() {
+
+		// Una transferencia entre unidades se envia y se recibe desde su propia pantalla (c2).
+		if (!is_null($this->deposit_movement->transfer_status)) {
+			return [
+				'status'	=> 422,
+				'message'	=> self::MENSAJE_ES_TRANSFERENCIA,
+			];
+		}
 
 		// Movido por el botón "Mover stock" de este código.
 		if (!is_null($this->deposit_movement->stock_moved_at)) {
