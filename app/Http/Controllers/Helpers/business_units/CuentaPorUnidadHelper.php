@@ -31,12 +31,10 @@ class CuentaPorUnidadHelper
     /** Prefijo de la clave de cache del "sobrante por unidad" de una cuenta (flag que decide si una venta nueva re-imputa). */
     const CLAVE_SOBRANTE = 'cuentas_por_unidad:sobrante:';
 
-    /** Prefijo de la clave de cache de la fecha de activacion estable de un dueño. */
-    const CLAVE_ACTIVACION = 'cuentas_por_unidad:activacion:';
 
     /**
      * Fecha de activacion de las unidades de negocio del dueño: la primera `business_units.created_at` (la unidad "Principal"
-     * nace en la primera lectura despues de prender la extension). Es el dato de activacion mas preciso que hay.
+     * nace en la primera lectura despues de prender la extension). Se persiste en `users.multiempresa_desde`.
      *
      * 🔴 Por que existe: la deduccion de la unidad por la SUCURSAL de una venta o una compra solo vale desde esta fecha. Al
      * prender la extension todas las sucursales caen en "Principal"; si las ventas viejas se atribuyeran a Principal pero los
@@ -50,38 +48,46 @@ class CuentaPorUnidadHelper
     {
         $formato = '/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/';
 
-        $fecha = BusinessUnit::where('user_id', $owner_id)->min('created_at');
-        $fecha = (!is_null($fecha) && preg_match($formato, (string) $fecha)) ? (string) $fecha : null;
-
         /*
-         * 🔴 La fecha es ESTABLE: se guarda la primera que se vio (cache persistente por dueño) y no se corre hacia adelante si
-         * despues se borra la unidad mas vieja (borrar "Principal" movia el corte y reasignaba toda la historia). Solo puede
-         * correrse hacia atras (una unidad mas vieja que la guardada). Si la cache se vacia y la unidad mas vieja ya no existe, el
-         * corte vuelve a ser la de la unidad mas vieja que quede: limite documentado.
+         * 🔴 LA VERDAD ES LA COLUMNA `users.multiempresa_desde` (ronda 4). La cache (que cada actualizacion de cliente vacia con
+         * `cache:clear`) no sirve para guardar una fecha de la que depende la imputacion: tras un deploy el corte saltaba a la segunda
+         * unidad y "Chequear saldos" des-imputaba ventas ya cobradas. Se graba UNA vez, al crearse la primera unidad del dueño, y nunca
+         * se mueve hacia adelante.
          */
-        $clave = self::CLAVE_ACTIVACION.(int) $owner_id;
+        $guardada = DB::table('users')->where('id', $owner_id)->value('multiempresa_desde');
 
-        try {
-            $guardada = Cache::get($clave);
-        } catch (\Throwable $e) {
-            $guardada = null;
+        if (!is_null($guardada) && preg_match($formato, (string) $guardada)) {
+            return (string) $guardada;
         }
 
-        $guardada = (!is_null($guardada) && preg_match($formato, (string) $guardada)) ? (string) $guardada : null;
+        // Datos previos (el dueño ya tiene unidades y la columna esta vacia): se completa con la unidad mas vieja y se guarda.
+        $minima = BusinessUnit::where('user_id', $owner_id)->min('created_at');
 
-        if (!is_null($guardada) && (is_null($fecha) || $guardada <= $fecha)) {
-            return $guardada;
+        if (is_null($minima) || !preg_match($formato, (string) $minima)) {
+            return null;
         }
 
-        if (!is_null($fecha)) {
-            try {
-                Cache::forever($clave, $fecha);
-            } catch (\Throwable $e) {
-                // Sin cache la fecha no queda guardada: se usa la de la tabla.
-            }
+        self::registrar_activacion($owner_id, $minima);
+
+        return (string) $minima;
+    }
+
+    /**
+     * Graba la fecha de activacion del dueño SOLO si todavia no tiene una (nunca la mueve).
+     *
+     * @param int $owner_id
+     * @param \Carbon\Carbon|string $fecha  Creacion de la primera unidad.
+     * @return void
+     */
+    public static function registrar_activacion($owner_id, $fecha)
+    {
+        $texto = $fecha instanceof \Carbon\Carbon ? $fecha->format('Y-m-d H:i:s') : (string) $fecha;
+
+        if (!preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', $texto)) {
+            return;
         }
 
-        return $fecha;
+        DB::table('users')->where('id', $owner_id)->whereNull('multiempresa_desde')->update(['multiempresa_desde' => $texto]);
     }
 
     /**
