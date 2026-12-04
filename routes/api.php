@@ -2245,6 +2245,9 @@ Route::middleware(['auth:sanctum', 'check_extencion_empresa:multiempresa'])->pre
     Route::get('/', 'BusinessUnitController@index');
     Route::post('/', 'BusinessUnitController@store');
     Route::get('dashboard', 'BusinessUnitController@dashboard');
+    // Cuentas por unidad (mision cuentas-por-unidad, c3): fijas, antes de las rutas `{id}`.
+    Route::get('opciones', 'BusinessUnitController@opciones');
+    Route::get('credit-account/{credit_account_id}/saldos', 'BusinessUnitController@saldos_de_cuenta');
     Route::put('{id}', 'BusinessUnitController@update');
     Route::delete('{id}', 'BusinessUnitController@destroy');
 });

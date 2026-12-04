@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Http\Controllers\Helpers\business_units\BusinessUnitDashboardHelper;
 use App\Http\Controllers\Helpers\business_units\BusinessUnitHelper;
+use App\Http\Controllers\Helpers\business_units\CuentaPorUnidadHelper;
 use Illuminate\Http\Request;
 
 /**
@@ -112,6 +113,35 @@ class BusinessUnitController extends Controller
         }
 
         return response()->json($tablero, 200);
+    }
+
+    /**
+     * Unidades del dueño para los formularios de cobro (cuentas por unidad, c3). No pide `unidades_negocio.index`: lo usan los
+     * formularios de cualquier empleado.
+     *
+     * @return \Illuminate\Http\JsonResponse  [{id, name, color}].
+     */
+    public function opciones()
+    {
+        return response()->json(CuentaPorUnidadHelper::opciones($this->userId()), 200);
+    }
+
+    /**
+     * Saldo de una cuenta corriente repartido por unidad (cuentas por unidad, c3). Sin permiso extra: el mismo que deja ver la
+     * cuenta corriente.
+     *
+     * @param int $credit_account_id
+     * @return \Illuminate\Http\JsonResponse
+     */
+    public function saldos_de_cuenta($credit_account_id)
+    {
+        try {
+            $saldos = CuentaPorUnidadHelper::saldos_de_cuenta($this->userId(), $credit_account_id);
+        } catch (\DomainException $e) {
+            return $this->error_de_negocio($e);
+        }
+
+        return response()->json($saldos, 200);
     }
 
     /**
