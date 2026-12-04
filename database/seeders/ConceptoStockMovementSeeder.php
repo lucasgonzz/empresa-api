@@ -139,6 +139,19 @@ class ConceptoStockMovementSeeder extends Seeder
                 'name'  => 'Anulacion de remito',
             ],
 
+            // Transferencias entre unidades (mision transferencias-entre-unidades, c2): el envio saca del origen, la
+            // recepcion entra al destino y la devolucion vuelve lo que no se recibio al origen. Para bases de
+            // produccion existentes esta ConceptoStockMovementTransferenciasSeeder.
+            [
+                'name'  => 'Envio a otra unidad',
+            ],
+            [
+                'name'  => 'Recepcion de otra unidad',
+            ],
+            [
+                'name'  => 'Devolucion de envio a otra unidad',
+            ],
+
         ];
 
         foreach ($models as $model) {

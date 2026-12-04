@@ -208,6 +208,10 @@ class Catalogo_de_permisos_Test extends EmpresaTestCase
         // Mision unidades-de-negocio (c1): permisos nuevos de la extension multiempresa.
         'unidades_negocio.index',
         'unidades_negocio.editar',
+        // Mision transferencias-entre-unidades (c2): permisos nuevos de las transferencias entre unidades (detras de multiempresa).
+        'unidades_transferencias.index',
+        'unidades_transferencias.enviar',
+        'unidades_transferencias.recibir',
     ];
 
     protected function setUp(): void
