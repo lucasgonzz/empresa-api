@@ -99,8 +99,8 @@ class Seeders_permisos_reset_y_catalogo_ia_Test extends UnidadesDeNegocioTestCas
             $slugs[] = $fila['slug'];
         }
 
-        $this->assertCount(107, $padron, 'El padron suma multiempresa a las 106 anteriores.');
-        $this->assertCount(107, array_unique($slugs), 'Hay slugs repetidos en el padron.');
+        $this->assertCount(108, $padron, 'El padron suma multiempresa a las 106 anteriores.');
+        $this->assertCount(108, array_unique($slugs), 'Hay slugs repetidos en el padron.');
         $this->assertContains('multiempresa', $slugs);
     }
 

@@ -137,6 +137,7 @@ class UserExtencionController extends Controller
         // Contabilidad (misión contabilidad-nucleo, b1): la lista cacheada de dueños con la extensión
         // se invalida y, si quedó activa, se activa la contabilidad (plan de cuentas y saldos iniciales).
         \App\Http\Controllers\Helpers\contabilidad\asientos\AccountingGate::forget();
+        \App\Http\Controllers\Helpers\import_dispatches\ImportDispatchGate::forget();
 
         if ($user->extencions()->where('slug', 'contabilidad')->exists() && is_null($user->owner_id)) {
             try {

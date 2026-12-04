@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Helpers\contabilidad\asientos;
 
 use App\Http\Controllers\Helpers\fixed_assets\FixedAssetAccountsHelper;
+use App\Http\Controllers\Helpers\import_dispatches\ImportDispatchAccountsHelper;
 use App\Models\AccountingAccount;
 use App\Models\AccountingAccountRole;
 use App\Models\Caja;
@@ -246,6 +247,11 @@ class ChartOfAccountsHelper
         // Las cuentas de bienes de uso (mision bienes-de-uso, d2) tambien nacen la primera vez que hacen falta.
         if (!isset($map[$key]) && in_array($role, FixedAssetAccountsHelper::ROLES, true)) {
             return FixedAssetAccountsHelper::create_default_account($owner_id, $role);
+        }
+
+        // Las cuentas de importaciones (mision importaciones-despachos, d3) tambien nacen la primera vez que hacen falta.
+        if (!isset($map[$key]) && in_array($role, ImportDispatchAccountsHelper::ROLES, true)) {
+            return ImportDispatchAccountsHelper::create_default_account($owner_id, $role);
         }
 
         if (!isset($map[$key])) {

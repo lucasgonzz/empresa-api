@@ -7,6 +7,7 @@ use App\Http\Controllers\Helpers\contabilidad\asientos\ChartOfAccountsHelper;
 use App\Http\Controllers\Helpers\contabilidad\ContabilidadRepository;
 use App\Http\Controllers\Helpers\contabilidad\asientos\OpeningBalanceHelper;
 use App\Http\Controllers\Helpers\contabilidad\estados\LedgerBalanceQuery;
+use App\Http\Controllers\Helpers\import_dispatches\ImportDispatchAccountsHelper;
 use Carbon\Carbon;
 
 /**
@@ -46,6 +47,11 @@ class VatPositionHelper
         $vat_input = ChartOfAccountsHelper::account_for($owner_id, 'vat_input');
         $vat_perceptions = ChartOfAccountsHelper::account_for($owner_id, 'vat_perceptions');
 
+        // Importaciones (d3): el IVA y las percepciones de IVA de aduana viven en roles propios (no ensucian el cuadre del
+        // libro de compras). Se leen SIN crear la cuenta: un dueño sin importaciones no gana cuentas ni consultas.
+        $import_vat = ImportDispatchAccountsHelper::existing_account_id($owner_id, 'import_vat');
+        $import_vat_perceptions = ImportDispatchAccountsHelper::existing_account_id($owner_id, 'import_vat_perceptions');
+
         $models = [];
         $technical_before = 0.0;
         $free_before = 0.0;
@@ -65,8 +71,8 @@ class VatPositionHelper
                 substr($from, 0, 7),
                 $credit_output,
                 $debit_output,
-                self::net($balances, $vat_input),
-                self::net($balances, $vat_perceptions),
+                self::net($balances, $vat_input) + self::net($balances, $import_vat),
+                self::net($balances, $vat_perceptions) + self::net($balances, $import_vat_perceptions),
                 (float) ContabilidadRepository::retenciones_sufridas($owner_id, $from, $to)['iva'],
                 $technical_before,
                 $free_before

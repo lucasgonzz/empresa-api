@@ -1707,6 +1707,19 @@ Route::middleware(['auth:sanctum', 'check_extencion_empresa:bienes_de_uso'])->pr
     Route::post('{id}/undo-disposal', 'FixedAssetController@undo_disposal');
 });
 
+// Importaciones: despachos con costo puesto (mision importaciones-despachos, d3), gateado por Sanctum + la extension
+// 'importaciones' (ver ExtencionImportacionesSeeder). Las rutas fijas van antes de `{id}`.
+Route::middleware(['auth:sanctum', 'check_extencion_empresa:importaciones'])->prefix('import-dispatches')->group(function () {
+    Route::get('/', 'ImportDispatchController@index');
+    Route::post('/', 'ImportDispatchController@store');
+    Route::get('{id}', 'ImportDispatchController@show');
+    Route::put('{id}', 'ImportDispatchController@update');
+    Route::delete('{id}', 'ImportDispatchController@destroy');
+    Route::post('{id}/preview', 'ImportDispatchController@preview');
+    Route::post('{id}/settle', 'ImportDispatchController@settle');
+    Route::post('{id}/undo-settlement', 'ImportDispatchController@undo_settlement');
+});
+
 // Formulas y produccion (mision formulas-produccion-lotes, a2a), gateado por Sanctum + la extension
 // 'formulas_produccion' (ver ExtencionFormulasProduccionSeeder). Las rutas fijas (`preview-cost`,
 // `preview`) van antes de `{id}` para que no las capture el comodin.

@@ -66,7 +66,7 @@ class Seeders_reset_y_catalogo_ia_Test extends FceMipymeTestCase
         $this->assertNotEmpty($entrada['description'], 'La extension lleva descripcion.');
         $this->assertSame('Ventas y comprobantes', $entrada['modulo']);
         $this->assertFalse((bool) $entrada['en_desuso'], 'La extension esta vigente.');
-        $this->assertCount(107, ExtencionEmpresaDescriptionSeeder::padron(), 'El padron suma fce_mipyme, aviso_precio_compras y bienes_de_uso y centros_de_costo y multiempresa (101 a 107).');
+        $this->assertCount(108, ExtencionEmpresaDescriptionSeeder::padron(), 'El padron suma fce_mipyme, aviso_precio_compras y bienes_de_uso y centros_de_costo e importaciones y multiempresa (101 a 108).');
 
         /* Precondicion armada dentro de la transaccion: una base que todavia no la tiene. */
         ExtencionEmpresa::where('slug', 'fce_mipyme')->delete();
