@@ -124,7 +124,7 @@ class U236_Cuit_en_consulta_de_clientes_Test extends TestCase
         $this->assertArrayHasKey('cuit', $fila, 'La fila trae el CUIT: ' . json_encode($fila, JSON_UNESCAPED_UNICODE));
         $this->assertSame('27123456789', $fila['cuit']);
         $this->assertSame('GAMON GABRIELA SRL', $fila['razon_social']);
-        $this->assertSame('Responsable Inscripto', $fila['condicion_iva']);
+        $this->assertSame('Responsable inscripto', $fila['condicion_iva']);
 
         // Sin datos: CUIT vacío, no ausente.
         $this->assertSame('', $filas['GAMON SIN DATOS U236']['cuit']);

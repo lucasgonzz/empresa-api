@@ -223,7 +223,7 @@ class U234_Maridaje_sugerido_por_cepa_Test extends TestCase
         $this->assertNotNull($guardada, 'Quedó la descripción «Maridaje sugerido».');
         $this->assertSame(self::CONTENIDO, $guardada->content);
         $this->assertSame('low', $guardada->ai_confidence);
-        $this->assertStringContainsString(self::URL, json_encode($guardada->ai_sources));
+        $this->assertStringContainsString(self::URL, json_encode($guardada->ai_sources, JSON_UNESCAPED_SLASHES));
         $this->assertTrue((bool) $guardada->ai_generated);
     }
 
