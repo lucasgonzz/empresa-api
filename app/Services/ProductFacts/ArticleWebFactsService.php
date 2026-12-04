@@ -171,6 +171,11 @@ class ArticleWebFactsService extends ProductFactsResearchService
                 continue;
             }
 
+            // Ronda 2: la oración de la página donde está la cita tiene que nombrar la cepa pedida; si habla de otra, el plato no cuenta.
+            if (!$this->la_oracion_nombra_la_cepa($pages[$link]['text'], $quote, $cepa)) {
+                continue;
+            }
+
             // Sin repetidos (el mismo plato dicho de dos maneras no cuenta dos veces).
             if (isset($platos[$this->sin_tildes($plato)])) {
                 continue;
@@ -205,6 +210,45 @@ class ArticleWebFactsService extends ProductFactsResearchService
             'maridaje' => ['cepa' => $cepa],
             'faltantes' => '',
             'nota' => 'Es una sugerencia general para la cepa, armada por el sistema con platos que las fuentes adjuntas nombran; no es un dato de la bodega.'];
+    }
+
+    /**
+     * true si la ORACIÓN de la página en la que está la cita nombra la cepa (sin tildes ni mayúsculas). Las oraciones se cortan donde un fin de
+     * oración va seguido de un espacio (los puntos de «23.356» no cortan). Sólo la misma oración: un falso positivo (el plato de otra cepa en el
+     * maridaje de ésta) es peor que perder un plato que la página dice en dos oraciones.
+     *
+     * @param  string  $texto  El texto de la página.
+     * @param  string  $cita  La cita literal (ya verificada dentro del texto).
+     * @param  string  $cepa
+     * @return bool
+     */
+    protected function la_oracion_nombra_la_cepa($texto, $cita, $cepa): bool
+    {
+        $posicion = mb_strpos($texto, $cita);
+
+        if ($posicion === false || trim((string) $cepa) === '') {
+            return false;
+        }
+
+        $fin_de_la_cita = $posicion + mb_strlen($cita);
+
+        // El comienzo: tras el último fin de oración anterior a la cita; el final: en el primer fin de oración posterior a ella.
+        $antes   = mb_substr($texto, 0, $posicion);
+        $comienzo = 0;
+
+        if (preg_match_all('/[.!?…]\s+/u', $antes, $cortes, PREG_OFFSET_CAPTURE)) {
+            $ultimo = end($cortes[0]);
+            $comienzo = mb_strlen(substr($antes, 0, $ultimo[1] + strlen($ultimo[0])));
+        }
+
+        $despues = mb_substr($texto, $fin_de_la_cita);
+        $final = mb_strlen($texto);
+
+        if (preg_match('/[.!?…]\s/u', $despues, $corte, PREG_OFFSET_CAPTURE)) {
+            $final = $fin_de_la_cita + mb_strlen(substr($despues, 0, $corte[0][1]));
+        }
+
+        return mb_strpos($this->sin_tildes(mb_substr($texto, $comienzo, $final - $comienzo)), $this->sin_tildes($cepa)) !== false;
     }
 
     /**

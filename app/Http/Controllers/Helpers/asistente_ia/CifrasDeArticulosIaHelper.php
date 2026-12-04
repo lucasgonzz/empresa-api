@@ -248,12 +248,20 @@ class CifrasDeArticulosIaHelper
             $plana = str_replace(['*', '_', '`', '~'], '', $unidad);
 
             // Un número que no es parte de otro ni de un importe ($), y que no sigue con decimales pegados.
-            if (preg_match_all('/(?<![\p{L}\d$.,])(' . self::NUMERO . ')(?![\p{L}\d])(?![.,]\d)/u', $plana, $coincidencias, PREG_SET_ORDER) < 1) {
+            if (preg_match_all('/(?<![\p{L}\d$.,])(' . self::NUMERO . ')(?![\p{L}\d])(?![.,]\d)/u', $plana, $coincidencias, PREG_SET_ORDER | PREG_OFFSET_CAPTURE) < 1) {
 
                 continue;
             }
 
             foreach ($coincidencias as $coincidencia) {
+
+                // «$ 23.356» (con espacio) también es un importe: el número va precedido de $ y espacios.
+                if (preg_match('/\$\s*$/u', substr($plana, 0, $coincidencia[1][1])) === 1) {
+
+                    continue;
+                }
+
+                $coincidencia = [1 => $coincidencia[1][0]];
 
                 foreach ($valores as $valor) {
 
