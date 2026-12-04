@@ -104,6 +104,9 @@ class UnitTransferShippingHelper
 
         $renglones = [];
 
+        // Articulos y variantes ya vistos en el envio.
+        $vistos = [];
+
         foreach ((array) $articles as $article) {
 
             $article_id = isset($article['article_id']) ? (int) $article['article_id'] : 0;
@@ -114,6 +117,13 @@ class UnitTransferShippingHelper
             if (!isset($del_pedido[$article_id.':'.(int) $variant_id])) {
                 throw new \DomainException('«'.UnitTransferHelper::nombre_de_articulo($article_id).'» no está en el pedido.', 422);
             }
+
+            // Un renglon por articulo y variante: repetidos se sumarian a escondidas y esquivarian el control de saldo.
+            if (isset($vistos[$article_id.':'.(int) $variant_id])) {
+                throw new \DomainException('«'.UnitTransferHelper::nombre_de_articulo($article_id).'» está repetido en el envío: dejá un solo renglón.', 422);
+            }
+
+            $vistos[$article_id.':'.(int) $variant_id] = true;
 
             if ($amount < 0) {
                 throw new \DomainException('La cantidad a enviar no puede ser negativa.', 422);
@@ -133,6 +143,19 @@ class UnitTransferShippingHelper
 
         if (count($renglones) === 0) {
             throw new \DomainException(UnitTransferHelper::MSG_SIN_ARTICULOS, 422);
+        }
+
+        // Lotes elegidos a mano: lo pedido por lote (sumando todos los renglones) tiene que estar en el deposito de origen.
+        $por_lote = [];
+
+        foreach ($renglones as $renglon) {
+            foreach ($renglon['lots'] as $lote) {
+                $por_lote[$lote['article_lot_id']] = (isset($por_lote[$lote['article_lot_id']]) ? $por_lote[$lote['article_lot_id']] : 0) + $lote['amount'];
+            }
+        }
+
+        foreach ($por_lote as $lote_id => $pedido) {
+            UnitTransferHelper::exigir_saldo_de_lote($lote_id, $movement->from_address_id, $pedido);
         }
 
         return $renglones;

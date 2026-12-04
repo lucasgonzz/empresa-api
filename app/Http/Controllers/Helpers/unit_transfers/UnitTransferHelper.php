@@ -126,6 +126,11 @@ class UnitTransferHelper
                 throw new \DomainException(self::MSG_ARTICULO_AJENO, 422);
             }
 
+            // Un articulo con variantes se pide siempre por variante: sin ella el motor no sabria que variante mover.
+            if ($variant_id <= 0 && ArticleVariant::where('article_id', $article_id)->exists()) {
+                throw new \DomainException('Elegí la variante de «'.self::nombre_de_articulo($article_id).'».', 422);
+            }
+
             $normalizados[] = [
                 'id'    => $article_id,
                 'pivot' => ['amount' => $amount, 'article_variant_id' => $variant_id > 0 ? $variant_id : null],
@@ -262,6 +267,9 @@ class UnitTransferHelper
             ->get();
 
         $movement->setRelation('lines', $lines);
+
+        // Las resoluciones de faltantes se ven aca (el remito de recepcion no cambia al resolverlas).
+        $movement->load('differences');
 
         return $movement;
     }
@@ -428,6 +436,33 @@ class UnitTransferHelper
         }
 
         return $stock_movement;
+    }
+
+    /**
+     * Exige que un lote tenga saldo suficiente en un deposito para sacar una cantidad: lee el saldo bajo `lockForUpdate` (dos
+     * envios simultaneos se serializan) y, si no alcanza, lanza el mismo 422 que los remitos. Hay que estar dentro de una
+     * transaccion.
+     *
+     * @param int $lote_id
+     * @param int $address_id  Deposito del que sale.
+     * @param float $pedido  Cantidad total que se va a sacar de ese lote.
+     * @return void
+     * @throws \DomainException  "El lote X tiene N en el depósito y el renglón pide M".
+     */
+    public static function exigir_saldo_de_lote($lote_id, $address_id, $pedido)
+    {
+        $saldo = round((float) DB::table('article_lot_address')
+            ->where('article_lot_id', $lote_id)
+            ->where('address_id', $address_id)
+            ->lockForUpdate()
+            ->sum('amount'), 2);
+
+        if ($saldo < round($pedido, 2)) {
+
+            $codigo = DB::table('article_lots')->where('id', $lote_id)->value('code');
+
+            throw new \DomainException('El lote '.$codigo.' tiene '.self::formatear_cantidad($saldo).' en el depósito y el renglón pide '.self::formatear_cantidad($pedido).'.', 422);
+        }
     }
 
     /**

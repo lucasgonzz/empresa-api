@@ -101,6 +101,11 @@ class UnitTransferReceivingHelper
                     // Salio del origen aunque no se anoto: se descuenta ahora, con el mismo lote.
                     self::exigir_origen($owner_id, $movement);
 
+                    // El lote del que se descuenta tiene que tener el sobrante en el origen (mismo control que al enviar).
+                    if (!empty($line->article_lot_id)) {
+                        UnitTransferHelper::exigir_saldo_de_lote($line->article_lot_id, $movement->from_address_id, $sobrante);
+                    }
+
                     $stock_movement = UnitTransferHelper::mover_stock(
                         $movement, $line->article_id, $line->article_variant_id, -$sobrante, $movement->from_address_id,
                         UnitTransferHelper::CONCEPTO_ENVIO, UnitTransferHelper::lotes_del_renglon($line, $sobrante),
