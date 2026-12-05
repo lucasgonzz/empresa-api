@@ -27,6 +27,7 @@ use App\Http\Controllers\Helpers\asistente_ia\ImagenPorWhatsappIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\EscaneoDeFacturaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ContextoDeCargaIa;
 use App\Http\Controllers\Helpers\asistente_ia\ContextoDeBusquedaDeProductoIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\FotoPrometidaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\RenglonesResueltosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\DestinatariosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\FormatoDeWhatsappIaHelper;
@@ -375,7 +376,7 @@ class AsistenteIaService
      *   - 'onboarding_cierre' (misión onboarding-pausa-y-temas-20261125): «ya no me quedan preguntas» con el
      *     onboarding en curso y temas que faltan según la base.
      */
-    const GUARDAS_DE_VERACIDAD = ['carga_sin_propuesta', 'soporte', 'anotacion', 'promesa', VentaConDatosInventadosIaHelper::GUARDA, 'solo_anotacion', OnboardingCierreFalsoIaHelper::GUARDA];
+    const GUARDAS_DE_VERACIDAD = ['carga_sin_propuesta', 'soporte', 'anotacion', 'promesa', VentaConDatosInventadosIaHelper::GUARDA, 'solo_anotacion', OnboardingCierreFalsoIaHelper::GUARDA, FotoPrometidaIaHelper::GUARDA];
 
     /**
      * Los pares (tipo, id, texto) que dejaron las tools de la respuesta que se está generando, sin
@@ -5058,6 +5059,11 @@ CONFIRMACION;
                 && OnboardingCierreFalsoIaHelper::faltan_temas(User::find($conversation->user_id));
         }
 
+        /* U10 (misión asistente-diario-20261205, F12): «Ahí va la foto» y el turno no lleva ningún adjunto. */
+        if ($guarda === FotoPrometidaIaHelper::GUARDA) {
+            return FotoPrometidaIaHelper::dice_que_manda_una_foto($saneado) && empty($this->adjuntos);
+        }
+
         return false;
     }
 
@@ -5095,6 +5101,10 @@ CONFIRMACION;
             return OnboardingCierreFalsoIaHelper::nota_para_reintentar(User::find($conversation->user_id));
         }
 
+        if ($guarda === FotoPrometidaIaHelper::GUARDA) {
+            return FotoPrometidaIaHelper::nota_para_reintentar();
+        }
+
         return CargaSinPropuestaIaHelper::nota_para_reintentar();
     }
 
@@ -5127,6 +5137,10 @@ CONFIRMACION;
 
         if ($guarda === 'promesa') {
             return PromesaDeAccionFuturaIaHelper::sin_lo_prometido($texto);
+        }
+
+        if ($guarda === FotoPrometidaIaHelper::GUARDA) {
+            return FotoPrometidaIaHelper::sin_la_foto_prometida($texto);
         }
 
         /* Sin aviso que reemplace: si el reintento tampoco contestó, el texto queda como está. */
