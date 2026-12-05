@@ -116,7 +116,7 @@ class ConsultasSistemaIaHelper
 
             $extras = self::stock_y_tienda($owner_id, [$articulo], $con_costo);
 
-            return [self::con_codigo_de_proveedor(array_merge($fila, $extras[(int) $articulo->id]), $articulo)];
+            return self::con_precio_actualizado_y_unidad([self::con_codigo_de_proveedor(array_merge($fila, $extras[(int) $articulo->id]), $articulo)], [$articulo]);
         }
 
         $busqueda = trim($busqueda);
@@ -138,7 +138,7 @@ class ConsultasSistemaIaHelper
             ->orderBy('id')
             ->offset(($pagina - 1) * $limite)
             ->limit($limite)
-            ->get(['id', 'name', 'bar_code', 'provider_code', 'price', 'final_price', 'stock', 'online', 'slug']);
+            ->get(['id', 'name', 'bar_code', 'provider_code', 'price', 'final_price', 'stock', 'online', 'slug', 'final_price_updated_at', 'unidad_medida_id']);
 
         // Misión asistente-omnisciente (21/9/2026): si el artículo tiene foto, en UNA consulta para
         // todo el lote. Es lo que le permite al modelo ofrecer mostrarla (mostrar_imagenes_de_articulos)
@@ -161,7 +161,56 @@ class ConsultasSistemaIaHelper
             ], $extras[(int) $article->id]), $article);
         }
 
-        return $result;
+        return self::con_precio_actualizado_y_unidad($result, $articles->all());
+    }
+
+    /**
+     * Suma AL FINAL de cada fila `precio_actualizado` y `unidad_medida` (misión asistente-diario-20261205, U7, F6 y F9).
+     *
+     *  - `precio_actualizado`: cuándo cambió por última vez el precio de venta (`articles.final_price_updated_at`), como
+     *    «d/m/Y H:i»; null si el artículo no tiene fecha registrada (nunca se inventa una).
+     *  - `unidad_medida`: el nombre de la unidad en que está cargado el artículo (Kilo, Metro…), o null si no tiene.
+     * Antes la persona preguntaba «¿cuándo actualizaste este precio?» o «¿en qué unidad está?» y la consulta no lo traía:
+     * el asistente mandaba a revisar la ficha. Las unidades se buscan en UNA consulta para todo el lote. Va al final de la
+     * fila porque hay tests que fijan el orden de las primeras claves.
+     *
+     * @param  array<int, array<string, mixed>>  $filas  Las filas ya armadas, en el mismo orden que $articulos.
+     * @param  array<int, \App\Models\Article>  $articulos  Los artículos de esas filas, con `final_price_updated_at` y `unidad_medida_id` leídos.
+     * @return array<int, array<string, mixed>>
+     */
+    protected static function con_precio_actualizado_y_unidad(array $filas, array $articulos): array
+    {
+        // Unidades de todo el lote, por id.
+        $ids_de_unidad = [];
+
+        foreach ($articulos as $articulo) {
+            if (!empty($articulo->unidad_medida_id)) {
+                $ids_de_unidad[] = (int) $articulo->unidad_medida_id;
+            }
+        }
+
+        $unidades = count($ids_de_unidad)
+            ? DB::table('unidad_medidas')->whereIn('id', array_values(array_unique($ids_de_unidad)))->pluck('name', 'id')->all()
+            : [];
+
+        foreach (array_values($articulos) as $indice => $articulo) {
+
+            if (!isset($filas[$indice])) {
+                continue;
+            }
+
+            $filas[$indice]['precio_actualizado'] = is_null($articulo->final_price_updated_at)
+                ? null
+                : $articulo->final_price_updated_at->format('d/m/Y H:i');
+
+            $unidad = !empty($articulo->unidad_medida_id) && isset($unidades[(int) $articulo->unidad_medida_id])
+                ? trim((string) $unidades[(int) $articulo->unidad_medida_id])
+                : '';
+
+            $filas[$indice]['unidad_medida'] = $unidad !== '' ? $unidad : null;
+        }
+
+        return $filas;
     }
 
     /**
@@ -696,6 +745,50 @@ class ConsultasSistemaIaHelper
     }
 
     /**
+     * Cómo se pagó cada pago de una página de movimientos de cuenta corriente (misión asistente-diario-20261205, U8, F7).
+     *
+     * San Blas (conv 61): «los cinco pagos figuran sin método» era lo único que la herramienta podía decir, porque las filas
+     * no traían el método. El pivot `current_acount_current_acount_payment_method` guarda cada método con su monto; acá se
+     * lee en UNA consulta para toda la página (con el nombre del método), sólo de los movimientos con haber.
+     *
+     * @param  \Illuminate\Support\Collection  $movimientos  La página de CurrentAcount (con `id` y `haber`).
+     * @return array<int, array<int, array{metodo: string, monto: float}>>  id del movimiento => [{metodo, monto}].
+     */
+    protected static function metodos_de_pago_de_los_movimientos($movimientos): array
+    {
+        $ids = [];
+
+        foreach ($movimientos as $movimiento) {
+            if ($movimiento->haber !== null && (float) $movimiento->haber > 0) {
+                $ids[] = (int) $movimiento->id;
+            }
+        }
+
+        if (!count($ids)) {
+
+            return [];
+        }
+
+        $filas = DB::table('current_acount_current_acount_payment_method as pivot')
+            ->join('current_acount_payment_methods as metodo', 'metodo.id', '=', 'pivot.current_acount_payment_method_id')
+            ->whereIn('pivot.current_acount_id', $ids)
+            ->orderBy('pivot.id')
+            ->get(['pivot.current_acount_id', 'metodo.name', 'pivot.amount']);
+
+        $por_movimiento = [];
+
+        foreach ($filas as $fila) {
+
+            $por_movimiento[(int) $fila->current_acount_id][] = [
+                'metodo' => (string) $fila->name,
+                'monto'  => (float) $fila->amount,
+            ];
+        }
+
+        return $por_movimiento;
+    }
+
+    /**
      * LOS MOVIMIENTOS DE CUENTA CORRIENTE DE UN CLIENTE, CON VENTANA, TIPO, ORDEN Y PÁGINA.
      *
      * Es la versión que usa el asistente desde la misión agente-ia-mano-derecha. La de arriba
@@ -817,6 +910,9 @@ class ConsultasSistemaIaHelper
             ->take($limite)
             ->get(['id', 'detalle', 'description', 'debe', 'haber', 'saldo', 'status', 'sale_id', 'credit_account_id', 'moneda_id', 'created_at']);
 
+        // U8 (misión asistente-diario-20261205, F7): cómo se pagó cada pago de la página, en UNA consulta al pivot.
+        $metodos_de_los_pagos = self::metodos_de_pago_de_los_movimientos($movimientos);
+
         $lista = [];
 
         foreach ($movimientos as $movimiento) {
@@ -840,6 +936,12 @@ class ConsultasSistemaIaHelper
                 'venta_id'          => is_null($movimiento->sale_id) ? null : (int) $movimiento->sale_id,
                 'credit_account_id' => is_null($movimiento->credit_account_id) ? null : (int) $movimiento->credit_account_id,
             ];
+
+            // Sólo los pagos (haber > 0) traen `metodos_de_pago`, siempre al final de la fila: vacío = sin método cargado.
+            if ($movimiento->haber !== null && (float) $movimiento->haber > 0) {
+
+                $lista[count($lista) - 1]['metodos_de_pago'] = isset($metodos_de_los_pagos[(int) $movimiento->id]) ? $metodos_de_los_pagos[(int) $movimiento->id] : [];
+            }
         }
 
         $saldos = self::saldos_en_pesos_de_clientes($owner_id, [(int) $cliente->id]);
@@ -1983,7 +2085,7 @@ class ConsultasSistemaIaHelper
         return Article::withTrashed()
             ->where('user_id', $owner_id)
             ->where('id', $articulo_id)
-            ->first(['id', 'name', 'bar_code', 'provider_code', 'stock', 'price', 'final_price', 'status', 'deleted_at', 'online', 'slug']);
+            ->first(['id', 'name', 'bar_code', 'provider_code', 'stock', 'price', 'final_price', 'status', 'deleted_at', 'online', 'slug', 'final_price_updated_at', 'unidad_medida_id']);
     }
 
     /**

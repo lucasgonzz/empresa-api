@@ -111,6 +111,9 @@ class CatalogoDeAccionesDePantallaIaHelper
      * @var array<string, string>
      */
     const EXCLUIDAS = [
+        // ── Plata de caja (misión asistente-diario-20261205, U3/F2) ────────────────────────────
+        // Sólo el alta: PUT/DELETE api/caja/{caja} y los GET siguen ofrecidos.
+        '#^POST api/caja$#'                           => 'una caja nueva se crea desde Tesorería → Cajas, con quién la usa y sus sucursales: creada a medias rompe el cobro en Vender',
         // ── El asistente mismo ────────────────────────────────────────────────────────────────
         '#^[A-Z]+ api/ai-conversations(/|$)#'         => 'el asistente mismo: sus conversaciones se manejan desde el chat, no desde una acción',
         '#^[A-Z]+ api/ai-mensajes(/|$)#'              => 'el asistente mismo: las fotos de sus propios mensajes',

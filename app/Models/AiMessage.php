@@ -118,7 +118,7 @@ class AiMessage extends Model
     protected $guarded = [];
 
     // Contexto estructurado del agente; no forma parte de las burbujas ni del contrato público.
-    protected $hidden = ['busquedas_de_productos', 'prueba_mensaje_id', 'entrega_whatsapp_token', 'entrega_whatsapp_hasta'];
+    protected $hidden = ['busquedas_de_productos', 'renglones_resueltos', 'prueba_mensaje_id', 'entrega_whatsapp_token', 'entrega_whatsapp_hasta'];
 
     /**
      * @var array<string,string>
@@ -127,6 +127,8 @@ class AiMessage extends Model
         'entrega_whatsapp_hasta' => 'datetime',
         'acciones_habilitadas' => 'boolean',
         'busquedas_de_productos' => 'array',
+        // Renglones del presupuesto en armado que ya se resolvieron (misión asistente-diario-20261205, U6).
+        'renglones_resueltos' => 'array',
         'audio' => 'array',
         'archivos' => 'array',
         // Cuándo valoró el dueño la respuesta (misión agente-mejoras-uso-real).

@@ -36,6 +36,19 @@ class CifrasDeArticulosIaHelper
     /** Lo que se agrega al texto cuando se saca una oración que no se pudo verificar. */
     const AVISO_SIN_VERIFICAR = 'No te paso ese stock ni ese precio porque no los pude verificar en el sistema en esta respuesta. Preguntame de nuevo por ese artículo y lo consulto.';
 
+    /**
+     * Lo que se agrega cuando se sacó una oración sin respaldo PERO quedan cifras verificadas en el texto (misión
+     * asistente-diario-20261205, U4/F3). AVISO_SIN_VERIFICAR diría «no te paso ese stock» justo debajo de un stock que
+     * sí se pasó: se contradice. Este lo dice sin negar lo que quedó arriba.
+     */
+    const AVISO_PARCIAL = 'Saqué de esta respuesta un dato de stock o precio que no pude verificar en el sistema; lo que quedó arriba sí sale de la consulta. Si necesitás ese otro dato, preguntámelo de nuevo.';
+
+    /**
+     * La apertura de corrección que se saca tras un reintento por cifras: «Corrijo lo que dije antes», «Me corrijo»,
+     * «Corrección:» o «Perdón, me equivoqué», sólo al COMIENZO del texto y seguida de punto, dos puntos, coma o guion.
+     */
+    const APERTURA_DE_CORRECCION = '/^\s*(?:corrijo lo que dije antes|me corrijo|correcci[oó]n|perd[oó]n,? me equivoqu[eé])\s*[.:,!;—–-]+\s*/iu';
+
     /** Tolerancia al comparar un precio: el redondeo al peso. */
     const TOLERANCIA_DE_PRECIO = 1.0;
 
@@ -352,7 +365,34 @@ class CifrasDeArticulosIaHelper
             return self::AVISO_SIN_VERIFICAR;
         }
 
-        return implode("\n", $renglones_que_quedan) . "\n\n" . self::AVISO_SIN_VERIFICAR;
+        $lo_que_queda = implode("\n", $renglones_que_quedan);
+
+        // Si lo que queda todavía afirma un stock o un precio (verificado), el aviso no puede negarlo: va el parcial.
+        $aviso = count(self::afirmaciones($lo_que_queda)) ? self::AVISO_PARCIAL : self::AVISO_SIN_VERIFICAR;
+
+        return $lo_que_queda . "\n\n" . $aviso;
+    }
+
+    /**
+     * Saca la apertura de corrección de un texto que viene de un reintento por cifras (U4/F3, misión
+     * asistente-diario-20261205): la persona nunca vio el borrador, así que «Corrijo lo que dije antes: …» le habla de
+     * algo que no leyó. Sólo toca el COMIENZO; una corrección en medio del texto, o un texto sin apertura, queda igual.
+     * Lo que sigue a la apertura se conserva con su primera letra en mayúscula.
+     *
+     * @param  string  $texto
+     * @return string
+     */
+    public static function sin_correccion_de_un_borrador(string $texto): string
+    {
+        $sin_apertura = preg_replace(self::APERTURA_DE_CORRECCION, '', $texto, 1);
+
+        // Si la expresión falla (UTF-8 inválido) o no hay nada más que la apertura, el texto queda como vino.
+        if (is_null($sin_apertura) || $sin_apertura === $texto || trim($sin_apertura) === '') {
+
+            return $texto;
+        }
+
+        return mb_strtoupper(mb_substr($sin_apertura, 0, 1)) . mb_substr($sin_apertura, 1);
     }
 
     // ---------------------------------------------------------------------

@@ -1950,6 +1950,9 @@ RULE;
 
         $turns = [];
 
+        // Misión asistente-diario-20261205 (U5, F4): a qué mensaje del chat responde cada entrante que cita (una sola consulta).
+        $reply_lines = $this->reply_context_lines($history_messages);
+
         foreach ($history_messages as $message) {
             $body = trim((string) $message->body);
 
@@ -1968,6 +1971,11 @@ RULE;
             }
 
             $role = $message->direction === 'in' ? 'user' : 'assistant';
+
+            // El cliente respondió a un mensaje o a una foto: el modelo tiene que saber a cuál.
+            if (isset($reply_lines[(int) $message->id])) {
+                $content = $this->prefix_turn_content($content, $reply_lines[(int) $message->id]);
+            }
 
             // Lo que escribió una persona del negocio entra rotulado: sin eso el modelo lo leía como un turno suyo más.
             if (self::is_human_reply($message)) {
@@ -2014,6 +2022,93 @@ RULE;
         }
 
         return $turns;
+    }
+
+    /**
+     * Las líneas «[Responde a …]» de los entrantes del historial que citan un mensaje (misión asistente-diario-20261205,
+     * U5, F4: el cliente contesta «este cuál es?» con el «Responder» de WhatsApp sobre una de las fotos).
+     *
+     * Busca de una vez, en el MISMO chat, las filas cuyo `wa_message_id` es alguno de los citados:
+     *  - una foto (la que mandó el agente): «[Responde a la foto que mandaste: <pie de la foto o "sin nombre">]»;
+     *  - un texto del agente: «[Responde a tu mensaje: "<hasta 200 caracteres>"]»;
+     *  - un mensaje del propio cliente: «[Responde a un mensaje suyo anterior: "<hasta 200 caracteres>"]»;
+     *  - un wamid que no está en el chat: «[Responde a un mensaje anterior que no está en este historial]».
+     * Un entrante sin cita no aparece en el resultado y su contenido queda exactamente como antes.
+     *
+     * @param \Illuminate\Support\Collection<int, WhatsappChatMessage> $history_messages Historial en orden cronológico.
+     *
+     * @return array<int,string> id de la fila entrante => línea que se antepone a su contenido.
+     */
+    private function reply_context_lines($history_messages): array
+    {
+        // Wamids citados por los entrantes del historial.
+        $cited_ids = [];
+
+        foreach ($history_messages as $message) {
+            if ($message->direction === 'in' && trim((string) $message->reply_to_wa_message_id) !== '') {
+                $cited_ids[] = trim((string) $message->reply_to_wa_message_id);
+            }
+        }
+
+        if (empty($cited_ids)) {
+            return [];
+        }
+
+        // Filas citadas, por wamid, buscadas en el mismo chat que el historial.
+        $first = $history_messages->first();
+        $cited_rows = [];
+
+        foreach (WhatsappChatMessage::where('whatsapp_chat_id', $first->whatsapp_chat_id)
+            ->whereIn('wa_message_id', array_values(array_unique($cited_ids)))
+            ->get(['id', 'direction', 'body', 'media_type', 'wa_message_id']) as $row) {
+            $cited_rows[(string) $row->wa_message_id] = $row;
+        }
+
+        $lines = [];
+
+        foreach ($history_messages as $message) {
+            $cited_id = $message->direction === 'in' ? trim((string) $message->reply_to_wa_message_id) : '';
+
+            if ($cited_id === '') {
+                continue;
+            }
+
+            if (! isset($cited_rows[$cited_id])) {
+                $lines[(int) $message->id] = '[Responde a un mensaje anterior que no está en este historial]';
+                continue;
+            }
+
+            $cited = $cited_rows[$cited_id];
+            $cited_body = trim((string) $cited->body);
+
+            if ((string) $cited->media_type === 'image') {
+                $lines[(int) $message->id] = $cited->direction === 'out'
+                    ? '[Responde a la foto que mandaste: ' . ($cited_body !== '' ? $cited_body : 'sin nombre') . ']'
+                    : '[Responde a una foto que él mismo mandó antes]';
+            } else {
+                $lines[(int) $message->id] = '[Responde a ' . ($cited->direction === 'out' ? 'tu mensaje' : 'un mensaje suyo anterior') . ': "' . mb_substr($cited_body, 0, 200) . '"]';
+            }
+        }
+
+        return $lines;
+    }
+
+    /**
+     * Antepone una línea de contexto al contenido de un turno, sea texto o bloques de visión.
+     *
+     * @param string|array $content Contenido del turno.
+     * @param string       $prefix  Línea que va adelante.
+     *
+     * @return string|array
+     */
+    private function prefix_turn_content($content, string $prefix)
+    {
+        if (is_string($content)) {
+            return $prefix . ' ' . $content;
+        }
+
+        // Con visión el contenido son bloques: la línea entra como un bloque de texto al principio.
+        return array_merge([['type' => 'text', 'text' => $prefix]], $this->as_content_blocks($content));
     }
 
     /**

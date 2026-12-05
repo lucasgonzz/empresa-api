@@ -7,6 +7,7 @@ use App\Http\Controllers\Helpers\asistente_ia\AltaDeArticuloConFotoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\CambioDeProveedorDeCompraIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ConfianzaDelAgenteIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ConfirmacionPorTextoIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\RenglonesResueltosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ConsultasDeCargaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ContextoDeCargaIa;
 use App\Http\Controllers\Helpers\asistente_ia\EntradaDeCargaIa;
@@ -1365,7 +1366,7 @@ class HerramientasDeCarga
             ],
             [
                 'name'         => 'proponer_presupuesto',
-                'description'  => 'Arma la tarjeta de un PRESUPUESTO por el mismo camino que el "guardar como presupuesto" de la pantalla de Vender: NO vende nada y NO descuenta stock. Cada artículo va por su nombre o código (o por su id si otra herramienta lo devolvió) con su cantidad; el precio sale de la lista de precios del cliente (o de la que pidan), salvo que la persona dicte otro. 🔴 El cliente es obligatorio: un presupuesto es para alguien, y de ahí sale la lista de precios. Un presupuesto no toca stock, ni caja, ni cuenta corriente: eso pasa recién cuando la persona lo confirma desde la pantalla de Presupuestos, y eso NO lo hacés vos. Después de crearlo podés pasar el link del PDF con consultar_link_de_pdf. 🔴 Un presupuesto ya creado NO se corrige con esta herramienta: llamarla de nuevo crea uno NUEVO con otro número y el anterior sigue existiendo; si la respuesta trae presupuesto_anterior, decíselo así a la persona (nunca "corregí el N° X") y ofrecé borrar el anterior con proponer_borrado_por_pantalla (ruta api/budget/{budget}, parametros {"numero": N}). Para cambiar la bonificación, las cantidades o las observaciones de un presupuesto sin confirmar, usá proponer_cambios_en_presupuesto en vez de crear otro. Si la respuesta trae "faltan", preguntá eso; si trae "error", contá ese motivo tal cual.',
+                'description'  => 'Arma la tarjeta de un PRESUPUESTO por el mismo camino que el "guardar como presupuesto" de la pantalla de Vender: NO vende nada y NO descuenta stock. Cada artículo va por su nombre o código (o por su id si otra herramienta lo devolvió) con su cantidad; el precio sale de la lista de precios del cliente (o de la que pidan), salvo que la persona dicte otro. 🔴 El cliente es obligatorio: un presupuesto es para alguien, y de ahí sale la lista de precios. Un presupuesto no toca stock, ni caja, ni cuenta corriente: eso pasa recién cuando la persona lo confirma desde la pantalla de Presupuestos, y eso NO lo hacés vos. Después de crearlo podés pasar el link del PDF con consultar_link_de_pdf. 🔴 Un presupuesto ya creado NO se corrige con esta herramienta: llamarla de nuevo crea uno NUEVO con otro número y el anterior sigue existiendo; si la respuesta trae presupuesto_anterior, decíselo así a la persona (nunca "corregí el N° X") y ofrecé borrar el anterior con proponer_borrado_por_pantalla (ruta api/budget/{budget}, parametros {"numero": N}). Para cambiar la bonificación, las cantidades o las observaciones de un presupuesto sin confirmar, usá proponer_cambios_en_presupuesto en vez de crear otro. Si la respuesta trae "faltan", preguntá eso; si trae "error", contá ese motivo tal cual. Si un renglón ya lo eligió la persona por nombre o ya está en "ya_resueltos" de una respuesta anterior (también te lo muestra el historial), mandalo con su articulo_id: nunca lo vuelvas a mandar por nombre.',
                 'input_schema' => [
                     'type'       => 'object',
                     'properties' => [
@@ -2012,7 +2013,7 @@ class HerramientasDeCarga
          */
         $definiciones[] = [
             'name'         => 'proponer_cambios_en_presupuesto',
-            'description'  => 'Arma la tarjeta para CAMBIAR un PRESUPUESTO que ya existe (todavía sin confirmar): sacar o poner la bonificación a todos los renglones o a algunos, cambiar la cantidad de un renglón, sacar un renglón o cambiar las observaciones. Va por el número del presupuesto y por el NOMBRE del renglón (o una parte): no mandes ids ni armes ningún cuerpo, el sistema lo arma desde el presupuesto guardado y cambia SOLO lo que pedís. La tarjeta muestra qué cambia en cada renglón y el TOTAL nuevo, que calcula el sistema: decile a la persona ese total, no lo calcules vos. Un presupuesto confirmado no se edita (primero hay que anularlo desde Presupuestos). El cliente, los precios, los servicios, las promociones y los combos NO se cambian por acá: eso es desde la pantalla del presupuesto. 🔴 Para un presupuesto NUEVO usá proponer_presupuesto, y no uses accion_pantalla para editar un presupuesto. Si la respuesta trae "faltan" (renglón ambiguo), preguntá cuál; si trae "error", contá ese motivo tal cual.',
+            'description'  => 'Arma la tarjeta para CAMBIAR un PRESUPUESTO que ya existe (todavía sin confirmar): sacar o poner la bonificación a todos los renglones o a algunos, cambiar la cantidad de un renglón, sacar un renglón, AGREGAR artículos o cambiar las observaciones. Va por el número del presupuesto y por el NOMBRE del renglón (o una parte): no mandes ids ni armes ningún cuerpo, el sistema lo arma desde el presupuesto guardado y cambia SOLO lo que pedís. La tarjeta muestra qué cambia en cada renglón y el TOTAL nuevo, que calcula el sistema: decile a la persona ese total, no lo calcules vos. Un presupuesto confirmado no se edita (primero hay que anularlo desde Presupuestos). El cliente, los precios, los servicios, las promociones y los combos NO se cambian por acá: eso es desde la pantalla del presupuesto. 🔴 Para AGREGAR artículos a un presupuesto que ya existe usá agregar (no armes uno nuevo ni borres el anterior): cada artículo va por su nombre o articulo_id con su cantidad, y el precio sale de la lista del presupuesto. 🔴 Para un presupuesto NUEVO usá proponer_presupuesto, y no uses accion_pantalla para editar un presupuesto. Si la respuesta trae "faltan" (renglón o artículo ambiguo), preguntá cuál; si trae "error", contá ese motivo tal cual.',
             'input_schema' => [
                 'type'       => 'object',
                 'properties' => [
@@ -2056,6 +2057,33 @@ class HerramientasDeCarga
                         'description' => 'Opcional: las observaciones nuevas del presupuesto (reemplazan a las que tiene).',
                     ],
                     'reemplaza_a'        => self::esquema_de_reemplazo(),
+                    // Misión asistente-diario-20261205 (U9, F8): al final, por el prefijo del caché.
+                    'agregar'            => [
+                        'type'        => 'array',
+                        'description' => 'Opcional: artículos NUEVOS que se suman al presupuesto (los que todavía no son un renglón), cada uno por su nombre o articulo_id con su cantidad. El precio sale de la lista de precios del presupuesto. Para cambiar la cantidad de un renglón que ya está usá renglones.',
+                        'maxItems'    => 30,
+                        'items'       => [
+                            'type'       => 'object',
+                            'properties' => [
+                                'articulo'     => [
+                                    'type'        => 'string',
+                                    'description' => 'El nombre (o una parte) o el código del artículo a agregar.',
+                                ],
+                                'articulo_id'  => [
+                                    'type'        => 'integer',
+                                    'description' => 'El id del artículo si otra herramienta lo devolvió: gana sobre el nombre.',
+                                ],
+                                'cantidad'     => [
+                                    'type'        => 'number',
+                                    'description' => 'Cuántas unidades se agregan (mayor a 0; 1 si no la dicen).',
+                                ],
+                                'bonificacion' => [
+                                    'type'        => 'number',
+                                    'description' => 'La bonificación (0 a 100 %) de ESE renglón nuevo; gana sobre bonificacion_todos.',
+                                ],
+                            ],
+                        ],
+                    ],
                 ],
                 'required'   => ['numero'],
             ],
@@ -2212,12 +2240,41 @@ class HerramientasDeCarga
     {
         $respuesta = self::despachar($tool_name, $input, $conversation, $assistant_message);
 
+        // U6 (misión asistente-diario-20261205, F5): un presupuesto que salió con «faltan» deja guardados, en el mensaje del
+        // asistente, los renglones que sí se resolvieron: el turno siguiente los ve en el historial y los manda por id.
+        if ((string) $tool_name === 'proponer_presupuesto' && $assistant_message instanceof AiMessage) {
+            self::guardar_renglones_resueltos($respuesta, $conversation, $assistant_message);
+        }
+
         if ($assistant_message instanceof AiMessage && $assistant_message->confirma_por_texto()) {
 
             return self::con_la_nota_del_canal($respuesta);
         }
 
         return $respuesta;
+    }
+
+    /**
+     * Guarda los renglones ya resueltos de un `proponer_presupuesto` que salió con `faltan` (U6, F5).
+     *
+     * @param  array  $respuesta  ['content' => json, 'is_error' => bool] de la herramienta.
+     * @param  AiConversation  $conversation
+     * @param  AiMessage  $assistant_message
+     * @return void
+     */
+    protected static function guardar_renglones_resueltos(array $respuesta, AiConversation $conversation, AiMessage $assistant_message)
+    {
+        if (!empty($respuesta['is_error']) || !isset($respuesta['content']) || !is_string($respuesta['content'])) {
+
+            return;
+        }
+
+        $datos = json_decode($respuesta['content'], true);
+
+        if (is_array($datos) && !empty($datos['ya_resueltos']) && is_array($datos['ya_resueltos'])) {
+
+            RenglonesResueltosIaHelper::guardar((int) $conversation->user_id, $conversation, $assistant_message, $datos['ya_resueltos']);
+        }
     }
 
     /**

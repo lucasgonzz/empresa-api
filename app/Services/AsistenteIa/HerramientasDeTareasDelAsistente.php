@@ -62,7 +62,7 @@ class HerramientasDeTareasDelAsistente
                     'type'       => 'object',
                     'properties' => array_merge([
                         'titulo'      => ['type' => 'string', 'description' => 'Nombre corto de la tarea (hasta 120 caracteres). Ejemplo: "Preguntas de logística".'],
-                        'instruccion' => ['type' => 'string', 'description' => 'Qué tenés que hacer cuando te despiertes, autosuficiente y de hasta 1000 caracteres. Ejemplo: "Retomá las preguntas pendientes sobre logística y hacele la próxima".'],
+                        'instruccion' => ['type' => 'string', 'description' => 'Qué tenés que hacer cuando te despiertes, autosuficiente y de hasta 1000 caracteres. Ejemplo: "Retomá las preguntas pendientes sobre logística y hacele la próxima". Si en esta charla ya contestaste eso con una consulta, la instrucción dice CUÁL y con qué parámetros (por ejemplo: "consultar_resumen_de_ventas de hoy, una llamada por sucursal con agrupar_por metodo_de_pago, y pasale el efectivo de cada una").'],
                         'recurrencia' => ['type' => 'string', 'enum' => ['una_vez', 'diaria', 'dias_semana', 'semanal'], 'description' => 'una_vez (por defecto), diaria (todos los días), dias_semana (ciertos días, con `dias`) o semanal (un solo día por semana, con `dias`). No existe nada más frecuente que una vez por día.'],
                     ], $momento, [
                         'dias'  => ['type' => 'array', 'items' => ['type' => 'integer'], 'description' => 'Para dias_semana y semanal: los días, 1 = lunes … 7 = domingo. Ejemplo: [1,3,5].'],
@@ -80,7 +80,7 @@ class HerramientasDeTareasDelAsistente
                     'properties' => array_merge([
                         'tarea_id'    => ['type' => 'integer', 'description' => 'El id de la tarea.'],
                         'titulo'      => ['type' => 'string', 'description' => 'Título nuevo (opcional).'],
-                        'instruccion' => ['type' => 'string', 'description' => 'Instrucción nueva (opcional, hasta 1000 caracteres).'],
+                        'instruccion' => ['type' => 'string', 'description' => 'Instrucción nueva (opcional, hasta 1000 caracteres). Si ya contestaste eso con una consulta en esta charla, nombrá CUÁL y con qué parámetros (por ejemplo: "consultar_resumen_de_ventas de hoy, una llamada por sucursal con agrupar_por metodo_de_pago, y pasale el efectivo de cada una").'],
                         'recurrencia' => ['type' => 'string', 'enum' => ['una_vez', 'diaria', 'dias_semana', 'semanal'], 'description' => 'Sólo si cambia la frecuencia.'],
                     ], $momento, [
                         'desde' => ['type' => 'string', 'description' => 'Recurrentes: AAAA-MM-DD desde el cual vuelve a correr ("recién el viernes").'],

@@ -185,7 +185,7 @@ class PropuestaPresupuestoIaHelper
 
         if (count($faltan)) {
 
-            return RespuestaDeCargaIa::faltan($faltan, $opciones);
+            return self::con_lo_ya_resuelto(RespuestaDeCargaIa::faltan($faltan, $opciones), $contexto, $items, $lista);
         }
 
         $totales = PropuestaVentaIaHelper::totales($renglones, $descuento);
@@ -234,6 +234,63 @@ class PropuestaPresupuestoIaHelper
             . ' · ' . FormatoIaHelper::monto($totales['total']);
 
         return AccionesIaHelper::respuesta_de_propuesta($creada, $resumen, $extra);
+    }
+
+    /**
+     * Suma a una respuesta `faltan` los renglones que SÍ se resolvieron (misión asistente-diario-20261205, U6, F5).
+     *
+     * Con `faltan` no hay tarjeta y el `tool_result` no viaja al historial: en el turno siguiente el modelo volvía a mandar
+     * los renglones por nombre y repreguntaba (o cambiaba de artículo, si el nombre coincidía exacto con otro). Cada renglón
+     * se resuelve por separado (sin repetir las consultas a quien ya falló): los que dan un único artículo van en
+     * `ya_resueltos` con el texto que mandó el modelo, el `articulo_id`, el nombre y la cantidad.
+     *
+     * @param  array  $respuesta  La respuesta `faltan` de RespuestaDeCargaIa.
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  mixed  $items  Los renglones tal como los mandó el modelo.
+     * @param  \App\Models\PriceType|null  $lista  La lista de precios ya resuelta del presupuesto.
+     * @return array  La misma respuesta con `ya_resueltos` (y su nota) si hay alguno.
+     */
+    protected static function con_lo_ya_resuelto(array $respuesta, ContextoDeCargaIa $contexto, $items, $lista): array
+    {
+        if (!is_array($items)) {
+
+            return $respuesta;
+        }
+
+        $ya_resueltos = [];
+
+        foreach (array_values($items) as $item) {
+
+            if (!is_array($item)) {
+                continue;
+            }
+
+            $sin_faltan = [];
+            $sin_opciones = [];
+
+            $unico = PropuestaVentaIaHelper::resolver_renglones($contexto, [$item], $lista, null, $sin_faltan, $sin_opciones);
+
+            if (RespuestaDeCargaIa::es_negativa($unico) || count($sin_faltan) || count($unico) !== 1) {
+                continue;
+            }
+
+            $texto = EntradaDeCargaIa::texto($item, 'articulo');
+
+            $ya_resueltos[] = [
+                'renglon'     => $texto !== '' ? $texto : (string) $unico[0]['article']->name,
+                'articulo_id' => (int) $unico[0]['article']->id,
+                'articulo'    => (string) $unico[0]['article']->name,
+                'cantidad'    => $unico[0]['cantidad'],
+            ];
+        }
+
+        if (count($ya_resueltos)) {
+
+            $respuesta['ya_resueltos'] = $ya_resueltos;
+            $respuesta['nota_ya_resueltos'] = 'Estos renglones ya están resueltos: en la próxima llamada mandá estos renglones con su articulo_id tal cual y no le vuelvas a preguntar por ellos.';
+        }
+
+        return $respuesta;
     }
 
     // -------------------------------------------------------------------------------------------
