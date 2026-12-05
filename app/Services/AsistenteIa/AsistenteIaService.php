@@ -4927,6 +4927,14 @@ CONFIRMACION;
             return false;
         }
 
+        // U2 (misión asistente-diario-20261205, F1): una tarea programada con la herramienta OK es una carga resuelta
+        // (no crea acción ni empieza con proponer_): si la respuesta ofrece «¿querés que lo prepare también para
+        // mañana?», no es una carga sin preparar y el aviso «Ojo: todavía no lo dejé preparado» sale sobrando.
+        if ($this->hubo_herramienta_ok(HerramientasDeTareasDelAsistente::PROGRAMAR)
+            || $this->hubo_herramienta_ok(HerramientasDeTareasDelAsistente::REPROGRAMAR)) {
+            return false;
+        }
+
         return ! $this->hay_tarjetas_pendientes_de_antes($conversation, $assistant_message);
     }
 
