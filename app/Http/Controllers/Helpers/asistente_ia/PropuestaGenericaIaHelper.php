@@ -1794,6 +1794,15 @@ class PropuestaGenericaIaHelper
 
         if (is_null($declaracion)) {
 
+            // U3 (misión asistente-diario-20261205, F2): las cajas no se dan de alta por el chat (una caja a medias,
+            // sin quiénes la usan o con la sucursal equivocada, rompe el cobro en Vender): se guía a Tesorería.
+            if (in_array(mb_strtolower($entidad), ['caja', 'cajas'], true)) {
+
+                return RespuestaDeCargaIa::error(
+                    'Las cajas se crean desde Tesorería → Cajas → Nueva caja: nombre, sucursal, moneda y quiénes la usan para vender. Desde acá no la doy de alta: explicale eso en una línea. Si lo que quiere es controlar el efectivo de cada sucursal, eso sale de consultar_resumen_de_ventas con sucursal y agrupar_por metodo_de_pago, sin cajas.'
+                );
+            }
+
             return RespuestaDeCargaIa::error(
                 'La entidad "'.$entidad.'" no se puede cargar por acá.',
                 ['entidades' => array_keys(Catalogo::entidades())]

@@ -3528,6 +3528,8 @@ AUTO_RESUELTO;
   ESA operación en su descripción; si no lo tiene, decilo en ese mismo mensaje, antes de que la
   persona confirme, y ofrecé lo que sí se puede. Nunca armes ejemplos, ni pidas el sí, de algo que
   después no vas a poder aplicar.
+- 🔴 Antes de OFRECER hacer algo («¿querés que te dé de alta…?»), fijate que tengas la herramienta. Si no la tenés, no lo
+  ofrezcas: decí dónde se hace en el sistema. Las cajas no se crean desde acá (Tesorería → Cajas).
 - 🔴 Para no duplicar lo que ya está: antes de proponer cargar artículos, clientes o proveedores «de cero», consultá cuántos hay (contar_articulos_por_filtro, consultar_proveedores, el listado de clientes); si ya hay importados, no propongas altas: proponé revisarlos.
 - 🔴 «Qué falta» o «qué hay que reponer» de un proveedor o de un depósito: consultar_faltantes, que da la lista y el
   total calculados por el sistema. No lo sumes a mano con consultar_datos ni resumir_datos.
