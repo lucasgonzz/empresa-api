@@ -2013,7 +2013,7 @@ class HerramientasDeCarga
          */
         $definiciones[] = [
             'name'         => 'proponer_cambios_en_presupuesto',
-            'description'  => 'Arma la tarjeta para CAMBIAR un PRESUPUESTO que ya existe (todavía sin confirmar): sacar o poner la bonificación a todos los renglones o a algunos, cambiar la cantidad de un renglón, sacar un renglón o cambiar las observaciones. Va por el número del presupuesto y por el NOMBRE del renglón (o una parte): no mandes ids ni armes ningún cuerpo, el sistema lo arma desde el presupuesto guardado y cambia SOLO lo que pedís. La tarjeta muestra qué cambia en cada renglón y el TOTAL nuevo, que calcula el sistema: decile a la persona ese total, no lo calcules vos. Un presupuesto confirmado no se edita (primero hay que anularlo desde Presupuestos). El cliente, los precios, los servicios, las promociones y los combos NO se cambian por acá: eso es desde la pantalla del presupuesto. 🔴 Para un presupuesto NUEVO usá proponer_presupuesto, y no uses accion_pantalla para editar un presupuesto. Si la respuesta trae "faltan" (renglón ambiguo), preguntá cuál; si trae "error", contá ese motivo tal cual.',
+            'description'  => 'Arma la tarjeta para CAMBIAR un PRESUPUESTO que ya existe (todavía sin confirmar): sacar o poner la bonificación a todos los renglones o a algunos, cambiar la cantidad de un renglón, sacar un renglón, AGREGAR artículos o cambiar las observaciones. Va por el número del presupuesto y por el NOMBRE del renglón (o una parte): no mandes ids ni armes ningún cuerpo, el sistema lo arma desde el presupuesto guardado y cambia SOLO lo que pedís. La tarjeta muestra qué cambia en cada renglón y el TOTAL nuevo, que calcula el sistema: decile a la persona ese total, no lo calcules vos. Un presupuesto confirmado no se edita (primero hay que anularlo desde Presupuestos). El cliente, los precios, los servicios, las promociones y los combos NO se cambian por acá: eso es desde la pantalla del presupuesto. 🔴 Para AGREGAR artículos a un presupuesto que ya existe usá agregar (no armes uno nuevo ni borres el anterior): cada artículo va por su nombre o articulo_id con su cantidad, y el precio sale de la lista del presupuesto. 🔴 Para un presupuesto NUEVO usá proponer_presupuesto, y no uses accion_pantalla para editar un presupuesto. Si la respuesta trae "faltan" (renglón o artículo ambiguo), preguntá cuál; si trae "error", contá ese motivo tal cual.',
             'input_schema' => [
                 'type'       => 'object',
                 'properties' => [
@@ -2057,6 +2057,33 @@ class HerramientasDeCarga
                         'description' => 'Opcional: las observaciones nuevas del presupuesto (reemplazan a las que tiene).',
                     ],
                     'reemplaza_a'        => self::esquema_de_reemplazo(),
+                    // Misión asistente-diario-20261205 (U9, F8): al final, por el prefijo del caché.
+                    'agregar'            => [
+                        'type'        => 'array',
+                        'description' => 'Opcional: artículos NUEVOS que se suman al presupuesto (los que todavía no son un renglón), cada uno por su nombre o articulo_id con su cantidad. El precio sale de la lista de precios del presupuesto. Para cambiar la cantidad de un renglón que ya está usá renglones.',
+                        'maxItems'    => 30,
+                        'items'       => [
+                            'type'       => 'object',
+                            'properties' => [
+                                'articulo'     => [
+                                    'type'        => 'string',
+                                    'description' => 'El nombre (o una parte) o el código del artículo a agregar.',
+                                ],
+                                'articulo_id'  => [
+                                    'type'        => 'integer',
+                                    'description' => 'El id del artículo si otra herramienta lo devolvió: gana sobre el nombre.',
+                                ],
+                                'cantidad'     => [
+                                    'type'        => 'number',
+                                    'description' => 'Cuántas unidades se agregan (mayor a 0; 1 si no la dicen).',
+                                ],
+                                'bonificacion' => [
+                                    'type'        => 'number',
+                                    'description' => 'La bonificación (0 a 100 %) de ESE renglón nuevo; gana sobre bonificacion_todos.',
+                                ],
+                            ],
+                        ],
+                    ],
                 ],
                 'required'   => ['numero'],
             ],

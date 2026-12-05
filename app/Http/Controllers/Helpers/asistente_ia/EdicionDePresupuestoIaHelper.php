@@ -6,11 +6,15 @@ use App\Http\Controllers\BudgetController;
 use App\Http\Controllers\Helpers\BudgetHelper;
 use App\Models\AiMessage;
 use App\Models\AiMessageAction;
+use App\Models\Article;
 use App\Models\Budget;
+use App\Models\Client;
+use App\Models\PriceType;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * CAMBIOS EN UN PRESUPUESTO QUE YA EXISTE: bonificación, cantidades y observaciones (misión asistente-diario-20261204,
@@ -27,6 +31,11 @@ use Illuminate\Support\Facades\DB;
  * de cantidad o de bonificación. El total NO lo calcula el modelo ni esta clase: lo calcula `BudgetHelper::getTotal()`, la
  * misma cuenta que valida el alta, aplicando los cambios dentro de una transacción que se deshace (nada se guarda hasta
  * que la persona confirma).
+ *
+ * Misión asistente-diario-20261205 (U9, F8): también AGREGA renglones de artículos a un presupuesto que ya existe
+ * (`agregar`). Los artículos se resuelven con el mismo resolvedor del alta (`PropuestaVentaIaHelper::resolver_renglones`):
+ * ambiguo pregunta, inexistente es error. Las filas nuevas viajan en `datos.nuevos` (nunca en `renglones`, que son las filas
+ * ya guardadas) y se suman al total y al PUT.
  *
  * Lo que NO cambia (a propósito): el cliente, los precios, los servicios, las promociones y los combos, los descuentos y
  * recargos, la lista de precios, el cobro y el estado. Eso se cambia desde la pantalla del presupuesto. Un presupuesto
@@ -52,13 +61,16 @@ class EdicionDePresupuestoIaHelper
     /** Estado «confirmado» de `budget_statuses`: ya generó la venta y no se edita. */
     const ESTADO_CONFIRMADO = 2;
 
+    /** Cuántos artículos se pueden agregar de una vez a un presupuesto existente (U9). */
+    const MAX_AGREGADOS = 30;
+
     /**
      * Herramienta proponer_cambios_en_presupuesto: arma la tarjeta con lo que cambia y el total nuevo.
      *
      * @param  ContextoDeCargaIa  $contexto
      * @param  AiMessage  $mensaje  El assistant que propone.
      * @param  array  $input  numero (o presupuesto_id), bonificacion_todos, renglones[{renglon, cantidad, bonificacion, quitar}],
-     *                        observaciones, reemplaza_a.
+     *                        observaciones, reemplaza_a, agregar[{articulo, articulo_id, cantidad, bonificacion}].
      * @return array
      */
     public static function proponer(ContextoDeCargaIa $contexto, AiMessage $mensaje, array $input): array
@@ -100,23 +112,33 @@ class EdicionDePresupuestoIaHelper
 
         $cambios = $pedido['cambios'];
 
+        // U9: los artículos que se AGREGAN (resueltos contra el catálogo del dueño y con su precio de lista).
+        $agregados = self::resolver_agregados($contexto, $presupuesto, $input);
+
+        if (RespuestaDeCargaIa::es_negativa($agregados)) {
+
+            return $agregados;
+        }
+
+        $nuevas = $agregados['nuevas'];
+
         $observaciones_nuevas = self::observaciones_nuevas($presupuesto, $input);
 
-        if (!count($cambios) && is_null($observaciones_nuevas)) {
+        if (!count($cambios) && is_null($observaciones_nuevas) && !count($nuevas)) {
 
             return RespuestaDeCargaIa::error('El presupuesto N° ' . $presupuesto->num . ' ya está así: no hay nada distinto para cambiar.');
         }
 
         $total_antes = (float) $presupuesto->total;
 
-        $total_despues = self::total_con_los_cambios((int) $presupuesto->id, $cambios);
+        $total_despues = self::total_con_los_cambios((int) $presupuesto->id, $cambios, $nuevas);
 
         if (is_null($total_despues)) {
 
             return RespuestaDeCargaIa::error('No pude calcular el total del presupuesto N° ' . $presupuesto->num . ' con esos cambios. No armé ninguna tarjeta.');
         }
 
-        $quedan = count($filas);
+        $quedan = count($filas) + count($nuevas);
 
         foreach ($cambios as $cambio) {
 
@@ -145,9 +167,15 @@ class EdicionDePresupuestoIaHelper
             $datos['observaciones'] = $observaciones_nuevas;
         }
 
+        // U9: los renglones nuevos van aparte de `renglones` (que son filas ya guardadas del pivote).
+        if (count($nuevas)) {
+
+            $datos['nuevos'] = $nuevas;
+        }
+
         $presentacion = [
             'titulo'    => 'Cambios en el presupuesto N° ' . $presupuesto->num,
-            'renglones' => self::renglones_de_la_tarjeta($filas, $cambios, $presupuesto, $observaciones_nuevas, $total_antes, $total_despues),
+            'renglones' => self::renglones_de_la_tarjeta($filas, $cambios, $presupuesto, $observaciones_nuevas, $total_antes, $total_despues, $nuevas),
             'aviso'     => 'Sólo cambia lo que dice la tarjeta; el cliente, los precios y el estado quedan como están. El total lo calcula el sistema.',
         ];
 
@@ -240,7 +268,10 @@ class EdicionDePresupuestoIaHelper
             }
         }
 
-        $total = self::total_con_los_cambios((int) $presupuesto->id, $cambios);
+        // U9: los renglones nuevos de la tarjeta siguen siendo artículos activos del dueño y siguen sin estar en el presupuesto.
+        $nuevas = self::verificar_nuevas_para_ejecutar($contexto, $presupuesto, isset($datos['nuevos']) && is_array($datos['nuevos']) ? $datos['nuevos'] : []);
+
+        $total = self::total_con_los_cambios((int) $presupuesto->id, $cambios, $nuevas);
 
         if (is_null($total)) {
 
@@ -249,7 +280,7 @@ class EdicionDePresupuestoIaHelper
 
         $observaciones = array_key_exists('observaciones', $datos) ? (string) $datos['observaciones'] : null;
 
-        $payload = self::payload_del_put($presupuesto, $cambios, $observaciones, $total);
+        $payload = self::payload_del_put($presupuesto, $cambios, $observaciones, $total, $nuevas);
 
         $request = Request::create('/api/budget/' . $presupuesto->id, 'PUT', $payload);
         $request->headers->set('Accept', 'application/json');
@@ -263,6 +294,8 @@ class EdicionDePresupuestoIaHelper
         $body   = json_decode((string) $respuesta->getContent(), true);
 
         if ($status === 200 && is_array($body) && isset($body['model']) && is_array($body['model'])) {
+
+            self::nombrar_los_renglones_nuevos((int) $presupuesto->id, $nuevas);
 
             return [
                 'texto'          => 'Presupuesto N° ' . (int) $presupuesto->num . ' actualizado',
@@ -629,9 +662,11 @@ class EdicionDePresupuestoIaHelper
      *
      * @param  int  $presupuesto_id
      * @param  array  $cambios  [fila_id => {amount?, bonus?, quitar?}]
+     * @param  array  $nuevas  U9: los renglones que se agregan [{id, nombre, cantidad, precio, bonificacion}]; se insertan en la
+     *                         misma transacción que se deshace.
      * @return float|null  null si no se pudo calcular.
      */
-    protected static function total_con_los_cambios(int $presupuesto_id, array $cambios)
+    protected static function total_con_los_cambios(int $presupuesto_id, array $cambios, array $nuevas = [])
     {
         $total = null;
 
@@ -668,6 +703,20 @@ class EdicionDePresupuestoIaHelper
                 }
             }
 
+            // U9: las filas nuevas entran con el mismo cálculo que las guardadas (cantidad, precio y bonificación).
+            foreach ($nuevas as $nueva) {
+
+                DB::table('article_budget')->insert([
+                    'budget_id'  => $presupuesto_id,
+                    'article_id' => (int) $nueva['id'],
+                    'amount'     => $nueva['cantidad'],
+                    'price'      => $nueva['precio'],
+                    'bonus'      => $nueva['bonificacion'],
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }
+
             $total = round((float) BudgetHelper::getTotal(Budget::find($presupuesto_id)), 2);
 
         } catch (\Throwable $e) {
@@ -689,9 +738,10 @@ class EdicionDePresupuestoIaHelper
      * @param  string|null  $observaciones_nuevas
      * @param  float  $total_antes
      * @param  float  $total_despues
+     * @param  array  $nuevas  U9: los renglones que se agregan.
      * @return array<int, array{etiqueta: string, valor: string}>
      */
-    protected static function renglones_de_la_tarjeta(array $filas, array $cambios, Budget $presupuesto, $observaciones_nuevas, float $total_antes, float $total_despues): array
+    protected static function renglones_de_la_tarjeta(array $filas, array $cambios, Budget $presupuesto, $observaciones_nuevas, float $total_antes, float $total_despues, array $nuevas = []): array
     {
         $renglones = [];
 
@@ -723,6 +773,16 @@ class EdicionDePresupuestoIaHelper
             }
         }
 
+        // U9: un renglón por artículo que se agrega, con su cantidad y su precio de lista.
+        foreach ($nuevas as $nueva) {
+
+            $renglones[] = [
+                'etiqueta' => 'Agregar',
+                'valor'    => $nueva['nombre'] . ' × ' . PropuestaVentaIaHelper::porcentaje($nueva['cantidad']) . ' a ' . FormatoIaHelper::monto($nueva['precio'])
+                    . (is_null($nueva['bonificacion']) ? '' : ' (bonif. ' . PropuestaVentaIaHelper::porcentaje($nueva['bonificacion']) . ' %)'),
+            ];
+        }
+
         if (!is_null($observaciones_nuevas)) {
 
             $renglones[] = [
@@ -746,9 +806,10 @@ class EdicionDePresupuestoIaHelper
      * @param  array  $cambios  [fila_id => {amount?, bonus?, quitar?}]
      * @param  string|null  $observaciones  Las nuevas, o null para conservar las guardadas.
      * @param  float  $total  El total del sistema con los cambios.
+     * @param  array  $nuevas  U9: los renglones que se agregan (ya verificados por verificar_nuevas_para_ejecutar()).
      * @return array
      */
-    protected static function payload_del_put(Budget $presupuesto, array $cambios, $observaciones, float $total): array
+    protected static function payload_del_put(Budget $presupuesto, array $cambios, $observaciones, float $total, array $nuevas = []): array
     {
         $completo = Budget::withAll()->find($presupuesto->id);
 
@@ -782,6 +843,12 @@ class EdicionDePresupuestoIaHelper
             }
 
             $articulos[] = $articulo;
+        }
+
+        // U9: los renglones nuevos van PLANOS (la forma del alta: attachArticles() lee cada fila por separado, con o sin pivote).
+        foreach ($nuevas as $nueva) {
+
+            $articulos[] = self::fila_plana_de_un_articulo_nuevo($nueva);
         }
 
         // Descuentos y recargos del presupuesto: GeneralHelper::attachModels() los lee planos ({id, percentage}).
@@ -823,6 +890,247 @@ class EdicionDePresupuestoIaHelper
         }
 
         return $payload;
+    }
+
+    /**
+     * Resuelve los artículos que la persona quiere AGREGAR al presupuesto (`agregar`), con el precio de la lista del presupuesto
+     * (U9, misión asistente-diario-20261205, F8).
+     *
+     * Cada artículo se resuelve por separado con `PropuestaVentaIaHelper::resolver_renglones()` (el mismo resolvedor del alta):
+     * un nombre ambiguo devuelve `faltan` con las opciones, uno que no existe devuelve `error`. Un artículo que ya es un renglón
+     * del presupuesto no se agrega dos veces: se pide cambiarle la cantidad. La lista de precios es la del presupuesto
+     * (`budgets.price_type_id`); si no tiene, la que resuelve el sistema para su cliente. La bonificación de la fila nueva es la
+     * suya, o la de `bonificacion_todos`, o ninguna.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  Budget  $presupuesto
+     * @param  array  $input
+     * @return array{nuevas: array<int, array{id: int, nombre: string, cantidad: float, precio: float, bonificacion: float|null}>}|array  La lista (vacía si no pidió agregar nada) o la respuesta negativa.
+     */
+    protected static function resolver_agregados(ContextoDeCargaIa $contexto, Budget $presupuesto, array $input)
+    {
+        $agregar = EntradaDeCargaIa::valor($input, 'agregar');
+
+        if (is_null($agregar) || $agregar === [] || $agregar === '') {
+
+            return ['nuevas' => []];
+        }
+
+        if (!is_array($agregar)) {
+
+            return RespuestaDeCargaIa::error('agregar tiene que ser una lista de {articulo, cantidad, bonificacion}.');
+        }
+
+        if (count($agregar) > self::MAX_AGREGADOS) {
+
+            return RespuestaDeCargaIa::error('Se pueden agregar hasta ' . self::MAX_AGREGADOS . ' artículos por vez. Pedímelo en dos partes.');
+        }
+
+        // La lista de precios del presupuesto: la guardada, o la que le toca a su cliente.
+        $lista = null;
+
+        if (!empty($presupuesto->price_type_id)) {
+
+            $lista = PriceType::where('user_id', $contexto->owner_id)->where('id', (int) $presupuesto->price_type_id)->first();
+
+        } else {
+
+            $cliente = Client::where('user_id', $contexto->owner_id)->where('id', (int) $presupuesto->client_id)->first();
+
+            if (!is_null($cliente)) {
+
+                $lista = PropuestaVentaIaHelper::resolver_lista_de_precios($contexto, $cliente, '');
+
+                if (RespuestaDeCargaIa::es_negativa($lista)) {
+
+                    return $lista;
+                }
+            }
+        }
+
+        // Bonificación que se le aplica a toda fila nueva que no traiga la suya (la de bonificacion_todos, si vino).
+        $a_todos = EntradaDeCargaIa::valor($input, 'bonificacion_todos');
+        $bonificacion_a_todos = (!is_null($a_todos) && $a_todos !== '') ? self::bonificacion_valida($a_todos) : null;
+
+        // Artículos que el presupuesto ya tiene como renglón.
+        $ya_estan = DB::table('article_budget')->where('budget_id', $presupuesto->id)->pluck('article_id')->map(function ($id) {
+            return (int) $id;
+        })->all();
+
+        $faltan  = [];
+        $opciones = [];
+        $nuevas  = [];
+
+        foreach (array_values($agregar) as $item) {
+
+            $item = is_array($item) ? $item : [];
+
+            $resuelto = PropuestaVentaIaHelper::resolver_renglones($contexto, [$item], $lista, null, $faltan, $opciones);
+
+            if (RespuestaDeCargaIa::es_negativa($resuelto)) {
+
+                return $resuelto;
+            }
+
+            // Pendiente (ambiguo): ya quedó anotado en $faltan; se sigue con el resto para preguntar todo junto.
+            if (count($resuelto) !== 1) {
+
+                continue;
+            }
+
+            $renglon = $resuelto[0];
+            $id = (int) $renglon['article']->id;
+
+            if (in_array($id, $ya_estan, true) || isset($nuevas[$id])) {
+
+                return RespuestaDeCargaIa::error(
+                    $renglon['article']->name . ' ya es un renglón del presupuesto N° ' . $presupuesto->num . ': para cambiarle la cantidad usá renglones (renglon y cantidad), no agregar.'
+                );
+            }
+
+            $propia = EntradaDeCargaIa::valor($item, 'bonificacion');
+            $bonificacion = (!is_null($propia) && $propia !== '') ? self::bonificacion_valida($propia) : $bonificacion_a_todos;
+
+            if (!is_null($propia) && $propia !== '' && is_null($bonificacion)) {
+
+                return RespuestaDeCargaIa::error('La bonificación de "' . $renglon['article']->name . '" tiene que ser un porcentaje de 0 a 100.');
+            }
+
+            $nuevas[$id] = [
+                'id'           => $id,
+                'nombre'       => (string) $renglon['article']->name,
+                'cantidad'     => (float) $renglon['cantidad'],
+                'precio'       => (float) $renglon['precio'],
+                'bonificacion' => $bonificacion,
+            ];
+        }
+
+        if (count($faltan)) {
+
+            return RespuestaDeCargaIa::faltan($faltan, $opciones);
+        }
+
+        return ['nuevas' => array_values($nuevas)];
+    }
+
+    /**
+     * Al confirmar: los renglones nuevos de la tarjeta siguen siendo artículos activos del dueño y ninguno entró mientras tanto
+     * al presupuesto (U9). Devuelve la lista normalizada.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  Budget  $presupuesto
+     * @param  array  $nuevas  `datos.nuevos` de la tarjeta.
+     * @return array<int, array{id: int, nombre: string, cantidad: float, precio: float, bonificacion: float|null}>
+     *
+     * @throws AccionIaException
+     */
+    protected static function verificar_nuevas_para_ejecutar(ContextoDeCargaIa $contexto, Budget $presupuesto, array $nuevas): array
+    {
+        if (!count($nuevas)) {
+
+            return [];
+        }
+
+        $ids = [];
+
+        foreach ($nuevas as $nueva) {
+
+            $ids[] = is_array($nueva) && isset($nueva['id']) ? (int) $nueva['id'] : 0;
+        }
+
+        $existen = Article::where('user_id', $contexto->owner_id)->where('status', 'active')->whereIn('id', $ids)->count('id');
+
+        if ($existen !== count(array_unique($ids))) {
+
+            throw new AccionIaException(422, 'Alguno de los artículos que había que agregar ya no existe entre tus artículos activos. Pedímelo de nuevo.');
+        }
+
+        $ya_estan = DB::table('article_budget')->where('budget_id', $presupuesto->id)->whereIn('article_id', $ids)->exists();
+
+        if ($ya_estan) {
+
+            throw new AccionIaException(409, 'Alguno de los artículos que había que agregar ya está en el presupuesto N° ' . $presupuesto->num . '. Pedímelo de nuevo.', AiMessageAction::ESTADO_VENCIDA);
+        }
+
+        $normalizadas = [];
+
+        foreach ($nuevas as $nueva) {
+
+            $normalizadas[] = [
+                'id'           => (int) $nueva['id'],
+                'nombre'       => isset($nueva['nombre']) ? (string) $nueva['nombre'] : '',
+                'cantidad'     => (float) $nueva['cantidad'],
+                'precio'       => (float) $nueva['precio'],
+                'bonificacion' => (isset($nueva['bonificacion']) && !is_null($nueva['bonificacion'])) ? (float) $nueva['bonificacion'] : null,
+            ];
+        }
+
+        return $normalizadas;
+    }
+
+    /**
+     * Deja el nombre del artículo en `article_budget.name` de las filas que se agregaron (U9).
+     *
+     * El PUT guarda el nombre del pivote sólo si es distinto del del artículo (`SaleHelper::get_custom_name_for_pivot`), así
+     * que una fila nueva queda con `name` null. Las filas que guarda la pantalla de Vender llevan el nombre con el que se
+     * presupuestó; se completa para que el renglón agregado no se distinga de los demás. Nunca pisa un nombre ya cargado.
+     *
+     * @param  int  $presupuesto_id
+     * @param  array  $nuevas  Los renglones agregados.
+     * @return void
+     */
+    protected static function nombrar_los_renglones_nuevos(int $presupuesto_id, array $nuevas): void
+    {
+        // Sin la columna (ventana del deploy) no hay nada que completar.
+        if (!count($nuevas) || !Schema::hasColumn('article_budget', 'name')) {
+
+            return;
+        }
+
+        foreach ($nuevas as $nueva) {
+
+            $nombre = Article::where('id', (int) $nueva['id'])->value('name');
+
+            if (is_null($nombre) || trim((string) $nombre) === '') {
+                continue;
+            }
+
+            DB::table('article_budget')
+                ->where('budget_id', $presupuesto_id)
+                ->where('article_id', (int) $nueva['id'])
+                ->whereNull('name')
+                ->update(['name' => (string) $nombre]);
+        }
+    }
+
+    /**
+     * La fila PLANA de un artículo que se agrega, como la espera `BudgetHelper::attachArticles()` (la misma forma que arma el
+     * alta, `PropuestaPresupuestoIaHelper::payload()`): los datos del artículo salen de la base, no de la tarjeta, salvo la
+     * cantidad, el precio y la bonificación que la persona vio.
+     *
+     * @param  array  $nueva  {id, nombre, cantidad, precio, bonificacion}.
+     * @return array<string, mixed>
+     */
+    protected static function fila_plana_de_un_articulo_nuevo(array $nueva): array
+    {
+        $article = Article::find((int) $nueva['id']);
+
+        return [
+            'id'                          => (int) $nueva['id'],
+            'status'                      => is_null($article) ? 'active' : (string) $article->status,
+            'cost_in_dollars'             => is_null($article) ? null : $article->cost_in_dollars,
+            'name'                        => is_null($article) ? (string) $nueva['nombre'] : (string) $article->name,
+            'name_vender_personalizado'   => null,
+            'amount'                      => (float) $nueva['cantidad'],
+            'price'                       => (float) $nueva['precio'],
+            'cost'                        => is_null($article) ? null : $article->cost,
+            'costo_real'                  => is_null($article) ? null : $article->costo_real,
+            'unidades_individuales'       => is_null($article) ? null : $article->unidades_individuales,
+            'presentacion'                => is_null($article) ? null : $article->presentacion,
+            'price_type_personalizado_id' => null,
+            'bonus'                       => $nueva['bonificacion'],
+            'location'                    => null,
+        ];
     }
 
     /**
