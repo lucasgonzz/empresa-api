@@ -5059,8 +5059,25 @@ CONFIRMACION;
                 && OnboardingCierreFalsoIaHelper::faltan_temas(User::find($conversation->user_id));
         }
 
-        /* U10 (misión asistente-diario-20261205, F12): «Ahí va la foto» y el turno no lleva ningún adjunto. */
+        /*
+         * U10 (misión asistente-diario-20261205, F12): «Ahí va la foto» y el turno no lleva ningún adjunto. Sólo por WhatsApp
+         * (donde ocurrió el caso real): en la app y en el sistema la foto se muestra de otra manera y no dispara. Y si el turno
+         * llamó a pedir_imagen, la imagen se genera en segundo plano y `adjuntos` queda vacío a
+         * propósito: «te mando la imagen por acá cuando esté lista» puede ser verdad (mismo criterio que la guarda 'promesa').
+         */
         if ($guarda === FotoPrometidaIaHelper::GUARDA) {
+
+            if (! $assistant_message->es_de_whatsapp()) {
+                return false;
+            }
+
+            foreach ($herramientas_pedidas as $herramienta) {
+                // Sólo pedir_imagen (la que genera en segundo plano): mostrar_imagenes_de_articulos sin foto SÍ debe disparar.
+                if ((string) $herramienta === 'pedir_imagen') {
+                    return false;
+                }
+            }
+
             return FotoPrometidaIaHelper::dice_que_manda_una_foto($saneado) && empty($this->adjuntos);
         }
 
