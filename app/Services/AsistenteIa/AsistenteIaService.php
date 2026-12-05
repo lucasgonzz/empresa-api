@@ -27,6 +27,7 @@ use App\Http\Controllers\Helpers\asistente_ia\ImagenPorWhatsappIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\EscaneoDeFacturaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ContextoDeCargaIa;
 use App\Http\Controllers\Helpers\asistente_ia\ContextoDeBusquedaDeProductoIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\RenglonesResueltosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\DestinatariosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\FormatoDeWhatsappIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\FormatoIaHelper;
@@ -6072,6 +6073,8 @@ CONFIRMACION;
          */
         $contenido = TarjetaPrometidaIaHelper::sin_avisos($contenido);
         $contenido .= ContextoDeBusquedaDeProductoIaHelper::para_historial($message);
+        // U6 (misión asistente-diario-20261205, F5): los renglones del presupuesto en armado que ya quedaron resueltos.
+        $contenido .= RenglonesResueltosIaHelper::para_historial($message);
 
         /*
          * Misión app-ia-y-memoria: qué gráficos, tablas o imágenes mostró esa respuesta (una línea por
