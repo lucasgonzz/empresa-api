@@ -102,9 +102,14 @@ class ResumenDeVentasIaHelper
      * @param  string|null  $hasta_hora  Misión asistente-diario-20261116 (A9): HH:MM. Deja solo las ventas
      *         cargadas hasta esa hora (inclusive) de CADA día del rango, para comparar «hoy hasta ahora»
      *         contra «ayer hasta la misma hora». null = el día entero, como siempre. Ver corte_por_hora().
+     * @param  string|null  $sucursal  Misión asistente-diario-20261205 (U1, F1): nombre de la sucursal como lo dice la
+     *         persona («Pje, Carmen Frías» encuentra «LOCAL (PJE CARMEN FRIAS)»). Deja solo las ventas de esa
+     *         sucursal (`sales.address_id`) ANTES de los totales y de la agrupación, y se combina con cualquier
+     *         agrupar_por: con metodo_de_pago, el grupo «Efectivo» es lo que entró en efectivo en esa sucursal.
+     *         null o vacío = todo el negocio, como siempre.
      * @return array<string, mixed>  Con la clave `error` cuando el pedido no se puede atender
      */
-    public static function resumen(int $owner_id, $desde, $hasta, $agrupar_por = null, $moneda = 'pesos', $metodo_de_pago = null, $orden = null, $direccion = null, $hasta_hora = null): array
+    public static function resumen(int $owner_id, $desde, $hasta, $agrupar_por = null, $moneda = 'pesos', $metodo_de_pago = null, $orden = null, $direccion = null, $hasta_hora = null, $sucursal = null): array
     {
         $owner = User::find($owner_id);
 
@@ -193,6 +198,23 @@ class ResumenDeVentasIaHelper
         }
 
         /*
+         * U1 (misión asistente-diario-20261205, F1): la sucursal también acota los DOS conjuntos antes de
+         * los totales y de la agrupación, por el mismo motivo que el método de pago: todo lo que viaja en
+         * la respuesta tiene que hablar del mismo recorte.
+         */
+        $sucursal_elegida = self::resolver_sucursal($owner_id, $sucursal);
+
+        if (isset($sucursal_elegida['error'])) {
+
+            return ['error' => $sucursal_elegida['error']];
+        }
+
+        if (! is_null($sucursal_elegida['address_id'])) {
+            $ventas = $ventas->where('sales.address_id', $sucursal_elegida['address_id']);
+            $otra = $otra->where('sales.address_id', $sucursal_elegida['address_id']);
+        }
+
+        /*
          * A9 (misión asistente-diario-20261116): el corte por hora va sobre los DOS conjuntos y antes
          * de los totales, por el mismo motivo que el filtro de método: todo lo que viaja en la
          * respuesta habla del mismo recorte.
@@ -227,6 +249,11 @@ class ResumenDeVentasIaHelper
 
         if ($moneda === 'dolares') {
             $respuesta['aviso'] = 'En dolares no se calculan devoluciones ni lo que fue a cuenta corriente: esos dos van en null.';
+        }
+
+        if (! is_null($sucursal_elegida['address_id'])) {
+            $respuesta['sucursal'] = $sucursal_elegida['nombre'];
+            $respuesta['aviso_de_sucursal'] = 'Solo las ventas de esa sucursal. Es lo que entro por VENTAS (con agrupar_por metodo_de_pago, el grupo Efectivo es el efectivo de esas ventas): no incluye cobranzas de cuenta corriente ni gastos pagados en efectivo, asi que no es el arqueo de una caja.';
         }
 
         if (! is_null($filtro['metodo'])) {
@@ -305,6 +332,51 @@ class ResumenDeVentasIaHelper
         $respuesta['consultado_a_las'] = Carbon::now()->format('Y-m-d H:i');
 
         return $respuesta;
+    }
+
+    /**
+     * RESUELVE LA SUCURSAL QUE PIDIÓ EL MODELO (U1, misión asistente-diario-20261205).
+     *
+     * Reusa el resolvedor de depósitos del asistente (mismo universo: `addresses` del dueño sin direcciones de
+     * compradores; tolera tildes y puntuación) pero redacta el rechazo como «sucursal», que es como habla el
+     * dueño, y lista las que hay para que el modelo pregunte cuál o corrija el nombre.
+     *
+     * @param  int  $owner_id
+     * @param  string|null  $sucursal  El texto de la persona; null o vacío = sin filtro.
+     * @return array<string, mixed>  ['address_id' => int|null, 'nombre' => string|null] o ['error' => ...]
+     */
+    protected static function resolver_sucursal(int $owner_id, $sucursal): array
+    {
+        $texto = is_null($sucursal) ? '' : trim((string) $sucursal);
+
+        if ($texto === '') {
+
+            return ['address_id' => null, 'nombre' => null];
+        }
+
+        $resuelta = ValorizacionDeStockIaHelper::resolver_deposito($owner_id, $texto);
+
+        if (isset($resuelta['address_id'])) {
+
+            return ['address_id' => (int) $resuelta['address_id'], 'nombre' => (string) $resuelta['nombre']];
+        }
+
+        // Las sucursales del negocio, para decirlas en el rechazo (sin direcciones de compradores).
+        $nombres = DB::table('addresses')
+            ->where('user_id', $owner_id)
+            ->whereNull('buyer_id')
+            ->orderBy('id')
+            ->pluck('street')
+            ->all();
+
+        $hay = count($nombres) ? 'Las del negocio son: ' . implode(', ', $nombres) . '.' : 'El negocio no tiene sucursales cargadas: saca `sucursal`.';
+
+        // Sin coincidencia o con varias: en los dos casos el modelo tiene que corregir el nombre o preguntar.
+        $motivo = ! empty($resuelta['faltan'])
+            ? 'Hay varias sucursales que encajan con "' . $texto . '": pregunta cual.'
+            : 'No encontre una sucursal que se llame "' . $texto . '".';
+
+        return ['error' => $motivo . ' ' . $hay];
     }
 
     /**
