@@ -2252,6 +2252,11 @@ class AsistenteIaService
         if (! $la_tarjeta_cambio_el_texto) {
             $final_text = $this->texto_veraz($final_text, $tools, $conversation, $assistant_message, $herramientas_pedidas, $guarda_de_envio, ! is_null($texto_antes_del_reintento));
 
+            // U4 de asistente-diario-20261205 (F3): tras un reintento por cifras el borrador nunca lo vio la persona; si el modelo abre con «Corrijo lo que dije antes», esa apertura sale.
+            if (count($cifras_marcadas_en_el_reintento)) {
+                $final_text = \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::sin_correccion_de_un_borrador($final_text);
+            }
+
             // P1 de asistente-diario-20261130: lo que sigue sin respaldo en una consulta del turno no se manda; va el aviso.
             $cifras_permitidas   = $this->cifras_permitidas($conversation, $assistant_message, $confirmacion_determinista);
             $cifras_sin_respaldo = \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::sin_respaldo($final_text, $cifras_permitidas, $cifras_permitidas, $this->stocks_del_turno);

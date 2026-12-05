@@ -288,6 +288,11 @@ class ValorizacionDeStockIaHelper
 
         $totales = (clone $consulta)->selectRaw('COUNT(*) as articulos, COALESCE(SUM(' . $faltan . '), 0) as total_faltante')->first();
 
+        // U4 (misión asistente-diario-20261205, F3): cuántos artículos cumplen el filtro (proveedor y/o depósito) SIN el
+        // recorte de `solo`: es «de cuántos artículos sale» el faltante, y la cifra con la que el modelo dice «tenés N
+        // artículos de este proveedor» (antes la armaba con números de otras consultas y no conciliaban).
+        $considerados = (int) self::con_el_stock(clone $preparado['base_filtrada'], $preparado)->count();
+
         $filas_crudas = (clone $consulta)
             ->selectRaw(
                 'articles.id as id, articles.name as nombre, articles.bar_code as codigo, providers.name as proveedor,'
@@ -324,12 +329,13 @@ class ValorizacionDeStockIaHelper
             'filtros_legibles' => $preparado['legibles'],
             'recorte'          => $solo,
             'articulos'        => $encontrados,
+            'articulos_considerados' => $considerados,
             'total_faltante'   => round((float) $totales->total_faltante, 2),
             'hay_mas'          => $encontrados > count($filas),
             'faltantes'        => $filas,
             'nota'             => 'articulos y total_faltante son de TODOS los que cumplen, no solo de las filas que vienen. faltan es mínimo menos stock; es null cuando el artículo no tiene mínimo cargado'
                 . (is_null($preparado['deposito']) ? ' (sin depósito se usa el mínimo del artículo)' : ' en ese depósito (el mínimo global del artículo no se usa para un depósito)')
-                . '. Contestá con estos números, sin sumar ni recalcular.',
+                . '. Contestá con estos números, sin sumar ni recalcular. Decí siempre el alcance (deposito) y de cuántos artículos sale (articulos_considerados): la cantidad de artículos del proveedor es articulos_considerados, no la saques de otra consulta.',
         ];
     }
 
