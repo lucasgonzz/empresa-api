@@ -93,6 +93,55 @@ class WhatsappTurnCatalogHelper
     }
 
     /**
+     * El pie de cada foto de artículo: «NOMBRE — $ precio» (misión asistente-diario-20261205, unidad U5, problema F4).
+     *
+     * Cuando una respuesta del agente sale con 2 a 4 fotos, cada una lleva su pie para que el cliente sepa cuál es cuál
+     * y a cuánto está («este cuál es?»). Usa la MISMA URL que `photo_urls_by_article_id()` y el precio con el formato
+     * del catálogo del agente (`number_format(…, 2, ',', '.')`). Un artículo sin precio (null o 0) lleva sólo el nombre;
+     * uno sin foto usable no aparece. Acotado al dueño: un id de otro negocio nunca devuelve nada.
+     *
+     * @param array<int,int|string> $article_ids Ids de artículos (los que el modelo vio en el turno).
+     * @param int                   $owner_id    Dueño del catálogo (`articles.user_id`).
+     * @return array<string,string>              URL de la foto => pie. Si dos artículos comparten URL, gana el primero.
+     */
+    public static function photo_captions_by_url(array $article_ids, int $owner_id): array
+    {
+        // Ids enteros, sin repetidos y sin ceros: lo único que puede viajar a la query.
+        $ids = array_values(array_unique(array_filter(array_map('intval', $article_ids))));
+
+        if (empty($ids)) {
+            return [];
+        }
+
+        // Pies encontrados, por URL de foto.
+        $captions = [];
+
+        $articles = Article::where('user_id', $owner_id)
+            ->whereIn('id', $ids)
+            ->with('images')
+            ->get(['id', 'user_id', 'name', 'final_price']);
+
+        foreach ($articles as $article) {
+            $url = ArticleHelper::primera_imagen_publica($article);
+
+            if (is_null($url) || trim((string) $url) === '' || isset($captions[(string) $url])) {
+                continue;
+            }
+
+            $caption = trim((string) $article->name);
+
+            // Sin precio (null o 0) el pie es sólo el nombre.
+            if (! is_null($article->final_price) && (float) $article->final_price != 0.0) {
+                $caption .= ' — $ ' . number_format((float) $article->final_price, 2, ',', '.');
+            }
+
+            $captions[(string) $url] = $caption;
+        }
+
+        return $captions;
+    }
+
+    /**
      * Ids de los artículos que el modelo vio en la respuesta MÁS RECIENTE del agente que los registró.
      *
      * Se mira el historial que ya leyó el service (los últimos 20 sin los borradores): si un operador
