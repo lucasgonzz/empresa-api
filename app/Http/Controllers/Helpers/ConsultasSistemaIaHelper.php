@@ -745,6 +745,50 @@ class ConsultasSistemaIaHelper
     }
 
     /**
+     * Cómo se pagó cada pago de una página de movimientos de cuenta corriente (misión asistente-diario-20261205, U8, F7).
+     *
+     * San Blas (conv 61): «los cinco pagos figuran sin método» era lo único que la herramienta podía decir, porque las filas
+     * no traían el método. El pivot `current_acount_current_acount_payment_method` guarda cada método con su monto; acá se
+     * lee en UNA consulta para toda la página (con el nombre del método), sólo de los movimientos con haber.
+     *
+     * @param  \Illuminate\Support\Collection  $movimientos  La página de CurrentAcount (con `id` y `haber`).
+     * @return array<int, array<int, array{metodo: string, monto: float}>>  id del movimiento => [{metodo, monto}].
+     */
+    protected static function metodos_de_pago_de_los_movimientos($movimientos): array
+    {
+        $ids = [];
+
+        foreach ($movimientos as $movimiento) {
+            if ($movimiento->haber !== null && (float) $movimiento->haber > 0) {
+                $ids[] = (int) $movimiento->id;
+            }
+        }
+
+        if (!count($ids)) {
+
+            return [];
+        }
+
+        $filas = DB::table('current_acount_current_acount_payment_method as pivot')
+            ->join('current_acount_payment_methods as metodo', 'metodo.id', '=', 'pivot.current_acount_payment_method_id')
+            ->whereIn('pivot.current_acount_id', $ids)
+            ->orderBy('pivot.id')
+            ->get(['pivot.current_acount_id', 'metodo.name', 'pivot.amount']);
+
+        $por_movimiento = [];
+
+        foreach ($filas as $fila) {
+
+            $por_movimiento[(int) $fila->current_acount_id][] = [
+                'metodo' => (string) $fila->name,
+                'monto'  => (float) $fila->amount,
+            ];
+        }
+
+        return $por_movimiento;
+    }
+
+    /**
      * LOS MOVIMIENTOS DE CUENTA CORRIENTE DE UN CLIENTE, CON VENTANA, TIPO, ORDEN Y PÁGINA.
      *
      * Es la versión que usa el asistente desde la misión agente-ia-mano-derecha. La de arriba
@@ -866,6 +910,9 @@ class ConsultasSistemaIaHelper
             ->take($limite)
             ->get(['id', 'detalle', 'description', 'debe', 'haber', 'saldo', 'status', 'sale_id', 'credit_account_id', 'moneda_id', 'created_at']);
 
+        // U8 (misión asistente-diario-20261205, F7): cómo se pagó cada pago de la página, en UNA consulta al pivot.
+        $metodos_de_los_pagos = self::metodos_de_pago_de_los_movimientos($movimientos);
+
         $lista = [];
 
         foreach ($movimientos as $movimiento) {
@@ -889,6 +936,12 @@ class ConsultasSistemaIaHelper
                 'venta_id'          => is_null($movimiento->sale_id) ? null : (int) $movimiento->sale_id,
                 'credit_account_id' => is_null($movimiento->credit_account_id) ? null : (int) $movimiento->credit_account_id,
             ];
+
+            // Sólo los pagos (haber > 0) traen `metodos_de_pago`, siempre al final de la fila: vacío = sin método cargado.
+            if ($movimiento->haber !== null && (float) $movimiento->haber > 0) {
+
+                $lista[count($lista) - 1]['metodos_de_pago'] = isset($metodos_de_los_pagos[(int) $movimiento->id]) ? $metodos_de_los_pagos[(int) $movimiento->id] : [];
+            }
         }
 
         $saldos = self::saldos_en_pesos_de_clientes($owner_id, [(int) $cliente->id]);
