@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Http\Controllers\Helpers\AiTokenUsageHelper;
 use App\Http\Controllers\Helpers\CotizacionEnvioGuardHelper;
 use App\Http\Controllers\Helpers\WhatsappAgentPromosHelper;
+use App\Http\Controllers\Helpers\WhatsappMultiItemSearchHelper;
 use App\Http\Controllers\Helpers\WhatsappTurnCatalogHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ModelosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ProveedorIaHelper;
@@ -572,10 +573,18 @@ RULE;
 
             $articles = [];
             if ($pending_customer_messages !== '') {
-                $embedding_service = new ArticleEmbeddingService();
-                $articles = $embedding_service
-                    ->search_hybrid_articles($pending_customer_messages, (int) $chat->user_id, self::RAG_LIMIT)
-                    ->all();
+                // Un solo producto: la misma llamada única de siempre. Varios: una búsqueda por ítem y unión
+                // en ronda con tope (WhatsappMultiItemSearchHelper), para no perder los últimos productos.
+                $multi_item_search = WhatsappMultiItemSearchHelper::search_articles(
+                    new ArticleEmbeddingService(),
+                    $pending_customer_messages,
+                    (int) $chat->user_id,
+                    self::RAG_LIMIT
+                );
+                $articles = $multi_item_search['articles'];
+                if ($multi_item_search['items'] >= 2) {
+                    Log::info('WhatsappBotAiService: pedido de varios productos, búsqueda por ítem.', ['whatsapp_chat_id' => $chat->id, 'items' => $multi_item_search['items'], 'articles' => count($articles)]);
+                }
             }
 
             // Capa de mixes, combos y promos (ticket 190): modo ('' | 'soft' | 'strict') y bloque de nota del turno.
@@ -625,6 +634,10 @@ RULE;
                 $articles = array_values(array_filter($articles, function ($article) use ($agreed_ids) {
                     return ! in_array((int) $this->article_field($article, 'id', 0), $agreed_ids, true);
                 }));
+
+                // La búsqueda por ítem puede traer más de RAG_LIMIT: se recorta la cola (la unión está en ronda,
+                // así que se conserva primero lo de cada ítem) para que búsqueda + acordados + agotados <= CARRIED_MAX.
+                $articles = array_slice($articles, 0, max(self::RAG_LIMIT, WhatsappTurnCatalogHelper::CARRIED_MAX - count($agreed_articles) - count($sold_out_articles)));
 
                 $carried_articles = WhatsappTurnCatalogHelper::carried_articles(
                     WhatsappTurnCatalogHelper::previous_catalog_article_ids($history),
