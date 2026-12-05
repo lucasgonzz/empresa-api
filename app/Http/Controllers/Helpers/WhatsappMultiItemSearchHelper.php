@@ -164,7 +164,8 @@ class WhatsappMultiItemSearchHelper
      *
      * Una pieza es ítem si alguna palabra de producto suya es palabra entera de un nombre activo del dueño.
      * Una pieza que no es ítem ("Quiero llevar 2", "soldadora" inexistente) se pega a la anterior (o a la
-     * siguiente si es la primera). Si quedan más de MAX_ITEMS, del 5.º en adelante se unen con "\n".
+     * siguiente si es la primera). Después fusiona ítems adyacentes que comparten un artículo del catálogo (un solo
+     * producto con característica: «coca cola, zero»). Si quedan más de MAX_ITEMS, del 5.º en adelante se unen con "\n".
      *
      * @param string $text    Texto del cliente.
      * @param int    $user_id Dueño del catálogo.
@@ -185,22 +186,26 @@ class WhatsappMultiItemSearchHelper
             $pieces[] = implode("\n", $tail);
         }
 
+        // Ítems validados. Cada uno lleva su texto, sus palabras de producto y los artículos candidatos que
+        // ya trajo el portón (se reutilizan para la fusión por co-ocurrencia: cero consultas extra).
         $items   = [];
         $pending = null;
         foreach ($pieces as $piece) {
-            $words    = BusquedaHibridaDeArticulosHelper::palabras_de_producto($piece);
-            $is_item  = ! empty($words)
-                && ! empty(BusquedaHibridaDeArticulosHelper::coincidencias(
-                    BusquedaHibridaDeArticulosHelper::candidatos($user_id, $words),
-                    $words
-                ));
+            $words      = BusquedaHibridaDeArticulosHelper::palabras_de_producto($piece);
+            $candidates = ! empty($words) ? BusquedaHibridaDeArticulosHelper::candidatos($user_id, $words) : [];
+            $is_item    = ! empty($words)
+                && ! empty(BusquedaHibridaDeArticulosHelper::coincidencias($candidates, $words));
 
             if ($is_item) {
                 // Un resto sin ítem que esperaba (primera pieza) se antepone.
-                $items[] = ($pending !== null ? $pending . ' ' : '') . $piece;
+                $items[] = [
+                    'text'       => ($pending !== null ? $pending . ' ' : '') . $piece,
+                    'words'      => $words,
+                    'candidates' => $candidates,
+                ];
                 $pending = null;
             } elseif (count($items) > 0) {
-                $items[count($items) - 1] .= ' ' . $piece;
+                $items[count($items) - 1]['text'] .= ' ' . $piece;
             } else {
                 $pending = ($pending !== null ? $pending . ' ' : '') . $piece;
             }
@@ -211,6 +216,18 @@ class WhatsappMultiItemSearchHelper
             return [implode("\n", $pieces)];
         }
 
+        // Fusión de piezas adyacentes que son un solo producto con una característica ("coca cola, zero").
+        $items = self::merge_cooccurring_items($items);
+
+        // Un solo producto tras fusionar: el llamador hace la búsqueda única con el texto completo.
+        if (count($items) === 1) {
+            return [$items[0]['text']];
+        }
+
+        $items = array_map(function ($item) {
+            return $item['text'];
+        }, $items);
+
         // Tope de búsquedas: del 5.º en adelante se juntan en el 5.º.
         if (count($items) > self::MAX_ITEMS) {
             $tail    = array_splice($items, self::MAX_ITEMS - 1);
@@ -218,6 +235,105 @@ class WhatsappMultiItemSearchHelper
         }
 
         return $items;
+    }
+
+    /**
+     * Fusiona ítems ADYACENTES que en realidad son un solo producto con una característica.
+     *
+     * Una característica separada por coma o «y» ("coca cola, zero", "remera blanca y negra") aparece siempre
+     * en algún nombre del catálogo, así que el portón por catálogo la valida como si fuera otro ítem y se
+     * perdía el artículo que nombra las dos cosas (COCA COLA ZERO 1.5L). Regla: si existe al menos un artículo
+     * del dueño cuyo nombre contiene una palabra de producto de AMBOS ítems, son un solo producto. Los
+     * pedidos de varios productos ("martillo, pala y tanza") no tienen un artículo que mezcle sus palabras.
+     *
+     * Usa los candidatos que el portón ya consultó (sin consultas nuevas). Va de izquierda a derecha: el
+     * grupo fusionado acumula palabras y candidatos y se compara con el ítem siguiente.
+     *
+     * @param array<int,array{text:string,words:array,candidates:array}> $items Ítems validados, en orden.
+     * @return array<int,array{text:string,words:array,candidates:array}> Ítems tras fusionar (mismo formato).
+     */
+    protected static function merge_cooccurring_items(array $items): array
+    {
+        $merged = [];
+
+        foreach ($items as $item) {
+            $last_index = count($merged) - 1;
+
+            if ($last_index >= 0 && self::share_catalog_article($merged[$last_index], $item)) {
+                // Se juntan texto (con coma, como lo escribió el cliente), palabras y candidatos.
+                $merged[$last_index]['text']      .= ', ' . $item['text'];
+                $merged[$last_index]['words']      = array_merge($merged[$last_index]['words'], $item['words']);
+                $merged[$last_index]['candidates'] = array_merge($merged[$last_index]['candidates'], $item['candidates']);
+                continue;
+            }
+
+            $merged[] = $item;
+        }
+
+        return $merged;
+    }
+
+    /**
+     * Indica si algún artículo candidato del ítem A contiene una palabra de producto de A y una de B
+     * (co-ocurrencia en un mismo nombre). Sólo cuentan palabras de letras que no sean unidades de medida.
+     *
+     * Los candidatos de A incluyen todo artículo que nombra una palabra de A, así que alcanza con mirarlos.
+     *
+     * @param array $item_a Ítem anterior (o grupo ya fusionado): words y candidates.
+     * @param array $item_b Ítem siguiente: words.
+     * @return bool
+     */
+    protected static function share_catalog_article(array $item_a, array $item_b): bool
+    {
+        $words_a = self::significant_words($item_a['words']);
+        $words_b = self::significant_words($item_b['words']);
+
+        if (empty($words_a) || empty($words_b)) {
+            return false;
+        }
+
+        foreach ($item_a['candidates'] as $candidate) {
+            $tokens = BusquedaHibridaDeArticulosHelper::tokens((string) (is_array($candidate) ? $candidate['name'] : $candidate->name));
+
+            if (self::any_word_in_tokens($words_a, $tokens) && self::any_word_in_tokens($words_b, $tokens)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Palabras de producto de letras que no son unidad de medida.
+     *
+     * @param array<int,string> $words Palabras de producto.
+     * @return array<int,string>
+     */
+    protected static function significant_words(array $words): array
+    {
+        return array_values(array_filter($words, function ($word) {
+            return BusquedaHibridaDeArticulosHelper::es_de_letras($word) && ! in_array($word, self::UNIT_WORDS, true);
+        }));
+    }
+
+    /**
+     * Indica si alguna de las palabras coincide (misma palabra) con algún token del nombre.
+     *
+     * @param array<int,string> $words  Palabras de producto.
+     * @param array<int,string> $tokens Tokens del nombre del artículo.
+     * @return bool
+     */
+    protected static function any_word_in_tokens(array $words, array $tokens): bool
+    {
+        foreach ($words as $word) {
+            foreach ($tokens as $token) {
+                if (BusquedaHibridaDeArticulosHelper::misma_palabra($word, $token)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
