@@ -758,8 +758,10 @@ class Fotos_y_alternativas_del_agente_Test extends TestCase
             'Las fotos salen en el orden en que el modelo las marcó.'
         );
         $this->assertSame('Te paso las fotos.', $imagenes[0]->body);
+        // Misión asistente-diario-20261205 (CA15): las fotos extra ya no salen mudas, cada una guarda su pie «NOMBRE — $ precio».
         foreach ([1, 2, 3] as $i) {
-            $this->assertSame('', (string) $imagenes[$i]->body, 'Las fotos extra no llevan texto.');
+            $pie_esperado = $cajas[$i]->name . ' — $ ' . number_format((float) $cajas[$i]->final_price, 2, ',', '.');
+            $this->assertSame($pie_esperado, (string) $imagenes[$i]->body, 'Las fotos extra llevan su pie.');
         }
         foreach ($imagenes as $imagen) {
             $this->assertSame('ia', $imagen->source);
