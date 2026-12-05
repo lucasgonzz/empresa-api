@@ -299,7 +299,26 @@ class WhatsappMultiItemSearchHelper
         // Varios productos: cada uno con su propio cupo y su propio embedding.
         $lists = [];
         foreach ($items as $item) {
-            $lists[] = $service->search_hybrid_articles($item, $user_id, self::PER_ITEM_LIMIT)->all();
+            // Un ítem con "\n" es la cola de varios productos juntos (más de MAX_ITEMS): una sola búsqueda con
+            // cupo proporcional (tope TOTAL_MAX) cuyo resultado se reparte en tantas listas como productos
+            // juntó, para que cada uno compita en la ronda con su propio turno y no se pierda el último.
+            $joined_items = substr_count($item, "\n") + 1;
+            $limit        = min(self::PER_ITEM_LIMIT * $joined_items, self::TOTAL_MAX);
+            $found        = $service->search_hybrid_articles($item, $user_id, $limit)->all();
+
+            if ($joined_items === 1) {
+                $lists[] = $found;
+                continue;
+            }
+
+            // Reparto por posición (el híbrido ya alterna por palabra): 0, k, 2k... a la lista 1; 1, k+1... a la 2.
+            $split_lists = array_fill(0, $joined_items, []);
+            foreach (array_values($found) as $position => $article) {
+                $split_lists[$position % $joined_items][] = $article;
+            }
+            foreach ($split_lists as $split_list) {
+                $lists[] = $split_list;
+            }
         }
 
         return [
