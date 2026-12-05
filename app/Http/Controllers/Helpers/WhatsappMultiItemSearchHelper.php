@@ -17,7 +17,7 @@ use App\Services\ArticleEmbeddingService;
  * Todo es determinista: sin IA para segmentar. Las piezas puras (`split_segments`, `merge_round_robin`) no
  * tocan base ni red.
  *
- * IMPORTANTE (PHP 7.4): sin match, str_contains, ?->, argumentos nombrados, union types ni enum.
+ * IMPORTANTE (PHP 7.4): sin match, str_contains, nullsafe, argumentos nombrados, union types ni enum.
  */
 class WhatsappMultiItemSearchHelper
 {
