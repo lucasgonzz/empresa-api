@@ -64,6 +64,9 @@ class PedidoDeAyudaASoporteIaHelper
     /** Cómo empieza el cuerpo de todo pedido del agente: con esto se cuentan para el tope. */
     const PREFIJO = '[Pedido desde el agente personal';
 
+    /** La línea que le dice a soporte que la persona espera un aviso cuando esté resuelto (U5, G7). */
+    const LINEA_DE_AVISO = 'La persona pide que le avisen cuando esté resuelto.';
+
     /*
      * 🔴 P10 DE LA MISIÓN asistente-mejoras-4-dias (16/11/2026, decisión de Lucas): UN PEDIDO POR LA FALLA TÉCNICA
      * DE UNA ACCIÓN DEL ASISTENTE NO CUENTA PARA EL TOPE. Truvari, 13/11: la facturación de las ventas 3102-3104
@@ -98,7 +101,7 @@ class PedidoDeAyudaASoporteIaHelper
      *
      * @param  ContextoDeCargaIa  $contexto
      * @param  \App\Models\AiMessage|null  $assistant_message  El mensaje del agente en curso (para el canal y el contexto).
-     * @param  array  $input  detalle*
+     * @param  array  $input  detalle*, avisar_cuando_este_resuelto (opcional: la persona pide que le avisen cuando esté).
      * @return array  {ok, ticket, llego_a_soporte, nota} o la respuesta negativa con `codigo`.
      */
     public static function pedir(ContextoDeCargaIa $contexto, $assistant_message, array $input): array
@@ -151,7 +154,10 @@ class PedidoDeAyudaASoporteIaHelper
         // El ticket abierto de la persona, o uno nuevo: el mismo hilo que ve en el chat de soporte.
         $ticket = SupportTicketHelper::get_or_create_open_ticket($persona_id);
 
-        $cuerpo = self::cuerpo($contexto, $assistant_message, $detalle, $falla);
+        // Misión asistente-diario-20261206 (U5, G7): la persona pidió «avisame cuando esté arreglado»; soporte lo tiene que ver.
+        $avisar = isset($input['avisar_cuando_este_resuelto']) && filter_var($input['avisar_cuando_este_resuelto'], FILTER_VALIDATE_BOOLEAN);
+
+        $cuerpo = self::cuerpo($contexto, $assistant_message, $detalle, $falla, $avisar);
 
         $mensaje = SupportMessage::create([
             'support_ticket_id' => $ticket->id,
@@ -310,9 +316,11 @@ class PedidoDeAyudaASoporteIaHelper
      * @param  ContextoDeCargaIa  $contexto
      * @param  \App\Models\AiMessage|null  $assistant_message
      * @param  string  $detalle
+     * @param  AiMessageAction|null  $falla  La falla de una acción que se reporta (P10).
+     * @param  bool  $avisar  true si la persona pidió que le avisen cuando esté resuelto (agrega una línea antes de las vueltas).
      * @return string
      */
-    protected static function cuerpo(ContextoDeCargaIa $contexto, $assistant_message, $detalle, $falla = null): string
+    protected static function cuerpo(ContextoDeCargaIa $contexto, $assistant_message, $detalle, $falla = null, $avisar = false): string
     {
         $cuerpo = self::PREFIJO . ' por ' . self::nombre_del_canal($assistant_message) . '] ' . $detalle;
 
@@ -322,6 +330,10 @@ class PedidoDeAyudaASoporteIaHelper
 
 " . self::MARCA_DE_FALLA . (int) $falla->id . ', ' . (string) $falla->tipo . '): '
                 . self::error_de_la_falla($falla);
+        }
+
+        if ($avisar) {
+            $cuerpo .= "\n\n" . self::LINEA_DE_AVISO;
         }
 
         $vueltas = self::ultimas_vueltas($contexto, $assistant_message);

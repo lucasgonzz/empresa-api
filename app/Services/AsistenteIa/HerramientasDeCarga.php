@@ -1787,13 +1787,18 @@ class HerramientasDeCarga
              */
             [
                 'name'         => 'pedir_ayuda_a_soporte',
-                'description'  => 'Le deja un pedido al equipo de SOPORTE DE COMERCIOCITY (Lucas y el equipo que atiende el sistema) en el chat de soporte del negocio, el mismo de Ayuda del sistema, junto con las últimas vueltas de esta conversación. Usala solo cuando la persona te lo pide o acepta que lo hagas: "pedile a Lucas que vea esto", "avisale a soporte", "que lo revisen los de ComercioCity", o cuando algo no lo podés resolver vos (conectar el WhatsApp con los clientes, cargar la dirección de la tienda, un error del sistema, activar un módulo) y la persona te dice que sí cuando se lo ofrecés. No es escribirle a un tercero: es el canal del propio negocio con ComercioCity. El `detalle` lo redactás VOS, en una o dos oraciones: qué necesita y qué ya probaron. No deja tarjeta: sale en el acto. Tope: 3 por día por persona. Después decí en una oración que quedó pedido y que soporte le contesta por ese chat; no prometas tiempos ni que ya está resuelto. 🔴 Nunca digas que no podés hablar con Lucas o con soporte: con esta herramienta podés. Si la respuesta trae "error", contá ese motivo tal cual.',
+                'description'  => 'Le deja un pedido al equipo de SOPORTE DE COMERCIOCITY (Lucas y el equipo que atiende el sistema) en el chat de soporte del negocio, el mismo de Ayuda del sistema, junto con las últimas vueltas de esta conversación. Usala solo cuando la persona te lo pide o acepta que lo hagas: "pedile a Lucas que vea esto", "avisale a soporte", "que lo revisen los de ComercioCity", o cuando algo no lo podés resolver vos (conectar el WhatsApp con los clientes, cargar la dirección de la tienda, un error del sistema, activar un módulo) y la persona te dice que sí cuando se lo ofrecés. No es escribirle a un tercero: es el canal del propio negocio con ComercioCity. El `detalle` lo redactás VOS, en una o dos oraciones: qué necesita y qué ya probaron. No deja tarjeta: sale en el acto. Tope: 3 por día por persona. Después decí en una oración que quedó pedido y que soporte le contesta por ese chat; no prometas tiempos ni que ya está resuelto. Si la persona pide que le avisen cuando esté, mandá avisar_cuando_este_resuelto: true (también si ya dejaste el pedido en esta charla: va como pedido nuevo con ese aviso). Decí que soporte le contesta por el chat de Ayuda del sistema; nunca prometas otro canal (WhatsApp, mail). 🔴 Nunca digas que no podés hablar con Lucas o con soporte: con esta herramienta podés. Si la respuesta trae "error", contá ese motivo tal cual.',
                 'input_schema' => [
                     'type'       => 'object',
                     'properties' => [
                         'detalle' => [
                             'type'        => 'string',
                             'description' => 'Qué necesita la persona que vea soporte, redactado por vos en una o dos oraciones (hasta 2000 caracteres). Ejemplo: "Pablo quiere mandar promos por WhatsApp y el sistema dice que el negocio no tiene conectado el WhatsApp con los clientes; él cree que ya lo cargó."',
+                        ],
+                        // Misión asistente-diario-20261206 (U5, G7): al final del esquema por el prefijo del caché.
+                        'avisar_cuando_este_resuelto' => [
+                            'type'        => 'boolean',
+                            'description' => 'true si la persona pidió que le avisen cuando esté resuelto ("avisame cuando esté arreglado"): soporte lo ve en el pedido. Opcional.',
                         ],
                     ],
                     'required'   => ['detalle'],
