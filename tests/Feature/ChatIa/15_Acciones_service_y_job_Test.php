@@ -98,6 +98,8 @@ class Acciones_service_y_job_Test extends TestCase
         'consultar_lo_que_hizo_el_asistente',
         // asistente-diario-20261204 (U1, E1): qué falta de un proveedor en un depósito, al final de las de lectura.
         'consultar_faltantes',
+        // asistente-diario-20261206 (U1, G1+G5): qué le cambió a un artículo, cuándo y desde dónde, al final de las de lectura.
+        'consultar_historial_de_articulo',
     ];
 
     /**

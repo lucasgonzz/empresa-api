@@ -57,15 +57,7 @@ class ArticleDescriptionAiController extends Controller
         // Contador diario de busquedas de Google, compartido con el flujo de imagenes inteligentes.
         $counter = $this->get_or_create_counter();
 
-        if ($counter->counter >= $this->get_google_cuota($owner)) {
-            return response()->json([
-                'found'  => false,
-                'reason' => 'Se alcanzo el limite diario de busquedas de Google. Podes volver a intentar manana.',
-                'quota_reached' => true,
-            ], 200);
-        }
-
-        // Recolecta evidencia verificable (UPCitemdb / Google Custom Search) sobre el producto.
+        // Recolecta evidencia verificable (UPCitemdb / Serper / Google Custom Search) sobre el producto.
         $lookup_service = new ProductInfoLookupService(
             (int) $this->userId(),
             $this->get_google_api_key($owner),
@@ -73,7 +65,26 @@ class ArticleDescriptionAiController extends Controller
             $this->get_google_cuota($owner)
         );
 
+        // El cupo diario es de Google: con clave de Serper la busqueda no lo consume.
+        if (!$lookup_service->usa_serper() && $counter->counter >= $this->get_google_cuota($owner)) {
+            return response()->json([
+                'found'  => false,
+                'reason' => 'Se alcanzo el limite diario de busquedas de Google. Podes volver a intentar manana.',
+                'quota_reached' => true,
+            ], 200);
+        }
+
         $lookup = $lookup_service->lookup($article, $counter);
+
+        // Misión asistente-diario-20261206 (U4, G6): el buscador que falla NO es «no encontré el producto».
+        if (!$lookup['found'] && !empty($lookup['search_error'])) {
+            return response()->json([
+                'found'         => false,
+                'search_error'  => true,
+                'reason'        => 'El buscador de productos no está respondiendo; avisá a soporte (no es que no reconozca el producto).',
+                'quota_reached' => false,
+            ], 200);
+        }
 
         if (!$lookup['found']) {
             return response()->json([

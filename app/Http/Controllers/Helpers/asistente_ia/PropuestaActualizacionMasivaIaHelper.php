@@ -401,6 +401,15 @@ class PropuestaActualizacionMasivaIaHelper
             $avisos[] = $renglon['valor'];
         }
 
+        // Sacar el proveedor: se avisa cuántos usan el margen del proveedor (misión asistente-diario-20261206, U3).
+        $aviso_de_margen_del_proveedor = self::aviso_de_quitar_el_proveedor($contexto, $traducido, $cambios);
+
+        if (!is_null($aviso_de_margen_del_proveedor)) {
+
+            $renglones[] = ['etiqueta' => 'Atención', 'valor' => $aviso_de_margen_del_proveedor];
+            $avisos[] = $aviso_de_margen_del_proveedor;
+        }
+
         $datos = [
             'filtros'          => $filtros,
             'filter_form'      => $traducido['filter_form'],
@@ -2131,6 +2140,45 @@ class PropuestaActualizacionMasivaIaHelper
     }
 
     /**
+     * El aviso de la tarjeta que saca el proveedor: cuántos de los alcanzados usan el margen del proveedor (sin proveedor su
+     * precio se recalcula sin ese margen). Null si la tarjeta no saca el proveedor o ninguno lo usa.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  array  $traducido  Lo que devolvió FiltroDeArticulosIaHelper::traducir().
+     * @param  array  $cambios  Los cambios de la IA.
+     * @return string|null
+     */
+    protected static function aviso_de_quitar_el_proveedor(ContextoDeCargaIa $contexto, array $traducido, array $cambios)
+    {
+        $quita = false;
+
+        foreach ($cambios as $cambio) {
+
+            if (is_array($cambio) && mb_strtolower(EntradaDeCargaIa::texto($cambio, 'campo')) === 'proveedor' && mb_strtolower(EntradaDeCargaIa::texto($cambio, 'operacion')) === 'quitar') {
+
+                $quita = true;
+            }
+        }
+
+        if (!$quita) {
+
+            return null;
+        }
+
+        $usan = FiltroDeArticulosIaHelper::query($contexto->owner_id, $traducido['filter_form'], $traducido['imagen'])
+            ->reorder()
+            ->where('articles.apply_provider_percentage_gain', 1)
+            ->count();
+
+        if ($usan < 1) {
+
+            return null;
+        }
+
+        return $usan . ($usan === 1 ? ' usa' : ' usan') . ' el margen del proveedor: sin proveedor, su precio se recalcula sin ese margen.';
+    }
+
+    /**
      * asignar un proveedor, una categoría, una subcategoría, una marca, una bodega o una cepa (las dos
      * últimas, con Vinoteca), por nombre.
      *
@@ -2143,6 +2191,19 @@ class PropuestaActualizacionMasivaIaHelper
     protected static function cambio_de_relacion($campo, $operacion, $valor, $owner_id)
     {
         $definicion = self::CAMPOS_DE_RELACION[$campo];
+
+        /*
+         * Misión asistente-diario-20261206 (U3, G3): «dejá sin proveedor a los de la marca Varios» no se podía pedir. `quitar` vale
+         * SÓLO para el proveedor; el form lleva `vaciar: true` porque el motor compartido con la pantalla ignora un valor vacío
+         * (así la pantalla no cambia en nada). Para categoría, marca, etc. sigue el error de siempre.
+         */
+        if ($campo === 'proveedor' && $operacion === 'quitar') {
+
+            return [
+                'form'  => ['type' => 'search', 'key' => $definicion['prop'], 'value' => null, 'vaciar' => true],
+                'texto' => $definicion['etiqueta'] . ' → sin proveedor',
+            ];
+        }
 
         if ($operacion !== 'asignar') {
 

@@ -2339,16 +2339,19 @@ RULE;
             return self::CATALOG_EMPTY;
         }
 
+        // Misión asistente-diario-20261206 (U8, G12): los artículos cuyo precio es el de la CAJA, una consulta para todo el catálogo.
+        $boxes = $this->box_presentations_for_catalog(array_merge($articles, $carried_articles, $agreed_articles, $sold_out_articles), $owner_user);
+
         $lines = [];
         foreach ($articles as $article) {
-            $lines[] = $this->format_article_line($article, $owner_user, $photo_urls);
+            $lines[] = $this->format_article_line($article, $owner_user, $photo_urls, $boxes);
         }
 
         // Productos que ya se le ofrecieron al cliente (con stock), en su propia sección.
         if (! empty($agreed_articles)) {
             $lines[] = WhatsappTurnCatalogHelper::AGREED_HEADER;
             foreach ($agreed_articles as $article) {
-                $lines[] = $this->format_article_line($article, $owner_user, $photo_urls);
+                $lines[] = $this->format_article_line($article, $owner_user, $photo_urls, $boxes);
             }
         }
 
@@ -2356,7 +2359,7 @@ RULE;
         if (! empty($sold_out_articles)) {
             $lines[] = WhatsappTurnCatalogHelper::SOLD_OUT_HEADER;
             foreach ($sold_out_articles as $article) {
-                $lines[] = $this->format_article_line($article, $owner_user, $photo_urls) . WhatsappTurnCatalogHelper::SOLD_OUT_SUFFIX;
+                $lines[] = $this->format_article_line($article, $owner_user, $photo_urls, $boxes) . WhatsappTurnCatalogHelper::SOLD_OUT_SUFFIX;
             }
         }
 
@@ -2364,11 +2367,56 @@ RULE;
         if (! empty($carried_articles)) {
             $lines[] = WhatsappTurnCatalogHelper::CARRIED_HEADER;
             foreach ($carried_articles as $article) {
-                $lines[] = $this->format_article_line($article, $owner_user, $photo_urls);
+                $lines[] = $this->format_article_line($article, $owner_user, $photo_urls, $boxes);
             }
         }
 
         return self::CATALOG_HEADER."\n".implode("\n", $lines);
+    }
+
+    /**
+     * Qué artículos del catálogo se venden por CAJA: id => unidades de la caja (Truvari, chat 75: el agente dio como precio por
+     * unidad el de la caja, porque la línea no decía la unidad de venta).
+     *
+     * Usa la misma regla que el asistente del dueño (`ArticleHelper::presentacion_multiplica_el_precio()`: vinoteca + presentación +
+     * precio calculado). Sin el módulo Vinoteca no hace ninguna consulta. Una sola consulta por lote para todo el catálogo.
+     *
+     * @param  array                 $articles   Los artículos de todas las secciones del catálogo (stdClass o array).
+     * @param  \App\Models\User|null $owner_user Dueño del bot.
+     *
+     * @return array<int,string>  id del artículo => unidades de la caja, ya dicho («6»). Sólo los de caja de 2 o más.
+     */
+    private function box_presentations_for_catalog(array $articles, $owner_user = null): array
+    {
+        if (is_null($owner_user) || ! \App\Http\Controllers\Helpers\UserHelper::hasExtencion('vinoteca', $owner_user)) {
+            return [];
+        }
+
+        $ids = [];
+        foreach ($articles as $article) {
+            $id = (int) $this->article_field($article, 'id', 0);
+            if ($id > 0) {
+                $ids[] = $id;
+            }
+        }
+
+        if (empty($ids)) {
+            return [];
+        }
+
+        $boxes = [];
+
+        foreach (\App\Models\Article::whereIn('id', array_unique($ids))->with('provider')->get() as $row) {
+            if ((float) $row->presentacion < 2) {
+                continue;
+            }
+
+            if (\App\Http\Controllers\Helpers\ArticleHelper::presentacion_multiplica_el_precio($row, $owner_user)) {
+                $boxes[(int) $row->id] = rtrim(rtrim(number_format((float) $row->presentacion, 2, '.', ''), '0'), '.');
+            }
+        }
+
+        return $boxes;
     }
 
     /**
@@ -2379,10 +2427,11 @@ RULE;
      * @param array|object          $article
      * @param \App\Models\User|null $owner_user Dueño del bot, para el link a su tienda online.
      * @param array<int,string>     $photo_urls id => URL de los artículos con foto cargada.
+     * @param array<int,string>     $boxes      id => unidades de la caja (box_presentations_for_catalog()): esos llevan « | Precio por: caja de N» al final.
      *
      * @return string
      */
-    private function format_article_line($article, $owner_user = null, array $photo_urls = []): string
+    private function format_article_line($article, $owner_user = null, array $photo_urls = [], array $boxes = []): string
     {
         $name  = (string) $this->article_field($article, 'name', '');
         $price = $this->article_field($article, 'final_price', null);
@@ -2422,6 +2471,11 @@ RULE;
         $article_id = (int) $this->article_field($article, 'id', 0);
         if ($article_id > 0) {
             $line .= ' | Foto: '.(isset($photo_urls[$article_id]) ? 'sí' : 'no').' | Ref: art'.$article_id;
+        }
+
+        // El precio es el de la caja, no el de la unidad (U8, G12). Va al FINAL: lo que viene antes no cambia.
+        if ($article_id > 0 && isset($boxes[$article_id])) {
+            $line .= ' | Precio por: caja de '.$boxes[$article_id];
         }
 
         return $line;
