@@ -346,12 +346,12 @@ class Resumen_de_ventas_y_mas_vendidos_Test extends TestCase
 
         $this->assertEquals(
             ['resumir_datos', 'consultar_resumen_de_ventas', 'consultar_reporte_contable', 'mostrar_imagenes_de_articulos'],
-            array_slice($nombres, -17, 4)
+            array_slice($nombres, -18, 4)
         );
 
         $this->assertEquals(
             ['consultar_ventas_sin_cobrar', 'consultar_link_de_pdf', 'buscar_producto_por_codigo_de_barras'],
-            array_slice($nombres, -13, 3)
+            array_slice($nombres, -14, 3)
         );
 
         // Y el handler deja la imagen en adjuntos(), sin cruzarla contra ningún texto.
