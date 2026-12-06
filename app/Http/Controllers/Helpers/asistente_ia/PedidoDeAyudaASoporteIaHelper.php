@@ -101,7 +101,7 @@ class PedidoDeAyudaASoporteIaHelper
      *
      * @param  ContextoDeCargaIa  $contexto
      * @param  \App\Models\AiMessage|null  $assistant_message  El mensaje del agente en curso (para el canal y el contexto).
-     * @param  array  $input  detalle*, avisar_cuando_este_resuelto (opcional: la persona pide que le avisen cuando esté).
+     * @param  array  $input  detalle, y avisar_cuando_este_resuelto si la persona pide que le avisen cuando esté resuelto.
      * @return array  {ok, ticket, llego_a_soporte, nota} o la respuesta negativa con `codigo`.
      */
     public static function pedir(ContextoDeCargaIa $contexto, $assistant_message, array $input): array
