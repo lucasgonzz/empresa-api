@@ -1728,6 +1728,32 @@ class MasiveUpdateHelper
             ];
         }
 
+        /*
+         * Dejar al artículo SIN proveedor (misión asistente-diario-20261206, U3): sólo lo manda el asistente, con
+         * `vaciar: true`. La pantalla nunca lo manda, y sin esa marca un valor vacío o 0 sigue sin cambiar nada (rama de abajo).
+         */
+        if (
+            $form['type'] == 'search'
+            && $form['key'] === 'provider_id'
+            && !empty($form['vaciar'])
+        ) {
+            $old_value = $model->provider_id;
+            $model->provider_id = null;
+            $model->save();
+
+            if (is_null($old_value)) {
+                return null;
+            }
+
+            return [
+                'prop_key' => 'provider_id',
+                'old_value' => $old_value,
+                'new_value' => null,
+                'operation' => 'set',
+                'form_key' => 'provider_id',
+            ];
+        }
+
         if (
             $form['type'] == 'search'
             && strpos($form['key'], '_id') !== false
