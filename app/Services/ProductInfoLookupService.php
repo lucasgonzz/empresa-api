@@ -4,6 +4,11 @@ namespace App\Services;
 
 use App\Models\Article;
 use App\Models\GeocoderCounter;
+use App\Models\User;
+use App\Services\ImageSearch\ImageSearchProviderFactory;
+use App\Services\ProductFacts\SerperUsageService;
+use App\Services\ProductFacts\TopeSerperDemo;
+use App\Services\ProductFacts\TopeSerperDemoAgotado;
 use App\Services\Traits\GoogleSearchHelpers;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -20,6 +25,11 @@ use Illuminate\Support\Facades\Log;
  *   3. Nombre del articulo              -> Google Custom Search web      (techo: low)
  *
  * Si ninguna devuelve evidencia utilizable, `found` es false y NO se genera nada.
+ *
+ * Misión asistente-diario-20261206 (U4, G6): la búsqueda web va a Serper cuando el dueño tiene clave (la misma política que las
+ * imágenes: ImageSearchProviderFactory::clave_serper_para()) y a Google Custom Search si no. Y un buscador que FALLA ya no se
+ * disfraza de «no encontrado»: si todas las consultas fallaron por error, `search_error` es true. En Ferre Total Google
+ * respondía error y el botón decía «no reconozco el producto» con TODOS los artículos.
  */
 class ProductInfoLookupService
 {
@@ -109,14 +119,26 @@ class ProductInfoLookupService
             );
         }
 
+        // Cuántas consultas respondieron bien (aunque sin resultados) y los errores del buscador, para distinguir «no hay datos» de «el buscador falló».
+        $respondio_bien = 0;
+        $errores        = [];
+
         foreach ($google_queries as $google_query) {
-            if ($counter->counter >= $this->google_cuota) {
+            // El cupo diario es de Google: con Serper no se cuenta.
+            if (!$this->usa_serper() && $counter->counter >= $this->google_cuota) {
                 return $this->empty_result(true);
             }
 
-            $results = $this->fetch_google_web_results($google_query['query'], $counter);
+            $error_del_buscador = null;
+            $results            = $this->buscar_en_la_web($google_query['query'], $counter, $error_del_buscador);
+
+            if (!is_null($error_del_buscador)) {
+                $errores[] = $error_del_buscador;
+                continue;
+            }
 
             if (empty($results)) {
+                $respondio_bien++;
                 continue;
             }
 
@@ -128,7 +150,7 @@ class ProductInfoLookupService
             $max_confidence = $google_query['confidence'];
             if ($max_confidence === 'medium' && !$this->check_evidence_coherence($results)) {
                 $max_confidence = 'low';
-                Log::info('[DescripcionesIA] Resultados de Google incoherentes entre si, techo de confianza baja a low.', [
+                Log::info('[DescripcionesIA] Resultados de la busqueda incoherentes entre si, techo de confianza baja a low.', [
                     'article_id' => $article->id,
                     'query'      => $google_query['query'],
                 ]);
@@ -143,6 +165,15 @@ class ProductInfoLookupService
                 'evidence'       => $results,
                 'structured'     => [],
             ];
+        }
+
+        // Todas las consultas fallaron por error (ninguna respondió): el buscador no está andando, no es que no haya datos.
+        if ($respondio_bien === 0 && count($errores) > 0) {
+            $resultado                        = $this->empty_result(false);
+            $resultado['search_error']        = true;
+            $resultado['search_error_detail'] = $errores[0];
+
+            return $resultado;
         }
 
         return $this->empty_result(false);
@@ -164,6 +195,7 @@ class ProductInfoLookupService
             'query'          => null,
             'evidence'       => [],
             'structured'     => [],
+            'search_error'   => false,
         ];
     }
 
@@ -288,9 +320,10 @@ class ProductInfoLookupService
      *
      * @param  string          $query
      * @param  GeocoderCounter $counter
+     * @param  string|null     $error   Sale por referencia: el detalle si el buscador falló (conexión o respuesta no exitosa), sin claves.
      * @return array           [{title, snippet, url, source}]
      */
-    protected function fetch_google_web_results(string $query, GeocoderCounter $counter): array
+    protected function fetch_google_web_results(string $query, GeocoderCounter $counter, &$error = null): array
     {
         $counter->counter += 1;
         $counter->save();
@@ -309,18 +342,20 @@ class ProductInfoLookupService
                     'num' => self::MAX_GOOGLE_RESULTS,
                 ]);
         } catch (\Exception $e) {
-            Log::info('[DescripcionesIA] Google Custom Search: error de conexion.', [
+            Log::warning('[DescripcionesIA] Google Custom Search: error de conexion.', [
                 'query' => $query,
                 'error' => $e->getMessage(),
             ]);
+            $error = 'Google sin conexion';
             return [];
         }
 
         if (!$response->successful()) {
-            Log::info('[DescripcionesIA] Google Custom Search: respuesta no exitosa.', [
+            Log::warning('[DescripcionesIA] Google Custom Search: respuesta no exitosa.', [
                 'query'  => $query,
                 'status' => $response->status(),
             ]);
+            $error = 'Google HTTP ' . $response->status();
             return [];
         }
 
@@ -345,6 +380,121 @@ class ProductInfoLookupService
                 'snippet' => $snippet,
                 'url'     => isset($item['link']) ? (string) $item['link'] : '',
                 'source'  => 'google',
+            ];
+
+            if (count($results) >= self::MAX_GOOGLE_RESULTS) {
+                break;
+            }
+        }
+
+        return $results;
+    }
+
+    /**
+     * ¿La búsqueda web de este dueño va a Serper? Sí si tiene una clave (la suya o la del servidor), la misma política que las
+     * imágenes; si no, a Google Custom Search.
+     *
+     * @return bool
+     */
+    public function usa_serper(): bool
+    {
+        return $this->clave_de_serper() !== '';
+    }
+
+    /**
+     * La clave de Serper para el dueño de este lookup ('' si no hay). Nunca se registra ni se devuelve fuera de la búsqueda.
+     *
+     * @return string
+     */
+    protected function clave_de_serper(): string
+    {
+        return ImageSearchProviderFactory::clave_serper_para(User::find($this->user_id));
+    }
+
+    /**
+     * Busca en la web con el proveedor que le toca al dueño: Serper si tiene clave, Google Custom Search si no.
+     *
+     * @param  string          $query
+     * @param  GeocoderCounter $counter  Contador de Google (sólo se usa si la búsqueda va a Google).
+     * @param  string|null     $error    Sale por referencia: el detalle del fallo del buscador, null si respondió bien.
+     * @return array           [{title, snippet, url, source}]
+     */
+    protected function buscar_en_la_web(string $query, GeocoderCounter $counter, &$error = null): array
+    {
+        $key = $this->clave_de_serper();
+
+        if ($key === '') {
+            return $this->fetch_google_web_results($query, $counter, $error);
+        }
+
+        return $this->fetch_serper_web_results($query, $key, $error);
+    }
+
+    /**
+     * Busqueda WEB en Serper (`POST https://google.serper.dev/search`), con el tope de la demo y el consumo registrado en
+     * `serper_usage_events` (process descripcion_articulo). Mapea `organic[]` a las mismas filas que Google.
+     *
+     * @param  string      $query
+     * @param  string      $key    Clave de Serper (va sólo al header).
+     * @param  string|null $error  Sale por referencia: el detalle si falló.
+     * @return array       [{title, snippet, url, source}]
+     */
+    protected function fetch_serper_web_results(string $query, string $key, &$error = null): array
+    {
+        try {
+            $response = TopeSerperDemo::ejecutar($this->user_id, function () use ($query, $key) {
+                $started  = microtime(true);
+                $response = null;
+
+                try {
+                    $response = $this->google_http()
+                        ->withOptions(['connect_timeout' => 3])
+                        ->timeout(15)
+                        ->withHeaders(['X-API-KEY' => $key])
+                        ->post('https://google.serper.dev/search', [
+                            'q'   => $query,
+                            'gl'  => config('services.serper.gl', 'ar'),
+                            'hl'  => 'es',
+                            'num' => self::MAX_GOOGLE_RESULTS,
+                        ]);
+
+                    return $response;
+                } finally {
+                    SerperUsageService::record(['user_id' => $this->user_id, 'process' => 'descripcion_articulo'], 'search', $query, $response, $started);
+                }
+            });
+        } catch (TopeSerperDemoAgotado $e) {
+            $error = 'Serper: limite de la demo';
+            return [];
+        } catch (\Exception $e) {
+            Log::warning('[DescripcionesIA] Serper: error de conexion.', ['query' => $query, 'error' => get_class($e)]);
+            $error = 'Serper sin conexion';
+            return [];
+        }
+
+        $body = $response->json();
+
+        if (!$response->successful() || !is_array($body) || !isset($body['organic']) || !is_array($body['organic'])) {
+            Log::warning('[DescripcionesIA] Serper: respuesta no exitosa.', ['query' => $query, 'status' => $response->status()]);
+            $error = 'Serper HTTP ' . $response->status();
+            return [];
+        }
+
+        $results = [];
+
+        foreach ($body['organic'] as $item) {
+            $title   = isset($item['title'])   ? trim((string) $item['title'])   : '';
+            $snippet = isset($item['snippet']) ? trim((string) $item['snippet']) : '';
+
+            if ($title === '' && $snippet === '') {
+                continue;
+            }
+
+            $results[] = [
+                'title'   => $title,
+                'snippet' => $snippet,
+                'url'     => isset($item['link']) ? (string) $item['link'] : '',
+                'source'  => 'serper',
             ];
 
             if (count($results) >= self::MAX_GOOGLE_RESULTS) {
