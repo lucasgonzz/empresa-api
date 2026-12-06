@@ -86,6 +86,8 @@ class U251_Masiva_quita_el_proveedor_Test extends TestCase
                 'percentage_gain' => 30,
                 'provider_id'     => $this->albatros->id,
                 'brand_id'        => $this->varios->id,
+                // La columna tiene default 1: sin esto los tres «usan el margen del proveedor» y el caso «sin ninguno» no existe.
+                'apply_provider_percentage_gain' => 0,
             ]);
         }
     }

@@ -249,9 +249,15 @@ class U249_Historial_de_articulo_masivas_y_compras_Test extends ComprasTestCase
      */
     public function test_tres_masivas_dejan_el_antes_y_despues_de_costo_y_margen()
     {
+        // Preparación del escenario del caso real (sin IVA ni otras reglas que suban el precio): el seeder del dueño trae un impuesto
+        // sobre ventas activo (IIBB 3,5 %, se aplica dividiendo por 0,965) y el IVA 21 % es el default de la columna; se apagan para
+        // que el precio final sea el de la masiva y no el de esas reglas. No cambia ninguna aserción ni valor esperado.
+        DB::table('sale_taxes')->where('user_id', $this->comercio->id)->update(['activo' => 0]);
+
         $articulo = $this->articulo_del_historial([
             'name'            => 'Caña 180 cm U249',
             'cost'            => 3090,
+            'iva_id'          => null,
             'percentage_gain' => 0,
             'final_price'     => 3090,
         ]);
