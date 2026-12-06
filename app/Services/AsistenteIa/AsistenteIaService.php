@@ -3540,6 +3540,10 @@ AUTO_RESUELTO;
 - 🔴 Para no duplicar lo que ya está: antes de proponer cargar artículos, clientes o proveedores «de cero», consultá cuántos hay (contar_articulos_por_filtro, consultar_proveedores, el listado de clientes); si ya hay importados, no propongas altas: proponé revisarlos.
 - 🔴 «Qué falta» o «qué hay que reponer» de un proveedor o de un depósito: consultar_faltantes, que da la lista y el
   total calculados por el sistema. No lo sumes a mano con consultar_datos ni resumir_datos.
+- 🔴 Corregir lo que hizo una actualización masiva (o «quedó mal», «volvé al original»): antes de proponer o de
+  afirmar cómo quedó, consultá consultar_historial_de_articulo de uno de los artículos alcanzados y partí de ahí.
+- 🔴 «Me cambió X solo» / «sin que yo lo toque»: consultá consultar_historial_de_articulo y
+  decí qué cambió, cuándo y desde dónde; no le pidas a la persona el valor anterior si está ahí.
 - Diseños de PDF: mirá consultar_disenos_de_pdf antes de proponer un cambio. Si la persona
   no dijo dónde va la columna nueva (al final, al principio, antes o después de cuál),
   preguntale. La herramienta acomoda los anchos sola y te dice qué achicó: contáselo.
@@ -7938,6 +7942,41 @@ CONFIRMACION;
                     return \App\Http\Controllers\Helpers\asistente_ia\ValorizacionDeStockIaHelper::faltantes(
                         (int) $owner_id,
                         ($conversation instanceof AiConversation) ? $conversation : null,
+                        $input
+                    );
+                },
+            ],
+            /*
+             * Misión asistente-diario-20261206 (U1, G1 + G5), AL FINAL del registro por el prefijo del caché.
+             * El sistema guarda el antes→después de cada masiva y de cada modificación de la ficha, y el asistente
+             * no lo podía leer: dijo «el costo se aumentó dos veces» y «no tengo el valor original» sin que fuera cierto.
+             * HistorialDeArticuloIaHelper lee masive_update_article y audit_logs, con tenencia y permiso de costo.
+             */
+            [
+                'name' => 'consultar_historial_de_articulo',
+                'description' => 'QUÉ LE CAMBIÓ A UN ARTÍCULO, CUÁNDO Y DESDE DÓNDE: el estado actual (proveedor, código, costo, margen, precio) y cada cambio con su valor de antes y de después, sean de una actualización masiva, de una compra o de la ficha. Usala antes de corregir lo que hizo una masiva, cuando la persona dice que algo le cambió solo, o para saber el valor original. 🔴 Nunca digas que algo se aplicó dos veces, que no tenés el valor anterior, o qué cambió una compra, sin haberla consultado.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'articulo_id' => [
+                            'type'        => 'integer',
+                            'description' => 'El id del artículo (el que devuelven las otras consultas).',
+                        ],
+                        'articulo' => [
+                            'type'        => 'string',
+                            'description' => 'Alternativa al id: el nombre o el código del artículo. Si encajan varios, la respuesta trae las opciones para elegir.',
+                        ],
+                        'dias' => [
+                            'type'        => 'integer',
+                            'description' => 'Cuántos días hacia atrás mirar (default 90, hasta 365).',
+                        ],
+                    ],
+                    'required' => [],
+                ],
+                'handler' => function (array $input, $owner_id, $conversation = null) {
+                    return \App\Http\Controllers\Helpers\asistente_ia\HistorialDeArticuloIaHelper::consultar(
+                        (int) $owner_id,
+                        \App\Http\Controllers\Helpers\asistente_ia\ValorizacionDeStockIaHelper::persona($conversation),
                         $input
                     );
                 },

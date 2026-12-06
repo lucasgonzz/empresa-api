@@ -55,6 +55,7 @@ class PermisosDeLecturaIaHelper
         'consultar_stock_de_articulos'         => [['article.index'], 'artículos'],
         'consultar_stock_por_deposito'         => [['article.index'], 'artículos'],
         'consultar_faltantes'                  => [['article.index'], 'artículos'],
+        'consultar_historial_de_articulo'      => [['article.index'], 'artículos'],
         'consultar_ofertas_activas'            => [['article.index'], 'artículos'],
         'mostrar_imagenes_de_articulos'        => [['article.index'], 'artículos'],
         'buscar_producto_por_codigo_de_barras' => [['article.index'], 'artículos'],
