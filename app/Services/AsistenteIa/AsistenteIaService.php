@@ -3544,6 +3544,7 @@ AUTO_RESUELTO;
   afirmar cómo quedó, consultá consultar_historial_de_articulo de uno de los artículos alcanzados y partí de ahí.
 - 🔴 «Me cambió X solo» / «sin que yo lo toque»: consultá consultar_historial_de_articulo y
   decí qué cambió, cuándo y desde dónde; no le pidas a la persona el valor anterior si está ahí.
+- 🔴 Nunca digas que un proveedor, cliente, marca o categoría no existe, ni enumeres «los que hay», sin haberlo buscado por su nombre.
 - Diseños de PDF: mirá consultar_disenos_de_pdf antes de proponer un cambio. Si la persona
   no dijo dónde va la columna nueva (al final, al principio, antes o después de cuál),
   preguntale. La herramienta acomoda los anchos sola y te dice qué achicó: contáselo.

@@ -370,7 +370,7 @@ class HerramientasDeCarga
             ],
             [
                 'name'         => 'consultar_proveedores',
-                'description'  => 'Busca proveedores del negocio por nombre, con su teléfono y las cuentas corrientes que muestra la pantalla (saldo positivo = el negocio le debe). Devuelve el id que pide proponer_pago con tipo proveedor. Si hay dos parecidos, preguntá cuál.',
+                'description'  => 'Busca proveedores del negocio por nombre, con su teléfono y las cuentas corrientes que muestra la pantalla (saldo positivo = el negocio le debe). Devuelve el id que pide proponer_pago con tipo proveedor. Si hay dos parecidos, preguntá cuál. Para saber si un proveedor existe, buscalo por su nombre. Si la respuesta trae hay_mas o parecidos, la lista NO es completa: nunca digas "solo están…".',
                 'input_schema' => [
                     'type'       => 'object',
                     'properties' => [
