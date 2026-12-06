@@ -2033,7 +2033,15 @@ class MasiveUpdateHelper
 
                 $provider_id_de_la_masiva = $revert_changes['provider_id']['old'];
 
-                if (!is_null($model->provider_id)) {
+                if (!is_null($model->provider_id) && is_null($provider_id_de_la_masiva)) {
+
+                    /*
+                     * Reversión de una masiva que QUITÓ el proveedor (misión asistente-diario-20261206, revisión 1): la ida dejó
+                     * provider_id en null y no tocó los descuentos (la guarda «sin proveedor nuevo» de
+                     * aplicar_al_asignar_proveedor), así que el artículo nunca los perdió. Volver a materializarlos los duplicaba
+                     * y bajaba costo y precio. No hay nada que rehacer.
+                     */
+                } elseif (!is_null($model->provider_id)) {
 
                     ArticleProviderDiscountHelper::aplicar_al_asignar_proveedor(
                         $model,

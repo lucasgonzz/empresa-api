@@ -172,8 +172,6 @@ class U254_Quitar_y_revertir_no_duplica_descuentos_Test extends TestCase
         foreach ($this->articulos as $articulo) {
             $antes[$articulo->id] = [
                 'descuentos' => ArticleDiscount::where('article_id', $articulo->id)->count(),
-                'costo'      => (float) $articulo->fresh()->cost,
-                'precio'     => (float) $articulo->fresh()->final_price,
             ];
 
             $this->assertSame(1, $antes[$articulo->id]['descuentos'], 'Precondición: un descuento del 10 % por artículo.');
@@ -190,13 +188,20 @@ class U254_Quitar_y_revertir_no_duplica_descuentos_Test extends TestCase
         $this->assertSame('completed', $masiva->status);
         $this->assertNull($this->articulos[0]->fresh()->provider_id, 'Precondición: quedó sin proveedor.');
 
+        // El «antes» de costo y precio es el que dejó la ida, calculado por el mismo motor que la vuelta: sin proveedor los
+        // descuentos del artículo siguen ahí, así que la reversión no tiene que moverlos.
+        foreach ($this->articulos as $articulo) {
+            $antes[$articulo->id]['costo']  = (float) $articulo->fresh()->costo_real;
+            $antes[$articulo->id]['precio'] = (float) $articulo->fresh()->final_price;
+        }
+
         $reversion = MasiveUpdateHelper::create_pending_revert($masiva, $this->comercio->id);
         MasiveUpdateHelper::process_revert($reversion->fresh(), $masiva->fresh());
 
         foreach ($this->articulos as $articulo) {
             $this->assertEquals($this->albatros->id, $articulo->fresh()->provider_id);
             $this->assertSame($antes[$articulo->id]['descuentos'], ArticleDiscount::where('article_id', $articulo->id)->count(), $articulo->name . ': mismos descuentos.');
-            $this->assertEqualsWithDelta($antes[$articulo->id]['costo'], (float) $articulo->fresh()->cost, 0.005, $articulo->name . ': mismo costo.');
+            $this->assertEqualsWithDelta($antes[$articulo->id]['costo'], (float) $articulo->fresh()->costo_real, 0.005, $articulo->name . ': mismo costo.');
             $this->assertEqualsWithDelta($antes[$articulo->id]['precio'], (float) $articulo->fresh()->final_price, 0.005, $articulo->name . ': mismo precio final.');
         }
     }
