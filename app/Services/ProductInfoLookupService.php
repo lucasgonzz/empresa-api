@@ -474,15 +474,18 @@ class ProductInfoLookupService
 
         $body = $response->json();
 
-        if (!$response->successful() || !is_array($body) || !isset($body['organic']) || !is_array($body['organic'])) {
+        if (!$response->successful() || !is_array($body)) {
             Log::warning('[DescripcionesIA] Serper: respuesta no exitosa.', ['query' => $query, 'status' => $response->status()]);
             $error = 'Serper HTTP ' . $response->status();
             return [];
         }
 
+        // Un 200 sin la lista `organic` es una búsqueda sin resultados, no un buscador caído.
+        $organicos = (isset($body['organic']) && is_array($body['organic'])) ? $body['organic'] : [];
+
         $results = [];
 
-        foreach ($body['organic'] as $item) {
+        foreach ($organicos as $item) {
             $title   = isset($item['title'])   ? trim((string) $item['title'])   : '';
             $snippet = isset($item['snippet']) ? trim((string) $item['snippet']) : '';
 
