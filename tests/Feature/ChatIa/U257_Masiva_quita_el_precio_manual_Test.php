@@ -81,7 +81,7 @@ class U257_Masiva_quita_el_precio_manual_Test extends TestCase
                 'user_id'         => $this->comercio->id,
                 'status'          => 'active',
                 'cost'            => 100,
-                'percentage_gain' => 50,
+                'percentage_gain' => 0,
                 'price'           => $precio,
                 'apply_provider_percentage_gain' => 0,
             ]);
@@ -176,11 +176,12 @@ class U257_Masiva_quita_el_precio_manual_Test extends TestCase
             'user_id'         => $this->comercio->id,
             'status'          => 'active',
             'cost'            => 100,
-            'percentage_gain' => 50,
+            'percentage_gain' => 0,
             'apply_provider_percentage_gain' => 0,
         ]);
 
-        ArticleHelper::setFinalPrice($referencia, $this->comercio->id, $this->comercio);
+        // ->fresh(): Article::create no trae el iva_id que pone la base; la tanda sí lo lee.
+        ArticleHelper::setFinalPrice($referencia->fresh(), $this->comercio->id, $this->comercio);
 
         return (float) $referencia->fresh()->final_price;
     }
