@@ -118,6 +118,12 @@ class ValorizacionDeStockIaHelper
          */
         'subrubro'            => ['Subrubro', 'texto', false],
         'margen_cargado'      => ['Margen de ganancia cargado %', 'porcentaje', true],
+        /*
+         * Misión asistente-diario-20261207 (U7, H13): el precio MANUAL del artículo (articles.price), vacío si no tiene (null o 0).
+         * Pesca contó 570, 569 y 567 artículos con precio manual según qué herramienta usó el asistente: el Excel no tenía esta
+         * columna y consultar_datos cuenta `price = 0` como cargado. No es de costo: es un precio de venta.
+         */
+        'precio_manual'       => ['Precio manual', 'moneda', false],
     ];
 
     /**
@@ -1128,7 +1134,7 @@ class ValorizacionDeStockIaHelper
             ->leftJoin('sub_categories as fila_subcategoria', 'fila_subcategoria.id', '=', 'articles.sub_category_id')
             ->selectRaw(
                 'articles.id as id, articles.name as nombre, articles.bar_code as codigo, articles.provider_code as codigo_de_proveedor,'
-                . ' fila_categoria.name as rubro, fila_subcategoria.name as subrubro, articles.percentage_gain as margen_cargado,'
+                . ' fila_categoria.name as rubro, fila_subcategoria.name as subrubro, articles.percentage_gain as margen_cargado, articles.price as precio_manual,'
                 . ' providers.name as proveedor, fila_marca.name as marca, articles.online as en_tienda,'
                 . ' ' . $stock . ' as stock, ' . self::expresion_precio($preparado) . ' as precio,'
                 . ' CASE WHEN articles.cost IS NULL OR articles.cost <= 0 THEN NULL ELSE ' . self::expresion_costo_unitario($preparado) . ' END as costo'
@@ -1312,6 +1318,8 @@ class ValorizacionDeStockIaHelper
             // M2 (asistente-diario-20261119): sin dato, celda vacía (nunca 0).
             'subrubro'            => (isset($fila->subrubro) && !is_null($fila->subrubro)) ? (string) $fila->subrubro : null,
             'margen_cargado'      => (isset($fila->margen_cargado) && !is_null($fila->margen_cargado)) ? round((float) $fila->margen_cargado, 2) : null,
+            // U7 (asistente-diario-20261207): el precio manual; un null o un 0 es «sin precio manual» y sale vacío (como en el filtro).
+            'precio_manual'       => (isset($fila->precio_manual) && !is_null($fila->precio_manual) && (float) $fila->precio_manual > 0) ? round((float) $fila->precio_manual, 2) : null,
         ];
 
         $salida = ['__orden' => (string) $fila->nombre];
