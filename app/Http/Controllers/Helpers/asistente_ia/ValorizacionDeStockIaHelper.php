@@ -70,7 +70,16 @@ class ValorizacionDeStockIaHelper
     const PERMISO_COSTO = 'article.cost';
 
     /** Los recortes de la auditoría de precios (V16) que también sirven de filtro del Excel. */
-    const SOLO = ['con_stock', 'sin_stock', 'stock_negativo', 'sin_precio', 'sin_costo', 'precio_menor_o_igual_al_costo'];
+    const SOLO = ['con_stock', 'sin_stock', 'stock_negativo', 'sin_precio', 'sin_costo', 'precio_menor_o_igual_al_costo', 'precio_menor_al_costo', 'precio_igual_al_costo'];
+
+    /**
+     * Cuánto pueden diferir el precio y el costo (en pesos) para decir que el precio está «igual al costo».
+     * Cubre los redondeos de centavos y a entero (un costo de 1000 vendido a 999,50 o a 1000,40 es «igual»).
+     * «Por debajo del costo» es que el precio sea al menos esto MENOR que el costo. Misión
+     * asistente-diario-20261207 (H2): el asistente contestó «por debajo» con el recorte «menor o igual», que
+     * mezcla los dos casos, y después no tenía con qué separarlos.
+     */
+    const TOLERANCIA_IGUAL_AL_COSTO = 1.0;
 
     /**
      * Las columnas que se pueden pedir en el Excel: clave → [etiqueta, formato, de_costo].
@@ -173,6 +182,8 @@ class ValorizacionDeStockIaHelper
             $respuesta['valor_a_costo'] = round((float) $totales->valor_a_costo, 2);
             $respuesta['con_stock_sin_costo'] = (int) $totales->sin_costo;
             $respuesta['con_stock_y_precio_menor_o_igual_al_costo'] = (int) $totales->precio_bajo;
+            $respuesta['con_stock_y_precio_menor_al_costo'] = (int) $totales->precio_menor;
+            $respuesta['con_stock_y_precio_igual_al_costo'] = (int) $totales->precio_igual;
             $respuesta['ganancia_potencial'] = round((float) $totales->valor_a_precio_con_costo - (float) $totales->valor_a_costo, 2);
         }
 
@@ -537,7 +548,7 @@ class ValorizacionDeStockIaHelper
 
         $ver_costo = self::puede_ver_costo($conversation);
 
-        foreach (['sin_costo', 'precio_menor_o_igual_al_costo'] as $de_costo) {
+        foreach (['sin_costo', 'precio_menor_o_igual_al_costo', 'precio_menor_al_costo', 'precio_igual_al_costo'] as $de_costo) {
 
             if (!$ver_costo && in_array($de_costo, $solo, true)) {
 
@@ -701,6 +712,14 @@ class ValorizacionDeStockIaHelper
             } elseif ($recorte === 'precio_menor_o_igual_al_costo') {
                 $base->where('articles.cost', '>', 0)
                     ->whereRaw('COALESCE(' . self::expresion_precio($preparado) . ', 0) <= ' . self::expresion_costo_unitario($preparado), self::bindings_del_costo($preparado));
+            } elseif ($recorte === 'precio_menor_al_costo') {
+                // Por debajo del costo: el precio es al menos TOLERANCIA_IGUAL_AL_COSTO pesos menor.
+                $base->where('articles.cost', '>', 0)
+                    ->whereRaw(self::expresion_costo_unitario($preparado) . ' - COALESCE(' . self::expresion_precio($preparado) . ', 0) >= ' . self::TOLERANCIA_IGUAL_AL_COSTO, self::bindings_del_costo($preparado));
+            } elseif ($recorte === 'precio_igual_al_costo') {
+                // Igual al costo: la diferencia (en cualquier sentido) es menor a TOLERANCIA_IGUAL_AL_COSTO pesos.
+                $base->where('articles.cost', '>', 0)
+                    ->whereRaw('ABS(COALESCE(' . self::expresion_precio($preparado) . ', 0) - ' . self::expresion_costo_unitario($preparado) . ') < ' . self::TOLERANCIA_IGUAL_AL_COSTO, self::bindings_del_costo($preparado));
             }
         }
 
@@ -848,10 +867,12 @@ class ValorizacionDeStockIaHelper
             . ' COALESCE(SUM(CASE WHEN ' . $con_stock . ' AND (COALESCE(' . $precio . ', 0) <= 0) THEN 1 ELSE 0 END), 0) as sin_precio,'
             . ' COALESCE(SUM(CASE WHEN ' . $con_stock . ' AND NOT (' . $tiene_costo . ') THEN 1 ELSE 0 END), 0) as sin_costo,'
             . ' COALESCE(SUM(CASE WHEN ' . $con_stock . ' AND ' . $tiene_costo . ' AND COALESCE(' . $precio . ', 0) <= ' . $costo . ' THEN 1 ELSE 0 END), 0) as precio_bajo,'
+            . ' COALESCE(SUM(CASE WHEN ' . $con_stock . ' AND ' . $tiene_costo . ' AND ' . $costo . ' - COALESCE(' . $precio . ', 0) >= ' . self::TOLERANCIA_IGUAL_AL_COSTO . ' THEN 1 ELSE 0 END), 0) as precio_menor,'
+            . ' COALESCE(SUM(CASE WHEN ' . $con_stock . ' AND ' . $tiene_costo . ' AND ABS(COALESCE(' . $precio . ', 0) - ' . $costo . ') < ' . self::TOLERANCIA_IGUAL_AL_COSTO . ' THEN 1 ELSE 0 END), 0) as precio_igual,'
             . ' COALESCE(SUM(CASE WHEN ' . $stock . ' < 0 THEN 1 ELSE 0 END), 0) as negativos';
 
-        // El costo aparece DOS veces en el SELECT (valor_a_costo y precio_bajo): un binding (el dólar) por cada una.
-        $bindings = [$dolar, $dolar];
+        // El costo aparece CUATRO veces en el SELECT (valor_a_costo, precio_bajo, precio_menor y precio_igual): un binding (el dólar) por cada una.
+        $bindings = [$dolar, $dolar, $dolar, $dolar];
 
         $query = clone $preparado['base'];
 
@@ -977,6 +998,8 @@ class ValorizacionDeStockIaHelper
             $grupo['valor_a_costo'] = round((float) $fila->valor_a_costo, 2);
             $grupo['con_stock_sin_costo'] = (int) $fila->sin_costo;
             $grupo['con_stock_y_precio_menor_o_igual_al_costo'] = (int) $fila->precio_bajo;
+            $grupo['con_stock_y_precio_menor_al_costo'] = (int) $fila->precio_menor;
+            $grupo['con_stock_y_precio_igual_al_costo'] = (int) $fila->precio_igual;
         }
 
         return $grupo;
@@ -1317,7 +1340,8 @@ class ValorizacionDeStockIaHelper
         if ($ver_costo) {
             $nota .= 'valor_a_costo es stock × costo (en pesos; el costo en dólares pasado con la cotización del proveedor o de la cuenta) y deja afuera a los con_stock_sin_costo. '
                 . 'ganancia_potencial es lo que se ganaría vendiendo todo ese stock (solo los que tienen costo). '
-                . 'Para revisar precios (precio menor o igual al costo, sin precio, sin costo), los números están acá y la lista completa sale con exportar_articulos_excel y solo. ';
+                . 'Para revisar precios (por debajo del costo, igual al costo, sin precio, sin costo), los números están acá y la lista completa sale con exportar_articulos_excel y solo. '
+                . '"Por debajo del costo" es con_stock_y_precio_menor_al_costo (el precio es al menos $' . self::TOLERANCIA_IGUAL_AL_COSTO . ' menor que el costo); "igual al costo" es con_stock_y_precio_igual_al_costo (diferencia menor a $' . self::TOLERANCIA_IGUAL_AL_COSTO . ', por redondeo); con_stock_y_precio_menor_o_igual_al_costo (precio <= costo) mezcla los dos casos: nunca contestes una con la otra. ';
         } else {
             $nota .= 'Quien pregunta NO tiene permiso para ver costos: no hay valor a costo ni ganancia, y no los estimes. ';
         }
