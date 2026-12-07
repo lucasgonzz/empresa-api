@@ -179,4 +179,42 @@ class U262_Presupuesto_a_nombre_de_una_sucursal_Test extends EmpresaTestCase
         $this->assertStringNotContainsString('es tu sucursal', $texto);
         $this->assertStringContainsString(self::TEXTO_DEL_CLIENTE, json_encode(AiMessageAction::find($con_cliente['tarjeta_id'])->presentacion, JSON_UNESCAPED_UNICODE));
     }
+
+    /**
+     * Revisión: con VARIOS clientes que coinciden («Juan Pérez», «Juan Gómez») y una única sucursal cuya calle contiene «Juan»,
+     * gana la ambigüedad de clientes («cuál de estos clientes es»): la intercepción por sucursal sólo corre cuando NINGÚN cliente
+     * coincide. Y un texto corto no coincide por una palabra parcial de la calle («Carmen» no es «Carmencita»).
+     *
+     * @test
+     */
+    public function test_con_varios_clientes_gana_la_ambiguedad_y_no_la_sucursal()
+    {
+        Address::create(['street' => 'San Juan 450 U262', 'user_id' => $this->dueno->id]);
+
+        Client::create(['name' => 'Juan Pérez U262', 'user_id' => $this->dueno->id]);
+        Client::create(['name' => 'Juan Gómez U262', 'user_id' => $this->dueno->id]);
+
+        list($conversation, $assistant) = $this->conversacion();
+
+        $respuesta = HerramientasDeCarga::ejecutar('proponer_presupuesto', [
+            'cliente' => 'Juan',
+            'items'   => [['articulo' => 'CAÑO PVC U262', 'cantidad' => 2]],
+        ], $conversation, $assistant);
+
+        $texto = (string) $respuesta['content'];
+
+        $this->assertStringContainsString('cuál de estos clientes es', $texto);
+        $this->assertStringContainsString('Juan Pérez U262', $texto);
+        $this->assertStringNotContainsString('es tu sucursal', $texto);
+
+        // Palabra parcial: «Carmen» no está entre las palabras de la calle («Carmen» sí, «Carm» no).
+        list($conversation, $assistant) = $this->conversacion();
+
+        $parcial = HerramientasDeCarga::ejecutar('proponer_presupuesto', [
+            'cliente' => 'Carm',
+            'items'   => [['articulo' => 'CAÑO PVC U262', 'cantidad' => 2]],
+        ], $conversation, $assistant);
+
+        $this->assertStringNotContainsString('es tu sucursal', (string) $parcial['content']);
+    }
 }
