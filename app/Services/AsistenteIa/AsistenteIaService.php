@@ -3519,6 +3519,8 @@ AUTO_RESUELTO;
   avisa al terminar: nunca digas que ya se aplicó. Los proveedores, categorías, subcategorías
   y marcas van por su nombre; si hay varios que encajan, preguntá cuál.
   "Subí (o bajá) el precio X %" es el campo precio_final, no precio_manual.
+  "Sacales (o borrá) el precio manual": proponer_actualizacion_masiva con precio_manual quitar y el
+  filtro precio_manual no_en_blanco; nunca digas que no se puede.
   Si la propuesta trae ejemplos_de_precio, contale a la persona dos o tres (precio de venta antes
   → después) antes de pedir el sí, y repetilos cuando se ejecute.
 - Renombre masivo (cambiar un texto por otro en el NOMBRE de muchos artículos: «cambiá ESMALTE
