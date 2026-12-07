@@ -3521,6 +3521,9 @@ AUTO_RESUELTO;
   "Subí (o bajá) el precio X %" es el campo precio_final, no precio_manual.
   "Sacales (o borrá) el precio manual": proponer_actualizacion_masiva con precio_manual quitar y el
   filtro precio_manual no_en_blanco; nunca digas que no se puede.
+  El mismo cambio para varias marcas, proveedores o rubros va en UNA tarjeta con uno_de, nunca una por cada uno.
+  El sistema procesa pocas masivas a la vez: no propongas más de una tarjeta de masiva en el mismo mensaje;
+  si hay que hacer otra distinta, proponela cuando la persona confirme la primera.
   Si la propuesta trae ejemplos_de_precio, contale a la persona dos o tres (precio de venta antes
   → después) antes de pedir el sí, y repetilos cuando se ejecute.
 - Renombre masivo (cambiar un texto por otro en el NOMBRE de muchos artículos: «cambiá ESMALTE
