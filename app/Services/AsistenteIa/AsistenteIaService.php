@@ -2642,6 +2642,9 @@ class AsistenteIaService
          */
         $regla_de_solo_lectura = $con_acciones ? '' : $this->regla_de_solo_lectura($this->con_memoria($owner));
 
+        // Qué es el costo guardado respecto del IVA, según la cuenta (misión asistente-diario-20261207, H8).
+        $regla_del_costo_y_el_iva = $this->regla_del_costo_y_el_iva($owner);
+
         /*
          * Misión asistente-capacidades-y-hilos (22/9/2026): el bloque de carga depende del MODO DE
          * CONFIANZA del dueño, porque en "directo" dice literalmente lo contrario de lo que dice en
@@ -2816,7 +2819,7 @@ Qué podés afirmar:
 {$this->reglas_de_listados_conteos_y_archivos()}
 {$regla_de_solo_lectura}- Los importes son en pesos argentinos, salvo los de una cuenta corriente o una carga en
   dólares, que se escriben con US$.
-
+{$regla_del_costo_y_el_iva}
 {$bloque_de_carga}{$bloque_de_quien_escribe}{$bloque_de_whatsapp}{$bloque_de_la_app}{$bloque_de_la_imagen}{$reglas_de_memoria}{$reglas_del_manual}{$this->bloque_de_la_direccion_del_sistema($owner)}Hoy es {$fecha}. Es {$dia_de_hoy}. Usalo para interpretar "este mes", "la semana
 pasada" y similares.
 Los próximos 7 días son: {$proximos_dias}.
@@ -3120,11 +3123,45 @@ REGLA;
   su precio final, salvo que el negocio trabaje con listas de precios: ahí el precio de venta es el de cada
   lista (precios_por_lista) y siempre decís de qué lista es; `price` es el precio manual y suele estar vacío:
   nunca lo informes como precio.
+- 🔴 Precio manual: contalo con contar_articulos_por_filtro (precio_manual no_en_blanco) y el Excel con exportar_articulos_excel con ese MISMO filtro (columna precio_manual): decí ese número; no lo cuentes con consultar_datos.
 - 🔴 El link de un archivo (/asistente/archivo/…) lo pasás SOLO si te lo devolvió una herramienta,
   copiado tal cual: nunca lo escribas de memoria ni lo armes. Si la persona dice que no le abre,
   volvé a llamar a la herramienta y pasá el link NUEVO que devuelva; si no lo regeneraste, no digas
   que lo volviste a armar ni que es otro.
 REGLA;
+    }
+
+    /**
+     * El renglón del prompt que dice qué es el costo guardado de un artículo respecto del IVA, según la cuenta.
+     *
+     * 🔴 Misión asistente-diario-20261207 (H8, Pesca msj 724): el asistente afirmó «los artículos guardan un solo costo, que es con
+     * IVA». Falso: `articles.cost` se guarda NETO (la carga y la masiva desglosan un costo bruto). Ningún texto del asistente
+     * decía qué es el costo respecto del IVA y el modelo lo inventó. Según la cuenta (ArticlePricesHelper):
+     *   - el IVA no participa del precio (monotributista migrado): el costo es lo que se le paga al proveedor;
+     *   - el IVA va al costo (cuenta con «aplicar IVA al costo»): el costo guardado es neto y el sistema le suma el IVA antes del margen;
+     *   - el resto: el costo guardado es neto y el IVA se suma en el precio de venta, después del margen.
+     *
+     * @param  \App\Models\User|null  $owner  El dueño de la cuenta; sin dueño no va la línea.
+     * @return string  El renglón con su salto de línea final, o '' si no hay dueño.
+     */
+    protected function regla_del_costo_y_el_iva($owner): string
+    {
+        if (is_null($owner)) {
+
+            return '';
+        }
+
+        if (!\App\Http\Controllers\Helpers\article\ArticlePricesHelper::el_iva_participa_del_precio($owner)) {
+
+            return "- El costo de un artículo es lo que le pagás al proveedor: el IVA no se suma ni al costo ni al precio. No hay un costo \"con\" y otro \"sin\" IVA.\n";
+        }
+
+        if (\App\Http\Controllers\Helpers\article\ArticlePricesHelper::iva_va_al_costo($owner)) {
+
+            return "- El costo guardado de un artículo es NETO, sin IVA; en esta cuenta el sistema le suma el IVA al costo antes del margen para calcular el precio. Nunca digas que el costo guardado incluye IVA.\n";
+        }
+
+        return "- El costo guardado de un artículo es NETO, sin IVA: el IVA se suma en el precio de venta, después del margen. Nunca digas que el costo incluye IVA ni que \"el costo sin IVA no está\": es ese mismo.\n";
     }
 
     /**
@@ -3519,8 +3556,14 @@ AUTO_RESUELTO;
   avisa al terminar: nunca digas que ya se aplicó. Los proveedores, categorías, subcategorías
   y marcas van por su nombre; si hay varios que encajan, preguntá cuál.
   "Subí (o bajá) el precio X %" es el campo precio_final, no precio_manual.
+  "Sacales (o borrá) el precio manual": proponer_actualizacion_masiva con precio_manual quitar y el
+  filtro precio_manual no_en_blanco; nunca digas que no se puede.
+  El mismo cambio para varias marcas, proveedores o rubros va en UNA tarjeta con uno_de, nunca una por cada uno.
+  El sistema procesa pocas masivas a la vez: no propongas más de una tarjeta de masiva en el mismo mensaje;
+  si hay que hacer otra distinta, proponela cuando la persona confirme la primera.
   Si la propuesta trae ejemplos_de_precio, contale a la persona dos o tres (precio de venta antes
   → después) antes de pedir el sí, y repetilos cuando se ejecute.
+  Si un ejemplo dice "tiene precio manual", decí que el costo sí cambia y el precio de venta no.
 - Renombre masivo (cambiar un texto por otro en el NOMBRE de muchos artículos: «cambiá ESMALTE
   AC. MULT. por ESMALTE ACCIÓN MÚLTIPLE en todos»): proponer_renombre_masivo, con el texto tal cual
   está escrito en los artículos. La actualización masiva NO cambia el nombre. Antes del sí contale
@@ -7300,7 +7343,7 @@ CONFIRMACION;
              */
             [
                 'name' => 'resumir_datos',
-                'description' => 'Suma, cuenta, promedia, mínimo y máximo sobre cualquier entidad de que_puedo_consultar, agrupando por un campo, por una relación (devuelve su etiqueta) o por período (dia, semana, mes, anio) — hasta dos agrupaciones. 🔴 Para totales, sumas, promedios y rankings va ESTA: nunca sumes a mano las filas de consultar_datos, que pagina de a 20. Acepta los mismos filtros que consultar_datos, incluido "contiene" con el nombre de una relación. Ejemplo: qué le compro más a un proveedor = entidad renglon_de_compra, filtro provider_id contiene "nombre", agrupar_por article_id, metricas suma amount (unidades) y suma importe (plata). Ojo: lo que más VENDO de un proveedor (los artículos de ese proveedor que les vendí a mis clientes) NO es eso: va consultar_articulos_mas_vendidos con proveedor. 🔴 LA PLATA DE UN RENGLÓN ES `importe`, NUNCA `price` ni `cost`: esos son de UNA unidad y sumarlos da un número chico y falso. En renglon_de_venta hay además costo_total y ganancia_estimada, pero 🔴 renglon_de_venta no prorratea los descuentos y recargos de la venta ni filtra las ventas sin terminar: no lo uses para el total de un día ni para "cuál me dejó más margen" (eso es consultar_resumen_de_ventas con agrupar_por articulo y orden ganancia, que cuadra con el total del período). Devuelve grupos_encontrados (cuántos grupos hay), total_general (las mismas métricas sin agrupar) y, si hay registros en otra moneda, en_otra_moneda: no sumes pesos con dólares. Para "cuánto vendí" va consultar_resumen_de_ventas.',
+                'description' => 'Suma, cuenta, promedia, mínimo y máximo sobre cualquier entidad de que_puedo_consultar, agrupando por un campo, por una relación (devuelve su etiqueta) o por período (dia, semana, mes, anio) — hasta dos agrupaciones. 🔴 Para totales, sumas, promedios y rankings va ESTA: nunca sumes a mano las filas de consultar_datos, que pagina de a 20. Acepta los mismos filtros que consultar_datos, incluido "contiene" con el nombre de una relación. Ejemplo: qué le compro más a un proveedor = entidad renglon_de_compra, filtro provider_id contiene "nombre", agrupar_por article_id, metricas suma amount (unidades) y suma importe (plata). Ojo: lo que más VENDO de un proveedor (los artículos de ese proveedor que les vendí a mis clientes) NO es eso: va consultar_articulos_mas_vendidos con proveedor. 🔴 LA PLATA DE UN RENGLÓN ES `importe`, NUNCA `price` ni `cost`: esos son de UNA unidad y sumarlos da un número chico y falso. En renglon_de_venta hay además costo_total y ganancia_estimada, pero 🔴 renglon_de_venta no prorratea los descuentos y recargos de la venta ni filtra las ventas sin terminar: no lo uses para el total de un día ni para "cuál me dejó más margen" (eso es consultar_resumen_de_ventas con agrupar_por articulo y orden ganancia, que cuadra con el total del período). Devuelve grupos_encontrados (cuántos grupos hay), total_general (las mismas métricas sin agrupar) y, si hay registros en otra moneda, en_otra_moneda: no sumes pesos con dólares. Para "cuánto vendí" va consultar_resumen_de_ventas. Ejemplo: cuántos artículos de cada marca tienen cada proveedor = entidad article, agrupar_por [{campo: brand_id}, {campo: provider_id}], metricas conteo: nunca lo armes paginando artículos.',
                 'input_schema' => [
                     'type' => 'object',
                     'properties' => [
@@ -7779,7 +7822,7 @@ CONFIRMACION;
              */
             [
                 'name' => 'valorizar_stock',
-                'description' => 'CUÁNTA PLATA HAY EN STOCK, calculado por el sistema sobre TODOS los artículos (no una muestra): stock × precio de venta de hoy (valor_a_precio) y stock × costo (valor_a_costo, solo si quien pregunta puede ver costos), unidades, ganancia potencial y la AUDITORÍA DE PRECIOS (cuántos con stock no tienen precio, no tienen costo o tienen precio menor o igual al costo). En total o agrupado por rubro, proveedor o depósito; con deposito, el stock de ese depósito. Acepta los mismos filtros que contar_articulos_por_filtro (proveedor por nombre: "los precios de Albatros"). 🔴 Es LA herramienta de "cuánta plata tengo en mercadería", "cuánto vale el stock del depósito" y "¿están bien los precios de tal proveedor?": nunca lo sumes vos sobre listas paginadas. Contestá con los números que trae, sin recalcular. Para la lista artículo por artículo, exportar_articulos_excel con los mismos filtros. Si trae "error" o "faltan", contá eso.',
+                'description' => 'CUÁNTA PLATA HAY EN STOCK, calculado por el sistema sobre TODOS los artículos (no una muestra): stock × precio de venta de hoy (valor_a_precio) y stock × costo (valor_a_costo, solo si quien pregunta puede ver costos), unidades, ganancia potencial y la AUDITORÍA DE PRECIOS (cuántos con stock no tienen precio, no tienen costo o tienen el precio por debajo del costo —solo recorte precio_menor_al_costo, con al menos $1 de diferencia— o igual al costo —precio_igual_al_costo, por redondeo—; "por debajo" nunca es lo mismo que "igual"). En total o agrupado por rubro, proveedor o depósito; con deposito, el stock de ese depósito. Acepta los mismos filtros que contar_articulos_por_filtro (proveedor por nombre: "los precios de Albatros"). 🔴 Es LA herramienta de "cuánta plata tengo en mercadería", "cuánto vale el stock del depósito" y "¿están bien los precios de tal proveedor?": nunca lo sumes vos sobre listas paginadas. Contestá con los números que trae, sin recalcular. Para la lista artículo por artículo, exportar_articulos_excel con los mismos filtros. Si trae "error" o "faltan", contá eso.',
                 'input_schema' => [
                     'type' => 'object',
                     'properties' => [
@@ -7806,7 +7849,7 @@ CONFIRMACION;
             ],
             [
                 'name' => 'exportar_articulos_excel',
-                'description' => 'Arma un EXCEL (.xlsx) con los ARTÍCULOS que cumplen un filtro y devuelve un LINK para bajarlo. Las filas las lee el SISTEMA (todas las que cumplen el filtro, hasta ' . \App\Http\Controllers\Helpers\asistente_ia\ValorizacionDeStockIaHelper::MAX_FILAS_DEL_EXCEL . '): vos mandás solo filtros y columnas, nunca las filas. 🔴 Para "pasame los artículos / el stock / la lista de precios en un Excel" va ESTA, no exportar_excel (que es para tablas chicas que ya consultaste). Mismos filtros que contar_articulos_por_filtro; solo recorta: con_stock, sin_stock, stock_negativo, sin_precio, sin_costo o precio_menor_o_igual_al_costo (la revisión de precios). Columnas: nombre, codigo, codigo_de_proveedor, rubro (la CATEGORÍA), subrubro (la SUBCATEGORÍA), proveedor, marca, stock, costo, precio (el precio de VENTA final, el que muestra el sistema), valor_a_costo, valor_a_precio, en_tienda, margen (el % de ganancia que resulta del precio, con el precio neto de IVA), margen_cargado (el % de ganancia CARGADO en el artículo: el "margen de ganancia" que pide el dueño; si sale vacío, el artículo hereda el margen de su categoría, su proveedor o el negocio: nunca digas que no tiene margen, mirá la columna margen) y ganancia_por_unidad (sin columnas van las de siempre, margen y ganancia incluidos; las de costo, margen y ganancia solo si quien pregunta puede ver costos). Si piden el margen o la ganancia y mandás columnas, sumá margen_cargado, margen y ganancia_por_unidad; si piden categoría y subcategoría, rubro y subrubro. 🔴 Un Excel de artículos SIEMPRE sale de acá con las columnas que pidan, nunca armado a mano con exportar_excel: acá el precio es el de venta y las filas son TODAS las del filtro. La respuesta trae el link: pasáselo TAL CUAL, sin acortarlo; vence a los 7 días. Si trae "error", contá el motivo tal cual (si son demasiados, preguntá por qué filtrar). Nunca digas que no podés armar un Excel.',
+                'description' => 'Arma un EXCEL (.xlsx) con los ARTÍCULOS que cumplen un filtro y devuelve un LINK para bajarlo. Las filas las lee el SISTEMA (todas las que cumplen el filtro, hasta ' . \App\Http\Controllers\Helpers\asistente_ia\ValorizacionDeStockIaHelper::MAX_FILAS_DEL_EXCEL . '): vos mandás solo filtros y columnas, nunca las filas. 🔴 Para "pasame los artículos / el stock / la lista de precios en un Excel" va ESTA, no exportar_excel (que es para tablas chicas que ya consultaste). Mismos filtros que contar_articulos_por_filtro; solo recorta: con_stock, sin_stock, stock_negativo, sin_precio, sin_costo, precio_menor_o_igual_al_costo, precio_menor_al_costo (por debajo del costo) o precio_igual_al_costo (igual al costo, por redondeo; "por debajo" nunca es "igual") (la revisión de precios). Columnas: nombre, codigo, codigo_de_proveedor, rubro (la CATEGORÍA), subrubro (la SUBCATEGORÍA), proveedor, marca, stock, costo, precio (el precio de VENTA final, el que muestra el sistema), valor_a_costo, valor_a_precio, en_tienda, margen (el % de ganancia que resulta del precio, con el precio neto de IVA), margen_cargado (el % de ganancia CARGADO en el artículo: el "margen de ganancia" que pide el dueño; si sale vacío, el artículo hereda el margen de su categoría, su proveedor o el negocio: nunca digas que no tiene margen, mirá la columna margen) ganancia_por_unidad y precio_manual (el precio MANUAL cargado, vacío si no tiene; sirve con el filtro precio_manual no_en_blanco) (sin columnas van las de siempre, margen y ganancia incluidos; las de costo, margen y ganancia solo si quien pregunta puede ver costos). Si piden el margen o la ganancia y mandás columnas, sumá margen_cargado, margen y ganancia_por_unidad; si piden categoría y subcategoría, rubro y subrubro. 🔴 Un Excel de artículos SIEMPRE sale de acá con las columnas que pidan, nunca armado a mano con exportar_excel: acá el precio es el de venta y las filas son TODAS las del filtro. La respuesta trae el link: pasáselo TAL CUAL, sin acortarlo; vence a los 7 días. Si trae "error", contá el motivo tal cual (si son demasiados, preguntá por qué filtrar). Nunca digas que no podés armar un Excel.',
                 'input_schema' => [
                     'type' => 'object',
                     'properties' => [

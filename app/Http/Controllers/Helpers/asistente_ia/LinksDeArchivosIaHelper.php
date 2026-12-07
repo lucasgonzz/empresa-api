@@ -48,8 +48,13 @@ class LinksDeArchivosIaHelper
      * inventado con esos signos (los dos de Ferre Total los tenían) salga ENTERO y no quede la cola pegada al
      * aviso. Sin `^`/`$`: puede estar en el medio de una oración, entre asteriscos de WhatsApp o entre
      * paréntesis.
+     *
+     * El id se toma con largo y signos LAXOS (letras, números y guion, de 8 a 64) a propósito: el modelo inventó
+     * un id de 35 caracteres (12-4-4-12, no es un uuid) y con un patrón de exactamente 36 el link no se
+     * reconocía y salía tal cual (07/12/2026). Un id que no es uuid no abre (para_descargar() lo rechaza), así que
+     * se reemplaza por el aviso igual que un token inventado.
      */
-    const PATRON = '~(?:https?://)?(?:[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)+(?::\d+)?)?/?' . 'asistente/archivo/([0-9A-Fa-f\-]{36})(?:\?t=([A-Za-z0-9_\-]*))?~';
+    const PATRON = '~(?:https?://)?(?:[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)+(?::\d+)?)?/?' . 'asistente/archivo/([0-9A-Za-z\-]{8,64})(?:\?t=([A-Za-z0-9_\-]*))?~';
 
     /**
      * Saca del texto los links a archivos del agente que no abrirían.

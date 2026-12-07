@@ -1007,6 +1007,11 @@ class MasiveUpdateHelper
             $viejo = $article_changes['price']['old'];
             $nuevo = $article_changes['price']['new'];
 
+            // Quitar el precio manual (U3, 07/12): que `price` quede null ES el valor nuevo, no un «no persistió».
+            if (is_null($nuevo) && is_null($persistido)) {
+                continue;
+            }
+
             // Quedó en el valor nuevo: el cambio es real.
             if (!is_null($persistido) && !is_null($nuevo) && abs((float) $persistido - (float) $nuevo) < $tolerancia) {
                 if (!empty($comercio['listas_de_precio'])) {
@@ -1692,6 +1697,25 @@ class MasiveUpdateHelper
                 'operation' => 'increment',
                 'form_key' => $form['key'],
             ];
+        }
+
+        /*
+         * Quitar el PRECIO MANUAL (misión asistente-diario-20261207, U3): sólo lo manda el asistente, con `vaciar: true`.
+         * `price` vuelve a null y la tanda recalcula el precio. La pantalla no manda `vaciar` (sigue la rama `set_`).
+         * Un 0 no sirve para quitarlo: se leería como un precio manual de $0.
+         */
+        if ($form['type'] == 'number' && $form['key'] === 'set_price' && !empty($form['vaciar'])) {
+            $old_value = $model->price;
+
+            // Ya no tenía precio manual (null o vacío): no hay nada que quitar ni que revertir.
+            if (is_null($old_value) || $old_value === '') {
+                return null;
+            }
+
+            $model->price = null;
+            $model->save();
+
+            return ['prop_key' => 'price', 'old_value' => $old_value, 'new_value' => null, 'operation' => 'set', 'form_key' => 'set_price'];
         }
 
         if ($form['type'] == 'number' && strpos($form['key'], 'set_') !== false && self::form_scalar_value_is_filled($form['value'])) {

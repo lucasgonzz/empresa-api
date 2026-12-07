@@ -410,6 +410,13 @@ class PropuestaActualizacionMasivaIaHelper
             $avisos[] = $aviso_de_margen_del_proveedor;
         }
 
+        // Quitar el precio manual: cuántos cambian y cuántos quedarían sin precio de venta (misión asistente-diario-20261207, U3).
+        foreach (self::avisos_de_quitar_el_precio_manual($contexto, $traducido, $cambios) as $aviso_del_precio_manual) {
+
+            $renglones[] = ['etiqueta' => 'Atención', 'valor' => $aviso_del_precio_manual];
+            $avisos[] = $aviso_del_precio_manual;
+        }
+
         $datos = [
             'filtros'          => $filtros,
             'filter_form'      => $traducido['filter_form'],
@@ -555,7 +562,8 @@ class PropuestaActualizacionMasivaIaHelper
             $valor = EntradaDeCargaIa::valor($cambios[$i], 'valor');
             $redondear = !empty($cambios[$i]['redondear']);
 
-            if ($campo === self::CAMPO_PRECIO_MANUAL && !$cambia_el_margen) {
+            // `quitar` el precio manual no tiene porcentaje que analizar ni nada que convertir en precio final.
+            if ($campo === self::CAMPO_PRECIO_MANUAL && $operacion !== 'quitar' && !$cambia_el_margen) {
 
                 if (is_null($articulos)) {
 
@@ -1229,6 +1237,23 @@ class PropuestaActualizacionMasivaIaHelper
 
         $ejemplos = [];
 
+        /*
+         * Misión asistente-diario-20261207 (U6, H6): con un cambio de COSTO la línea tiene que decir cómo cambia el costo, no sólo
+         * el precio de venta. En Pesca (Tica, costo = precio manual) el costo subió 7 % y el precio de venta no se movió
+         * («$187.550 → $187.550»): el asistente concluyó que el costo no cambiaba. Sólo si quien pide puede ver costos.
+         */
+        $cambia_el_costo = false;
+
+        foreach ($cambios as $cambio) {
+
+            if (mb_strtolower(EntradaDeCargaIa::texto($cambio, 'campo')) === 'costo') {
+
+                $cambia_el_costo = true;
+            }
+        }
+
+        $con_costo = $cambia_el_costo && ValorizacionDeStockIaHelper::puede_ver_costo($contexto->conversation);
+
         try {
 
             $ids = FiltroDeArticulosIaHelper::query($contexto->owner_id, $traducido['filter_form'], $traducido['imagen'])
@@ -1268,6 +1293,7 @@ class PropuestaActualizacionMasivaIaHelper
 
                     $antes = (float) $articulo->final_price;
                     $nombre = (string) $articulo->name;
+                    $costo_antes = (float) $articulo->cost;
 
                     foreach ($update_form as $form) {
 
@@ -1283,12 +1309,25 @@ class PropuestaActualizacionMasivaIaHelper
                         continue;
                     }
 
-                    $ejemplos[] = [
+                    $ejemplo = [
                         'article_id' => (int) $id,
                         'nombre'     => $nombre,
                         'antes'      => round($antes, 2),
                         'despues'    => round((float) $despues, 2),
                     ];
+
+                    if ($con_costo) {
+
+                        // El costo y el precio manual que quedaron en la misma transacción simulada (después se revierte).
+                        $guardado = DB::table('articles')->where('id', (int) $id)->first(['cost', 'price']);
+
+                        $ejemplo['costo_antes'] = round($costo_antes, 2);
+                        $ejemplo['costo_despues'] = round((float) $guardado->cost, 2);
+                        // Tiene precio manual si, recalculado, `price` sigue cargado: el precio de venta no sigue al costo.
+                        $ejemplo['precio_manual'] = !is_null($guardado->price) && (float) $guardado->price > 0;
+                    }
+
+                    $ejemplos[] = $ejemplo;
                 }
 
             } finally {
@@ -1376,7 +1415,16 @@ class PropuestaActualizacionMasivaIaHelper
                 continue;
             }
 
-            $lineas[] = $ejemplo['nombre'] . ': ' . FormatoIaHelper::monto($ejemplo['antes']) . ' → ' . FormatoIaHelper::monto($ejemplo['despues']);
+            $linea = $ejemplo['nombre'] . ': ' . FormatoIaHelper::monto($ejemplo['antes']) . ' → ' . FormatoIaHelper::monto($ejemplo['despues']);
+
+            // Con cambio de costo (y permiso para verlo): cómo cambia el costo y, si lo tiene, que el precio manual no se mueve.
+            if (isset($ejemplo['costo_antes'], $ejemplo['costo_despues'])) {
+
+                $linea .= ' (costo ' . FormatoIaHelper::monto($ejemplo['costo_antes']) . ' → ' . FormatoIaHelper::monto($ejemplo['costo_despues'])
+                    . (!empty($ejemplo['precio_manual']) ? '; tiene precio manual: el precio de venta no se mueve' : '') . ')';
+            }
+
+            $lineas[] = $linea;
         }
 
         return $lineas;
@@ -1506,6 +1554,11 @@ class PropuestaActualizacionMasivaIaHelper
             } elseif ($campo === self::CAMPO_CODIGO_DE_PROVEEDOR) {
 
                 $traducido = self::cambio_de_codigo_de_proveedor($operacion, $valor);
+
+            } elseif ($campo === self::CAMPO_PRECIO_MANUAL && $operacion === 'quitar') {
+
+                // Misión asistente-diario-20261207 (U3): sacar el precio manual. `quitar` vale sólo para este campo.
+                $traducido = self::cambio_quitar_precio_manual();
 
             } elseif (isset(self::CAMPOS_NUMERICOS[$campo])) {
 
@@ -2059,6 +2112,83 @@ class PropuestaActualizacionMasivaIaHelper
             'form'  => $form,
             'texto' => $etiqueta . ($operacion === 'subir_porcentaje' ? ' sube ' : ' baja ') . self::valor_legible($numero, 'porcentaje') . ($redondear ? ' (redondeado)' : ''),
         ];
+    }
+
+    /**
+     * quitar el precio manual: el artículo deja de tener `price` y su precio de venta vuelve a calcularse con el costo y el margen.
+     *
+     * Misión asistente-diario-20261207 (U3, H3): el dueño pidió «sacales el precio manual» a 570 artículos y el asistente dijo que
+     * no se podía. El form lleva `vaciar: true` porque el motor compartido con la pantalla ignora un valor vacío (así la pantalla no
+     * cambia en nada), igual que la rama `quitar` del proveedor. NO se usa `setear 0`: un 0 se lee como un precio manual de $0.
+     *
+     * @return array  ['form', 'texto'].
+     */
+    protected static function cambio_quitar_precio_manual()
+    {
+        return [
+            'form'  => ['type' => 'number', 'key' => 'set_price', 'value' => null, 'vaciar' => true],
+            'texto' => 'Precio manual → sin precio manual (el precio vuelve a calcularse con costo y margen)',
+        ];
+    }
+
+    /**
+     * Los avisos de la tarjeta que quita el precio manual: cuántos de los alcanzados lo tienen (los que cambian) y cuántos de
+     * ellos no tienen costo (sin precio manual y sin costo no hay con qué calcular el precio de venta). Vacío si la tarjeta no
+     * quita el precio manual.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  array  $traducido  Lo que devolvió FiltroDeArticulosIaHelper::traducir().
+     * @param  array  $cambios  Los cambios de la IA.
+     * @return array<int, string>
+     */
+    protected static function avisos_de_quitar_el_precio_manual(ContextoDeCargaIa $contexto, array $traducido, array $cambios)
+    {
+        $quita = false;
+
+        foreach ($cambios as $cambio) {
+
+            if (is_array($cambio) && mb_strtolower(EntradaDeCargaIa::texto($cambio, 'campo')) === self::CAMPO_PRECIO_MANUAL && mb_strtolower(EntradaDeCargaIa::texto($cambio, 'operacion')) === 'quitar') {
+
+                $quita = true;
+            }
+        }
+
+        if (!$quita) {
+
+            return [];
+        }
+
+        // Los alcanzados que hoy tienen precio manual: son los que cambian.
+        $con_precio_manual = FiltroDeArticulosIaHelper::query($contexto->owner_id, $traducido['filter_form'], $traducido['imagen'])
+            ->reorder()
+            ->whereNotNull('articles.price')
+            ->where('articles.price', '!=', '')
+            ->where('articles.price', '!=', 0);
+
+        $cambian = (clone $con_precio_manual)->count();
+
+        // De esos, los que no tienen costo (null o 0 o menos): sin precio manual quedan sin precio de venta.
+        $sin_costo = (clone $con_precio_manual)->where(function ($q) {
+            $q->whereNull('articles.cost')->orWhere('articles.cost', '<=', 0);
+        })->count();
+
+        $avisos = [];
+
+        if ($sin_costo > 0) {
+
+            $avisos[] = $sin_costo . ($sin_costo === 1 ? ' no tiene costo' : ' no tienen costo')
+                . ': sin precio manual quedan sin precio de venta hasta que les cargues el costo.';
+        }
+
+        // Los que no tenían precio manual no cambian: se dice cuántos cambian de verdad si no son todos.
+        $total = FiltroDeArticulosIaHelper::contar($contexto->owner_id, $traducido['filter_form'], $traducido['imagen']);
+
+        if ($cambian < $total) {
+
+            $avisos[] = 'De los ' . $total . ' alcanzados, ' . $cambian . ($cambian === 1 ? ' tiene' : ' tienen') . ' precio manual: esos son los que cambian.';
+        }
+
+        return $avisos;
     }
 
     /**

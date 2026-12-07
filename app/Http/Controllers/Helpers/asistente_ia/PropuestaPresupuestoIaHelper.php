@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\Helpers\asistente_ia;
 
 use App\Http\Controllers\BudgetController;
+use App\Http\Controllers\Helpers\ConsultasSistemaIaHelper;
+use App\Models\Address;
 use App\Models\AiMessage;
 use App\Models\AiMessageAction;
 use App\Models\Article;
@@ -121,6 +123,25 @@ class PropuestaPresupuestoIaHelper
          */
         $cliente = PropuestaVentaIaHelper::resolver_cliente($contexto, EntradaDeCargaIa::valor($input, 'cliente'));
 
+        /*
+         * «A nombre de <sucursal>» (misión asistente-diario-20261207, H12, San Cayetano): «Pje Carmen Frías» es una SUCURSAL, no un
+         * cliente, y el «No encontré ningún cliente…» no le explicaba nada a la persona. Si el cliente no se resolvió, el texto
+         * es la calle de UNA sucursal del dueño y el input no trae `sucursal`, se pide el cliente diciendo que se tomó como sucursal.
+         * Si hay un cliente que se llama así, resolver_cliente() lo devolvió y esto no corre.
+         */
+        // Sólo cuando NINGÚN cliente coincide: ni la ambigüedad de varios clientes ni la lista de parecidos (traen `faltan`).
+        $ningun_cliente = is_null($cliente) || (RespuestaDeCargaIa::es_negativa($cliente) && empty($cliente['faltan']));
+
+        if ($ningun_cliente) {
+
+            $a_nombre_de_una_sucursal = self::respuesta_si_es_una_sucursal($contexto, EntradaDeCargaIa::valor($input, 'cliente'), EntradaDeCargaIa::texto($input, 'sucursal'));
+
+            if (!is_null($a_nombre_de_una_sucursal)) {
+
+                return $a_nombre_de_una_sucursal;
+            }
+        }
+
         if (RespuestaDeCargaIa::es_negativa($cliente)) {
 
             return $cliente;
@@ -234,6 +255,62 @@ class PropuestaPresupuestoIaHelper
             . ' · ' . FormatoIaHelper::monto($totales['total']);
 
         return AccionesIaHelper::respuesta_de_propuesta($creada, $resumen, $extra);
+    }
+
+    /**
+     * Si lo que vino como «cliente» es en realidad la calle de UNA sucursal del dueño, la respuesta `faltan` que pide el cliente
+     * de verdad y deja la sucursal ya resuelta en `opciones` (el modelo vuelve a llamar con sucursal y cliente).
+     *
+     * Coincide si el texto, normalizado (sin tildes ni mayúsculas), es igual o está contenido en la calle de una sucursal, y sólo si
+     * es UNA. No elige «Consumidor Final» solo: eso lo decide el dueño. Con `sucursal` en el input no se intercepta (la persona ya
+     * dijo cuál es la sucursal y el cliente simplemente no existe).
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  mixed  $texto_del_cliente  Lo que mandó el modelo en `cliente`.
+     * @param  string  $sucursal_del_input  El `sucursal` del input, si vino.
+     * @return array|null  La respuesta `faltan`, o null si no es una sucursal.
+     */
+    protected static function respuesta_si_es_una_sucursal(ContextoDeCargaIa $contexto, $texto_del_cliente, $sucursal_del_input): ?array
+    {
+        if (trim((string) $sucursal_del_input) !== '' || !is_scalar($texto_del_cliente)) {
+
+            return null;
+        }
+
+        $buscado = ConsultasSistemaIaHelper::normalize_text(trim((string) $texto_del_cliente));
+
+        if ($buscado === '') {
+
+            return null;
+        }
+
+        $buscado_en_palabras = ' ' . trim(preg_replace('/[^\p{L}\p{N}]+/u', ' ', $buscado)) . ' ';
+
+        // Las sucursales del dueño cuya calle es igual o contiene lo que se dijo.
+        $coinciden = [];
+
+        foreach (Address::where('user_id', $contexto->owner_id)->orderBy('id')->get() as $sucursal) {
+
+            // Por palabras completas: «Carm» no coincide con «Carmen»; la calle y el texto se comparan sin signos.
+            $calle_en_palabras = ' ' . trim(preg_replace('/[^\p{L}\p{N}]+/u', ' ', ConsultasSistemaIaHelper::normalize_text((string) $sucursal->street))) . ' ';
+
+            if (mb_strpos($calle_en_palabras, $buscado_en_palabras) !== false) {
+
+                $coinciden[] = $sucursal;
+            }
+        }
+
+        if (count($coinciden) !== 1) {
+
+            return null;
+        }
+
+        $calle = (string) $coinciden[0]->street;
+
+        return RespuestaDeCargaIa::faltan(
+            ['para qué cliente es el presupuesto («' . trim((string) $texto_del_cliente) . '» es tu sucursal ' . $calle . ': la tomo como sucursal; volvé a llamar con sucursal "' . $calle . '" y el cliente, o "Consumidor Final" si es para un consumidor final)'],
+            ['sucursal' => $calle]
+        );
     }
 
     /**
