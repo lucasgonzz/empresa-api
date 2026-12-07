@@ -129,7 +129,10 @@ class PropuestaPresupuestoIaHelper
          * es la calle de UNA sucursal del dueño y el input no trae `sucursal`, se pide el cliente diciendo que se tomó como sucursal.
          * Si hay un cliente que se llama así, resolver_cliente() lo devolvió y esto no corre.
          */
-        if (RespuestaDeCargaIa::es_negativa($cliente) || is_null($cliente)) {
+        // Sólo cuando NINGÚN cliente coincide: ni la ambigüedad de varios clientes ni la lista de parecidos (traen `faltan`).
+        $ningun_cliente = is_null($cliente) || (RespuestaDeCargaIa::es_negativa($cliente) && empty($cliente['faltan']));
+
+        if ($ningun_cliente) {
 
             $a_nombre_de_una_sucursal = self::respuesta_si_es_una_sucursal($contexto, EntradaDeCargaIa::valor($input, 'cliente'), EntradaDeCargaIa::texto($input, 'sucursal'));
 
@@ -281,12 +284,17 @@ class PropuestaPresupuestoIaHelper
             return null;
         }
 
+        $buscado_en_palabras = ' ' . trim(preg_replace('/[^\p{L}\p{N}]+/u', ' ', $buscado)) . ' ';
+
         // Las sucursales del dueño cuya calle es igual o contiene lo que se dijo.
         $coinciden = [];
 
         foreach (Address::where('user_id', $contexto->owner_id)->orderBy('id')->get() as $sucursal) {
 
-            if (mb_strpos(ConsultasSistemaIaHelper::normalize_text((string) $sucursal->street), $buscado) !== false) {
+            // Por palabras completas: «Carm» no coincide con «Carmen»; la calle y el texto se comparan sin signos.
+            $calle_en_palabras = ' ' . trim(preg_replace('/[^\p{L}\p{N}]+/u', ' ', ConsultasSistemaIaHelper::normalize_text((string) $sucursal->street))) . ' ';
+
+            if (mb_strpos($calle_en_palabras, $buscado_en_palabras) !== false) {
 
                 $coinciden[] = $sucursal;
             }
