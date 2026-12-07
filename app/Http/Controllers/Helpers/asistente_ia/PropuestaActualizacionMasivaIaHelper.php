@@ -1237,6 +1237,23 @@ class PropuestaActualizacionMasivaIaHelper
 
         $ejemplos = [];
 
+        /*
+         * Misión asistente-diario-20261207 (U6, H6): con un cambio de COSTO la línea tiene que decir cómo cambia el costo, no sólo
+         * el precio de venta. En Pesca (Tica, costo = precio manual) el costo subió 7 % y el precio de venta no se movió
+         * («$187.550 → $187.550»): el asistente concluyó que el costo no cambiaba. Sólo si quien pide puede ver costos.
+         */
+        $cambia_el_costo = false;
+
+        foreach ($cambios as $cambio) {
+
+            if (mb_strtolower(EntradaDeCargaIa::texto($cambio, 'campo')) === 'costo') {
+
+                $cambia_el_costo = true;
+            }
+        }
+
+        $con_costo = $cambia_el_costo && ValorizacionDeStockIaHelper::puede_ver_costo($contexto->conversation);
+
         try {
 
             $ids = FiltroDeArticulosIaHelper::query($contexto->owner_id, $traducido['filter_form'], $traducido['imagen'])
@@ -1276,6 +1293,7 @@ class PropuestaActualizacionMasivaIaHelper
 
                     $antes = (float) $articulo->final_price;
                     $nombre = (string) $articulo->name;
+                    $costo_antes = (float) $articulo->cost;
 
                     foreach ($update_form as $form) {
 
@@ -1291,12 +1309,25 @@ class PropuestaActualizacionMasivaIaHelper
                         continue;
                     }
 
-                    $ejemplos[] = [
+                    $ejemplo = [
                         'article_id' => (int) $id,
                         'nombre'     => $nombre,
                         'antes'      => round($antes, 2),
                         'despues'    => round((float) $despues, 2),
                     ];
+
+                    if ($con_costo) {
+
+                        // El costo y el precio manual que quedaron en la misma transacción simulada (después se revierte).
+                        $guardado = DB::table('articles')->where('id', (int) $id)->first(['cost', 'price']);
+
+                        $ejemplo['costo_antes'] = round($costo_antes, 2);
+                        $ejemplo['costo_despues'] = round((float) $guardado->cost, 2);
+                        // Tiene precio manual si, recalculado, `price` sigue cargado: el precio de venta no sigue al costo.
+                        $ejemplo['precio_manual'] = !is_null($guardado->price) && (float) $guardado->price > 0;
+                    }
+
+                    $ejemplos[] = $ejemplo;
                 }
 
             } finally {
@@ -1384,7 +1415,16 @@ class PropuestaActualizacionMasivaIaHelper
                 continue;
             }
 
-            $lineas[] = $ejemplo['nombre'] . ': ' . FormatoIaHelper::monto($ejemplo['antes']) . ' → ' . FormatoIaHelper::monto($ejemplo['despues']);
+            $linea = $ejemplo['nombre'] . ': ' . FormatoIaHelper::monto($ejemplo['antes']) . ' → ' . FormatoIaHelper::monto($ejemplo['despues']);
+
+            // Con cambio de costo (y permiso para verlo): cómo cambia el costo y, si lo tiene, que el precio manual no se mueve.
+            if (isset($ejemplo['costo_antes'], $ejemplo['costo_despues'])) {
+
+                $linea .= ' (costo ' . FormatoIaHelper::monto($ejemplo['costo_antes']) . ' → ' . FormatoIaHelper::monto($ejemplo['costo_despues'])
+                    . (!empty($ejemplo['precio_manual']) ? '; tiene precio manual: el precio de venta no se mueve' : '') . ')';
+            }
+
+            $lineas[] = $linea;
         }
 
         return $lineas;

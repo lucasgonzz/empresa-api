@@ -3526,6 +3526,7 @@ AUTO_RESUELTO;
   si hay que hacer otra distinta, proponela cuando la persona confirme la primera.
   Si la propuesta trae ejemplos_de_precio, contale a la persona dos o tres (precio de venta antes
   → después) antes de pedir el sí, y repetilos cuando se ejecute.
+  Si un ejemplo dice "tiene precio manual", decí que el costo sí cambia y el precio de venta no.
 - Renombre masivo (cambiar un texto por otro en el NOMBRE de muchos artículos: «cambiá ESMALTE
   AC. MULT. por ESMALTE ACCIÓN MÚLTIPLE en todos»): proponer_renombre_masivo, con el texto tal cual
   está escrito en los artículos. La actualización masiva NO cambia el nombre. Antes del sí contale
