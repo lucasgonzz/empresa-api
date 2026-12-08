@@ -410,13 +410,12 @@ class PermisosDeLecturaIaHelper
             return null;
         }
 
-        // Quién compró un artículo sólo acepta `dias` de historia: no hay forma de pedir sólo hoy.
-        if ($tool === 'consultar_quien_compro_un_articulo') {
-
-            return PermisosIaHelper::mensaje_sin_permiso_de_dias_anteriores('ventas');
-        }
-
-        // Resumen y más vendidos: los dos extremos tienen que ser hoy.
+        /*
+         * Quién compró un artículo: con `dias` (o sin fechas, que es toda la historia) se rechaza siempre. Misión
+         * asistente-diario-20261208 (I2): también acepta `desde` y `hasta`, y con los dos en hoy NO se rechaza (igual que el
+         * resumen y los más vendidos): «¿quién vendió cemento hoy?» no se podía pedir y el asistente tenía que usar «últimos 7 días».
+         */
+        // Resumen, más vendidos y quién compró: los dos extremos tienen que ser hoy.
         $hoy = Carbon::today()->toDateString();
 
         $desde = isset($input['desde']) ? substr(trim((string) $input['desde']), 0, 10) : '';

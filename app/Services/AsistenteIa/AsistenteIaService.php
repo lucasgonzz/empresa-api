@@ -7175,7 +7175,7 @@ CONFIRMACION;
             ],
             [
                 'name' => 'consultar_quien_compro_un_articulo',
-                'description' => 'Devuelve qué CLIENTES le compraron un artículo al negocio y cuántas unidades, según las VENTAS DEL ERP (no la tienda online). Es la herramienta de "qué cliente me compró más X", "a quién le vendí X" y "cuándo fue la última vez que le vendí X a alguien". Viene ordenada por unidades, de mayor a menor. unidades_sin_cliente son las que se vendieron por mostrador sin cliente cargado: si la lista viene vacía y ese número es mayor a cero, el artículo SÍ se vendió y no se sabe a quién — no contestes que no lo compró nadie. 🔴 LAS UNIDADES SON EXACTAS, EL MONTO PUEDE NO SERLO: monto_en_pesos suma únicamente las unidades que tienen precio en pesos guardado, y unidades_sin_precio_en_pesos dice cuántas quedaron afuera (ventas en dólares y ventas viejas, anteriores a que el sistema guardara la moneda). Si ese número es mayor a cero, decí el monto como incompleto y aclará sobre cuántas unidades está calculado: NUNCA lo presentes como todo lo que compró, porque un monto bajo sobre muchas unidades se lee como un artículo barato. No la confundas con consultar_interesados_en_un_articulo, que es quién lo MIRÓ en la tienda.',
+                'description' => 'Devuelve qué CLIENTES le compraron un artículo al negocio y cuántas unidades, según las VENTAS DEL ERP (no la tienda online). Es la herramienta de "qué cliente me compró más X", "a quién le vendí X" y "cuándo fue la última vez que le vendí X a alguien". Viene ordenada por unidades, de mayor a menor. unidades_sin_cliente son las que se vendieron por mostrador sin cliente cargado: si la lista viene vacía y ese número es mayor a cero, el artículo SÍ se vendió y no se sabe a quién — no contestes que no lo compró nadie. 🔴 LAS UNIDADES SON EXACTAS, EL MONTO PUEDE NO SERLO: monto_en_pesos suma únicamente las unidades que tienen precio en pesos guardado, y unidades_sin_precio_en_pesos dice cuántas quedaron afuera (ventas en dólares y ventas viejas, anteriores a que el sistema guardara la moneda). Si ese número es mayor a cero, decí el monto como incompleto y aclará sobre cuántas unidades está calculado: NUNCA lo presentes como todo lo que compró, porque un monto bajo sobre muchas unidades se lee como un artículo barato. Si el texto encaja con varios artículos (ej. «cemento») los SUMA y desglosa en articulos_incluidos: decí cuáles. cargadas_por dice quién cargó las ventas («quién vendió X»). No la confundas con consultar_interesados_en_un_articulo, que es quién lo MIRÓ en la tienda.',
                 'input_schema' => [
                     'type' => 'object',
                     'properties' => [
@@ -7190,11 +7190,22 @@ CONFIRMACION;
                         ],
                         // Misión agente-mejoras-uso-real (E2): al final de las propiedades.
                         'articulo_id' => self::esquema_de_articulo_id(),
+                        // Misión asistente-diario-20261208 (I2): al final de las propiedades. Mandan sobre `dias`.
+                        'desde' => ['type' => 'string', 'description' => 'Primer día, AAAA-MM-DD (inclusive). Para «hoy» mandá desde y hasta con la fecha de hoy. Manda sobre dias.'],
+                        'hasta' => ['type' => 'string', 'description' => 'Último día, AAAA-MM-DD (inclusive).'],
                     ],
                     'required' => ['busqueda'],
                 ],
                 'handler' => function (array $input, $owner_id) {
-                    return ConsultasSistemaIaHelper::quien_compro_un_articulo($owner_id, (string) ($input['busqueda'] ?? ''), self::dias_de_historia($input), 0, self::articulo_id_del_input($input));
+                    return ConsultasSistemaIaHelper::quien_compro_un_articulo(
+                        $owner_id,
+                        (string) ($input['busqueda'] ?? ''),
+                        self::dias_de_historia($input),
+                        0,
+                        self::articulo_id_del_input($input),
+                        isset($input['desde']) ? (string) $input['desde'] : null,
+                        isset($input['hasta']) ? (string) $input['hasta'] : null
+                    );
                 },
             ],
             [
