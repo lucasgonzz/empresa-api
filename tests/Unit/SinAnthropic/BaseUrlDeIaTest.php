@@ -39,6 +39,15 @@ class BaseUrlDeIaTest extends TestCase
             'espacios alrededor'           => ['  https://api.anthropic.com  '],
             'subdominio profundo'          => ['https://a.b.anthropic.com'],
             'barra invertida'              => ['https://api.deepseek.com\\@api.anthropic.com'],
+            // Ronda 3: lista estricta (^https?:// + host ASCII). Estas formas las ve distinto parse_url y cURL.
+            'sin esquema ni path'          => ['api.anthropic.com'],
+            'una sola barra https'         => ['https:/api.anthropic.com'],
+            'una sola barra http con path' => ['http:/api.anthropic.com/anthropic'],
+            'punto ideografico U+3002'     => ["https://api.anthropic\u{3002}com"],
+            'punto de ancho completo'      => ["https://api.anthropic\u{FF0E}com"],
+            'esquema en mayusculas 1 barra' => ['HTTPS:/api.anthropic.com'],
+            'esquema distinto de http'     => ['ftp://api.deepseek.com'],
+            'byte no ascii en el path'     => ["https://api.deepseek.com/an\u{e9}"],
         ];
     }
 
@@ -75,6 +84,9 @@ class BaseUrlDeIaTest extends TestCase
             'anthropic sólo en el userinfo'   => ['https://api.anthropic.com@api.deepseek.com/anthropic'],
             'anthropic en el path'            => ['https://api.deepseek.com/anthropic.com'],
             'vacía (no sale ningún pedido)'   => [''],
+            'raíz de deepseek'                => ['https://api.deepseek.com'],
+            'fake local con puerto'           => ['http://localhost:8080'],
+            'esquema en mayúsculas'           => ['HTTPS://api.deepseek.com/anthropic'],
         ];
     }
 
