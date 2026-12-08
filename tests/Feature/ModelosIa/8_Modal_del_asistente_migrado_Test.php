@@ -39,10 +39,9 @@ class Modal_del_asistente_migrado_Test extends TestCase
         Http::fake();
 
         config([
-            'services.anthropic.api_key'           => 'clave-anthropic-de-prueba',
-            'services.anthropic.model_agil'        => 'claude-haiku-test',
-            'services.anthropic.model_equilibrado' => 'claude-sonnet-test',
-            'services.anthropic.model_profundo'    => 'claude-opus-test',
+            'services.deepseek.model_agil'        => 'claude-haiku-test',
+            'services.deepseek.model' => 'claude-sonnet-test',
+            'services.deepseek.model_profundo'    => 'claude-opus-test',
             'services.deepseek.api_key'            => null,
             'services.deepseek.model_agil'         => 'deepseek-flash-test',
         ]);

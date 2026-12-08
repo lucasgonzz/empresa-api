@@ -141,7 +141,7 @@ class Imagenes_con_deepseek_Test extends ImagenesInteligentesTestCase
         $request = $this->requests_ia[0];
 
         $this->assertSame('https://api.deepseek.com/anthropic/v1/messages', $request['url']);
-        $this->assertSame(['DEEPSEEK-DE-PRUEBA'], $request['headers']['x-api-key'], 'La clave es la de DeepSeek.');
+        $this->assertSame(['Bearer DEEPSEEK-DE-PRUEBA'], $request['headers']['Authorization'], 'La clave es la de DeepSeek.');
         $this->assertSame('deepseek-flash-test', $request['body']['model']);
         $this->assertSame(['type' => 'disabled'], $request['body']['thinking'], 'Flash no razona: thinking apagado.');
 
@@ -157,55 +157,41 @@ class Imagenes_con_deepseek_Test extends ImagenesInteligentesTestCase
     }
 
     /**
-     * 🔴 Sin clave de DeepSeek (la producción de hoy): la llamada es EXACTAMENTE la de antes.
+     * 🔴 Sin clave de DeepSeek (aunque haya una de Anthropic cargada de antes): la validación queda "sin evaluar" y NO sale
+     * ningún pedido a la IA, a ningún proveedor. Misión producto-sin-anthropic (8/12/2026): antes caía a Anthropic.
      *
      * @group imagenes-inteligentes
      * @test
      */
-    public function sin_clave_de_deepseek_la_validacion_es_la_de_siempre_en_anthropic()
+    public function sin_clave_de_deepseek_la_validacion_no_llama_a_nadie()
     {
-        config(['services.deepseek.api_key' => null]);
+        config(['services.deepseek.api_key' => null, 'services.anthropic.api_key' => 'ANTHROPIC-DE-PRUEBA']);
 
         list($run, $articulo) = $this->un_articulo_con_candidata();
 
         $this->procesar($run, $articulo);
 
-        $this->assertCount(1, $this->requests_ia);
-
-        $request = $this->requests_ia[0];
-
-        $this->assertSame('https://api.anthropic.com/v1/messages', $request['url']);
-        $this->assertSame(['ANTHROPIC-DE-PRUEBA'], $request['headers']['x-api-key']);
-        $this->assertSame('claude-haiku-legado-test', $request['body']['model'], 'El modelo legado de la tarea, no el Haiku del catálogo.');
-        $this->assertArrayNotHasKey('thinking', $request['body'], 'A Anthropic no se le manda ninguna clave thinking.');
-        $this->assertSame(1500, $request['body']['max_tokens']);
-
-        $consulta = ImageServiceCall::where('run_id', $run->id)->where('tipo', ImageServiceCall::TIPO_VALIDACION_IA)->first();
-
-        $this->assertSame('anthropic', $consulta->proveedor);
-        $this->assertSame('anthropic', AiTokenUsage::where('user_id', $this->owner->id)->where('proceso', 'validacion_imagen_articulo')->first()->proveedor);
+        $this->assertCount(0, $this->requests_ia, 'Sin la clave de DeepSeek no se le pregunta a ninguna IA.');
+        $this->assertSame(0, AiTokenUsage::where('user_id', $this->owner->id)->where('proceso', 'validacion_imagen_articulo')->count());
     }
 
     /**
-     * Elegir Claude Sonnet para imágenes, con las dos claves: va a Anthropic con el Sonnet del
-     * catálogo (no con el legado, que es solo para el fallback).
+     * Un cliente con `claude_sonnet` guardado para imágenes (opción vieja): se normaliza a DeepSeek Flash y corre ahí
+     * (el único DeepSeek con visión). Nunca sale un pedido a Anthropic.
      *
      * @group imagenes-inteligentes
      * @test
      */
-    public function eligiendo_claude_sonnet_va_a_anthropic_con_el_modelo_del_catalogo()
+    public function con_claude_sonnet_guardado_la_validacion_corre_deepseek_flash()
     {
-        config(['services.anthropic.model_equilibrado' => 'claude-sonnet-catalogo-test']);
-
-        $this->owner->ia_modelo_imagenes = 'claude_sonnet';
-        $this->owner->save();
+        \Illuminate\Support\Facades\DB::table('users')->where('id', $this->owner->id)->update(['ia_modelo_imagenes' => 'claude_sonnet']);
 
         list($run, $articulo) = $this->un_articulo_con_candidata();
 
         $this->procesar($run, $articulo);
 
-        $this->assertSame('https://api.anthropic.com/v1/messages', $this->requests_ia[0]['url']);
-        $this->assertSame('claude-sonnet-catalogo-test', $this->requests_ia[0]['body']['model']);
+        $this->assertSame('https://api.deepseek.com/anthropic/v1/messages', $this->requests_ia[0]['url']);
+        $this->assertSame('deepseek-flash-test', $this->requests_ia[0]['body']['model']);
     }
 
     /**
@@ -403,10 +389,8 @@ class Imagenes_con_deepseek_Test extends ImagenesInteligentesTestCase
      */
     public function con_el_id_de_un_empleado_el_modelo_es_el_que_eligio_el_dueno()
     {
-        config(['services.anthropic.model_equilibrado' => 'claude-sonnet-del-dueno-test']);
-
-        $this->owner->ia_modelo_imagenes = 'claude_sonnet';
-        $this->owner->save();
+        /* El dueño tiene guardada la opción VIEJA claude_sonnet: se normaliza a DeepSeek Flash. */
+        \Illuminate\Support\Facades\DB::table('users')->where('id', $this->owner->id)->update(['ia_modelo_imagenes' => 'claude_sonnet']);
 
         $empleado = \App\Models\User::create([
             'name'     => 'Empleado imágenes M3',
@@ -433,8 +417,8 @@ class Imagenes_con_deepseek_Test extends ImagenesInteligentesTestCase
 
         (new ArticleImageValidationService())->validate($this->png(300, 300, 'rojo'), $articulo, $empleado->id);
 
-        $this->assertSame('https://api.anthropic.com/v1/messages', $this->requests_ia[0]['url']);
-        $this->assertSame('claude-sonnet-del-dueno-test', $this->requests_ia[0]['body']['model'], 'El modelo sale de la fila del DUEÑO, no del empleado.');
+        $this->assertSame('https://api.deepseek.com/anthropic/v1/messages', $this->requests_ia[0]['url']);
+        $this->assertSame('deepseek-flash-test', $this->requests_ia[0]['body']['model'], 'El modelo sale de la fila del DUEÑO, no del empleado.');
     }
 
     /**

@@ -65,7 +65,7 @@ class Envio_simulado_Demo_setup_Test extends TestCase
     {
         parent::setUp();
 
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         config(['services.openai.api_key' => null]);
         config(['broadcasting.default' => 'null']);
 

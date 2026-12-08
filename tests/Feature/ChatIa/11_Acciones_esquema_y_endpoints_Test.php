@@ -56,7 +56,7 @@ class Acciones_esquema_y_endpoints_Test extends TestCase
         parent::setUp();
 
         // 🔴 Nunca la clave real del .env.testing: los tests jamás salen a la red.
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
 
         $this->comercio = User::create([
             'name'         => 'Comercio acciones P11',

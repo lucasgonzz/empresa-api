@@ -68,7 +68,7 @@ class U233_Cambios_en_presupuesto_Test extends EmpresaTestCase
         parent::setUp();
 
         // 🔴 Nunca la clave real del .env.testing: este archivo no sale a la red.
-        config(['services.anthropic.api_key' => 'clave-de-prueba-u233']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba-u233']);
 
         $this->dueno = User::where('email', TestingFerreteriaSeeder::USER_EMAIL)->first();
 

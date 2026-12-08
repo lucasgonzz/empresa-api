@@ -72,8 +72,8 @@ class U234_Maridaje_sugerido_por_cepa_Test extends TestCase
 
         $this->owner = User::create(['name' => 'Maridaje vinos', 'email' => uniqid('maridaje') . '@test.local', 'password' => 'sin-uso']);
 
-        config(['app.USER_ID' => $this->owner->id, 'services.anthropic.api_key' => 'falsa',
-            'services.anthropic.base_url' => 'https://api.anthropic.com', 'services.serper.api_key' => '',
+        config(['app.USER_ID' => $this->owner->id, 'services.deepseek.api_key' => 'falsa',
+            'services.deepseek.base_url' => 'https://api.deepseek.com', 'services.serper.api_key' => '',
             'services.asistente_ia.busqueda_codigo_barras.tope_diario_defecto' => 30]);
 
         $extension = ExtencionEmpresa::where('slug', 'agentes_ia')->first();
@@ -118,7 +118,7 @@ class U234_Maridaje_sugerido_por_cepa_Test extends TestCase
     protected function http()
     {
         Http::fake(function ($request) {
-            if ($request->url() === 'https://api.anthropic.com/v1/messages') {
+            if ($request->url() === 'https://api.deepseek.com/anthropic/v1/messages') {
                 if (isset($request['tools'])) {
                     return Http::response(['model' => 'haiku-test', 'stop_reason' => 'end_turn', 'usage' => ['input_tokens' => 20, 'output_tokens' => 10],
                         'content' => [['type' => 'web_search_tool_result', 'content' => [['type' => 'web_search_result', 'url' => self::URL]]],

@@ -58,7 +58,6 @@ class P140_Una_sola_confirmacion_y_texto_limpio_Test extends TestCase
         parent::setUp();
 
         config([
-            'services.anthropic.api_key'       => 'clave-anthropic-de-prueba-p113',
             'services.deepseek.api_key'        => 'clave-deepseek-de-prueba-p113',
             'services.deepseek.model'          => 'deepseek-general-p113',
             'services.deepseek.model_agil'     => 'deepseek-flash-p113',

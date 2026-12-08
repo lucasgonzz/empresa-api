@@ -50,7 +50,7 @@ class U210_Pedido_de_la_tienda_por_numero_Test extends EmpresaTestCase
     {
         parent::setUp();
 
-        config(['services.anthropic.api_key' => 'clave-de-prueba-u210']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba-u210']);
 
         $this->dueno = User::where('email', TestingFerreteriaSeeder::USER_EMAIL)->first();
         $this->confianza_original = $this->dueno->agente_confianza;

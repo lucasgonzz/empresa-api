@@ -924,7 +924,7 @@ class Alta_y_edicion_de_empleado_Test extends EmpresaTestCase
     protected function preparar_asistente()
     {
         // 🔴 Nunca la clave real del .env.testing.
-        config(['services.anthropic.api_key' => 'clave-de-prueba-empleados-3']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba-empleados-3']);
 
         $this->dar_extension('agentes_ia');
         $this->dar_extension(PropuestaPermisoEmpleadoIaHelper::EXTENSION);

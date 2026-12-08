@@ -61,7 +61,6 @@ class U243_Faltantes_con_alcance_y_aviso_parcial_Test extends TestCase
         parent::setUp();
 
         config([
-            'services.anthropic.api_key'       => 'clave-anthropic-de-prueba-u243',
             'services.deepseek.api_key'        => 'clave-deepseek-de-prueba-u243',
             'services.deepseek.model'          => 'deepseek-general-u243',
             'services.deepseek.model_agil'     => 'deepseek-flash-u243',

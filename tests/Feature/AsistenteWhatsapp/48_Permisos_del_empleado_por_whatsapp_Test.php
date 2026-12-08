@@ -71,7 +71,7 @@ class Permisos_del_empleado_por_whatsapp_Test extends AsistenteWhatsappTestCase
         $this->dar_extension('budgets');
 
         // 🔴 Nunca la clave real: ningún test de este archivo llama al modelo.
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
 
         /*
          * Un test recorre muchas herramientas en el mismo minuto y por la misma persona: el cupo de

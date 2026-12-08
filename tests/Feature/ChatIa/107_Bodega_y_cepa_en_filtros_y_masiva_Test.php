@@ -77,7 +77,7 @@ class Bodega_y_cepa_en_filtros_y_masiva_Test extends TestCase
     {
         parent::setUp();
 
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
 
         $this->comercio = User::create([
             'name'             => 'Truvari P107',

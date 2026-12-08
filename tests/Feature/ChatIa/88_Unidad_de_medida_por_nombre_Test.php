@@ -49,7 +49,7 @@ class Unidad_de_medida_por_nombre_Test extends TestCase
     {
         parent::setUp();
 
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
 
         // Las mismas que siembra UnidadMedidaSeeder.
         foreach (['Unidad', 'Gramo', 'Kilo', 'Litro', 'Centimetro', 'Metro', 'Rollo', 'Par'] as $nombre) {

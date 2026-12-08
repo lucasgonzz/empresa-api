@@ -127,11 +127,11 @@ class HojaElegidaEnImportacionTest extends ImportTestCase
      */
     protected function analizar($archivo, array $extra = [])
     {
-        config(['services.anthropic.api_key' => 'fake-key']);
+        config(['services.deepseek.api_key' => 'fake-key']);
 
         /* Nunca sale a internet: intercepta el POST que hace call_claude(). */
         Http::fake([
-            'api.anthropic.com/*' => Http::response($this->respuesta_claude(), 200),
+            'api.deepseek.com/*' => Http::response($this->respuesta_claude(), 200),
         ]);
 
         $data = array_merge(

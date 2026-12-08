@@ -44,7 +44,7 @@ class Tools_de_lectura_Test extends TestCase
     {
         parent::setUp();
 
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
 
         $this->comercio = User::create([
             'name'         => 'Comercio tools B',

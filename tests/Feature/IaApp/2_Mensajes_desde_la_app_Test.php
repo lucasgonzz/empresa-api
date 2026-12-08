@@ -322,12 +322,18 @@ class Mensajes_desde_la_app_Test extends IaAppTestCase
 
         $this->assertCount(1, $respuesta->json('user_message.imagenes'));
 
-        $vision = $this->pedidos_a('api.anthropic.com');
+        /* Misión producto-sin-anthropic: la foto la lee DeepSeek Flash (la transcripción, sin herramientas) y el turno va aparte (con herramientas). */
+        $pedidos = $this->pedidos_a('api.deepseek.com');
+        $vision  = array_values(array_filter($pedidos, function ($pedido) {
+            return ! isset($pedido['body']['tools']);
+        }));
         $this->assertCount(1, $vision);
-        $this->assertSame('claude-haiku-4-5-20251001', $vision[0]['body']['model']);
+        $this->assertSame(config('services.deepseek.model_vision'), $vision[0]['body']['model']);
         $this->assertStringContainsString('"type":"image"', json_encode($vision[0]['body']['messages']));
 
-        $chat = $this->pedidos_a('api.deepseek.com');
+        $chat = array_values(array_filter($pedidos, function ($pedido) {
+            return isset($pedido['body']['tools']);
+        }));
         $this->assertCount(1, $chat);
         $this->assertStringNotContainsString('"type":"image"', json_encode($chat[0]['body']['messages']));
     }

@@ -53,7 +53,7 @@ class Otros_procesos_registran_su_avance_Test extends EmpresaTestCase
 
         // Sin clave de Anthropic el cierre de la sugerencia no encola el resumen IA (mismo
         // criterio que tests/Feature/SugerenciasStock/4_Prioridad_cobertura_Test).
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
     }
 
     /**

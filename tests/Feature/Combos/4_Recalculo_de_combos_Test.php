@@ -378,7 +378,7 @@ class Recalculo_de_combos_Test extends ComboCalculadoTestCase
     {
         $this->dejar_el_combo_viejo();
 
-        config(['services.anthropic.api_key' => null, 'services.openai.api_key' => null, 'broadcasting.default' => 'null']);
+        config(['services.deepseek.api_key' => null, 'services.openai.api_key' => null, 'broadcasting.default' => 'null']);
 
         Http::fake(['*' => Http::response([], 200)]);
         Queue::fake();

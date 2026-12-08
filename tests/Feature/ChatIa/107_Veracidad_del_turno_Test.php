@@ -64,7 +64,6 @@ class Veracidad_del_turno_Test extends TestCase
         parent::setUp();
 
         config([
-            'services.anthropic.api_key'       => 'clave-anthropic-de-prueba-p107',
             'services.deepseek.api_key'        => 'clave-deepseek-de-prueba-p107',
             'services.deepseek.model'          => 'deepseek-general-p107',
             'services.deepseek.model_agil'     => 'deepseek-flash-p107',

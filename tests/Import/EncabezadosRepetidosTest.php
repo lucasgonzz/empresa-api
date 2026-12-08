@@ -284,7 +284,6 @@ class EncabezadosRepetidosTest extends ImportTestCase
     public function test_la_recomendacion_recalcula_con_el_mapeo_que_corrigio_el_usuario()
     {
         config([
-            'services.anthropic.api_key' => 'clave-anthropic-de-prueba',
             'services.deepseek.api_key'  => 'clave-deepseek-de-prueba',
         ]);
 
@@ -621,7 +620,6 @@ class EncabezadosRepetidosTest extends ImportTestCase
     public function test_la_corrida_en_segundo_plano_expone_las_filas_ignoradas()
     {
         config([
-            'services.anthropic.api_key' => 'clave-anthropic-de-prueba',
             'services.deepseek.api_key'  => 'clave-deepseek-de-prueba',
         ]);
 

@@ -1108,7 +1108,7 @@ class Borrar_orden_de_produccion_Test extends EmpresaTestCase
         $antes = $this->foto($orden);
 
         // 🔴 Nunca la clave real del .env.testing: este test no sale a la red.
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
 
         $dueno = $this->usuario();
 

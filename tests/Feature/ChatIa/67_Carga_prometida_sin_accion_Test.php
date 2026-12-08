@@ -165,7 +165,6 @@ class Carga_prometida_sin_accion_Test extends TestCase
         parent::setUp();
 
         config([
-            'services.anthropic.api_key'        => 'clave-anthropic-de-prueba-p67',
             'services.deepseek.api_key'         => 'clave-deepseek-de-prueba-p67',
             'services.deepseek.model'           => 'deepseek-general-p67',
             'services.deepseek.model_agil'      => 'deepseek-flash-p67',

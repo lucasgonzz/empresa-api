@@ -91,7 +91,7 @@ class Foto_del_producto_Test extends TestCase
     {
         parent::setUp();
 
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         config(['services.openai.api_key' => null]);
         config(['broadcasting.default' => 'null']);
 
@@ -151,7 +151,7 @@ class Foto_del_producto_Test extends TestCase
     {
         Http::fake([
             'api.openai.com/*' => Http::response(['data' => [['embedding' => [1.0, 0.0, 0.0]]]], 200),
-            'api.anthropic.com/*' => function () {
+            'api.deepseek.com/*' => function () {
                 return Http::response([
                     'model'   => 'claude-de-prueba',
                     'content' => [['type' => 'text', 'text' => $this->texto_de_la_ia]],
@@ -229,7 +229,7 @@ class Foto_del_producto_Test extends TestCase
      */
     protected function correr_job(WhatsappChat $chat)
     {
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
 
         (new GenerateWhatsappAiReplyJob((int) $chat->id, 1))->handle(app(WhatsappAgentScheduler::class));
     }
@@ -507,7 +507,7 @@ class Foto_del_producto_Test extends TestCase
         $this->articulo();
         $chat = $this->chat_con_entrante();
 
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         $this->actingAs($this->empleado, 'web');
 
         $response = $this->postJson('api/whatsapp-chats/' . $chat->id . '/suggest');
@@ -542,7 +542,7 @@ class Foto_del_producto_Test extends TestCase
         $this->articulo();
         $chat = $this->chat_con_entrante();
 
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
 
         $texto = (new WhatsappBotAiService())->generate_response($chat, $this->config);
 

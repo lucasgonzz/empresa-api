@@ -58,7 +58,6 @@ class U269_Permisos_de_empleados_Test extends EmpresaTestCase
         parent::setUp();
 
         config([
-            'services.anthropic.api_key' => null,
             'services.deepseek.api_key'  => 'clave-deepseek-de-prueba-u269',
             'broadcasting.default'       => 'null',
         ]);

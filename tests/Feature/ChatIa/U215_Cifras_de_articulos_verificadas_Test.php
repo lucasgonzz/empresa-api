@@ -41,7 +41,6 @@ class U215_Cifras_de_articulos_verificadas_Test extends TestCase
         parent::setUp();
 
         config([
-            'services.anthropic.api_key'       => 'clave-anthropic-de-prueba-u215',
             'services.deepseek.api_key'        => 'clave-deepseek-de-prueba-u215',
             'services.deepseek.model'          => 'deepseek-general-u215',
             'services.deepseek.model_agil'     => 'deepseek-flash-u215',

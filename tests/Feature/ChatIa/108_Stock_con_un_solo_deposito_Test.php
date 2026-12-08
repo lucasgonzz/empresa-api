@@ -46,7 +46,7 @@ class Stock_con_un_solo_deposito_Test extends EmpresaTestCase
     {
         parent::setUp();
 
-        config(['services.anthropic.api_key' => 'clave-de-prueba-p108']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba-p108']);
 
         $this->dueno = User::where('email', TestingFerreteriaSeeder::USER_EMAIL)->first();
         $this->confianza_original = $this->dueno->agente_confianza;

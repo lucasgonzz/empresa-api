@@ -85,7 +85,7 @@ class Registro_de_consultas_Test extends ImagenesInteligentesTestCase
         $this->assertSame((int) $item->id, $ia->item_id);
         $this->assertSame((int) $articulo->id, $ia->article_id);
         $this->assertSame(ImageServiceCall::ORIGEN_ASIGNACION, $ia->origen);
-        $this->assertSame('anthropic', $ia->proveedor);
+        $this->assertSame('deepseek', $ia->proveedor);
         $this->assertSame(self::MODELO_FALSO, $ia->modelo, 'El modelo que devolvió Anthropic (el que tiene precio).');
         $this->assertSame('codigo_de_barras', $ia->criterio, 'De qué búsqueda salieron las candidatas.');
         $this->assertSame(self::CODIGO_REAL, $ia->consulta);
@@ -173,7 +173,7 @@ class Registro_de_consultas_Test extends ImagenesInteligentesTestCase
                 return Http::response(['error' => ['code' => 403, 'message' => 'Requests from referer <empty> are blocked.']], 403);
             }
 
-            if (strpos($request->url(), 'api.anthropic.com') !== false) {
+            if (strpos($request->url(), 'api.deepseek.com') !== false) {
                 return $test->respuesta_de_ia($request, ['rojo' => $test->veredicto_publico('si', 'high')]);
             }
 
@@ -277,7 +277,7 @@ class Registro_de_consultas_Test extends ImagenesInteligentesTestCase
 
         $this->assertSame(ImageServiceCall::ORIGEN_VALIDACION_INDIVIDUAL, $fila->origen);
         $this->assertSame(ImageServiceCall::TIPO_VALIDACION_IA, $fila->tipo);
-        $this->assertSame('anthropic', $fila->proveedor);
+        $this->assertSame('deepseek', $fila->proveedor);
         $this->assertSame(self::MODELO_FALSO, $fila->modelo);
         $this->assertNull($fila->run_id);
         $this->assertNull($fila->item_id);
@@ -502,7 +502,7 @@ class Registro_de_consultas_Test extends ImagenesInteligentesTestCase
         Http::swap(new \Tests\Fakes\HttpFactorySinSalida(app('events')));
 
         Http::fake(function ($request) use ($estado) {
-            if (strpos($request->url(), 'api.anthropic.com') === false) {
+            if (strpos($request->url(), 'api.deepseek.com') === false) {
                 return Http::response('no encontrada', 404, ['Content-Type' => 'text/plain']);
             }
 

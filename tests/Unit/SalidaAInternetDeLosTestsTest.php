@@ -354,7 +354,7 @@ class SalidaAInternetDeLosTestsTest extends TestCase
         }
 
         $this->assertSame('', trim((string) config('services.serper.api_key')));
-        $this->assertNotSame('', trim((string) config('services.anthropic.api_key')), 'La clave de Anthropic de los tests tiene que estar presente (de mentira) para que el código siga por el camino "con clave".');
+        $this->assertNotSame('', trim((string) config('services.deepseek.api_key')), 'La clave de DeepSeek de los tests tiene que estar presente (de mentira) para que el código siga por el camino "con clave".');
     }
 
     /**

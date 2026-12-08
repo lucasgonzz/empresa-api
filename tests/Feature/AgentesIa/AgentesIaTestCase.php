@@ -44,7 +44,6 @@ abstract class AgentesIaTestCase extends EmpresaTestCase
         Notification::fake();
 
         config([
-            'services.anthropic.api_key' => null,
             'services.openai.api_key'    => null,
             'services.deepseek.api_key'  => null,
             'broadcasting.default'       => 'null',

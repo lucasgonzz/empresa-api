@@ -84,7 +84,7 @@ class Regla_de_envio_del_comercio_Test extends TestCase
     {
         parent::setUp();
 
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         config(['services.openai.api_key' => null]);
         config(['broadcasting.default' => 'null']);
 
@@ -129,7 +129,7 @@ class Regla_de_envio_del_comercio_Test extends TestCase
     {
         Http::fake([
             'api.openai.com/*'    => Http::response(['data' => [['embedding' => [1.0, 0.0, 0.0]]]], 200),
-            'api.anthropic.com/*' => function ($request) {
+            'api.deepseek.com/*' => function ($request) {
                 $this->payloads_ia[] = $request->data();
 
                 return Http::response([
@@ -141,7 +141,7 @@ class Regla_de_envio_del_comercio_Test extends TestCase
             '*' => Http::response([], 200),
         ]);
 
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
     }
 
     /**

@@ -44,7 +44,7 @@ class U217_Stock_en_cajas_dice_la_equivalencia_Test extends EmpresaTestCase
     {
         parent::setUp();
 
-        config(['services.anthropic.api_key' => 'clave-de-prueba-u217']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba-u217']);
 
         $this->dueno = User::where('email', TestingFerreteriaSeeder::USER_EMAIL)->first();
         $this->confianza_original = $this->dueno->agente_confianza;

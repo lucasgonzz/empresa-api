@@ -45,7 +45,6 @@ class U231_Guarda_de_cifras_sin_jerga_Test extends TestCase
         parent::setUp();
 
         config([
-            'services.anthropic.api_key'       => 'clave-anthropic-de-prueba-u231',
             'services.deepseek.api_key'        => 'clave-deepseek-de-prueba-u231',
             'services.deepseek.model'          => 'deepseek-general-u231',
             'services.deepseek.model_agil'     => 'deepseek-flash-u231',

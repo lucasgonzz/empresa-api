@@ -60,7 +60,6 @@ class U229_Venta_registrada_tras_oferta_de_cobrar_Test extends EmpresaTestCase
         parent::setUp();
 
         config([
-            'services.anthropic.api_key'       => 'clave-anthropic-de-prueba-u229',
             'services.deepseek.api_key'        => 'clave-deepseek-de-prueba-u229',
             'services.deepseek.model'          => 'deepseek-general-u229',
             'services.deepseek.model_agil'     => 'deepseek-flash-u229',

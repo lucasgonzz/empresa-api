@@ -33,7 +33,7 @@ class Unificar_bancos_por_ia_Test extends ChequesTestCase
         parent::setUp();
 
         // 🔴 Nunca la clave real del .env.testing: este archivo no sale a la red.
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
 
         $extencion = ExtencionEmpresa::where('slug', 'agentes_ia')->first();
 

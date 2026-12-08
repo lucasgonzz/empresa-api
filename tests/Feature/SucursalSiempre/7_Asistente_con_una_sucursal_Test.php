@@ -39,7 +39,7 @@ class Asistente_con_una_sucursal_Test extends EmpresaTestCase
     {
         parent::setUp();
 
-        config(['services.anthropic.api_key' => 'clave-de-prueba-sucursal-siempre']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba-sucursal-siempre']);
 
         $this->dueno = User::where('email', TestingFerreteriaSeeder::USER_EMAIL)->first();
 

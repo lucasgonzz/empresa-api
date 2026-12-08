@@ -43,11 +43,10 @@ class Admin_sync_modelos_ia_Test extends TestCase
         config([
             'services.admin_api.api_key'           => self::CLAVE,
             'services.admin_api.require_api_key'   => false,
-            'services.anthropic.api_key'           => 'clave-anthropic-de-prueba',
-            'services.anthropic.model'             => 'claude-general-legado-test',
-            'services.anthropic.model_agil'        => 'claude-haiku-test',
-            'services.anthropic.model_equilibrado' => 'claude-sonnet-test',
-            'services.anthropic.model_profundo'    => 'claude-opus-test',
+            'services.deepseek.model'             => 'claude-general-legado-test',
+            'services.deepseek.model_agil'        => 'claude-haiku-test',
+            'services.deepseek.model' => 'claude-sonnet-test',
+            'services.deepseek.model_profundo'    => 'claude-opus-test',
             'services.deepseek.api_key'            => 'clave-deepseek-de-prueba',
             'services.deepseek.model_agil'         => 'deepseek-flash-test',
             'services.deepseek.model_profundo'     => 'deepseek-pro-test',
@@ -85,7 +84,7 @@ class Admin_sync_modelos_ia_Test extends TestCase
 
         $r->assertStatus(200)
           ->assertJsonPath('ok', true)
-          ->assertJsonCount(5, 'opciones')
+          ->assertJsonCount(2, 'opciones')
           ->assertJsonPath('opciones.0.id', 'deepseek_flash')
           ->assertJsonPath('opciones.0.proveedor', 'deepseek')
           ->assertJsonPath('opciones.0.nombre', 'DeepSeek Flash')
@@ -105,17 +104,17 @@ class Admin_sync_modelos_ia_Test extends TestCase
           ->assertJsonPath('tareas.excel.efectiva.fallback', false);
 
         $this->assertNotContains('deepseek_pro', $r->json('tareas.imagenes.opciones_validas'));
-        $this->assertCount(5, $r->json('tareas.whatsapp.opciones_validas'));
+        $this->assertCount(2, $r->json('tareas.whatsapp.opciones_validas'));
     }
 
     /**
-     * Sin clave de DeepSeek: lo elegido sigue siendo DeepSeek y lo efectivo es el legado de Anthropic
-     * (opcion null, el id real del modelo, fallback true). `disponible` de DeepSeek en false.
+     * Sin clave de DeepSeek: lo elegido sigue siendo DeepSeek y NO corre nada (`efectiva` null en cada tarea): ya no hay
+     * Claude al que caer (misión producto-sin-anthropic, 8/12/2026). `disponible` de DeepSeek en false.
      *
      * @group admin-sync
      * @test
      */
-    public function sin_clave_de_deepseek_el_payload_muestra_el_fallback_legado()
+    public function sin_clave_de_deepseek_el_payload_muestra_efectiva_null()
     {
         config(['services.deepseek.api_key' => null]);
 
@@ -123,18 +122,14 @@ class Admin_sync_modelos_ia_Test extends TestCase
 
         $r->assertStatus(200)
           ->assertJsonPath('opciones.0.disponible', false)
-          ->assertJsonPath('opciones.2.disponible', true)
           ->assertJsonPath('tareas.whatsapp.opcion', 'deepseek_flash')
-          ->assertJsonPath('tareas.whatsapp.efectiva.opcion', null)
-          ->assertJsonPath('tareas.whatsapp.efectiva.proveedor', 'anthropic')
-          ->assertJsonPath('tareas.whatsapp.efectiva.modelo', 'claude-general-legado-test')
-          ->assertJsonPath('tareas.whatsapp.efectiva.fallback', true)
-          ->assertJsonPath('tareas.imagenes.efectiva.modelo', 'claude-haiku-legado-imagenes-test')
-          ->assertJsonPath('tareas.excel.efectiva.modelo', 'claude-sonnet-legado-excel-test')
+          ->assertJsonPath('tareas.whatsapp.efectiva', null)
+          ->assertJsonPath('tareas.imagenes.efectiva', null)
+          ->assertJsonPath('tareas.excel.efectiva', null)
           ->assertJsonPath('tareas.asistente.efectiva', null);
 
-        /* Sin ninguna clave, efectiva es null. */
-        config(['services.anthropic.api_key' => null]);
+        /* Con una clave de Anthropic cargada de antes tampoco: no se lee. */
+        config(['services.anthropic.api_key' => 'clave-anthropic-de-prueba']);
 
         $this->getJson('api/admin-sync/modelos-ia', $this->headers())
              ->assertStatus(200)
@@ -206,16 +201,16 @@ class Admin_sync_modelos_ia_Test extends TestCase
           ->assertJsonPath('tareas.asistente.opcion', 'deepseek_pro')
           ->assertJsonPath('tareas.asistente.efectiva.modelo', 'deepseek-pro-test')
           ->assertJsonPath('tareas.whatsapp.opcion', 'deepseek_pro')
-          ->assertJsonPath('tareas.imagenes.opcion', 'claude_haiku')
-          ->assertJsonPath('tareas.imagenes.efectiva.modelo', 'claude-haiku-test')
-          ->assertJsonPath('tareas.excel.opcion', 'claude_sonnet');
+          ->assertJsonPath('tareas.imagenes.opcion', 'deepseek_flash')
+          ->assertJsonPath('tareas.imagenes.efectiva.modelo', 'deepseek-flash-test')
+          ->assertJsonPath('tareas.excel.opcion', 'deepseek_flash');
 
         $fresco = $this->comercio->fresh();
 
         $this->assertSame('deepseek', (string) $fresco->agente_proveedor, 'El asistente se guarda en las columnas del modal.');
         $this->assertSame('profundo', (string) $fresco->agente_pensamiento);
         $this->assertSame('deepseek_pro', (string) $fresco->ia_modelo_whatsapp);
-        $this->assertSame('claude_haiku', (string) $fresco->ia_modelo_imagenes);
+        $this->assertSame('deepseek_flash', (string) $fresco->ia_modelo_imagenes, 'La opción vieja se guarda ya normalizada.');
         $this->assertSame('claude_sonnet', (string) $fresco->ia_modelo_excel, 'Lo que no vino no se toca.');
     }
 
@@ -250,13 +245,13 @@ class Admin_sync_modelos_ia_Test extends TestCase
     }
 
     /**
-     * Se puede dejar elegida una opción de un proveedor SIN clave (el admin la deja lista antes de
-     * cargarla): 200, y el payload muestra que corre el fallback.
+     * Se puede dejar elegida una opción aunque la instalación NO tenga la clave de DeepSeek (el admin la deja lista antes de
+     * cargarla): 200, y el payload muestra que la tarea queda sin configurar (`efectiva` null).
      *
      * @group admin-sync
      * @test
      */
-    public function se_acepta_una_opcion_de_un_proveedor_sin_clave_y_se_ve_el_fallback()
+    public function se_acepta_una_opcion_sin_clave_en_la_instalacion_y_la_tarea_queda_sin_configurar()
     {
         config(['services.deepseek.api_key' => null]);
 
@@ -266,8 +261,7 @@ class Admin_sync_modelos_ia_Test extends TestCase
         $this->putJson('api/admin-sync/modelos-ia', ['whatsapp' => 'deepseek_flash', 'asistente' => 'deepseek_pro'], $this->headers())
              ->assertStatus(200)
              ->assertJsonPath('tareas.whatsapp.opcion', 'deepseek_flash')
-             ->assertJsonPath('tareas.whatsapp.efectiva.proveedor', 'anthropic')
-             ->assertJsonPath('tareas.whatsapp.efectiva.fallback', true)
+             ->assertJsonPath('tareas.whatsapp.efectiva', null)
              ->assertJsonPath('tareas.asistente.opcion', 'deepseek_pro');
 
         $this->assertSame('deepseek_flash', (string) $this->comercio->fresh()->ia_modelo_whatsapp);

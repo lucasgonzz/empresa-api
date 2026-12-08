@@ -170,7 +170,7 @@ class Vigia_de_turnos_colgados_Test extends AsistenteWhatsappTestCase
      */
     public function un_job_revivido_despues_del_vigia_no_corre_el_turno_viejo()
     {
-        config(['services.anthropic.api_key' => 'clave-anthropic-de-prueba-e1r']);
+        config(['services.deepseek.api_key' => 'clave-anthropic-de-prueba-e1r']);
         Http::fake();
 
         list(, , $assistant) = $this->colgado(240);

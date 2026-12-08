@@ -233,7 +233,6 @@ Al confirmarlas quedan los 20 códigos de proveedor sin el cero adelante, listos
         parent::setUp();
 
         config([
-            'services.anthropic.api_key'       => 'clave-anthropic-de-prueba-u225',
             'services.deepseek.api_key'        => 'clave-deepseek-de-prueba-u225',
             'services.deepseek.model'          => 'deepseek-general-u225',
             'services.deepseek.model_agil'     => 'deepseek-flash-u225',

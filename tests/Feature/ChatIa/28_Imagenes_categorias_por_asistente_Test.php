@@ -62,7 +62,7 @@ class Imagenes_categorias_por_asistente_Test extends TestCase
         $this->inicio = time() - 1;
 
         // Con clave (falsa): las validaciones salen a Http, que está falseado en cada test.
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         config(['services.article_image_validation.enabled' => true]);
         config(['services.article_image_validation.max_calls_batch' => 300]);
 
@@ -247,7 +247,7 @@ class Imagenes_categorias_por_asistente_Test extends TestCase
                 ], 200);
             }
 
-            if (strpos($url, 'api.anthropic.com') !== false) {
+            if (strpos($url, 'api.deepseek.com') !== false) {
                 $veredicto = $veredicto_por_categoria[$this->categoria_preguntada($request)] ?? 'descartar';
 
                 if ($veredicto === 'caido') {
@@ -698,7 +698,7 @@ class Imagenes_categorias_por_asistente_Test extends TestCase
         $this->assertNull($bazar->fresh()->image_url, 'Un thumbnail de 120 px no puede terminar como imagen de la categoría.');
         $this->assertNull($ferreteria->fresh()->image_url);
         Http::assertNotSent(function ($request) {
-            return strpos($request->url(), 'api.anthropic.com') !== false;
+            return strpos($request->url(), 'api.deepseek.com') !== false;
         });
     }
 

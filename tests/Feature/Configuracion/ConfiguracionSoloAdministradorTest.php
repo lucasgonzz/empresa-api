@@ -49,7 +49,7 @@ class ConfiguracionSoloAdministradorTest extends TestCase
         parent::setUp();
 
         // Nada de esto debe salir a la red: ni IA ni correo ni colas.
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         Mail::fake();
         Queue::fake();
 

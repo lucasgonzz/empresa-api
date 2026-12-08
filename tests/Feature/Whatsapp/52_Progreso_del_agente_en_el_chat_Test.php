@@ -97,7 +97,7 @@ class Progreso_del_agente_en_el_chat_Test extends TestCase
         parent::setUp();
 
         // 🔴 Nunca las claves reales del .env.testing: cada test setea su fake si la necesita.
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         config(['services.openai.api_key' => null]);
         // WhatsappChatUpdated es ShouldBroadcastNow: sin esto los tests pegan en Pusher de verdad.
         config(['broadcasting.default' => 'null']);
@@ -299,12 +299,12 @@ class Progreso_del_agente_en_el_chat_Test extends TestCase
      */
     protected function fakes_de_red($en_el_pedido = null, $status = 200, $texto = 'Sí, tenemos tornillos de todas las medidas.')
     {
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         $this->llamadas_al_modelo = 0;
 
         Http::fake([
             'api.openai.com/*'    => Http::response(['data' => [['embedding' => [1.0, 0.0, 0.0]]]], 200),
-            'api.anthropic.com/*' => function ($request) use ($en_el_pedido, $status, $texto) {
+            'api.deepseek.com/*' => function ($request) use ($en_el_pedido, $status, $texto) {
                 $this->llamadas_al_modelo++;
 
                 $chat = DB::table('whatsapp_chats')->where('user_id', $this->comercio->id)->orderBy('id')->first();
@@ -672,6 +672,8 @@ class Progreso_del_agente_en_el_chat_Test extends TestCase
     public function respuesta_vacia_limpia_y_avisa()
     {
         $this->exigir_columnas_de_progreso();
+        /* Un modelo sin variante alternativa: con DeepSeek Flash un 500 manda UN segundo pedido de respaldo a Pro; este test mide un solo pedido. */
+        config(['services.deepseek.model_agil' => 'deepseek-sin-alternativa']);
         $this->fakes_de_red(null, 500);
         $chat = $this->crear_chat('semi_automatic');
         $this->entrante();
