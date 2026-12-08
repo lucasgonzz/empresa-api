@@ -41,6 +41,8 @@ class ProgresoIaHelper
         'consultar_faltantes'                       => 'Buscando lo que falta…',
         'consultar_historial_de_articulo'           => 'Revisando el historial del artículo…',
         'consultar_movimientos_de_stock'            => 'Revisando los movimientos del stock…',
+        'exportar_ventas_excel'                     => 'Armando el Excel de ventas…',
+        'consultar_permisos_de_empleados'           => 'Revisando los permisos de los empleados…',
         'proponer_cambios_en_presupuesto'           => 'Armando los cambios del presupuesto…',
         'consultar_clientes'                        => 'Buscando los clientes…',
         'consultar_movimientos_de_cuenta_corriente' => 'Revisando la cuenta corriente…',

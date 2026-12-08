@@ -8105,6 +8105,58 @@ CONFIRMACION;
                     );
                 },
             ],
+            /*
+             * Misión asistente-diario-20261208 (D6, I4), AL FINAL del registro por el prefijo del caché. San Blas (07/12): una
+             * empleada pidió el listado de 181 ventas y el asistente preguntó el formato, después el período y ofreció una tabla en
+             * el chat: no había un Excel de ventas. VentasEnExcelIaHelper lo arma en el servidor con las mismas ventas que el resumen
+             * y exige lo mismo que la pantalla de Ventas (dueño o administrador).
+             */
+            [
+                'name' => 'exportar_ventas_excel',
+                'description' => 'Arma un EXCEL (.xlsx) con las VENTAS de un período y devuelve un LINK para bajarlo. Las filas las lee el SISTEMA (las mismas ventas que consultar_resumen_de_ventas: número, fecha, cliente, sucursal, quién la cargó, total, si fue a cuenta corriente, si está facturada), hasta 5000. 🔴 Para "pasame el listado de ventas" de más de 30 va ESTA, directo y sin preguntar formato; nunca armes el listado a mano con exportar_excel. Pide desde y hasta (AAAA-MM-DD); si falta el período, preguntalo. Sólo el dueño o un administrador puede exportar: si no, contá el motivo tal cual. Pasá el link TAL CUAL; el total y la cantidad son los de la respuesta.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'desde' => ['type' => 'string', 'description' => 'Primer día, AAAA-MM-DD.'],
+                        'hasta' => ['type' => 'string', 'description' => 'Último día (inclusive), AAAA-MM-DD.'],
+                        'sucursal' => ['type' => 'string', 'description' => 'Opcional: sólo las ventas de esa sucursal, por su nombre.'],
+                        'cliente' => ['type' => 'string', 'description' => 'Opcional: sólo las ventas de ese cliente, por su nombre.'],
+                        'nombre_archivo' => ['type' => 'string', 'description' => 'Opcional: el nombre del archivo, sin la extensión.'],
+                    ],
+                    'required' => ['desde', 'hasta'],
+                ],
+                'handler' => function (array $input, $owner_id, $conversation = null, $assistant_message = null) {
+                    return \App\Http\Controllers\Helpers\asistente_ia\VentasEnExcelIaHelper::exportar(
+                        (int) $owner_id,
+                        ($conversation instanceof AiConversation) ? $conversation : null,
+                        ($assistant_message instanceof AiMessage) ? $assistant_message : null,
+                        $input
+                    );
+                },
+            ],
+            /*
+             * Misión asistente-diario-20261208 (D7, I5), AL FINAL del registro por el prefijo del caché. San Blas (07/12): el dueño
+             * preguntó qué podía ver cada empleado en ventas y el asistente no lo sabía (los permisos no se pueden leer con
+             * consultar_datos). Sólo el dueño: PermisosDeEmpleadosIaHelper lo exige él mismo.
+             */
+            [
+                'name' => 'consultar_permisos_de_empleados',
+                'description' => 'QUÉ PUEDE VER Y HACER CADA EMPLEADO del negocio, en lenguaje llano. Sin nombre: todos los empleados con si son administradores, qué ven en ventas (el listado, días anteriores, de qué sucursales y de quiénes) y cuántos permisos tienen. Con empleado (su nombre): además todos sus permisos agrupados por módulo. Usala para "¿qué puede ver Camilo en ventas?" o "¿quién ve las ventas de ayer?". Sólo se la contás al dueño. Nunca digas códigos internos: decí los nombres tal cual vienen.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'empleado' => ['type' => 'string', 'description' => 'Opcional: el nombre del empleado. Sin esto, todos.'],
+                    ],
+                    'required' => [],
+                ],
+                'handler' => function (array $input, $owner_id, $conversation = null) {
+                    return \App\Http\Controllers\Helpers\asistente_ia\PermisosDeEmpleadosIaHelper::consultar(
+                        (int) $owner_id,
+                        \App\Http\Controllers\Helpers\asistente_ia\ValorizacionDeStockIaHelper::persona($conversation),
+                        $input
+                    );
+                },
+            ],
         ];
     }
 
