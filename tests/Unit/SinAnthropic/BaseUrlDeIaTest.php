@@ -64,6 +64,9 @@ class BaseUrlDeIaTest extends TestCase
             'userinfo con deepseek'        => ['https://api.anthropic.com@api.deepseek.com/anthropic'],
             'query'                        => ['https://api.deepseek.com/anthropic?x=1'],
             'puerto cero'                  => ['https://api.deepseek.com:0'],
+            // Cambio de expectativa deliberado: la lista cerrada ya no admite host con punto final; es más estricto,
+            // no más laxo. Antes `https://api.deepseek.com./` pasaba (el host se normalizaba quitando el punto).
+            'host con punto final'         => ['https://api.deepseek.com./'],
         ];
     }
 
