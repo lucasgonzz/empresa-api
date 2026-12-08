@@ -39,6 +39,12 @@ class ProveedorIaHelper
     /** Los proveedores válidos: sólo DeepSeek. */
     const PROVEEDORES = [self::DEEPSEEK];
 
+    /**
+     * Valores de `proveedor` que un cliente VIEJO (ia-spa sin actualizar) todavía puede mandar por
+     * `PUT user/asistente-config`: se aceptan (200) y se IGNORAN; el asistente corre DeepSeek igual.
+     */
+    const PROVEEDORES_LEGADOS = ['anthropic'];
+
     /** Default del proveedor (coincide con el default de la columna `users.agente_proveedor`). */
     const PROVEEDOR_POR_DEFECTO = self::DEEPSEEK;
 

@@ -70,9 +70,9 @@ class AsistenteConfigController extends Controller
         $request->validate([
             'confianza'   => 'required|in:' . implode(',', self::CONFIANZAS),
             'pensamiento' => 'required|in:' . implode(',', self::PENSAMIENTOS),
-            // Compatibilidad con ia-spa viejo: puede mandar cualquier `proveedor` (incluso 'anthropic') y se IGNORA;
-            // DeepSeek es el único proveedor (misión producto-sin-anthropic, 8/12/2026).
-            'proveedor'   => 'nullable|string|max:40',
+            // Compatibilidad con ia-spa viejo: puede mandar `proveedor: 'anthropic'` (200, se IGNORA); DeepSeek es el
+            // único proveedor (misión producto-sin-anthropic, 8/12/2026). Un valor desconocido sigue dando 422.
+            'proveedor'   => 'nullable|in:' . implode(',', array_merge(ProveedorIaHelper::PROVEEDORES, ProveedorIaHelper::PROVEEDORES_LEGADOS)),
             'alta_bebidas' => 'sometimes|boolean',
         ]);
 
