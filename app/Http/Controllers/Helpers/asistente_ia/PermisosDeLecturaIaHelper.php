@@ -56,6 +56,8 @@ class PermisosDeLecturaIaHelper
         'consultar_stock_por_deposito'         => [['article.index'], 'artículos'],
         'consultar_faltantes'                  => [['article.index'], 'artículos'],
         'consultar_historial_de_articulo'      => [['article.index'], 'artículos'],
+        // Misión asistente-diario-20261208 (D1): los movimientos de stock de un artículo.
+        'consultar_movimientos_de_stock'       => [['article.index'], 'artículos'],
         'consultar_ofertas_activas'            => [['article.index'], 'artículos'],
         'mostrar_imagenes_de_articulos'        => [['article.index'], 'artículos'],
         'buscar_producto_por_codigo_de_barras' => [['article.index'], 'artículos'],

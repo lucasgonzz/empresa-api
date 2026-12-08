@@ -8050,6 +8050,50 @@ CONFIRMACION;
                     );
                 },
             ],
+            /*
+             * Misión asistente-diario-20261208 (D1, I1 + I10), AL FINAL del registro por el prefijo del caché.
+             * San Blas (07/12): el stock de un cemento fue 126, 103 y 241 y el asistente dijo «el dato anterior estaba mal»
+             * cuando lo que pasó fue un ingreso de 160; no tenía una herramienta de movimientos de stock y los sacaba de
+             * consultar_datos (20 filas, las más nuevas primero, sin saldo). MovimientosDeStockIaHelper arma el día en orden
+             * y con saldos que cierran.
+             */
+            [
+                'name' => 'consultar_movimientos_de_stock',
+                'description' => 'LOS MOVIMIENTOS DE STOCK DE UN ARTÍCULO en un período (por defecto hoy), en orden cronológico, cada uno con stock_antes, stock_despues, depósito, comprobante (venta N°…) y quién lo cargó, más el stock al inicio, ingresos, egresos y stock al final del período, y si cierra. Usala para "cuánto entró/salió", "por qué cambió el stock", "quién movió el stock" y cuando un stock no coincide con el que diste antes. Nunca uses consultar_datos para movimientos de stock. Si cierra es false, contá la diferencia tal cual.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'articulo_id' => [
+                            'type'        => 'integer',
+                            'description' => 'El id del artículo (el que devuelven las otras consultas).',
+                        ],
+                        'articulo' => [
+                            'type'        => 'string',
+                            'description' => 'Alternativa al id: el nombre o el código. Si encajan varios, la respuesta trae las opciones para elegir.',
+                        ],
+                        'desde' => [
+                            'type'        => 'string',
+                            'description' => 'Primer día, AAAA-MM-DD. Sin desde ni hasta: hoy.',
+                        ],
+                        'hasta' => [
+                            'type'        => 'string',
+                            'description' => 'Último día (inclusive), AAAA-MM-DD. Sin hasta: hoy.',
+                        ],
+                        'deposito' => [
+                            'type'        => 'string',
+                            'description' => 'Opcional: sólo los movimientos de ese depósito, por su nombre.',
+                        ],
+                    ],
+                    'required' => [],
+                ],
+                'handler' => function (array $input, $owner_id, $conversation = null) {
+                    return \App\Http\Controllers\Helpers\asistente_ia\MovimientosDeStockIaHelper::consultar(
+                        (int) $owner_id,
+                        \App\Http\Controllers\Helpers\asistente_ia\ValorizacionDeStockIaHelper::persona($conversation),
+                        $input
+                    );
+                },
+            ],
         ];
     }
 

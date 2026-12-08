@@ -497,7 +497,7 @@ class BusquedaPorPalabrasIaHelper
      * @param  string  $texto
      * @return string
      */
-    protected static function normalizar($texto)
+    public static function normalizar($texto)
     {
         $texto = strtr(mb_strtolower(trim((string) $texto)), [
             'á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u', 'ñ' => 'n',
