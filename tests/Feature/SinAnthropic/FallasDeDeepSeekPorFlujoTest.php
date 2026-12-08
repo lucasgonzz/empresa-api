@@ -13,8 +13,17 @@ use App\Models\ExtencionEmpresa;
 use App\Models\WhatsappBotConfig;
 use App\Models\WhatsappChat;
 use App\Models\WhatsappChatMessage;
+use App\Models\User;
+use App\Services\ActividadDeClientes\ResumenIaActividadService;
+use App\Services\ArticleDescriptionAiService;
 use App\Services\ArticleImageValidationService;
 use App\Services\AsistenteIa\AsistenteIaService;
+use App\Services\CategoriaImagenValidacionService;
+use App\Services\Importacion\CatalogoPdf;
+use App\Services\LogoPaletteAiService;
+use App\Services\OfertasClientes\ResumenIaOfertasService;
+use App\Services\PurchaseSuggestion\ResumenIaComprasService;
+use App\Services\StockSuggestion\ResumenIaService;
 use App\Services\WhatsappBotAiService;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Event;
@@ -88,14 +97,27 @@ class FallasDeDeepSeekPorFlujoTest extends SinAnthropicTestCase
     }
 
     /**
-     * U2 (flujos de texto: resúmenes, descripciones, paletas, catálogo PDF) llena este método con
-     * `$this->casos_de([...])`. Declarado vacío por U1.
+     * Los flujos de U2 (texto y un archivo): los cuatro resúmenes de IA, las descripciones de artículos, las paletas
+     * de logos, el catálogo PDF y la validación de imágenes de categorías (esta última, ampliación autorizada).
+     *
+     * @return array<int, string>
+     */
+    protected function flujos_de_u2(): array
+    {
+        return [
+            'resumen_stock', 'resumen_compras', 'resumen_ofertas', 'resumen_actividad',
+            'descripciones', 'paletas', 'catalogo_pdf', 'validacion_imagen_categoria',
+        ];
+    }
+
+    /**
+     * Casos de U2 (misión producto-sin-anthropic): flujo × falla × configuración.
      *
      * @return array<string, array>
      */
     public function proveedor_de_casos_u2(): array
     {
-        return [];
+        return $this->casos_de($this->flujos_de_u2());
     }
 
     /**
@@ -412,5 +434,283 @@ class FallasDeDeepSeekPorFlujoTest extends SinAnthropicTestCase
         }
 
         $this->assertLessThanOrEqual(2, $resultado['pedidos'], 'Un pedido y, a lo sumo, uno de respaldo.');
+    }
+
+    /* =====================================================================
+     * U2 — los cuatro resúmenes de IA (E8-E11)
+     * ================================================================== */
+
+    /** El texto que ve la persona cuando el proveedor está saturado o no contesta (los cuatro servicios lo usan). */
+    const MENSAJE_IA_NO_DISPONIBLE = 'El servicio de IA no está disponible en este momento. Esperá unos segundos y volvé a intentarlo.';
+
+    /**
+     * Pide un resumen con el servicio dado y devuelve el texto o el mensaje de la RuntimeException. Sólo se atrapa
+     * la RuntimeException: es lo que atrapan los llamadores (jobs y controladores), así que una excepción de
+     * conexión que se escape es un defecto.
+     *
+     * @param  object  $servicio
+     * @return array{texto: string|null, mensaje: string|null, pedidos: int}
+     */
+    protected function pedir_un_resumen($servicio): array
+    {
+        $texto   = null;
+        $mensaje = null;
+
+        try {
+            $texto = $servicio->pedir_resumen('Resumí los datos ficticios de prueba.', $this->dueno->id, 1);
+        } catch (\RuntimeException $e) {
+            $mensaje = $e->getMessage();
+        }
+
+        return ['texto' => $texto, 'mensaje' => $mensaje, 'pedidos' => $this->pedidos_a_deepseek];
+    }
+
+    /**
+     * El estado de error de un resumen: un mensaje claro (nunca «Claude» ni «Anthropic»), a lo sumo dos pedidos
+     * (el original y el respaldo Flash↔Pro) y, si la IA contestó texto aunque no sea JSON, el texto pelado.
+     *
+     * @param  string  $falla
+     * @param  array   $resultado
+     * @return void
+     */
+    protected function verificar_un_resumen(string $falla, array $resultado): void
+    {
+        $this->assertGreaterThanOrEqual(1, $resultado['pedidos'], 'El resumen tuvo que intentar con DeepSeek.');
+        $this->assertLessThanOrEqual(2, $resultado['pedidos'], 'Un pedido y, a lo sumo, uno de respaldo.');
+
+        if ($resultado['mensaje'] !== null) {
+            $this->assertStringNotContainsStringIgnoringCase('claude', $resultado['mensaje']);
+            $this->assertStringNotContainsStringIgnoringCase('anthropic', $resultado['mensaje']);
+        }
+
+        switch ($falla) {
+            case 'timeout':
+            case 'http_429':
+            case 'http_5xx':
+            case 'reintentos_agotados':
+                $this->assertSame(self::MENSAJE_IA_NO_DISPONIBLE, $resultado['mensaje'], 'Con DeepSeek caído (' . $falla . ') el mensaje es el de «probá en unos segundos».');
+                $this->assertNull($resultado['texto']);
+                break;
+
+            case 'vacio':
+                $this->assertNotNull($resultado['mensaje'], 'Una respuesta sin texto es un error, no un resumen vacío.');
+                $this->assertStringContainsString('DeepSeek', $resultado['mensaje']);
+                break;
+
+            default:
+                /* json_invalido: un resumen es texto corrido, así que un texto raro igual es un resumen. */
+                $this->assertNull($resultado['mensaje']);
+                $this->assertNotSame('', trim((string) $resultado['texto']));
+        }
+    }
+
+    protected function ejecutar_flujo_resumen_stock(string $falla): array
+    {
+        return $this->pedir_un_resumen(new ResumenIaService());
+    }
+
+    protected function verificar_flujo_resumen_stock(string $falla, array $resultado): void
+    {
+        $this->verificar_un_resumen($falla, $resultado);
+    }
+
+    protected function ejecutar_flujo_resumen_compras(string $falla): array
+    {
+        return $this->pedir_un_resumen(new ResumenIaComprasService());
+    }
+
+    protected function verificar_flujo_resumen_compras(string $falla, array $resultado): void
+    {
+        $this->verificar_un_resumen($falla, $resultado);
+    }
+
+    protected function ejecutar_flujo_resumen_ofertas(string $falla): array
+    {
+        return $this->pedir_un_resumen(new ResumenIaOfertasService());
+    }
+
+    protected function verificar_flujo_resumen_ofertas(string $falla, array $resultado): void
+    {
+        $this->verificar_un_resumen($falla, $resultado);
+    }
+
+    protected function ejecutar_flujo_resumen_actividad(string $falla): array
+    {
+        return $this->pedir_un_resumen(new ResumenIaActividadService());
+    }
+
+    protected function verificar_flujo_resumen_actividad(string $falla, array $resultado): void
+    {
+        $this->verificar_un_resumen($falla, $resultado);
+    }
+
+    /* =====================================================================
+     * U2 — descripciones de artículos (E1)
+     * ================================================================== */
+
+    /**
+     * La evidencia ficticia del artículo «Taladro percutor 13 mm 650 W».
+     *
+     * @return array
+     */
+    protected function evidencia_del_taladro(): array
+    {
+        return [
+            'found'          => true,
+            'source'         => 'google',
+            'query'          => 'taladro percutor 13 mm 650 w',
+            'max_confidence' => 'high',
+            'structured'     => [],
+            'evidence'       => [[
+                'title'   => 'Taladro percutor 13 mm 650 W',
+                'snippet' => 'Taladro percutor con mandril de 13 mm y 650 W de potencia.',
+                'url'     => 'https://ejemplo.test/taladro',
+            ]],
+        ];
+    }
+
+    /**
+     * Genera la descripción de un artículo ficticio. Sin datos no hay descripción: el servicio no tira la corrida.
+     *
+     * @param  string  $falla
+     * @return array
+     */
+    protected function ejecutar_flujo_descripciones(string $falla): array
+    {
+        $articulo = Article::create(['name' => 'Taladro percutor 13 mm 650 W', 'user_id' => $this->dueno->id]);
+
+        $resultado = (new ArticleDescriptionAiService())->generate($articulo, $this->evidencia_del_taladro());
+
+        return ['resultado' => $resultado, 'pedidos' => $this->pedidos_a_deepseek];
+    }
+
+    protected function verificar_flujo_descripciones(string $falla, array $resultado): void
+    {
+        $this->assertGreaterThanOrEqual(1, $resultado['pedidos'], 'La descripción tuvo que intentar con DeepSeek.');
+        $this->assertLessThanOrEqual(2, $resultado['pedidos'], 'Un pedido y, a lo sumo, uno de respaldo.');
+        $this->assertFalse($resultado['resultado']['found'], 'Con DeepSeek fallando (' . $falla . ') no se inventa una descripción.');
+        $this->assertSame([], $resultado['resultado']['sections']);
+        $this->assertNotSame('', trim((string) $resultado['resultado']['reason']), 'Queda el motivo para el log y el modal.');
+    }
+
+    /* =====================================================================
+     * U2 — paletas de colores de un logo (E2)
+     * ================================================================== */
+
+    /**
+     * Genera las paletas de un logo real en disco.
+     *
+     * @param  string  $falla
+     * @return array
+     */
+    protected function ejecutar_flujo_paletas(string $falla): array
+    {
+        $ruta = storage_path('app/logo-u2-' . uniqid() . '.png');
+        file_put_contents($ruta, $this->png_binario());
+
+        $this->beforeApplicationDestroyed(function () use ($ruta) {
+            @unlink($ruta);
+        });
+
+        User::where('id', $this->dueno->id)->update(['image_url' => $ruta]);
+
+        $resultado = (new LogoPaletteAiService())->generate($this->dueno->id);
+
+        return ['resultado' => $resultado, 'pedidos' => $this->pedidos_a_deepseek];
+    }
+
+    protected function verificar_flujo_paletas(string $falla, array $resultado): void
+    {
+        $this->assertGreaterThanOrEqual(1, $resultado['pedidos'], 'La paleta tuvo que intentar con DeepSeek.');
+        $this->assertLessThanOrEqual(2, $resultado['pedidos'], 'Un pedido y, a lo sumo, uno de respaldo.');
+        $this->assertFalse($resultado['resultado']['ok'], 'Con DeepSeek fallando (' . $falla . ') no se inventan paletas.');
+        $this->assertSame([], $resultado['resultado']['palettes']);
+        $this->assertNotSame('', trim((string) $resultado['resultado']['message']), 'La persona ve por qué no hubo paleta.');
+        $this->assertStringNotContainsStringIgnoringCase('anthropic', (string) $resultado['resultado']['message']);
+    }
+
+    /* =====================================================================
+     * U2 — catálogo PDF de la prueba (E4)
+     * ================================================================== */
+
+    /**
+     * Un PDF ficticio de dos páginas CON capa de texto, guardado en un archivo temporal.
+     *
+     * @return string  Ruta absoluta.
+     */
+    protected function pdf_con_texto(): string
+    {
+        $pdf = new \TCPDF();
+        $pdf->setPrintHeader(false);
+        $pdf->setPrintFooter(false);
+        $pdf->AddPage();
+        $pdf->Cell(0, 0, '00031 Tuerca para estante 120,50');
+        $pdf->AddPage();
+        $pdf->Cell(0, 0, 'Condiciones de venta');
+
+        $ruta = sys_get_temp_dir() . '/sin_anthropic_' . uniqid() . '.pdf';
+        file_put_contents($ruta, $pdf->Output('catalogo.pdf', 'S'));
+
+        $this->beforeApplicationDestroyed(function () use ($ruta) {
+            @unlink($ruta);
+            @unlink($ruta . '.xlsx');
+        });
+
+        return $ruta;
+    }
+
+    /**
+     * Convierte el PDF a planilla y devuelve el mensaje de la RuntimeException (o null).
+     *
+     * @param  string  $falla
+     * @return array
+     */
+    protected function ejecutar_flujo_catalogo_pdf(string $falla): array
+    {
+        $ruta    = $this->pdf_con_texto();
+        $mensaje = null;
+
+        try {
+            (new CatalogoPdf())->convertir($ruta, $ruta . '.xlsx', $this->dueno->id);
+        } catch (\RuntimeException $e) {
+            $mensaje = $e->getMessage();
+        }
+
+        return ['mensaje' => $mensaje, 'planilla' => is_file($ruta . '.xlsx'), 'pedidos' => $this->pedidos_a_deepseek];
+    }
+
+    protected function verificar_flujo_catalogo_pdf(string $falla, array $resultado): void
+    {
+        $this->assertSame(1, $resultado['pedidos'], 'El catálogo no tiene respaldo: un solo pedido a DeepSeek.');
+        $this->assertNotNull($resultado['mensaje'], 'Con DeepSeek fallando (' . $falla . ') el PDF no se convierte.');
+        $this->assertFalse($resultado['planilla'], 'Nunca queda una planilla a medias.');
+        $this->assertStringNotContainsStringIgnoringCase('anthropic', $resultado['mensaje']);
+        $this->assertStringNotContainsStringIgnoringCase('claude', $resultado['mensaje']);
+
+        if (in_array($falla, ['vacio', 'json_invalido'], true)) {
+            $this->assertStringContainsString('No pudimos leer el catálogo PDF completo', $resultado['mensaje']);
+        } else {
+            $this->assertSame('El servicio de lectura de PDF no respondió correctamente. Volvé a intentar en unos minutos.', $resultado['mensaje']);
+        }
+    }
+
+    /* =====================================================================
+     * U2 — validación de imágenes de categorías (E15, ampliación autorizada)
+     * ================================================================== */
+
+    protected function ejecutar_flujo_validacion_imagen_categoria(string $falla): array
+    {
+        config(['services.article_image_validation.enabled' => true]);
+
+        $veredicto = (new CategoriaImagenValidacionService())->validar_para_categoria($this->png_binario(), 'Ferretería', $this->dueno->id, 1);
+
+        return ['veredicto' => $veredicto, 'pedidos' => $this->pedidos_a_deepseek];
+    }
+
+    protected function verificar_flujo_validacion_imagen_categoria(string $falla, array $resultado): void
+    {
+        $this->assertGreaterThanOrEqual(1, $resultado['pedidos'], 'La validación tuvo que intentar con DeepSeek.');
+        $this->assertFalse($resultado['veredicto']['evaluated'], 'Con DeepSeek fallando (' . $falla . ') la candidata no se evalúa.');
+        $this->assertSame('dudosa', $resultado['veredicto']['veredicto'], 'Sin evaluar es dudosa, nunca «usar».');
     }
 }

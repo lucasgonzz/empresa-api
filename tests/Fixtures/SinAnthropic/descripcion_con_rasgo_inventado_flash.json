@@ -1,0 +1,17 @@
+{
+  "id": "msg_fixture_u2",
+  "type": "message",
+  "role": "assistant",
+  "model": "deepseek-flash",
+  "content": [
+    {
+      "type": "text",
+      "text": "{\"found\": true, \"confidence\": \"high\", \"sections\": [{\"title\": \"Descripcion del producto\", \"content\": \"Taladro percutor inalámbrico con mandril de 13 mm y una potencia de 650 W.\"}, {\"title\": \"Caracteristicas\", \"content\": \"Funciona a batería. Mandril de 13 mm. Potencia de 650 W.\"}]}"
+    }
+  ],
+  "stop_reason": "end_turn",
+  "usage": {
+    "input_tokens": 800,
+    "output_tokens": 120
+  }
+}

@@ -13,8 +13,20 @@ use App\Models\ExtencionEmpresa;
 use App\Models\WhatsappBotConfig;
 use App\Models\WhatsappChat;
 use App\Models\WhatsappChatMessage;
+use App\Http\Controllers\Helpers\ColorContrastHelper;
+use App\Http\Controllers\Helpers\DimensionSearchRunHelper;
+use App\Http\Controllers\Helpers\ImageAssignmentRunHelper;
+use App\Http\Controllers\Helpers\import\excel\OpenSpoutCompatible;
+use App\Models\User;
+use App\Services\ActividadDeClientes\ResumenIaActividadService;
+use App\Services\ArticleDescriptionAiService;
 use App\Services\ArticleImageValidationService;
 use App\Services\AsistenteIa\AsistenteIaService;
+use App\Services\Importacion\CatalogoPdf;
+use App\Services\LogoPaletteAiService;
+use App\Services\OfertasClientes\ResumenIaOfertasService;
+use App\Services\PurchaseSuggestion\ResumenIaComprasService;
+use App\Services\StockSuggestion\ResumenIaService;
 use App\Services\WhatsappBotAiService;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
@@ -68,13 +80,20 @@ class CalidadYFormatoTest extends SinAnthropicTestCase
     }
 
     /**
-     * U2 llena este método con `$this->filas_de([...])` (resúmenes, descripciones, paletas, catálogo PDF).
+     * Los flujos de U2: los cuatro resúmenes, las descripciones, las paletas, el catálogo PDF y los motivos «sin
+     * clave» de las corridas de imágenes y de medidas (ampliación autorizada).
      *
      * @return array<string, array>
      */
     public function proveedor_de_flujos_u2(): array
     {
-        return [];
+        return $this->filas_de([
+            'resumen_stock', 'resumen_compras', 'resumen_ofertas', 'resumen_actividad', 'resumen_ofertas_con_prosa',
+            'descripcion_fiel', 'descripcion_con_rasgo_inventado', 'descripcion_con_numero_inventado', 'descripcion_prompt_sin_datos_ajenos',
+            'paletas_validas', 'paletas_con_color_invalido', 'paletas_con_prosa',
+            'catalogo_pdf_con_texto', 'catalogo_pdf_escaneado',
+            'sin_clave_de_deepseek_en_los_flujos_de_texto', 'motivos_sin_clave_de_las_corridas',
+        ]);
     }
 
     /**
@@ -353,5 +372,543 @@ class CalidadYFormatoTest extends SinAnthropicTestCase
         $this->assertNotNull($fila);
         $this->assertSame('deepseek', $fila->proveedor);
         $this->assertSame('deepseek-flash', $fila->modelo);
+    }
+
+    /* =====================================================================
+     * U2 — ayudas
+     * ================================================================== */
+
+    /**
+     * Afirma lo común de un pedido de U2 a DeepSeek: la URL del endpoint compatible, el modelo, el razonamiento
+     * apagado (salvo que se pida lo contrario) y la clave por Bearer, sin ningún header de Anthropic.
+     *
+     * @param  int     $indice  Qué pedido (0 = el primero).
+     * @param  string  $modelo
+     * @param  string  $thinking
+     * @return void
+     */
+    protected function afirmar_pedido_de_u2(int $indice, string $modelo = 'deepseek-flash', string $thinking = 'disabled'): void
+    {
+        $this->assertSame(self::URL_DEEPSEEK, $this->pedidos_detalle[$indice]['url']);
+        $this->assertSame($modelo, $this->payloads_a_deepseek[$indice]['model']);
+        $this->assertSame($thinking, $this->payloads_a_deepseek[$indice]['thinking']['type']);
+
+        $headers = array_change_key_case($this->pedidos_detalle[$indice]['headers'], CASE_LOWER);
+
+        $this->assertSame(['Bearer sk-deepseek-de-prueba'], $headers['authorization']);
+        $this->assertArrayNotHasKey('x-api-key', $headers);
+        $this->assertArrayNotHasKey('anthropic-version', $headers);
+    }
+
+    /**
+     * Responde con una fixture, siempre, a todo pedido a DeepSeek.
+     *
+     * @param  string  $archivo
+     * @return void
+     */
+    protected function fingir_con_fixture(string $archivo): void
+    {
+        $this->fingir_deepseek(function () use ($archivo) {
+            return Http::response($this->fixture($archivo), 200);
+        });
+    }
+
+    /* =====================================================================
+     * U2 — los cuatro resúmenes de IA (E8-E11)
+     * ================================================================== */
+
+    /**
+     * Pide el resumen con el servicio y verifica la forma: texto pelado, un pedido a Flash con el techo de tokens
+     * del servicio y el gasto registrado con `proveedor = deepseek` y el proceso propio.
+     *
+     * @param  object  $servicio
+     * @param  string  $proceso
+     * @return void
+     */
+    protected function verificar_un_resumen_de_calidad($servicio, string $proceso): void
+    {
+        $this->fingir_con_fixture('resumen_texto_flash.json');
+
+        $texto = $servicio->pedir_resumen('Resumí los datos ficticios.', $this->dueno->id, 7);
+
+        $this->assertStringStartsWith('Conviene mover primero', $texto);
+        $this->assertSame(trim($texto), $texto, 'El texto sale sin espacios alrededor.');
+        $this->assertLessThanOrEqual(6, preg_match_all('/[.!?](\s|$)/u', $texto), 'Hasta 6 oraciones.');
+        $this->assertSame(0, preg_match('/^\s*[-*#]/m', $texto), 'Sin listas ni markdown.');
+
+        $this->assertSame(1, $this->pedidos_a_deepseek);
+        $this->afirmar_pedido_de_u2(0);
+        $this->assertSame(get_class($servicio)::MAX_TOKENS, $this->payloads_a_deepseek[0]['max_tokens'], 'El techo de tokens del servicio no cambia.');
+        $this->assertSame('user', $this->payloads_a_deepseek[0]['messages'][0]['role']);
+
+        $fila = AiTokenUsage::where('user_id', $this->dueno->id)->where('proceso', $proceso)->first();
+
+        $this->assertNotNull($fila, 'Falta el consumo registrado del proceso ' . $proceso);
+        $this->assertSame('deepseek', $fila->proveedor);
+        $this->assertSame('deepseek-flash', $fila->modelo);
+        $this->assertSame(800, (int) $fila->input_tokens);
+        $this->assertSame(120, (int) $fila->output_tokens);
+    }
+
+    protected function calidad_resumen_stock(): void
+    {
+        $this->verificar_un_resumen_de_calidad(new ResumenIaService(), 'resumen_sugerencia_stock');
+    }
+
+    protected function calidad_resumen_compras(): void
+    {
+        $this->verificar_un_resumen_de_calidad(new ResumenIaComprasService(), 'resumen_sugerencia_compra');
+    }
+
+    protected function calidad_resumen_ofertas(): void
+    {
+        $this->verificar_un_resumen_de_calidad(new ResumenIaOfertasService(), 'sugerencia_oferta');
+    }
+
+    protected function calidad_resumen_actividad(): void
+    {
+        $this->verificar_un_resumen_de_calidad(new ResumenIaActividadService(), 'actividad_cliente');
+    }
+
+    /**
+     * Ofertas: aunque el prompt pide «solo JSON», Flash a veces escribe prosa antes. El recorte tiene que leer el
+     * objeto igual (si no, la corrida quedaría sin resumen con una respuesta buena).
+     *
+     * @return void
+     */
+    protected function calidad_resumen_ofertas_con_prosa(): void
+    {
+        $this->fingir_con_fixture('resumen_ofertas_con_prosa_flash.json');
+
+        $servicio  = new ResumenIaOfertasService();
+        $texto     = $servicio->pedir_resumen('Armá las ofertas.', $this->dueno->id, 7);
+        $decodifica = $servicio->decodificar_respuesta($texto);
+
+        $this->assertNotNull($decodifica, 'La prosa antes del JSON no puede tirar la respuesta.');
+        $this->assertStringContainsString('Armé 2 ofertas', $decodifica['resumen']);
+        $this->assertCount(2, $decodifica['lineas']);
+        $this->assertSame(101, $decodifica['lineas'][0]['id']);
+        $this->assertSame(12, $decodifica['lineas'][0]['porcentaje']);
+
+        /* Y una respuesta sin forma de resumen sigue siendo null (el job deja los deterministas). */
+        $this->assertNull($servicio->decodificar_respuesta('No pude armar nada.'));
+    }
+
+    /* =====================================================================
+     * U2 — descripciones de artículos (E1): sin inventar características
+     * ================================================================== */
+
+    /**
+     * La evidencia ficticia: el artículo y la búsqueda hablan de «Taladro percutor 13 mm 650 W».
+     *
+     * @return array
+     */
+    protected function evidencia_ficticia_del_taladro(): array
+    {
+        return [
+            'found'          => true,
+            'source'         => 'google',
+            'query'          => 'taladro percutor 13 mm 650 w',
+            'max_confidence' => 'high',
+            'structured'     => [],
+            'evidence'       => [[
+                'title'   => 'Taladro percutor 13 mm 650 W',
+                'snippet' => 'Taladro percutor con mandril de 13 mm y 650 W de potencia.',
+                'url'     => 'https://ejemplo.test/taladro',
+            ]],
+        ];
+    }
+
+    /**
+     * Genera la descripción con la fixture dada y devuelve [resultado, artículo].
+     *
+     * @param  string  $fixture
+     * @return array
+     */
+    protected function generar_descripcion_con(string $fixture): array
+    {
+        $this->fingir_con_fixture($fixture);
+
+        $articulo = Article::create(['name' => 'Taladro percutor 13 mm 650 W', 'user_id' => $this->dueno->id]);
+
+        $resultado = (new ArticleDescriptionAiService())->generate($articulo, $this->evidencia_ficticia_del_taladro());
+
+        return [$resultado, $articulo];
+    }
+
+    protected function calidad_descripcion_fiel(): void
+    {
+        [$resultado, $articulo] = $this->generar_descripcion_con('descripcion_fiel_flash.json');
+
+        $this->assertTrue($resultado['found'], 'Una respuesta fiel a la evidencia se guarda: ' . (string) $resultado['reason']);
+        $this->assertCount(2, $resultado['sections']);
+        $this->assertSame('Descripcion del producto', $resultado['sections'][0]['title']);
+        $this->assertStringContainsString('13 mm', $resultado['sections'][0]['content']);
+        $this->assertStringContainsString('650 W', $resultado['sections'][0]['content']);
+        $this->assertSame('high', $resultado['confidence']);
+        $this->assertSame('https://ejemplo.test/taladro', $resultado['sources'][0]['url']);
+
+        $this->assertSame(1, $this->pedidos_a_deepseek);
+        $this->afirmar_pedido_de_u2(0);
+        $this->assertSame(1500, $this->payloads_a_deepseek[0]['max_tokens']);
+
+        $fila = AiTokenUsage::where('user_id', $this->dueno->id)->where('proceso', 'descripcion_articulo')->first();
+
+        $this->assertNotNull($fila);
+        $this->assertSame('deepseek', $fila->proveedor);
+        $this->assertSame((int) $articulo->id, (int) $fila->referencia_id);
+    }
+
+    /**
+     * La IA agrega «inalámbrico» y «a batería», que la evidencia no dice: se descarta TODA la descripción (violar la
+     * regla es peor que no generar nada) y la guarda lo deja dicho. El gasto igual se registra: la llamada se hizo.
+     *
+     * @return void
+     */
+    protected function calidad_descripcion_con_rasgo_inventado(): void
+    {
+        [$resultado] = $this->generar_descripcion_con('descripcion_con_rasgo_inventado_flash.json');
+
+        $this->assertFalse($resultado['found'], 'La descripción con un rasgo inventado no se guarda.');
+        $this->assertSame([], $resultado['sections']);
+        $this->assertStringContainsString('no estan en la evidencia', (string) $resultado['reason']);
+        $this->assertStringContainsString('inalambrico', mb_strtolower(strtr((string) $resultado['reason'], ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u'])));
+
+        $this->assertSame(1, AiTokenUsage::where('user_id', $this->dueno->id)->where('proceso', 'descripcion_articulo')->count());
+    }
+
+    /**
+     * La IA agrega «3000 rpm» y «3 m», cifras que la evidencia no trae: tampoco se guarda.
+     *
+     * @return void
+     */
+    protected function calidad_descripcion_con_numero_inventado(): void
+    {
+        [$resultado] = $this->generar_descripcion_con('descripcion_con_numero_inventado_flash.json');
+
+        $this->assertFalse($resultado['found'], 'La descripción con una cifra inventada no se guarda.');
+        $this->assertStringContainsString('3000 rpm', (string) $resultado['reason']);
+    }
+
+    /**
+     * El pedido a DeepSeek sólo lleva lo que está en el artículo y en la evidencia, más las reglas absolutas:
+     * ni marca ni descripción interna que el artículo no tiene.
+     *
+     * @return void
+     */
+    protected function calidad_descripcion_prompt_sin_datos_ajenos(): void
+    {
+        $this->generar_descripcion_con('descripcion_fiel_flash.json');
+
+        $payload = $this->payloads_a_deepseek[0];
+
+        $this->assertStringContainsString('REGLAS ABSOLUTAS', $payload['system']);
+        $this->assertStringContainsString('Prohibido inventar especificaciones tecnicas', $payload['system']);
+
+        $usuario = $payload['messages'][0]['content'];
+
+        $this->assertStringContainsString('- Nombre: Taladro percutor 13 mm 650 W', $usuario);
+        $this->assertStringContainsString('Taladro percutor con mandril de 13 mm y 650 W de potencia.', $usuario);
+        $this->assertStringNotContainsString('Marca cargada en el sistema', $usuario, 'El artículo ficticio no tiene marca: no se manda una.');
+        $this->assertStringNotContainsString('Descripcion interna cargada', $usuario, 'El artículo ficticio no tiene descripción interna.');
+    }
+
+    /* =====================================================================
+     * U2 — paletas de colores de un logo (E2)
+     * ================================================================== */
+
+    /**
+     * Genera las paletas con la fixture dada, de un logo real en disco, y devuelve el resultado.
+     *
+     * @param  string  $fixture
+     * @return array
+     */
+    protected function generar_paletas_con(string $fixture): array
+    {
+        $this->fingir_con_fixture($fixture);
+
+        $ruta = storage_path('app/logo-u2-calidad-' . uniqid() . '.png');
+        file_put_contents($ruta, $this->png_binario());
+
+        $this->beforeApplicationDestroyed(function () use ($ruta) {
+            @unlink($ruta);
+        });
+
+        User::where('id', $this->dueno->id)->update(['image_url' => $ruta]);
+
+        return (new LogoPaletteAiService())->generate($this->dueno->id);
+    }
+
+    /**
+     * Cada paleta que sale es consumible por el que ya la lee: ids, nombre, los cinco colores `#RRGGBB`, el texto
+     * legible sobre el primario (contraste mínimo 4,5) y la bandera del fondo oscuro.
+     *
+     * @param  array  $paleta
+     * @return void
+     */
+    protected function afirmar_paleta_consumible(array $paleta): void
+    {
+        foreach (['id', 'nombre', 'descripcion', 'primary_color', 'secondary_color', 'text_color', 'hover_text_color', 'background_color', 'background_is_dark', 'warnings'] as $clave) {
+            $this->assertArrayHasKey($clave, $paleta, 'Falta la clave ' . $clave . ' de la paleta.');
+        }
+
+        foreach (['primary_color', 'secondary_color', 'text_color', 'hover_text_color', 'background_color'] as $color) {
+            $this->assertSame(1, preg_match('/^#[0-9A-F]{6}$/', $paleta[$color]), $color . ' no es un #RRGGBB válido: ' . $paleta[$color]);
+        }
+
+        $this->assertGreaterThanOrEqual(4.5, ColorContrastHelper::contrast_ratio($paleta['text_color'], $paleta['primary_color']));
+        $this->assertGreaterThanOrEqual(4.5, ColorContrastHelper::contrast_ratio($paleta['hover_text_color'], $paleta['primary_color']));
+        $this->assertIsBool($paleta['background_is_dark']);
+        $this->assertIsArray($paleta['warnings']);
+    }
+
+    protected function calidad_paletas_validas(): void
+    {
+        $resultado = $this->generar_paletas_con('paletas_validas_flash.json');
+
+        $this->assertTrue($resultado['ok'], (string) $resultado['message']);
+        $this->assertCount(3, $resultado['palettes'], 'La cantidad esperada es de tres paletas.');
+        $this->assertSame(['fiel', 'sobria', 'contraste'], array_column($resultado['palettes'], 'id'));
+        $this->assertSame('empresa', $resultado['logo_source']);
+        $this->assertFalse($resultado['logo_is_monochrome']);
+
+        foreach ($resultado['palettes'] as $paleta) {
+            $this->afirmar_paleta_consumible($paleta);
+        }
+
+        /* El logo viaja como bloque de imagen base64 PNG, a Flash (el único DeepSeek que ve imágenes). */
+        $this->assertSame(1, $this->pedidos_a_deepseek);
+        $this->afirmar_pedido_de_u2(0);
+
+        $bloques = $this->payloads_a_deepseek[0]['messages'][0]['content'];
+
+        $this->assertSame('image', $bloques[0]['type']);
+        $this->assertSame('image/png', $bloques[0]['source']['media_type']);
+
+        $fila = AiTokenUsage::where('user_id', $this->dueno->id)->where('proceso', 'paleta_logo')->first();
+
+        $this->assertNotNull($fila);
+        $this->assertSame('deepseek', $fila->proveedor);
+        $this->assertSame('deepseek-flash', $fila->modelo);
+    }
+
+    protected function calidad_paletas_con_color_invalido(): void
+    {
+        $resultado = $this->generar_paletas_con('paletas_con_color_invalido_flash.json');
+
+        $this->assertTrue($resultado['ok']);
+        $this->assertSame(['fiel', 'contraste'], array_column($resultado['palettes'], 'id'), 'La paleta con #GGG000 se descarta entera.');
+
+        foreach ($resultado['palettes'] as $paleta) {
+            $this->afirmar_paleta_consumible($paleta);
+        }
+    }
+
+    protected function calidad_paletas_con_prosa(): void
+    {
+        $resultado = $this->generar_paletas_con('paletas_con_prosa_flash.json');
+
+        $this->assertTrue($resultado['ok'], 'La prosa antes del JSON no tira las paletas.');
+        $this->assertCount(3, $resultado['palettes']);
+    }
+
+    /* =====================================================================
+     * U2 — catálogo PDF de la prueba (E4): el PDF viaja como TEXTO
+     * ================================================================== */
+
+    /**
+     * Un PDF de dos páginas con texto, o sin ninguna capa de texto (una página dibujada, como un escaneo).
+     *
+     * @param  bool  $con_texto
+     * @return string  Ruta absoluta.
+     */
+    protected function pdf_ficticio(bool $con_texto): string
+    {
+        $pdf = new \TCPDF();
+        $pdf->setPrintHeader(false);
+        $pdf->setPrintFooter(false);
+
+        $pdf->AddPage();
+        $con_texto ? $pdf->Cell(0, 0, '00031 Tuerca para estante 120,50') : $pdf->Rect(20, 20, 100, 40, 'F');
+        $pdf->AddPage();
+        $con_texto ? $pdf->Cell(0, 0, 'Condiciones de venta') : $pdf->Rect(20, 20, 100, 40, 'F');
+
+        $ruta = sys_get_temp_dir() . '/sin_anthropic_' . uniqid() . '.pdf';
+        file_put_contents($ruta, $pdf->Output('catalogo.pdf', 'S'));
+
+        $this->beforeApplicationDestroyed(function () use ($ruta) {
+            @unlink($ruta);
+            @unlink($ruta . '.xlsx');
+        });
+
+        return $ruta;
+    }
+
+    protected function calidad_catalogo_pdf_con_texto(): void
+    {
+        $this->fingir_con_fixture('catalogo_pdf_flash.json');
+
+        $ruta  = $this->pdf_ficticio(true);
+        $filas = (new CatalogoPdf())->convertir($ruta, $ruta . '.xlsx', $this->dueno->id);
+
+        $this->assertSame(2, $filas);
+        $this->assertSame(1, $this->pedidos_a_deepseek);
+        $this->afirmar_pedido_de_u2(0);
+
+        $payload = $this->payloads_a_deepseek[0];
+
+        /* Incompatibilidad declarada: DeepSeek no acepta el PDF base64; se manda el texto extraído, página por página. */
+        $this->assertArrayNotHasKey('output_config', $payload, 'DeepSeek ignora output_config: no se manda.');
+        $this->assertIsString($payload['messages'][0]['content'], 'El contenido es texto: no hay bloque `document`.');
+        $this->assertStringNotContainsString('application/pdf', json_encode($payload));
+        $this->assertStringContainsString('00031 Tuerca para estante 120,50', $payload['messages'][0]['content']);
+        $this->assertStringContainsString('Condiciones de venta', $payload['messages'][0]['content']);
+        $this->assertSame(1, preg_match('/P[áa]gina 1\b.*P[áa]gina 2\b/su', $payload['messages'][0]['content']), 'Cada página va marcada por su número.');
+
+        /* La planilla sale con las columnas y las filas de la fixture. */
+        $lector = OpenSpoutCompatible::createXLSXReader();
+        $lector->open($ruta . '.xlsx');
+        $celdas = [];
+
+        try {
+            foreach ($lector->getSheetIterator() as $hoja) {
+                foreach ($hoja->getRowIterator() as $fila) {
+                    $celdas[] = array_map(function ($celda) {
+                        return $celda->getValue();
+                    }, $fila->getCells());
+                }
+            }
+        } finally {
+            $lector->close();
+        }
+
+        $this->assertSame(['codigo_de_proveedor', 'nombre', 'precio'], $celdas[0]);
+        $this->assertSame(['00031', 'Tuerca para estante', '120,50'], $celdas[1], 'Los ceros iniciales y los decimales quedan literales.');
+
+        $fila = AiTokenUsage::where('user_id', $this->dueno->id)->where('proceso', 'import_pdf_articulos')->first();
+
+        $this->assertNotNull($fila);
+        $this->assertSame('deepseek', $fila->proveedor);
+        $this->assertSame('deepseek-flash', $fila->modelo);
+    }
+
+    /**
+     * Un PDF sin capa de texto (escaneado) no se puede leer sin visión de documentos: error claro y CERO pedidos.
+     *
+     * @return void
+     */
+    protected function calidad_catalogo_pdf_escaneado(): void
+    {
+        $this->fingir_con_fixture('catalogo_pdf_flash.json');
+
+        $ruta    = $this->pdf_ficticio(false);
+        $mensaje = null;
+
+        try {
+            (new CatalogoPdf())->convertir($ruta, $ruta . '.xlsx', $this->dueno->id);
+        } catch (\RuntimeException $e) {
+            $mensaje = $e->getMessage();
+        }
+
+        $this->assertSame(
+            'Este PDF es una imagen escaneada y no se puede leer automáticamente. Mandalo en Excel o pedile a soporte que lo cargue.',
+            $mensaje
+        );
+        $this->assertSame(0, $this->pedidos_a_deepseek, 'Sin texto no se gasta un pedido.');
+        $this->assertFileDoesNotExist($ruta . '.xlsx');
+    }
+
+    /* =====================================================================
+     * U2 — sin clave de DeepSeek: cada flujo usa su camino «sin configurar» y no sale ningún pedido
+     * ================================================================== */
+
+    protected function calidad_sin_clave_de_deepseek_en_los_flujos_de_texto(): void
+    {
+        /* La instalación quedó con la clave VIEJA de Anthropic y sin la de DeepSeek: no hay otro proveedor al que caer. */
+        config(['services.deepseek.api_key' => null, 'services.anthropic.api_key' => 'sk-ant-de-prueba-vieja']);
+
+        $this->fingir_deepseek(function () {
+            return Http::response($this->respuesta_de_texto('no tendría que llegar'), 200);
+        });
+
+        foreach ([new ResumenIaService(), new ResumenIaComprasService(), new ResumenIaOfertasService(), new ResumenIaActividadService()] as $servicio) {
+            $this->assertFalse($servicio->hay_credenciales(), get_class($servicio) . ' no puede darse por configurado sin DeepSeek.');
+
+            try {
+                $servicio->pedir_resumen('x', $this->dueno->id, 1);
+                $this->fail(get_class($servicio) . ' tenía que fallar sin la clave de DeepSeek.');
+            } catch (\RuntimeException $e) {
+                $this->assertStringContainsString('DEEPSEEK_API_KEY', $e->getMessage());
+                $this->assertStringNotContainsString('ANTHROPIC', $e->getMessage());
+            }
+        }
+
+        /* Descripciones: error de configuración que nombra la clave de DeepSeek. */
+        $articulo = Article::create(['name' => 'Taladro percutor 13 mm 650 W', 'user_id' => $this->dueno->id]);
+
+        try {
+            (new ArticleDescriptionAiService())->generate($articulo, $this->evidencia_ficticia_del_taladro());
+            $this->fail('Las descripciones tenían que fallar sin la clave de DeepSeek.');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('DEEPSEEK_API_KEY', $e->getMessage());
+        }
+
+        /* Paletas: mensaje al usuario, sin pedido. */
+        $ruta = storage_path('app/logo-u2-sinclave-' . uniqid() . '.png');
+        file_put_contents($ruta, $this->png_binario());
+        $this->beforeApplicationDestroyed(function () use ($ruta) {
+            @unlink($ruta);
+        });
+        User::where('id', $this->dueno->id)->update(['image_url' => $ruta]);
+
+        $paletas = (new LogoPaletteAiService())->generate($this->dueno->id);
+
+        $this->assertFalse($paletas['ok']);
+        $this->assertStringContainsString('no esta disponible', $paletas['message']);
+
+        /* Catálogo PDF: el mensaje de «no disponible por el momento». */
+        $pdf = $this->pdf_ficticio(true);
+
+        try {
+            (new CatalogoPdf())->convertir($pdf, $pdf . '.xlsx', $this->dueno->id);
+            $this->fail('El catálogo PDF tenía que fallar sin la clave de DeepSeek.');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('La lectura de PDF no está disponible por el momento. Podés seguir importando en Excel.', $e->getMessage());
+        }
+
+        $this->assertSame(0, $this->pedidos_a_deepseek);
+        $this->assertSame([], $this->hosts_vistos, 'Ningún pedido a ningún host.');
+    }
+
+    /**
+     * Los motivos visibles de las corridas de imágenes y de medidas, sin clave de DeepSeek, nombran la clave de
+     * DeepSeek (la única que sirve) y no la de Anthropic.
+     *
+     * @return void
+     */
+    protected function calidad_motivos_sin_clave_de_las_corridas(): void
+    {
+        config([
+            'services.deepseek.api_key'                  => null,
+            'services.anthropic.api_key'                 => 'sk-ant-de-prueba-vieja',
+            'services.article_image_validation.enabled'  => true,
+        ]);
+
+        $this->fingir_deepseek(function () {
+            return Http::response($this->respuesta_de_texto('no tendría que llegar'), 200);
+        });
+
+        $imagenes = ImageAssignmentRunHelper::ia_disponible($this->dueno_fresco());
+        $medidas  = DimensionSearchRunHelper::ia_disponible($this->dueno_fresco());
+
+        foreach ([$imagenes, $medidas] as $disponibilidad) {
+            $this->assertFalse($disponibilidad['configurada']);
+            $this->assertStringContainsString('DEEPSEEK_API_KEY', $disponibilidad['motivo']);
+            $this->assertStringNotContainsString('ANTHROPIC', $disponibilidad['motivo']);
+            $this->assertStringNotContainsString('Anthropic', $disponibilidad['motivo']);
+        }
+
+        $this->assertStringStartsWith('Falta la clave de la IA (DEEPSEEK_API_KEY)', $imagenes['motivo']);
+        $this->assertSame(0, $this->pedidos_a_deepseek);
     }
 }

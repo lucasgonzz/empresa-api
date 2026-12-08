@@ -1,0 +1,17 @@
+{
+  "id": "msg_fixture_u2",
+  "type": "message",
+  "role": "assistant",
+  "model": "deepseek-flash",
+  "content": [
+    {
+      "type": "text",
+      "text": "{\"logo_readable\": true, \"logo_is_monochrome\": false, \"palettes\": [{\"id\": \"fiel\", \"nombre\": \"Azul de la marca\", \"descripcion\": \"Paleta fiel armada a partir del logo ficticio.\", \"primary_color\": \"#1F4E8C\", \"secondary_color\": \"#F2A900\", \"text_color\": \"#FFFFFF\", \"hover_text_color\": \"#FFE9A8\", \"background_color\": \"#F5F7FA\"}, {\"id\": \"sobria\", \"nombre\": \"Sobria y clara\", \"descripcion\": \"Paleta sobria armada a partir del logo ficticio.\", \"primary_color\": \"#2B2B2B\", \"secondary_color\": \"#GGG000\", \"text_color\": \"#FFFFFF\", \"hover_text_color\": \"#E0E0E0\", \"background_color\": \"#FAFAFA\"}, {\"id\": \"contraste\", \"nombre\": \"Contraste audaz\", \"descripcion\": \"Paleta contraste armada a partir del logo ficticio.\", \"primary_color\": \"#0B2545\", \"secondary_color\": \"#E63946\", \"text_color\": \"#FFFFFF\", \"hover_text_color\": \"#F1FAEE\", \"background_color\": \"#EEF2F7\"}]}"
+    }
+  ],
+  "stop_reason": "end_turn",
+  "usage": {
+    "input_tokens": 800,
+    "output_tokens": 120
+  }
+}

@@ -62,20 +62,12 @@ class GuardiaDeCodigoTest extends TestCase
     ];
 
     /**
-     * PENDIENTE TEMPORAL de U2 (flujos de texto: resúmenes, descripciones, paletas, catálogo PDF). U2 vacía
-     * esta lista a medida que migra cada archivo.
+     * PENDIENTE TEMPORAL de U2 (flujos de texto: resúmenes, descripciones, paletas, catálogo PDF). U2 migró los
+     * siete archivos y vació la lista: ahora la guardia los exige limpios (CA1 / CA4a).
      *
      * @var array<int, string>
      */
-    const PENDIENTES_U2 = [
-        'app/Services/ArticleDescriptionAiService.php',
-        'app/Services/LogoPaletteAiService.php',
-        'app/Services/Importacion/CatalogoPdf.php',
-        'app/Services/StockSuggestion/ResumenIaService.php',
-        'app/Services/PurchaseSuggestion/ResumenIaComprasService.php',
-        'app/Services/OfertasClientes/ResumenIaOfertasService.php',
-        'app/Services/ActividadDeClientes/ResumenIaActividadService.php',
-    ];
+    const PENDIENTES_U2 = [];
 
     /**
      * PENDIENTE TEMPORAL de U3 (flujos con capacidades: escaneo, código de barras, ProductFacts). U3 vacía
@@ -90,17 +82,14 @@ class GuardiaDeCodigoTest extends TestCase
     ];
 
     /**
-     * PENDIENTE FUERA DEL BLOQUE `archivos` DEL PLAN: sólo nombran `ANTHROPIC_API_KEY` en el TEXTO de un motivo
-     * visible («falta la clave de la IA (ANTHROPIC_API_KEY)…»). No están en el plan: la unidad U1 frenó y lo
-     * reportó; el Coordinador decide si se suman al alcance (y entonces se vacía esta lista).
+     * PENDIENTE FUERA DEL BLOQUE `archivos` DEL PLAN: eran tres archivos que sólo nombraban `ANTHROPIC_API_KEY`
+     * en el TEXTO de un motivo visible (ImageAssignmentRunHelper, DimensionSearchRunHelper y
+     * CategoriaImagenValidacionService). El Coordinador autorizó sumarlos al alcance de U2 (8/12/2026) y U2 los
+     * migró: la lista quedó vacía.
      *
      * @var array<int, string>
      */
-    const PENDIENTES_FUERA_DEL_PLAN = [
-        'app/Http/Controllers/Helpers/ImageAssignmentRunHelper.php',
-        'app/Http/Controllers/Helpers/DimensionSearchRunHelper.php',
-        'app/Services/CategoriaImagenValidacionService.php',
-    ];
+    const PENDIENTES_FUERA_DEL_PLAN = [];
 
     /**
      * Las pistas EJEC / CONF / DEP del INVENTARIO de empresa-api (filas E1-E18 y C1-C16): data provider

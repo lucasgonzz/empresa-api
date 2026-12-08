@@ -1,0 +1,17 @@
+{
+  "id": "msg_fixture_u2",
+  "type": "message",
+  "role": "assistant",
+  "model": "deepseek-flash",
+  "content": [
+    {
+      "type": "text",
+      "text": "{\"columnas\": [\"codigo_de_proveedor\", \"nombre\", \"precio\"], \"paginas\": [{\"numero\": 1, \"filas\": [[\"00031\", \"Tuerca para estante\", \"120,50\"], [\"00032\", \"Arandela plana 8 mm\", \"35\"]]}, {\"numero\": 2, \"filas\": []}]}"
+    }
+  ],
+  "stop_reason": "end_turn",
+  "usage": {
+    "input_tokens": 2000,
+    "output_tokens": 300
+  }
+}
