@@ -162,6 +162,10 @@ class Tools_de_lectura_Test extends TestCase
             'consultar_faltantes'                      => ['proveedor' => 'Proveedor tools B'],
             // Misión asistente-diario-20261206 (U1, G1+G5): el historial de un artículo (el cálculo lo cubre U249).
             'consultar_historial_de_articulo'          => ['articulo' => 'Articulo tools B'],
+            // (asistente-diario-20261208: 3 herramientas nuevas al final del registro) los movimientos de stock, el Excel de ventas y los permisos de empleados.
+            'consultar_movimientos_de_stock'           => ['articulo' => 'Articulo tools B'],
+            'exportar_ventas_excel'                    => ['desde' => '2026-12-01', 'hasta' => '2026-12-02'],
+            'consultar_permisos_de_empleados'          => [],
         ];
 
         $nombres = $this->service->nombres_de_lectura();
