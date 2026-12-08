@@ -193,11 +193,97 @@ class FallasDeDeepSeekPorFlujoTest extends SinAnthropicTestCase
         /* La afirmación central, siempre: cero pedidos a Anthropic. */
         $this->afirmar_cero_pedidos_a_anthropic($contexto);
 
+        if ($config_vieja) {
+            /*
+             * La configuración vieja trae `DEEPSEEK_BASE_URL` apuntando a Anthropic: el flujo se rechaza ANTES de
+             * pedir nada, así que no sale NINGÚN pedido (ni a DeepSeek ni a otro host, ni con un fake que lo atienda)
+             * y el flujo ya terminó en su camino de error (el ejecutar_flujo_X no dejó escapar la excepción).
+             */
+            $this->afirmar_cero_pedidos_en_total($contexto);
+
+            return;
+        }
+
         $verificar = 'verificar_flujo_' . $flujo;
 
         if (method_exists($this, $verificar)) {
             $this->{$verificar}($falla, $resultado);
         }
+    }
+
+    /**
+     * Las URLs base mal configuradas que apuntan a Anthropic (variantes de mayúsculas, puerto y userinfo).
+     *
+     * @return array<string, array>
+     */
+    protected function bases_de_anthropic(): array
+    {
+        return [
+            'host directo'              => ['https://api.anthropic.com'],
+            'mayusculas y puerto'       => ['https://API.Anthropic.com:443/'],
+            'userinfo engañoso'         => ['https://api.deepseek.com@api.anthropic.com'],
+        ];
+    }
+
+    /**
+     * Flujo × base de Anthropic.
+     *
+     * @return array<string, array>
+     */
+    public function proveedor_de_bases_de_anthropic(): array
+    {
+        $casos = [];
+
+        foreach (array_merge($this->flujos_de_u1(), $this->flujos_de_u2(), $this->flujos_de_u3()) as $flujo) {
+            foreach ($this->bases_de_anthropic() as $nombre => $base) {
+                $casos[$flujo . ' | ' . $nombre] = [$flujo, $base[0]];
+            }
+        }
+
+        return $casos;
+    }
+
+    /**
+     * Con `services.deepseek.base_url` apuntando a Anthropic (como sea que esté escrita) NINGÚN flujo hace un
+     * pedido —ni siquiera con un Http::fake que lo atienda—: termina en su camino de error de siempre.
+     *
+     * @dataProvider proveedor_de_bases_de_anthropic
+     *
+     * @param  string  $flujo
+     * @param  string  $base_url
+     * @return void
+     */
+    public function test_una_base_url_de_anthropic_no_hace_ningun_pedido(string $flujo, string $base_url): void
+    {
+        $this->aplicar_configuracion_vieja($base_url);
+
+        $this->fingir_falla('http_5xx');
+
+        $resultado = $this->{'ejecutar_flujo_' . $flujo}('http_5xx');
+
+        $this->assertIsArray($resultado);
+        $this->afirmar_cero_pedidos_a_anthropic($flujo . ' / ' . $base_url);
+        $this->afirmar_cero_pedidos_en_total($flujo . ' / ' . $base_url);
+    }
+
+    /**
+     * La URL legítima del endpoint compatible de DeepSeek (lleva `anthropic` en el path) sigue funcionando.
+     *
+     * @return void
+     */
+    public function test_la_url_legitima_de_deepseek_sigue_funcionando(): void
+    {
+        config(['services.deepseek.base_url' => 'https://api.deepseek.com/anthropic']);
+
+        $this->fingir_deepseek(function () {
+            return \Illuminate\Support\Facades\Http::response($this->respuesta_de_texto('Listo'), 200);
+        });
+
+        $resumen = $this->pedir_un_resumen(new ResumenIaService());
+
+        $this->assertGreaterThanOrEqual(1, $this->pedidos_a_deepseek, 'La URL legítima tiene que seguir llegando a DeepSeek.');
+        $this->assertSame('https://api.deepseek.com/anthropic/v1/messages', $this->pedidos_detalle[0]['url']);
+        $this->afirmar_cero_pedidos_a_anthropic('url legítima');
     }
 
     /* =====================================================================

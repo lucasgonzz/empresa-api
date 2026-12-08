@@ -82,11 +82,16 @@ abstract class SinAnthropicTestCase extends TestCase
      * `agente_proveedor = anthropic`, una clave de Anthropic cargada y los modelos legados en config. Es lo que
      * hoy hace que un flujo caiga a Anthropic; después de la misión no puede salir ni un pedido a ese host.
      *
+     * Incluye `services.deepseek.base_url` apuntando a un host de Anthropic (un `DEEPSEEK_BASE_URL` mal puesto en
+     * el .env): ningún flujo puede pegarle, ni siquiera "por DeepSeek".
+     *
+     * @param  string  $base_url_de_deepseek  La URL base mal configurada de DeepSeek (por defecto la de Anthropic).
      * @return void
      */
-    protected function aplicar_configuracion_vieja(): void
+    protected function aplicar_configuracion_vieja(string $base_url_de_deepseek = 'https://api.anthropic.com'): void
     {
         config([
+            'services.deepseek.base_url'                    => $base_url_de_deepseek,
             'services.anthropic.api_key'                    => 'sk-ant-de-prueba-vieja',
             'services.anthropic.base_url'                   => 'https://api.anthropic.com',
             'services.anthropic.model'                      => 'claude-sonnet-legado',
@@ -280,6 +285,20 @@ abstract class SinAnthropicTestCase extends TestCase
         Http::assertNotSent(function ($request) {
             return $this->es_host_de_anthropic((string) $request->url());
         });
+    }
+
+    /**
+     * Cero pedidos de ningún tipo: ni a Anthropic ni a DeepSeek ni a otro host, aunque un fake lo atienda.
+     *
+     * @param  string  $contexto
+     * @return void
+     */
+    protected function afirmar_cero_pedidos_en_total(string $contexto): void
+    {
+        $this->assertSame([], $this->hosts_vistos, $contexto . ': no tendría que haber salido ningún pedido.');
+        $this->assertSame(0, $this->pedidos_a_deepseek, $contexto . ': no tendría que haber salido ningún pedido a DeepSeek.');
+
+        Http::assertNothingSent();
     }
 
     /**
