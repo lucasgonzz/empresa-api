@@ -48,6 +48,22 @@ class BaseUrlDeIaTest extends TestCase
             'esquema en mayusculas 1 barra' => ['HTTPS:/api.anthropic.com'],
             'esquema distinto de http'     => ['ftp://api.deepseek.com'],
             'byte no ascii en el path'     => ["https://api.deepseek.com/an\u{e9}"],
+            // Ronda 4: lista cerrada propia. parse_url ve el host `api.anthropic.com:80`, cURL conecta a api.anthropic.com.
+            'doble puerto http'            => ['http://api.anthropic.com:80:80'],
+            'doble puerto https'           => ['https://api.anthropic.com:443:443'],
+            'doble puerto y mayusculas'    => ['http://API.anthropic.com:80:80'],
+            'puerto no numerico'           => ['http://api.anthropic.com:80:x'],
+            'puerto fuera de rango'        => ['https://api.anthropic.com:99999'],
+            'puerto vacio'                 => ['https://api.anthropic.com:'],
+            'host entre corchetes'         => ['https://[api.anthropic.com]'],
+            'ipv6 literal'                 => ['https://[::1]'],
+            'espacio final'                => ['https://api.deepseek.com/anthropic '],
+            'path con porcentaje'          => ['https://api.deepseek.com/a%2fb'],
+            'arroba tras query'            => ['https://x?@api.anthropic.com'],
+            'arroba tras fragmento'        => ['https://api.anthropic.com#@x'],
+            'userinfo con deepseek'        => ['https://api.anthropic.com@api.deepseek.com/anthropic'],
+            'query'                        => ['https://api.deepseek.com/anthropic?x=1'],
+            'puerto cero'                  => ['https://api.deepseek.com:0'],
         ];
     }
 
@@ -81,12 +97,13 @@ class BaseUrlDeIaTest extends TestCase
             'host de prueba'                  => ['https://deepseek.test/anthropic'],
             'otro dominio con anthropic'      => ['https://evil-anthropic.com'],
             'dominio que termina parecido'    => ['https://notanthropic.com'],
-            'anthropic sólo en el userinfo'   => ['https://api.anthropic.com@api.deepseek.com/anthropic'],
             'anthropic en el path'            => ['https://api.deepseek.com/anthropic.com'],
             'vacía (no sale ningún pedido)'   => [''],
             'raíz de deepseek'                => ['https://api.deepseek.com'],
             'fake local con puerto'           => ['http://localhost:8080'],
             'esquema en mayúsculas'           => ['HTTPS://api.deepseek.com/anthropic'],
+            'ipv4 con puerto y barra'         => ['https://127.0.0.1:1/'],
+            'puerto máximo'                   => ['http://localhost:65535'],
         ];
     }
 
@@ -115,5 +132,81 @@ class BaseUrlDeIaTest extends TestCase
         $this->expectException(BaseUrlDeIaInvalidaException::class);
         $this->expectExceptionMessage('DEEPSEEK_BASE_URL');
         ProveedorIaHelper::url_messages('deepseek');
+    }
+
+    /**
+     * Propiedad: para toda URL que el validador acepta, el host que usaría un cliente HTTP (el texto entre `://` y el
+     * primer `:`, `/` o fin) coincide con el host validado, no contiene `:` ni `@`, y parse_url ve exactamente el
+     * mismo host y puerto. Así no hay forma de que parse_url y cURL discrepen sobre a dónde se conecta.
+     *
+     * @return void
+     */
+    public function test_el_host_efectivo_de_toda_url_aceptada_coincide_con_el_validado(): void
+    {
+        $aceptadas = [
+            'https://api.deepseek.com/anthropic', 'https://api.deepseek.com', 'http://localhost:8080',
+            'HTTPS://Api.DeepSeek.com/anthropic', 'https://127.0.0.1:1/', 'http://localhost:65535/x/y',
+            'https://deepseek.test/anthropic/', 'https://evil-anthropic.com', 'https://api.deepseek.com./',
+        ];
+
+        foreach ($aceptadas as $url) {
+            $this->assertSame($url, ProveedorIaHelper::validar_base_url($url, 'DEEPSEEK_BASE_URL'));
+
+            preg_match('~^https?://([^:/]*)(?::([0-9]+))?(?:/|$)~i', $url, $partes);
+            $host_efectivo = strtolower(rtrim($partes[1], '.'));
+            $parseado      = parse_url($url);
+
+            $this->assertNotContains(':', str_split($host_efectivo), $url);
+            $this->assertNotContains('@', str_split($host_efectivo), $url);
+            $this->assertSame($host_efectivo, strtolower(rtrim($parseado['host'], '.')), 'parse_url ve el mismo host: ' . $url);
+            $this->assertSame(isset($partes[2]) && $partes[2] !== '' ? (int) $partes[2] : null, isset($parseado['port']) ? $parseado['port'] : null, $url);
+            $this->assertFalse(isset($parseado['user']) || isset($parseado['query']) || isset($parseado['fragment']), $url);
+            $this->assertNotSame('anthropic.com', $host_efectivo);
+            $this->assertNotSame('.anthropic.com', substr($host_efectivo, -14));
+        }
+    }
+
+    /**
+     * Cliente real: para cada URL aceptada se hace el pedido con cURL de verdad, con CURLOPT_CONNECT_TO que lleva
+     * cualquier host al socket local, y el servidor ve en el header Host el mismo host validado. Una URL rechazada
+     * no llega a conectar.
+     *
+     * @return void
+     */
+    public function test_el_cliente_real_conecta_al_host_validado(): void
+    {
+        if (! function_exists('curl_init') || ! function_exists('stream_socket_server')) {
+            $this->markTestSkipped('Hace falta cURL y sockets.');
+        }
+
+        $servidor = stream_socket_server('tcp://127.0.0.1:0', $codigo, $mensaje);
+        $puerto   = (int) substr(strrchr(stream_socket_get_name($servidor, false), ':'), 1);
+        $hosts    = [];
+
+        foreach (['http://localhost:8080/x', 'http://deepseek.test:9999/anthropic', 'http://127.0.0.1:1/', 'http://localhost:8080/y'] as $url) {
+            ProveedorIaHelper::validar_base_url($url, 'DEEPSEEK_BASE_URL');
+            $esperado   = strtolower(parse_url($url, PHP_URL_HOST));
+            $puerto_url = (int) parse_url($url, PHP_URL_PORT);
+
+            $ch = curl_init($url);
+            curl_setopt_array($ch, [
+                CURLOPT_CONNECT_TO => [$esperado . ':' . $puerto_url . ':127.0.0.1:' . $puerto],
+                // Sin proxy del entorno (http_proxy puede mandar los hosts no locales a un agujero negro).
+                CURLOPT_PROXY      => '',
+                CURLOPT_TIMEOUT    => 2,
+                CURLOPT_RETURNTRANSFER => true,
+            ]);
+            curl_exec($ch);
+            curl_close($ch);
+
+            $conexion = @stream_socket_accept($servidor, 2);
+            $this->assertNotFalse($conexion, 'Llegó el pedido: ' . $url);
+            $cabecera = (string) fread($conexion, 4096);
+            fclose($conexion);
+            preg_match('/^Host: ([^:\r\n]+)/mi', $cabecera, $m);
+            $this->assertSame($esperado, strtolower($m[1]), 'El host efectivo es el validado: ' . $url);
+        }
+
+        fclose($servidor);
     }
 }
