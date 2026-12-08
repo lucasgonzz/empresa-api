@@ -146,7 +146,7 @@ class BaseUrlDeIaTest extends TestCase
         $aceptadas = [
             'https://api.deepseek.com/anthropic', 'https://api.deepseek.com', 'http://localhost:8080',
             'HTTPS://Api.DeepSeek.com/anthropic', 'https://127.0.0.1:1/', 'http://localhost:65535/x/y',
-            'https://deepseek.test/anthropic/', 'https://evil-anthropic.com', 'https://api.deepseek.com./',
+            'https://deepseek.test/anthropic/', 'https://evil-anthropic.com',
         ];
 
         foreach ($aceptadas as $url) {

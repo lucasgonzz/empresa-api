@@ -296,10 +296,11 @@ class ProveedorIaHelper
     }
 
     /**
-     * Valida la URL base de la IA: el host (parseado, sin mayúsculas, sin punto final y sin %-codificación) no puede
-     * ser `anthropic.com` ni `*.anthropic.com`. Cubre userinfo (`https://api.deepseek.com@api.anthropic.com` es
-     * Anthropic), puertos, esquemas relativos, URLs sin esquema, `https:/host` de una sola barra, barras invertidas
-     * y hosts no ASCII. Una URL vacía pasa (no sale ningún pedido); sólo se acepta `^https?://` con host ASCII.
+     * Valida la URL base de la IA con una lista cerrada propia (regex sobre la URL completa, sin parse_url): sólo
+     * `http(s)://host[:puerto][/path]` con host ASCII; el host (en minúsculas y sin punto final) no puede ser
+     * `anthropic.com` ni `*.anthropic.com`. Rechaza userinfo, query, fragmento, espacios, `%`, `@`, IPv6, doble
+     * puerto (`http://api.anthropic.com:80:80`), esquemas relativos y `https:/host`. Una URL vacía pasa (no sale
+     * ningún pedido).
      *
      * @param  string  $url       La URL base tal como está en la configuración.
      * @param  string  $variable  Nombre de la variable de entorno, para el mensaje (ej. DEEPSEEK_BASE_URL).
@@ -315,28 +316,25 @@ class ProveedorIaHelper
         }
 
         // Sin trim: un espacio al principio o al final también es un carácter no permitido.
-        $candidata = $url;
-        $motivo    = null;
+        $motivo = null;
 
-        // Lista estricta (ronda 3): sólo ASCII imprimible en TODA la URL (un byte >= 0x80 puede ser un punto
-        // ideográfico que UTS46 convierte en `.`), sin barras invertidas, espacios ni caracteres de control.
-        if (strpos($candidata, '\\') !== false || preg_match('/[\x00-\x20\x7f-\xff]/', $candidata)) {
-            $motivo = 'tiene caracteres no permitidos';
-        } elseif (! preg_match('#^https?://#i', $candidata)) {
-            // Exige `http://` o `https://` con las dos barras: `https:/api.anthropic.com` lo ve parse_url sin host
-            // pero cURL lo resuelve igual, y sin esquema o con esquema relativo tampoco se acepta.
-            $motivo = 'tiene que empezar con http:// o https://';
+        // Lista cerrada propia (ronda 4): NO se usa parse_url para decidir el host, porque ve `api.anthropic.com:80`
+        // como host en `http://api.anthropic.com:80:80` mientras cURL conecta a api.anthropic.com. La URL completa tiene
+        // que cumplir este patrón: esquema http(s)://, host ASCII (alfanumérico, guiones y puntos; IPv4 entra como host;
+        // IPv6 entre corchetes no), puerto opcional de dígitos y path sólo con [A-Za-z0-9._~/-]. Sin userinfo, query,
+        // fragmento, espacios, `%` ni `@`.
+        $patron = '#^(https?)://([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*)(:([0-9]{1,5}))?(/[A-Za-z0-9._~/-]*)?$#Di';
+
+        if (! preg_match($patron, $url, $partes)) {
+            $motivo = 'tiene que ser http:// o https:// seguido de un host ASCII, un puerto opcional y un path simple (sin usuario, query, espacios ni caracteres especiales)';
+        } elseif (isset($partes[7]) && $partes[7] !== '' && ((int) $partes[7] < 1 || (int) $partes[7] > 65535)) {
+            $motivo = 'tiene un puerto fuera de rango (' . $partes[7] . ')';
         } else {
-            $host = parse_url($candidata, PHP_URL_HOST);
+            // El host capturado por el mismo patrón que valida toda la URL (no por parse_url).
+            $host = strtolower(rtrim($partes[2], '.'));
 
-            if (! is_string($host) || $host === '') {
-                $motivo = 'no tiene un host interpretable';
-            } else {
-                $host = strtolower(rtrim(rawurldecode($host), '.'));
-
-                if ($host === 'anthropic.com' || substr($host, -14) === '.anthropic.com') {
-                    $motivo = 'apunta a Anthropic (' . $host . '), que este producto no usa';
-                }
+            if ($host === 'anthropic.com' || substr($host, -14) === '.anthropic.com') {
+                $motivo = 'apunta a Anthropic (' . $host . '), que este producto no usa';
             }
         }
 
