@@ -724,7 +724,18 @@ class CalidadYFormatoTest extends SinAnthropicTestCase
      */
     protected function pdf_ficticio(bool $con_texto): string
     {
-        $pdf = new \TCPDF();
+        /*
+         * TCPDF estampa «Powered by TCPDF (www.tcpdf.org)» como texto en la última página salvo que se apague su
+         * enlace (propiedad protegida, sin setter): para armar un PDF SIN capa de texto, como un escaneo, se apaga
+         * desde una subclase.
+         */
+        $pdf = new class extends \TCPDF {
+            public function sin_enlace_de_tcpdf(): void
+            {
+                $this->tcpdflink = false;
+            }
+        };
+        $pdf->sin_enlace_de_tcpdf();
         $pdf->setPrintHeader(false);
         $pdf->setPrintFooter(false);
 
