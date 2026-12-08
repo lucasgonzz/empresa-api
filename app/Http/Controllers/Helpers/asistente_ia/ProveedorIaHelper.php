@@ -298,8 +298,8 @@ class ProveedorIaHelper
     /**
      * Valida la URL base de la IA: el host (parseado, sin mayúsculas, sin punto final y sin %-codificación) no puede
      * ser `anthropic.com` ni `*.anthropic.com`. Cubre userinfo (`https://api.deepseek.com@api.anthropic.com` es
-     * Anthropic), puertos, esquemas relativos, URLs sin esquema y barras invertidas. Una URL vacía pasa (no sale
-     * ningún pedido); una con espacios, caracteres de control o sin host interpretable se rechaza.
+     * Anthropic), puertos, esquemas relativos, URLs sin esquema, `https:/host` de una sola barra, barras invertidas
+     * y hosts no ASCII. Una URL vacía pasa (no sale ningún pedido); sólo se acepta `^https?://` con host ASCII.
      *
      * @param  string  $url       La URL base tal como está en la configuración.
      * @param  string  $variable  Nombre de la variable de entorno, para el mensaje (ej. DEEPSEEK_BASE_URL).
@@ -314,20 +314,20 @@ class ProveedorIaHelper
             return $url;
         }
 
-        $candidata = trim($url);
+        // Sin trim: un espacio al principio o al final también es un carácter no permitido.
+        $candidata = $url;
         $motivo    = null;
 
-        // Las barras invertidas y los caracteres de control o espacios internos hacen que curl y parse_url lean
-        // hosts distintos: se rechazan de entrada.
-        if (strpos($candidata, '\\') !== false || preg_match('/[\x00-\x20\x7f]/', $candidata)) {
+        // Lista estricta (ronda 3): sólo ASCII imprimible en TODA la URL (un byte >= 0x80 puede ser un punto
+        // ideográfico que UTS46 convierte en `.`), sin barras invertidas, espacios ni caracteres de control.
+        if (strpos($candidata, '\\') !== false || preg_match('/[\x00-\x20\x7f-\xff]/', $candidata)) {
             $motivo = 'tiene caracteres no permitidos';
+        } elseif (! preg_match('#^https?://#i', $candidata)) {
+            // Exige `http://` o `https://` con las dos barras: `https:/api.anthropic.com` lo ve parse_url sin host
+            // pero cURL lo resuelve igual, y sin esquema o con esquema relativo tampoco se acepta.
+            $motivo = 'tiene que empezar con http:// o https://';
         } else {
-            // Sin esquema (`api.anthropic.com/x`) parse_url no ve host: se lo anteponemos con `//` para leerlo igual.
-            $con_esquema = preg_match('#^[a-z][a-z0-9+.-]*://#i', $candidata) || strpos($candidata, '//') === 0
-                ? $candidata
-                : '//' . $candidata;
-
-            $host = parse_url($con_esquema, PHP_URL_HOST);
+            $host = parse_url($candidata, PHP_URL_HOST);
 
             if (! is_string($host) || $host === '') {
                 $motivo = 'no tiene un host interpretable';
@@ -361,10 +361,12 @@ class ProveedorIaHelper
     {
         $proveedor = (string) $proveedor;
 
+        // allow_redirects=false: un 307/302 hacia otro host (p. ej. Anthropic) no se sigue, porque la clave viajaría
+        // en el header del segundo salto y la validación de la URL base sólo mira el primero.
         $http = Http::withHeaders([
             'Authorization' => 'Bearer ' . (string) config('services.' . $proveedor . '.api_key'),
             'content-type'  => 'application/json',
-        ])->timeout((int) $timeout_segundos);
+        ])->withOptions(['allow_redirects' => false])->timeout((int) $timeout_segundos);
 
         $verify_ssl = (bool) config('services.' . $proveedor . '.verify_ssl', true);
         $ca_bundle  = config('services.' . $proveedor . '.ca_bundle');

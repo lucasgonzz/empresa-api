@@ -222,6 +222,12 @@ class FallasDeDeepSeekPorFlujoTest extends SinAnthropicTestCase
             'host directo'              => ['https://api.anthropic.com'],
             'mayusculas y puerto'       => ['https://API.Anthropic.com:443/'],
             'userinfo engañoso'         => ['https://api.deepseek.com@api.anthropic.com'],
+            'sin esquema'               => ['api.anthropic.com/anthropic'],
+            'una sola barra'            => ['https:/api.anthropic.com'],
+            'una sola barra con path'   => ['http:/api.anthropic.com/anthropic'],
+            'punto ideografico'         => ["https://api.anthropic\u{3002}com"],
+            'punto de ancho completo'   => ["https://api.anthropic\u{FF0E}com"],
+            'esquema relativo'          => ['//api.anthropic.com'],
         ];
     }
 
