@@ -348,6 +348,7 @@ class Proveedor_del_bot_Test extends TestCase
 
         $this->assertCount(1, $filas_resumen);
         $this->assertEquals('deepseek', $filas_resumen[0]->proveedor);
+        $this->assertEquals(config('services.deepseek.model_agil'), $filas_resumen[0]->modelo);
 
         Http::assertNotSent(function ($request) {
             return strpos($request->url(), 'anthropic.com') !== false;
