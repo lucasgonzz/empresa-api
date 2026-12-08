@@ -36,6 +36,9 @@ class VentasEnExcelIaHelper
     /** Cuántas ventas entran en un Excel como máximo. */
     const MAX_FILAS = 5000;
 
+    /** Lo que se le ofrece a quien no puede exportar: la pantalla de Ventas y el listado por el chat, por tandas y dentro de sus permisos. */
+    const ALTERNATIVA_SIN_EXCEL = 'Puede ver el listado en la pantalla de Ventas. Por el chat se lo pasás por tandas (consultar_datos de ventas, que respeta lo que su usuario puede ver), sin volver a preguntar el formato ni armar un Excel a mano.';
+
     /**
      * Arma el Excel de las ventas del período.
      *
@@ -54,7 +57,12 @@ class VentasEnExcelIaHelper
         // Igual que la pantalla de Ventas: sólo el dueño o un administrador. Sin persona (canal del dueño) se permite.
         if (!is_null($persona) && !ListadoVentasHelper::puede_exportar($persona)) {
 
-            return RespuestaDeCargaIa::error(ListadoVentasHelper::MENSAJE_SIN_PERMISO_PARA_EXPORTAR);
+            // El `error` es el de la pantalla (tal cual); la `alternativa` va AL FINAL: qué puede hacer la persona en cambio.
+            $negativa = RespuestaDeCargaIa::error(ListadoVentasHelper::MENSAJE_SIN_PERMISO_PARA_EXPORTAR);
+
+            $negativa['alternativa'] = self::ALTERNATIVA_SIN_EXCEL;
+
+            return $negativa;
         }
 
         $desde = self::fecha_pedida($input, 'desde');

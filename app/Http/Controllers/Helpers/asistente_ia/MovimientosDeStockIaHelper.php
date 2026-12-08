@@ -146,16 +146,10 @@ class MovimientosDeStockIaHelper
             return $por_defecto;
         }
 
-        $texto = trim((string) $input[$clave]);
+        // La misma normalización de fechas que usa el resto del asistente (acepta una hora y descarta lo que no es una fecha).
+        $fecha = \App\Http\Controllers\Helpers\ConsultasSistemaIaHelper::fecha_del_rango($input[$clave]);
 
-        $fecha = Carbon::createFromFormat('Y-m-d', $texto);
-
-        if ($fecha === false || $fecha->format('Y-m-d') !== $texto) {
-
-            return false;
-        }
-
-        return $texto;
+        return is_null($fecha) ? false : $fecha;
     }
 
     /**

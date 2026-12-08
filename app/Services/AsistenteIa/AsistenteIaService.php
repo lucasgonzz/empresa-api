@@ -3129,7 +3129,7 @@ REGLA;
   copiado tal cual: nunca lo escribas de memoria ni lo armes. Si la persona dice que no le abre,
   volvé a llamar a la herramienta y pasá el link NUEVO que devuelva; si no lo regeneraste, no digas
   que lo volviste a armar ni que es otro.
-- 🔴 Un listado de ventas de más de 30 va DIRECTO en Excel con exportar_ventas_excel, sin preguntar formato; si la persona ya eligió formato en la charla, no lo vuelvas a preguntar.
+- 🔴 Un listado de ventas de más de 30 va DIRECTO en Excel con exportar_ventas_excel, sin preguntar formato; si la persona ya eligió formato en la charla, no lo vuelvas a preguntar. Si exportar_ventas_excel contesta que la persona no puede exportar, no insistas ni preguntes formato: seguí con la alternativa y pasale el listado por tandas con consultar_datos (respeta sus permisos).
 REGLA;
     }
 
@@ -8113,7 +8113,7 @@ CONFIRMACION;
              */
             [
                 'name' => 'exportar_ventas_excel',
-                'description' => 'Arma un EXCEL (.xlsx) con las VENTAS de un período y devuelve un LINK para bajarlo. Las filas las lee el SISTEMA (las mismas ventas que consultar_resumen_de_ventas: número, fecha, cliente, sucursal, quién la cargó, total, si fue a cuenta corriente, si está facturada), hasta 5000. 🔴 Para "pasame el listado de ventas" de más de 30 va ESTA, directo y sin preguntar formato; nunca armes el listado a mano con exportar_excel. Pide desde y hasta (AAAA-MM-DD); si falta el período, preguntalo. Sólo el dueño o un administrador puede exportar: si no, contá el motivo tal cual. Pasá el link TAL CUAL; el total y la cantidad son los de la respuesta.',
+                'description' => 'Arma un EXCEL (.xlsx) con las VENTAS de un período y devuelve un LINK para bajarlo. Las filas las lee el SISTEMA (las mismas ventas que consultar_resumen_de_ventas: número, fecha, cliente, sucursal, quién la cargó, total, si fue a cuenta corriente, si está facturada), hasta 5000. 🔴 Para "pasame el listado de ventas" de más de 30 va ESTA, directo y sin preguntar formato; nunca armes el listado a mano con exportar_excel. Pide desde y hasta (AAAA-MM-DD); si falta el período, preguntalo. Sólo dueño o administrador exporta: si no, contá el motivo y seguí con la alternativa por tandas. Pasá el link TAL CUAL.',
                 'input_schema' => [
                     'type' => 'object',
                     'properties' => [
@@ -8203,7 +8203,7 @@ CONFIRMACION;
     protected function es_lectura_sin_efectos(string $herramienta): bool
     {
         // Aunque se ofrecen con las consultas, estas herramientas guardan archivos, tokens o contexto.
-        if (in_array($herramienta, ['exportar_excel', 'consultar_link_de_pdf', 'buscar_producto_por_codigo_de_barras', 'exportar_articulos_excel'], true)) {
+        if (in_array($herramienta, ['exportar_excel', 'consultar_link_de_pdf', 'buscar_producto_por_codigo_de_barras', 'exportar_articulos_excel', 'exportar_ventas_excel'], true)) {
             return false;
         }
         if ($herramienta === 'buscar_ficha_de_articulo') {

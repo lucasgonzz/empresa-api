@@ -2754,24 +2754,26 @@ class ConsultasSistemaIaHelper
     }
 
     /**
-     * Normaliza una fecha de rango (AAAA-MM-DD) para los filtros de ventas.
+     * Normaliza una fecha de rango a AAAA-MM-DD. ES LA ÚNICA FUNCIÓN DE FECHAS DE RANGO: la usan la consulta y el permiso de «sólo hoy»
+     * (PermisosDeLecturaIaHelper), para que lo que el permiso deja pasar sea exactamente lo que la consulta filtra (ronda 2 de la
+     * revisión: «2026-12-08T00:00:00» pasaba el permiso y la consulta, que sólo entendía AAAA-MM-DD, quedaba sin filtro).
+     *
+     * Acepta «AAAA-MM-DD» y «AAAA-MM-DD[ T]HH:MM[:SS[.fracción]][Z|±HH:MM]» (la hora se descarta: el rango es por día).
      *
      * @param  mixed  $fecha  Lo que mandó el modelo (puede ser null, vacío o inválido).
      * @return string|null  La fecha en AAAA-MM-DD, o null si no vino o no es una fecha válida.
      */
-    protected static function fecha_del_rango($fecha)
+    public static function fecha_del_rango($fecha)
     {
         $texto = trim((string) $fecha);
 
-        if ($texto === '' || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $texto)) {
+        if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})(?:[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/', $texto, $partes)) {
 
             return null;
         }
 
         // checkdate descarta el 2026-02-31 y similares.
-        list($anio, $mes, $dia) = array_map('intval', explode('-', $texto));
-
-        return checkdate($mes, $dia, $anio) ? $texto : null;
+        return checkdate((int) $partes[2], (int) $partes[3], (int) $partes[1]) ? $partes[1] . '-' . $partes[2] . '-' . $partes[3] : null;
     }
 
     /**

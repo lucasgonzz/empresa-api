@@ -421,8 +421,9 @@ class PermisosDeLecturaIaHelper
         // Resumen, más vendidos y quién compró: los dos extremos tienen que ser hoy.
         $hoy = Carbon::today()->toDateString();
 
-        $desde = isset($input['desde']) ? substr(trim((string) $input['desde']), 0, 10) : '';
-        $hasta = isset($input['hasta']) ? substr(trim((string) $input['hasta']), 0, 10) : '';
+        // La misma normalización que usa la consulta (una fecha con hora cuenta como su día; lo que no se entiende queda en null y se rechaza).
+        $desde = \App\Http\Controllers\Helpers\ConsultasSistemaIaHelper::fecha_del_rango(isset($input['desde']) ? $input['desde'] : '');
+        $hasta = \App\Http\Controllers\Helpers\ConsultasSistemaIaHelper::fecha_del_rango(isset($input['hasta']) ? $input['hasta'] : '');
 
         if ($desde === $hoy && $hasta === $hoy) {
 
