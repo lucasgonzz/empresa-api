@@ -198,6 +198,26 @@ SUMMARY;
     private const VISION_IMAGE_LIMIT = 3;
 
     /**
+     * Tope de imágenes que viajan cuando el cliente mandó una RÁFAGA de fotos sin respuesta (mensajes entrantes seguidos hasta el
+     * primer mensaje saliente). Misión asistente-diario-20261208 (I6, Ferre Total): con el tope de 3, de una ráfaga de 5 fotos las
+     * 2 más viejas viajaban como un texto suelto y el agente dijo que no podía leer imágenes. El tope efectivo es
+     * max(VISION_IMAGE_LIMIT, min(VISION_IMAGE_LIMIT_BURST, fotos de la ráfaga)); fuera de la ráfaga sigue valiendo el de 3.
+     */
+    private const VISION_IMAGE_LIMIT_BURST = 6;
+
+    /**
+     * Regla fija del prompt que explica la marca de {@see self::PHOTO_NOT_ATTACHED_MARK}: el agente no puede ver esa foto, pero
+     * tampoco debe decir que no lee imágenes ni inventar lo que muestra.
+     */
+    private const CUSTOMER_PHOTO_RULE = 'Las marcas [foto del cliente que no te llegó adjunta] son fotos que mandó el cliente y no podés ver: nunca digas que no podés leer imágenes ni que viste una foto que no te llegó; decí que la recibiste y preguntale qué producto le interesa.';
+
+    /**
+     * Marca que lleva, después de su texto, una foto del cliente que NO viaja como imagen al modelo (visión apagada, fuera del tope
+     * o archivo ilegible). Sin ella el modelo veía sólo «[Imagen recibida]» y no sabía que era una foto que él no puede ver.
+     */
+    private const PHOTO_NOT_ATTACHED_MARK = '[foto del cliente que no te llegó adjunta]';
+
+    /**
      * Traducción del mime guardado al `media_type` que acepta la API de Anthropic.
      *
      * 🔴 NO ES LA LISTA BLANCA DE SEGURIDAD (esa es `WhatsappInboundMediaService::safe_mime()`,
@@ -1549,6 +1569,8 @@ RULE;
             $blocks[] = self::HUMAN_REPLIES_RULE;
         }
         $blocks[] = $photo_rule;
+        // Fotos del cliente que no llegaron adjuntas (misión asistente-diario-20261208, I6): fija y antes de las capas opcionales.
+        $blocks[] = self::CUSTOMER_PHOTO_RULE;
         $blocks[] = self::ALTERNATIVES_RULE;
 
         // Marcas de seguimiento (misión senal-pedidos-y-consultas-del-agente): es una parte FIJA del prompt, de
@@ -1977,6 +1999,12 @@ RULE;
             }
 
             if (is_null($content)) {
+                // Una foto del cliente que no viaja como imagen lleva la marca (después de su texto, si lo tiene): el
+                // `body` guardado no cambia, sólo lo que viaja al modelo.
+                if ($message->direction === 'in' && (string) $message->media_type === 'image') {
+                    $body = trim($body . ' ' . self::PHOTO_NOT_ATTACHED_MARK);
+                }
+
                 if ($body === '') {
                     continue;
                 }
@@ -2143,8 +2171,11 @@ RULE;
     {
         $ids = [];
 
+        // Tope efectivo: 3 como siempre, o hasta 6 si la ráfaga final sin responder trae más fotos.
+        $limit = $this->vision_image_limit($history_messages);
+
         for ($index = $history_messages->count() - 1; $index >= 0; $index--) {
-            if (count($ids) >= self::VISION_IMAGE_LIMIT) {
+            if (count($ids) >= $limit) {
                 break;
             }
 
@@ -2164,6 +2195,38 @@ RULE;
         }
 
         return $ids;
+    }
+
+    /**
+     * Cuántas imágenes pueden viajar en este turno: `VISION_IMAGE_LIMIT`, o más (hasta `VISION_IMAGE_LIMIT_BURST`) cuando el cliente
+     * mandó una ráfaga de fotos sin respuesta.
+     *
+     * La ráfaga son los mensajes entrantes seguidos desde el final del historial hasta el primer saliente (el mismo criterio que
+     * `pending_customer_messages_body`). Se cuentan las fotos con archivo de esa ráfaga; las de antes de la respuesta no suman.
+     *
+     * @param \Illuminate\Support\Collection<int, WhatsappChatMessage> $history_messages
+     *
+     * @return int
+     */
+    private function vision_image_limit($history_messages): int
+    {
+        // Fotos con archivo dentro de la ráfaga final.
+        $burst_photos = 0;
+
+        for ($index = $history_messages->count() - 1; $index >= 0; $index--) {
+            $message = $history_messages->get($index);
+
+            // El primer mensaje saliente corta la ráfaga.
+            if ($message->direction !== 'in') {
+                break;
+            }
+
+            if ((string) $message->media_type === 'image' && trim((string) $message->media_path) !== '') {
+                $burst_photos++;
+            }
+        }
+
+        return max(self::VISION_IMAGE_LIMIT, min(self::VISION_IMAGE_LIMIT_BURST, $burst_photos));
     }
 
     /**

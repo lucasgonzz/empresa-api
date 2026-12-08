@@ -56,6 +56,8 @@ class PermisosDeLecturaIaHelper
         'consultar_stock_por_deposito'         => [['article.index'], 'artículos'],
         'consultar_faltantes'                  => [['article.index'], 'artículos'],
         'consultar_historial_de_articulo'      => [['article.index'], 'artículos'],
+        // Misión asistente-diario-20261208 (D1): los movimientos de stock de un artículo.
+        'consultar_movimientos_de_stock'       => [['article.index'], 'artículos'],
         'consultar_ofertas_activas'            => [['article.index'], 'artículos'],
         'mostrar_imagenes_de_articulos'        => [['article.index'], 'artículos'],
         'buscar_producto_por_codigo_de_barras' => [['article.index'], 'artículos'],
@@ -82,6 +84,9 @@ class PermisosDeLecturaIaHelper
         'consultar_articulos_mas_vendidos'     => [['sale.index'], 'ventas'],
         'consultar_quien_compro_un_articulo'   => [['sale.index'], 'ventas'],
         'consultar_resumen_de_ventas'          => [['sale.index'], 'ventas'],
+        // Misión asistente-diario-20261208 (D6): el Excel de ventas. Además el helper exige ser dueño o administrador (como la pantalla).
+        'exportar_ventas_excel'                => [['sale.index'], 'ventas'],
+        // `consultar_permisos_de_empleados` no figura a propósito: sólo la usa el dueño y el helper lo exige él mismo (con su mensaje).
         // Contabilidad.
         'consultar_reporte_contable'           => [['contabilidad.index'], 'contabilidad'],
     ];
@@ -408,17 +413,17 @@ class PermisosDeLecturaIaHelper
             return null;
         }
 
-        // Quién compró un artículo sólo acepta `dias` de historia: no hay forma de pedir sólo hoy.
-        if ($tool === 'consultar_quien_compro_un_articulo') {
-
-            return PermisosIaHelper::mensaje_sin_permiso_de_dias_anteriores('ventas');
-        }
-
-        // Resumen y más vendidos: los dos extremos tienen que ser hoy.
+        /*
+         * Quién compró un artículo: con `dias` (o sin fechas, que es toda la historia) se rechaza siempre. Misión
+         * asistente-diario-20261208 (I2): también acepta `desde` y `hasta`, y con los dos en hoy NO se rechaza (igual que el
+         * resumen y los más vendidos): «¿quién vendió cemento hoy?» no se podía pedir y el asistente tenía que usar «últimos 7 días».
+         */
+        // Resumen, más vendidos y quién compró: los dos extremos tienen que ser hoy.
         $hoy = Carbon::today()->toDateString();
 
-        $desde = isset($input['desde']) ? substr(trim((string) $input['desde']), 0, 10) : '';
-        $hasta = isset($input['hasta']) ? substr(trim((string) $input['hasta']), 0, 10) : '';
+        // La misma normalización que usa la consulta (una fecha con hora cuenta como su día; lo que no se entiende queda en null y se rechaza).
+        $desde = \App\Http\Controllers\Helpers\ConsultasSistemaIaHelper::fecha_del_rango(isset($input['desde']) ? $input['desde'] : '');
+        $hasta = \App\Http\Controllers\Helpers\ConsultasSistemaIaHelper::fecha_del_rango(isset($input['hasta']) ? $input['hasta'] : '');
 
         if ($desde === $hoy && $hasta === $hoy) {
 

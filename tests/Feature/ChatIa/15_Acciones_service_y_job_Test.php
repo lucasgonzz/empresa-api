@@ -100,6 +100,10 @@ class Acciones_service_y_job_Test extends TestCase
         'consultar_faltantes',
         // asistente-diario-20261206 (U1, G1+G5): qué le cambió a un artículo, cuándo y desde dónde, al final de las de lectura.
         'consultar_historial_de_articulo',
+        // asistente-diario-20261208 (U264/U268/U269, I1+I10, I4, I5): los movimientos de stock que cierran, el Excel de ventas y los permisos de los empleados, al final de las de lectura y en este orden.
+        'consultar_movimientos_de_stock',
+        'exportar_ventas_excel',
+        'consultar_permisos_de_empleados',
     ];
 
     /**

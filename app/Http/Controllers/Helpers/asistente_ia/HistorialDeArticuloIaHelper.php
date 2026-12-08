@@ -156,7 +156,7 @@ class HistorialDeArticuloIaHelper
      * @param  array  $input
      * @return Article|array
      */
-    protected static function resolver_articulo($owner_id, array $input)
+    public static function resolver_articulo($owner_id, array $input)
     {
         if (!empty($input['articulo_id'])) {
 

@@ -859,8 +859,8 @@ class OnboardingDelNegocioIaHelper
         }
 
         $lineas[] = 'Cómo:';
-        $lineas[] = '- Charlá, no encuestes: una pregunta por mensaje (dos si van juntas), con ejemplos de su rubro. Voseo, cálido. Si escribió por otra cosa, resolvé eso primero.';
-        $lineas[] = '- Invitalo a mandar audios largos: de uno sacá todo, puede responder varios temas.';
+        $lineas[] = '- Charlá, no encuestes: una pregunta por mensaje, con ejemplos de su rubro. Voseo. Si escribió por otra cosa, resolvé eso primero.';
+        $lineas[] = '- Invitalo a mandar audios largos: de uno sacás varios temas.';
 
         if ($desatendido) {
 
@@ -868,9 +868,11 @@ class OnboardingDelNegocioIaHelper
 
         } else {
 
-            $lineas[] = '- Guardá cada respuesta con guardar_en_contexto (archivo del tema) y "temas" con las claves respondidas, pueden ser varias. Si un tema no aplica o no quiere contestarlo: conocimiento_del_negocio accion "omitir". Si no sabe, ayudalo a pensarlo.';
-            $lineas[] = '- Si el archivo del tema ya tiene algo (mirá el índice), marcalo con temas y no lo preguntes.';
-            $lineas[] = '- "Hoy no"/"preguntame el viernes": reprogramá la tarea' . (is_null($tarea) ? '' : ' #' . $tarea->id) . ' con reprogramar_tarea_del_asistente. "No me preguntes más": conocimiento_del_negocio accion "pausar".';
+            $lineas[] = '- Guardá cada respuesta con guardar_en_contexto y "temas" con las claves respondidas. Si no aplica o no quiere contestarlo: conocimiento_del_negocio accion "omitir". Si no sabe, ayudalo a pensarlo.';
+            $lineas[] = '- Si el archivo del tema ya tiene algo, marcalo con temas y no lo preguntes.';
+            $lineas[] = '- "Hoy no"/"preguntame el viernes": reprogramar_tarea_del_asistente' . (is_null($tarea) ? '' : ' #' . $tarea->id) . '. "No me preguntes más": conocimiento_del_negocio accion "pausar".';
+            // Si lo que pide ya lo resuelve el sistema (misión asistente-diario-20261208, H9), se ofrece dejarlo andando.
+            $lineas[] = '- Si pide algo que el sistema ya hace, ofrecé dejarlo andando ya: programar_tarea_del_asistente o proponer_avisos_por_whatsapp.';
         }
 
         // Las cuatro reglas de la conversación real (A6, San Blas 26/11): encaje, plata, datos y cortesías.
