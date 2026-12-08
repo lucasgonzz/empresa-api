@@ -4,12 +4,12 @@ namespace App\Services;
 
 use App\Http\Controllers\CommonLaravel\Helpers\ImportHelper;
 use App\Http\Controllers\Helpers\AiTokenUsageHelper;
+use App\Http\Controllers\Helpers\asistente_ia\ProveedorIaHelper;
 use App\Models\Article;
 use App\Models\Iva;
 use App\Models\ProviderOrderScan;
 use App\Services\Compras\CodigosDeProveedor;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Intervention\Image\ImageManager;
 
@@ -39,11 +39,14 @@ use Intervention\Image\ImageManager;
  *    mal leído por OCR que crea un artículo fantasma en el catálogo del cliente es el peor
  *    resultado posible de esta funcionalidad.
  *
- * Quién lee (misión escaneo-factura-haiku, 2/11/2026): la primera lectura la hace un modelo
- * económico (`model`, Haiku 5.5) y uno más caro (`model_revision`, Sonnet 5.5) relee la factura
- * ENTERA solo cuando la primera no pasa el control de necesita_revision(). Gana la segunda
- * completa, sin mezclar campos: dos lecturas distintas pueden numerar o partir los renglones
- * distinto, y una mezcla daría una fila que nadie leyó. El usuario no se entera de cuál leyó.
+ * Quién lee (misiones escaneo-factura-haiku, 2/11/2026, y producto-sin-anthropic, 8/12/2026): la primera
+ * lectura la hace DeepSeek Flash SIN razonar (`model`, el único DeepSeek con visión) y la revisión es una
+ * relectura de la factura ENTERA, también de Flash pero con el razonamiento PRENDIDO (`model_revision`), solo
+ * cuando la primera no pasa el control de necesita_revision(). Pro NO ve imágenes (las reemplaza en silencio por
+ * «[Unsupported Image]»), así que ninguna de las dos lecturas puede ir a Pro: si un `.env` lo pone, se lee con el
+ * modelo de visión. Gana la segunda completa, sin mezclar campos: dos lecturas distintas pueden numerar o partir
+ * los renglones distinto, y una mezcla daría una fila que nadie leyó. El usuario no se entera de cuál leyó.
+ * Sin clave de DeepSeek el escaneo falla claro (no hay otro proveedor al que caer).
  *
  * Constraint del repo: PHP 7.4 (nada de `?->`, `match`, `str_contains`, union types, etc).
  */
@@ -78,7 +81,7 @@ class EscaneoFacturaCompraService
 
     /**
      * Únicas claves válidas para `columnas_detectadas[].clave`. Cualquier otra cosa que
-     * devuelva Claude se descarta: el frontend arma la grilla con estas y solo estas.
+     * devuelva la IA se descarta: el frontend arma la grilla con estas y solo estas.
      *
      * @var array
      */
@@ -130,7 +133,7 @@ class EscaneoFacturaCompraService
     ];
 
     /**
-     * Tipos de imagen que la API de Anthropic acepta. Se usa solo en el camino de
+     * Tipos de imagen que la API de IA (DeepSeek) acepta. Se usa solo en el camino de
      * respaldo (cuando Intervention no pudo re-encodear la foto y se manda el binario
      * original tal cual quedó en disco).
      *
@@ -142,28 +145,6 @@ class EscaneoFacturaCompraService
         'image/gif',
         'image/webp',
     ];
-
-    /**
-     * Modelos a los que se les pide `fallbacks: "default"`: si el clasificador de seguridad declina
-     * la lectura, la API la reintenta sola con otro modelo dentro de la misma llamada.
-     *
-     * Es una lista y no "la llamada de revisión" porque depende del modelo, no del orden: a Haiku
-     * 5.5 no hay que mandárselo (no tiene fallback de servidor: declinado queda declinado) y un
-     * `.env` puede poner cualquier modelo en cualquiera de las dos posiciones.
-     *
-     * @var array
-     */
-    const MODELOS_CON_FALLBACK_DE_SERVIDOR = [
-        'claude-sonnet-5-5',
-    ];
-
-    /**
-     * Header beta que habilita `fallbacks: "default"`. Es propio de esa forma: la forma con lista de
-     * modelos usa `server-side-fallback-2026-06-01`, y cruzarlas devuelve un 400.
-     *
-     * @var string
-     */
-    const BETA_FALLBACK_DE_SERVIDOR = 'server-side-fallback-2026-07-01';
 
     /**
      * Ancho al que se agranda la foto, como máximo. Junto con la escala y los tramos de abajo es la
@@ -255,22 +236,20 @@ class EscaneoFacturaCompraService
      * @return array
      *
      * @throws \RuntimeException  Cuando falta la clave de la API, no hay fotos legibles,
-     *                            Anthropic responde con error o la respuesta no se puede
+     *                            DeepSeek responde con error o la respuesta no se puede
      *                            parsear. El job la traduce a `estado = 'error'` con un
      *                            mensaje que el usuario puede leer.
      */
     public function escanear(ProviderOrderScan $scan): array
     {
-        $api_key = (string) config('services.anthropic.api_key');
-
         /*
          * Se chequea ANTES de tocar las imágenes: si no hay credencial no hay escaneo
          * posible, y redimensionar seis fotos para después no poder llamar a nadie es
-         * medio minuto de worker tirado.
+         * medio minuto de worker tirado. Sin clave de DeepSeek NO hay otro proveedor al que caer.
          */
-        if (trim($api_key) === '') {
+        if (trim((string) config('services.deepseek.api_key')) === '') {
             throw new \RuntimeException(
-                'No está configurada la clave de la API de IA (ANTHROPIC_API_KEY), así que no se pudo leer la factura.'
+                'No está configurada la clave de la API de IA (DEEPSEEK_API_KEY), así que no se pudo leer la factura.'
             );
         }
 
@@ -288,7 +267,7 @@ class EscaneoFacturaCompraService
          * La primera lectura con el modelo económico. Una lectura que falla (error de la API, JSON
          * roto, respuesta cortada) no corta el escaneo acá: es un motivo más para revisar.
          */
-        $primera = $this->leer_factura($scan, $imagenes, $this->modelo_de_lectura());
+        $primera = $this->leer_factura($scan, $imagenes, $this->modelo_de_lectura(), false);
         $motivo  = $this->necesita_revision($primera);
 
         /* Si la primera pasó el control, es la que vale. Si no, gana la revisión entera. */
@@ -297,7 +276,7 @@ class EscaneoFacturaCompraService
         $sigue_sin_cerrar = null;
 
         if (!is_null($motivo)) {
-            $ganadora = $this->leer_factura($scan, $imagenes, $this->modelo_de_revision());
+            $ganadora = $this->leer_factura($scan, $imagenes, $this->modelo_de_revision(), true);
 
             /* Se pagaron las dos: lo que queda en el resultado es lo que costó el escaneo. */
             $tokens['input']  += $ganadora['tokens']['input'];
@@ -312,7 +291,7 @@ class EscaneoFacturaCompraService
              * nuevo en el mismo segundo, y un rechazo del modelo tampoco.
              */
             if (!is_null($ganadora['error']) && $ganadora['motivo_falla'] === self::MOTIVO_RESPUESTA_INVALIDA) {
-                $ganadora = $this->leer_factura($scan, $imagenes, $this->modelo_de_revision());
+                $ganadora = $this->leer_factura($scan, $imagenes, $this->modelo_de_revision(), true);
 
                 $tokens['input']  += $ganadora['tokens']['input'];
                 $tokens['output'] += $ganadora['tokens']['output'];
@@ -389,12 +368,8 @@ class EscaneoFacturaCompraService
     }
 
     /**
-     * Modelo de la primera lectura.
-     *
-     * El fallback por si config() viene vacío tiene que decir lo MISMO que el default de
-     * config/services.php ('escaneo_factura_compra.model') y que el .env.example: son tres lugares
-     * con el mismo valor, y desincronizarlos hace que el modelo real dependa de cuál de los tres
-     * ganó, que es lo peor de los dos mundos.
+     * Modelo de la primera lectura: `services.escaneo_factura_compra.model` (que por defecto sale de
+     * `services.deepseek.model_escaneo`, Flash) y, si viniera vacío, el modelo de visión de DeepSeek.
      *
      * @return string
      */
@@ -402,11 +377,15 @@ class EscaneoFacturaCompraService
     {
         $modelo = trim((string) config('services.escaneo_factura_compra.model'));
 
-        return $modelo !== '' ? $modelo : 'claude-haiku-5-5';
+        if ($modelo === '') {
+            $modelo = trim((string) config('services.deepseek.model_escaneo'));
+        }
+
+        return $this->modelo_con_vision($modelo);
     }
 
     /**
-     * Modelo de la revisión. Mismo criterio de tres lugares que modelo_de_lectura().
+     * Modelo de la revisión (la relectura con el razonamiento prendido). Mismo criterio que modelo_de_lectura().
      *
      * @return string
      */
@@ -414,7 +393,31 @@ class EscaneoFacturaCompraService
     {
         $modelo = trim((string) config('services.escaneo_factura_compra.model_revision'));
 
-        return $modelo !== '' ? $modelo : 'claude-sonnet-5-5';
+        if ($modelo === '') {
+            $modelo = trim((string) config('services.deepseek.model_escaneo_revision'));
+        }
+
+        return $this->modelo_con_vision($modelo);
+    }
+
+    /**
+     * Garantiza que el modelo VE imágenes. DeepSeek Pro no las procesa y las reemplaza en silencio por
+     * «[Unsupported Image]» (doc oficial, 8/12/2026): leer una factura con él daría datos inventados sin ningún
+     * error. Un `.env` que ponga a Pro (o un id vacío) se corrige al modelo de visión (Flash).
+     *
+     * @param  string  $modelo
+     * @return string
+     */
+    protected function modelo_con_vision(string $modelo): string
+    {
+        $es_pro = $modelo !== '' && ($modelo === trim((string) config('services.deepseek.model_profundo'))
+            || preg_match('/(^|[-_])pro$/i', $modelo) === 1);
+
+        if ($modelo === '' || $es_pro) {
+            return ProveedorIaHelper::modelo_de_vision_de_deepseek();
+        }
+
+        return $modelo;
     }
 
     /**
@@ -432,10 +435,11 @@ class EscaneoFacturaCompraService
      * @param  \App\Models\ProviderOrderScan  $scan
      * @param  array                          $imagenes  Salida de preparar_imagenes()
      * @param  string                         $modelo    Modelo a pedir
+     * @param  bool                           $razonar   true = el razonamiento de DeepSeek prendido (la relectura de revisión)
      * @return array  ['modelo'=>string,'parseado'=>array|null,'tokens'=>['input'=>int,'output'=>int],
      *                 'error'=>\RuntimeException|null,'motivo_falla'=>string|null]
      */
-    protected function leer_factura(ProviderOrderScan $scan, array $imagenes, string $modelo): array
+    protected function leer_factura(ProviderOrderScan $scan, array $imagenes, string $modelo, bool $razonar = false): array
     {
         $lectura = [
             'modelo'       => $modelo,
@@ -449,7 +453,7 @@ class EscaneoFacturaCompraService
         $motivo_si_falla = 'error_de_la_api';
 
         try {
-            $response = $this->llamar_a_claude($scan, $imagenes, $modelo);
+            $response = $this->llamar_a_deepseek($scan, $imagenes, $modelo, $razonar);
 
             $motivo_si_falla = 'respuesta_invalida';
 
@@ -460,8 +464,8 @@ class EscaneoFacturaCompraService
             }
 
             /*
-             * `model` de la respuesta es quien la produjo: con un fallback de servidor puede no ser
-             * el pedido. Se contabiliza con ese, que es el que se cobró.
+             * `model` de la respuesta es quien la produjo: puede no ser el pedido (DeepSeek mapea los alias
+             * heredados a Flash). Se contabiliza con ese, que es el que se cobró.
              */
             if (isset($body['model']) && trim((string) $body['model']) !== '') {
                 $lectura['modelo'] = trim((string) $body['model']);
@@ -475,6 +479,7 @@ class EscaneoFacturaCompraService
                 'user_id'       => $scan->user_id,
                 'auth_user_id'  => $scan->auth_user_id,
                 'proceso'       => 'escaneo_factura_compra',
+                'proveedor'     => 'deepseek',
                 'body'          => $body,
                 'modelo'        => $lectura['modelo'],
                 'referencia_id' => $scan->id,
@@ -979,7 +984,7 @@ class EscaneoFacturaCompraService
      * que el camino de siempre normalmente no cambia nada (el `upsize` del constraint impide
      * agrandar). Se hace igual porque el servicio no puede confiar en cómo quedó el archivo en
      * disco: una foto guardada por una versión anterior, o un archivo tocado a mano, tiene que
-     * llegar igual a la API con un media_type que Anthropic acepte.
+     * llegar igual a la API con un media_type que DeepSeek acepte.
      *
      * Camino de respaldo: si Intervention no puede procesar el archivo (GD sin soporte de
      * webp, imagen corrupta), se manda el binario original con el mime que guardó el
@@ -1412,33 +1417,34 @@ class EscaneoFacturaCompraService
     }
 
     /**
-     * Hace la llamada de UNA lectura a Anthropic: una sola, con todas las páginas juntas.
+     * Hace la llamada de UNA lectura a DeepSeek: una sola, con todas las páginas juntas.
      *
      * 🔴 Estructura del content, y el orden importa (§3.1):
      *   [ texto "PÁGINA 1 de 3", imagen, texto "PÁGINA 2 de 3", imagen, ..., instrucciones ]
      * Las instrucciones van al final, después de TODAS las imágenes, que es lo que
-     * recomienda Anthropic para visión multi-imagen y lo que ya hace
+     * recomienda la doc de visión multi-imagen y lo que ya hace
      * ArticleImageValidationService::validate() (imagen primero, texto después).
      *
      * Una página cortada lleva un rótulo por tramo: "PÁGINA 1 de 3, TRAMO 2 de 3". La página va
      * primero y es la misma en todos sus tramos, porque ese número es el que el modelo tiene que
      * devolver en `pagina`.
      *
-     * Sin `temperature`, `thinking` ni `tool_choice`, y a propósito: Haiku 5.5 y Sonnet 5.5 rechazan
-     * con un 400 los valores no default de los parámetros de muestreo y el `tool_choice` forzado, y
-     * los dos razonan por defecto. Los bloques de razonamiento que eso agrega al `content` los
-     * saltea parse_respuesta(), que junta solo los de tipo `text`.
+     * Sin `temperature` ni `tool_choice`. El razonamiento lo decide `$razonar`: la primera lectura va con el thinking
+     * APAGADO (leer una foto no necesita razonar y sale más rápido y barato) y la relectura de revisión con el thinking
+     * PRENDIDO (ahí sí hay que interpretar bonificaciones y totales). Los bloques `thinking` que eso agrega al
+     * `content` los saltea parse_respuesta(), que junta solo los de tipo `text`. Sin `fallbacks` ni headers beta: no
+     * existen en DeepSeek. Sin respaldo Flash↔Pro: Pro no ve la imagen (ProveedorIaHelper no lo ofrece con imágenes).
      *
      * @param  \App\Models\ProviderOrderScan  $scan
      * @param  array                          $imagenes  Salida de preparar_imagenes()
      * @param  string                         $model     Modelo que hace esta lectura
+     * @param  bool                           $razonar   true = thinking prendido (la relectura de revisión)
      * @return \Illuminate\Http\Client\Response
      *
      * @throws \RuntimeException
      */
-    protected function llamar_a_claude(ProviderOrderScan $scan, array $imagenes, string $model)
+    protected function llamar_a_deepseek(ProviderOrderScan $scan, array $imagenes, string $model, bool $razonar = false)
     {
-        $api_key    = (string) config('services.anthropic.api_key');
         $timeout    = (int) config('services.escaneo_factura_compra.timeout');
         $max_tokens = (int) config('services.escaneo_factura_compra.max_tokens');
 
@@ -1493,24 +1499,17 @@ class EscaneoFacturaCompraService
             ],
         ];
 
-        $http = $this->build_anthropic_http_client($api_key);
-
-        /*
-         * Si el clasificador declina la lectura, que la reintente la propia API con otro modelo. El
-         * que produjo la respuesta viene en `model`, y leer_factura() contabiliza con ese.
-         */
-        if (in_array($model, self::MODELOS_CON_FALLBACK_DE_SERVIDOR, true)) {
-            $cuerpo['fallbacks'] = 'default';
-
-            $http = $http->withHeaders(['anthropic-beta' => self::BETA_FALLBACK_DE_SERVIDOR]);
-        }
+        /* El thinking según la lectura (agregar_thinking sube el techo de tokens si va prendido). */
+        $cuerpo = ProveedorIaHelper::agregar_thinking($cuerpo, ProveedorIaHelper::thinking_de_deepseek($razonar));
 
         try {
-            $response = $http
-                ->timeout($timeout)
-                ->post('https://api.anthropic.com/v1/messages', $cuerpo);
+            /*
+             * Una sola llamada, sin respaldo: con imágenes ProveedorIaHelper no manda la lectura a Pro, y un segundo
+             * pedido con el mismo modelo no cabe en el timeout de la lectura.
+             */
+            list($response) = ProveedorIaHelper::pedir_mensaje(ProveedorIaHelper::DEEPSEEK, $timeout, $cuerpo, false);
         } catch (\Exception $e) {
-            Log::warning('EscaneoFacturaCompraService: error de conexión con Anthropic', [
+            Log::warning('EscaneoFacturaCompraService: error de conexión con DeepSeek', [
                 'provider_order_scan_id' => $scan->id,
                 'modelo'                 => $model,
                 'error'                  => $e->getMessage(),
@@ -1523,7 +1522,7 @@ class EscaneoFacturaCompraService
             $body      = $response->json();
             $api_error = isset($body['error']['message']) ? $body['error']['message'] : 'HTTP ' . $response->status();
 
-            Log::warning('EscaneoFacturaCompraService: Anthropic respondió con error', [
+            Log::warning('EscaneoFacturaCompraService: DeepSeek respondió con error', [
                 'provider_order_scan_id' => $scan->id,
                 'modelo'                 => $model,
                 'status'                 => $response->status(),
@@ -1648,7 +1647,7 @@ class EscaneoFacturaCompraService
             /*
              * 🔴 Regla medida (misión escaneo-factura-haiku, 2/11/2026). Una percepción de pie con otro
              * nombre ("Regímenes Especiales") se perdía en 15 de las 16 lecturas cuyo total no cuadraba,
-             * incluidas todas las de Sonnet 5.5 sobre esas facturas, y el total que se guarda sale de lo
+             * incluidas todas las de la relectura con el modelo caro sobre esas facturas, y el total que se guarda sale de lo
              * leído: la deuda con el proveedor quedaba un 3,2 % corta.
              *
              * Va a `percepcion_iibb` lo que no sea de IVA porque el contrato no tiene otro campo y es el
@@ -1729,14 +1728,14 @@ class EscaneoFacturaCompraService
     }
 
     /**
-     * Parsea la respuesta de Anthropic y la normaliza campo por campo (§3.4).
+     * Parsea la respuesta de DeepSeek y la normaliza campo por campo (§3.4).
      *
      * No se confía en NADA de la forma que llega: cada clave se lee con isset, se castea
      * explícitamente y se valida contra la lista de valores permitidos. Un modelo que un día
      * devuelve `articulos` como objeto en vez de array, o una confianza en 7.5, no puede
      * romper el escaneo ni meter basura en el resultado que después se persiste.
      *
-     * @param  array  $body  Respuesta completa de la API de Anthropic
+     * @param  array  $body  Respuesta completa de la API de DeepSeek
      * @return array  ['columnas_detectadas'=>array,'articulos'=>array,'factura'=>array,'avisos'=>array]
      *
      * @throws \RuntimeException
@@ -2636,36 +2635,5 @@ class EscaneoFacturaCompraService
         }
 
         return (float) max(0, min(1, (float) $valor));
-    }
-
-    /**
-     * Cliente HTTP hacia Anthropic con headers y TLS del entorno. Mismo patrón que
-     * ArticleImageValidationService::build_anthropic_http_client().
-     *
-     * Sin el manejo de verify_ssl / ca_bundle, en el WAMP de Lucas la llamada explota con
-     * cURL error 60 (certificado no verificable) y el escaneo termina en error sin motivo
-     * entendible.
-     *
-     * @param  string  $api_key
-     * @return \Illuminate\Http\Client\PendingRequest
-     */
-    protected function build_anthropic_http_client(string $api_key)
-    {
-        $http = Http::withHeaders([
-            'x-api-key'         => $api_key,
-            'anthropic-version' => '2023-06-01',
-            'content-type'      => 'application/json',
-        ]);
-
-        $verify_ssl = (bool) config('services.anthropic.verify_ssl', true);
-        $ca_bundle  = config('services.anthropic.ca_bundle');
-
-        if (!$verify_ssl) {
-            $http = $http->withoutVerifying();
-        } elseif (is_string($ca_bundle) && $ca_bundle !== '' && is_file($ca_bundle)) {
-            $http = $http->withOptions(['verify' => $ca_bundle]);
-        }
-
-        return $http;
     }
 }
