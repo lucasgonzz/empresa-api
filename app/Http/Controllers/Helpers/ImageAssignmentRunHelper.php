@@ -356,8 +356,8 @@ class ImageAssignmentRunHelper
      * (ProcessImageAssignmentRunJob): para esta pregunta el dueño no cambia la respuesta, porque
      * todas las opciones válidas de `imagenes` ven y el fallback cruza de proveedor.
      *
-     * 🔴 El motivo sin clave ARRANCA IGUAL que antes ("Falta la clave de la IA (ANTHROPIC_API_KEY)")
-     * y nombra después la de DeepSeek: con cualquiera de las dos alcanza.
+     * 🔴 El motivo sin clave arranca igual que antes ("Falta la clave de la IA (...)") pero nombra la única clave que
+     * sirve: DEEPSEEK_API_KEY (misión producto-sin-anthropic, 8/12/2026: ya no hay otro proveedor de IA).
      *
      * @param  \App\Models\User|null $owner
      * @return array  ['configurada' => bool, 'motivo' => string|null]
@@ -374,7 +374,7 @@ class ImageAssignmentRunHelper
         if (is_null(ModelosIaHelper::resolver($owner, ModelosIaHelper::TAREA_IMAGENES, true))) {
             return [
                 'configurada' => false,
-                'motivo'      => 'Falta la clave de la IA (ANTHROPIC_API_KEY) en el servidor de este cliente, y tampoco está la de DeepSeek (DEEPSEEK_API_KEY): con cualquiera de las dos alcanza.',
+                'motivo'      => 'Falta la clave de la IA (DEEPSEEK_API_KEY) en el servidor de este cliente.',
             ];
         }
 
