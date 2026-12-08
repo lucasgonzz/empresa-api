@@ -106,7 +106,7 @@ class CapacidadesFaltantesTest extends AsistenteWhatsappTestCase
 
         Http::swap(new HttpFactorySinSalida(app('events')));
 
-        Http::fake(function ($request) {
+        Http::fake(function ($request) use ($falla_la_transcripcion) {
             $url = (string) $request->url();
 
             $this->salidos[] = ['url' => $url, 'headers' => $request->headers(), 'body' => $request->data()];
