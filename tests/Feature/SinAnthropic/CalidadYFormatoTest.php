@@ -1238,4 +1238,111 @@ class CalidadYFormatoTest extends SinAnthropicTestCase
         $this->assertTrue($ficha['found']);
         $this->assertSame(['Origen'], array_column($ficha['sections'], 'title'), 'La «Vista» cita algo que la página NO dice: se descarta.');
     }
+
+    /* =====================================================================
+     * Ronda 2 — descripciones: la unidad de la cifra también tiene que estar respaldada (datos ficticios)
+     * ================================================================== */
+
+    /**
+     * Corre ArticleDescriptionAiService::datos_no_respaldados() (protegido) con una evidencia ficticia y una
+     * descripción de una sola sección.
+     *
+     * @param  string  $evidencia  Texto que la IA tenía a la vista (va como título de la evidencia).
+     * @param  string  $descripcion  Lo que dijo la IA.
+     * @return array<int, string>
+     */
+    protected function no_respaldados_de(string $evidencia, string $descripcion): array
+    {
+        $articulo = new Article();
+        $articulo->name = 'Producto ficticio de prueba';
+
+        $lookup = [
+            'found'    => true,
+            'query'    => '',
+            'evidence' => [['title' => $evidencia, 'snippet' => '', 'url' => 'https://ejemplo.test/x']],
+        ];
+
+        $metodo = new \ReflectionMethod(ArticleDescriptionAiService::class, 'datos_no_respaldados');
+        $metodo->setAccessible(true);
+
+        return $metodo->invoke(new ArticleDescriptionAiService(), $articulo, $lookup, [['title' => 'Descripcion', 'content' => $descripcion]]);
+    }
+
+    /**
+     * La evidencia dice «13 mm 650 W» y la IA escribe «13 cm y 650 V»: el número coincide pero la unidad no.
+     *
+     * @return void
+     */
+    public function test_una_cifra_con_otra_unidad_no_esta_respaldada(): void
+    {
+        $faltantes = $this->no_respaldados_de('Taladro 13 mm 650 W', 'Mandril de 13 cm y motor de 650 V.');
+
+        $this->assertContains('13 cm', $faltantes);
+        $this->assertContains('650 V', $faltantes);
+    }
+
+    /**
+     * Una descripción fiel pasa, aunque escriba las unidades distinto (mayúsculas, sin espacio, abreviatura larga).
+     *
+     * @return void
+     */
+    public function test_una_descripcion_fiel_con_unidades_pasa(): void
+    {
+        $this->assertSame([], $this->no_respaldados_de('Taladro 13 mm 650 W', 'Mandril de 13mm y motor de 650 w.'));
+        $this->assertSame([], $this->no_respaldados_de('Cable de 3 mts, 1,5 kW, 220 V, 2 kgs', 'Largo 3 m, potencia 1.5 kw, 220 volts, 2 kg.'));
+        $this->assertSame([], $this->no_respaldados_de('Tanque de 5 litros', 'Capacidad de 5 L.'));
+    }
+
+    /**
+     * «1/2 pulgada» respaldada por «1/2"» (y al revés) pasa; con otra unidad no.
+     *
+     * @return void
+     */
+    public function test_la_pulgada_se_respalda_con_las_comillas(): void
+    {
+        $this->assertSame([], $this->no_respaldados_de('Llave de paso 1/2"', 'Rosca de 1/2 pulgada.'));
+        $this->assertSame([], $this->no_respaldados_de('Llave de paso 1/2 pulgadas', 'Rosca de 1/2".'));
+        $this->assertNotSame([], $this->no_respaldados_de('Llave de paso 1/2"', 'Rosca de 2 cm.'));
+    }
+
+    /**
+     * Las cifras sin unidad se siguen comparando sólo por el número, y un número que la evidencia trae suelto (sin
+     * unidad) tampoco se rechaza por la unidad de la descripción.
+     *
+     * @return void
+     */
+    public function test_las_cifras_sin_unidad_se_comparan_como_antes(): void
+    {
+        $this->assertSame([], $this->no_respaldados_de('Set de 13 piezas', 'Incluye 13 piezas.'));
+        $this->assertSame([], $this->no_respaldados_de('Taladro 13 mm', 'Trae 13 puntas.'));
+        $this->assertSame([], $this->no_respaldados_de('Taladro modelo 13', 'Mandril de 13 mm.'), 'La evidencia trae el 13 sin unidad: no hay contradicción.');
+        $this->assertSame(['99'], $this->no_respaldados_de('Taladro 13 mm', 'Incluye 99 piezas.'));
+    }
+
+    /**
+     * Los giros como «entre 5 a 10» no se toman por amperes: sólo se comparan las unidades de la lista.
+     *
+     * @return void
+     */
+    public function test_las_unidades_fuera_de_la_lista_no_agregan_rechazos(): void
+    {
+        $this->assertSame([], $this->no_respaldados_de('Pinza de 5 a 10 piezas, 3000 rpm', 'Vienen de 5 a 10 piezas y gira a 3000 rpm.'));
+    }
+
+    /**
+     * Los rasgos «recargable» y «LED» no se inventan: la descripción que los trae sin que la evidencia los diga no
+     * pasa, y con la evidencia pasa.
+     *
+     * @return void
+     */
+    public function test_recargable_y_led_no_se_inventan(): void
+    {
+        $this->assertContains('recargable', $this->no_respaldados_de('Linterna de mano', 'Linterna recargable.'));
+        $this->assertContains('LED', array_map('strtoupper', $this->no_respaldados_de('Linterna de mano', 'Linterna con luz LED.')));
+        $this->assertContains('inalambrico', $this->no_respaldados_de('Aspiradora', 'Aspiradora inalámbrico.'));
+        $this->assertContains('bateria', $this->no_respaldados_de('Aspiradora', 'Funciona a batería.'));
+        $this->assertSame([], $this->no_respaldados_de('Linterna LED recargable', 'Linterna LED, recargable.'));
+        $this->assertSame([], $this->no_respaldados_de('Ledger de oficina', 'Un cuaderno.'), 'La raíz led no se confunde con otras palabras.');
+    }
 }
+
