@@ -73,7 +73,7 @@ class Tools_del_chat_Test extends TestCase
 
         Notification::fake();
         // 🔴 Sin esto un test que llegue a la API real de Anthropic se paga con la clave del .env.testing.
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
 
         $this->comercio = User::create([
             'name'         => 'Comercio tools actividad',

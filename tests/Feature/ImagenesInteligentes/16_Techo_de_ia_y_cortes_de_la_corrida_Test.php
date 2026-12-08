@@ -264,7 +264,7 @@ class Techo_de_ia_y_cortes_de_la_corrida_Test extends ImagenesInteligentesTestCa
 
         (new ProcessImageAssignmentRunJob($otra->id))->handle();
 
-        $this->assertStringStartsWith('Falta la clave de la IA (ANTHROPIC_API_KEY)', (string) $otra->fresh()->motivo_estado);
+        $this->assertStringStartsWith('Falta la clave de la IA (DEEPSEEK_API_KEY)', (string) $otra->fresh()->motivo_estado);
     }
 
     /**

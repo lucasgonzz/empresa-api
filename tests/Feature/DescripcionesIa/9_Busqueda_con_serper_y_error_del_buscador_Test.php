@@ -38,18 +38,18 @@ class Busqueda_con_serper_y_error_del_buscador_Test extends DescripcionesIaTestC
         parent::setUp();
 
         config([
-            'services.anthropic.api_key'     => 'clave-anthropic-de-prueba-u254',
+            'services.deepseek.api_key'     => 'clave-deepseek-de-prueba-u254',
             'services.google_search.api_key' => 'clave-google-de-prueba',
             'services.serper.api_key'        => '',
         ]);
     }
 
     /**
-     * La respuesta de Anthropic con una descripción válida (el sintetizador).
+     * La respuesta de DeepSeek con una descripción válida (el sintetizador).
      *
      * @return array
      */
-    protected function respuesta_de_anthropic()
+    protected function respuesta_de_deepseek()
     {
         return [
             'model'   => 'claude-de-prueba',
@@ -104,7 +104,7 @@ class Busqueda_con_serper_y_error_del_buscador_Test extends DescripcionesIaTestC
                 ['title' => 'Taladro percutor 550 W', 'snippet' => 'Taladro percutor de 550 W, mandril de 13 mm.', 'link' => 'https://www.ejemplo.com.ar/taladro'],
                 ['title' => 'Taladro 550 W — ficha técnica', 'snippet' => 'Potencia 550 W, velocidad variable.', 'link' => 'https://www.otro.com.ar/taladro-550'],
             ]], 200),
-            'api.anthropic.com/*'    => Http::response($this->respuesta_de_anthropic(), 200),
+            'api.deepseek.com/*'    => Http::response($this->respuesta_de_deepseek(), 200),
             '*'                      => Http::response(['error' => 'host sin stub'], 500),
         ]);
 
@@ -142,7 +142,7 @@ class Busqueda_con_serper_y_error_del_buscador_Test extends DescripcionesIaTestC
     {
         Http::fake([
             'www.googleapis.com/*' => Http::response(['error' => ['code' => 403, 'message' => 'API key sin permiso']], 403),
-            'api.anthropic.com/*'  => Http::response($this->respuesta_de_anthropic(), 200),
+            'api.deepseek.com/*'  => Http::response($this->respuesta_de_deepseek(), 200),
             '*'                    => Http::response(['error' => 'host sin stub'], 500),
         ]);
 
@@ -156,7 +156,7 @@ class Busqueda_con_serper_y_error_del_buscador_Test extends DescripcionesIaTestC
         $this->assertTrue((bool) $respuesta->json('search_error'), 'El error del buscador se dice: ' . $respuesta->getContent());
         $this->assertSame(self::MENSAJE_DEL_BUSCADOR, $respuesta->json('reason'));
         $this->assertFalse((bool) $respuesta->json('quota_reached'), 'Claves de siempre: quota_reached sigue y es false.');
-        $this->assertSame(0, $this->pedidos_a('api.anthropic.com'), 'Sin evidencia no se llama a la IA.');
+        $this->assertSame(0, $this->pedidos_a('api.deepseek.com'), 'Sin evidencia no se llama a la IA.');
         $this->assertGreaterThanOrEqual(1, $this->pedidos_a('googleapis.com'), 'Sin clave de Serper se intentó con Google.');
     }
 
@@ -174,7 +174,7 @@ class Busqueda_con_serper_y_error_del_buscador_Test extends DescripcionesIaTestC
 
         Http::fake([
             'google.serper.dev/*' => Http::response(['organic' => []], 200),
-            'api.anthropic.com/*' => Http::response($this->respuesta_de_anthropic(), 200),
+            'api.deepseek.com/*' => Http::response($this->respuesta_de_deepseek(), 200),
             '*'                   => Http::response(['error' => 'host sin stub'], 500),
         ]);
 

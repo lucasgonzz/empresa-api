@@ -41,9 +41,9 @@ use Tests\TestCase;
  * un test que sale a la red igual da OK. Es una clase de error ya cometida en este repo. Dos
  * defensas, y las dos estructurales:
  *
- *   - El setUp() deja `services.anthropic.api_key` en null, así que el endpoint del resumen corta
+ *   - El setUp() deja `services.deepseek.api_key` en null, así que el endpoint del resumen corta
  *     con un 422 ANTES de armar el cliente HTTP.
- *   - La única forma de que un test de acá tenga clave es fakear_anthropic(), que registra el
+ *   - La única forma de que un test de acá tenga clave es fakear_deepseek(), que registra el
  *     Http::fake() PRIMERO y recién después setea la clave. No hay ningún camino en el archivo que
  *     ponga una clave sin un stub ya puesto.
  *
@@ -99,7 +99,7 @@ class Endpoint_y_resumen_ia_Test extends TestCase
         Notification::fake();
 
         // 🔴 Sin esto los tests salen a la API real de Anthropic: la clave del .env.testing es REAL.
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
 
         $this->user = User::find(500);
 
@@ -267,13 +267,13 @@ class Endpoint_y_resumen_ia_Test extends TestCase
      * @param  int   $status
      * @return void
      */
-    protected function fakear_anthropic(array $cuerpo, $status = 200)
+    protected function fakear_deepseek(array $cuerpo, $status = 200)
     {
         Http::fake([
-            'api.anthropic.com/*' => Http::response($cuerpo, $status),
+            'api.deepseek.com/*' => Http::response($cuerpo, $status),
         ]);
 
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
     }
 
     /**
@@ -282,7 +282,7 @@ class Endpoint_y_resumen_ia_Test extends TestCase
      * @param  string $texto
      * @return array
      */
-    protected function respuesta_de_anthropic($texto = 'Estuvo mirando bastante el cable HDMI y no lo compro.')
+    protected function respuesta_de_deepseek($texto = 'Estuvo mirando bastante el cable HDMI y no lo compro.')
     {
         return [
             'model'   => 'claude-modelo-de-prueba',
@@ -632,7 +632,7 @@ class Endpoint_y_resumen_ia_Test extends TestCase
         $conversaciones = AiConversation::count();
         $mensajes       = AiMessage::count();
 
-        $this->fakear_anthropic($this->respuesta_de_anthropic('Miro 3 veces el cable y no lo compro.'));
+        $this->fakear_deepseek($this->respuesta_de_deepseek('Miro 3 veces el cable y no lo compro.'));
 
         $response = $this->postJson(self::RUTA_RESUMEN, [
             'client_id' => $this->cliente->id,
@@ -660,7 +660,7 @@ class Endpoint_y_resumen_ia_Test extends TestCase
 
         $antes = AiTokenUsage::where('proceso', ResumenIaActividadService::PROCESO)->count();
 
-        $this->fakear_anthropic($this->respuesta_de_anthropic());
+        $this->fakear_deepseek($this->respuesta_de_deepseek());
 
         $this->postJson(self::RUTA_RESUMEN, [
             'client_id' => $this->cliente->id,
@@ -687,7 +687,7 @@ class Endpoint_y_resumen_ia_Test extends TestCase
      * @group actividad-de-clientes
      * @test
      */
-    public function sin_clave_de_anthropic_el_resumen_devuelve_422_amigable_y_no_sale_a_la_red()
+    public function sin_clave_de_deepseek_el_resumen_devuelve_422_amigable_y_no_sale_a_la_red()
     {
         $this->autenticar();
         $this->sembrar_escena();
@@ -718,7 +718,7 @@ class Endpoint_y_resumen_ia_Test extends TestCase
         $this->autenticar();
         $this->sembrar_escena();
 
-        $this->fakear_anthropic(['error' => ['type' => 'overloaded_error']], 529);
+        $this->fakear_deepseek(['error' => ['type' => 'overloaded_error']], 529);
 
         $response = $this->postJson(self::RUTA_RESUMEN, [
             'client_id' => $this->cliente->id,
@@ -748,7 +748,7 @@ class Endpoint_y_resumen_ia_Test extends TestCase
         $this->autenticar();
 
         // Sin sembrar_escena(): el cliente existe, tiene comprador, y no hizo absolutamente nada.
-        $this->fakear_anthropic($this->respuesta_de_anthropic());
+        $this->fakear_deepseek($this->respuesta_de_deepseek());
 
         $response = $this->postJson(self::RUTA_RESUMEN, [
             'client_id' => $this->cliente->id,

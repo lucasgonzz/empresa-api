@@ -47,7 +47,7 @@ class Endpoint_viejo_dueno_y_reintento_Test extends TestCase
 
         // Sin credencial de Anthropic nada sale a la red por accidente; los
         // tests del reintento setean su clave fake y su Http::fake() propios.
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
 
         $this->comercio = User::create([
             'name'     => 'Comercio sugerencias arreglos',
@@ -300,7 +300,7 @@ class Endpoint_viejo_dueno_y_reintento_Test extends TestCase
     public function el_reintento_del_resumen_lo_vuelve_a_pedir_y_queda_listo()
     {
         $this->dar_extension();
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
 
         $suggestion = $this->sugerencia('terminado');
         $suggestion->resumen_ia_estado = 'error';
@@ -308,7 +308,7 @@ class Endpoint_viejo_dueno_y_reintento_Test extends TestCase
         $suggestion->save();
 
         Http::fake([
-            'api.anthropic.com/*' => Http::response([
+            'api.deepseek.com/*' => Http::response([
                 'content' => [
                     ['type' => 'text', 'text' => 'Segundo intento: mové primero lo urgente al depósito de destino.'],
                 ],
@@ -336,7 +336,7 @@ class Endpoint_viejo_dueno_y_reintento_Test extends TestCase
     public function el_reintento_sobre_una_no_terminada_devuelve_422()
     {
         $this->dar_extension();
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
 
         $pendiente = $this->sugerencia('pendiente');
 

@@ -66,7 +66,7 @@ class Lector_de_actividad_Test extends TestCase
          * no llama a la IA, así que además ninguna request tendría que salir; la línea va igual
          * porque es la clase de error ya cometida en este repo y no se deja al azar.
          */
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
 
         $this->comercio = User::create([
             'name'         => 'Comercio actividad',

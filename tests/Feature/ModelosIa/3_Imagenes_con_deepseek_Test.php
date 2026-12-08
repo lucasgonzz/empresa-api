@@ -300,15 +300,15 @@ class Imagenes_con_deepseek_Test extends ImagenesInteligentesTestCase
     }
 
     /**
-     * ia_disponible(): con solo la clave de DeepSeek alcanza; sin ninguna, el motivo arranca como
-     * antes y nombra las dos variables.
+     * ia_disponible(): con la clave de DeepSeek alcanza; sin ella, el motivo arranca como antes y
+     * nombra la variable de DeepSeek (la única clave de IA).
      *
      * @group imagenes-inteligentes
      * @test
      */
-    public function la_ia_esta_disponible_con_cualquiera_de_las_dos_claves()
+    public function la_ia_esta_disponible_con_la_clave_de_deepseek()
     {
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
 
         $this->assertTrue(ImageAssignmentRunHelper::ia_disponible($this->owner)['configurada'], 'Con solo DeepSeek alcanza.');
         $this->assertTrue(ImageAssignmentRunHelper::ia_disponible()['configurada'], 'Sin dueño, igual.');
@@ -318,7 +318,7 @@ class Imagenes_con_deepseek_Test extends ImagenesInteligentesTestCase
         $ia = ImageAssignmentRunHelper::ia_disponible($this->owner);
 
         $this->assertFalse($ia['configurada']);
-        $this->assertStringStartsWith('Falta la clave de la IA (ANTHROPIC_API_KEY)', $ia['motivo']);
+        $this->assertStringStartsWith('Falta la clave de la IA (DEEPSEEK_API_KEY)', $ia['motivo']);
         $this->assertStringContainsString('DEEPSEEK_API_KEY', $ia['motivo']);
     }
 

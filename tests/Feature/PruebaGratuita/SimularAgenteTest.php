@@ -40,7 +40,7 @@ class SimularAgenteTest extends EmpresaTestCase
                 'data'  => [['embedding' => [1.0, 0.0, 0.0]]],
                 'usage' => ['prompt_tokens' => 9, 'total_tokens' => 9],
             ]),
-            'anthropic.test/v1/messages' => Http::response([
+            'deepseek.test/anthropic/v1/messages' => Http::response([
                 'content' => [['type' => 'text', 'text' => 'Sí, tengo tuercas para estantes.']],
                 'usage'   => ['input_tokens' => 30, 'output_tokens' => 10],
             ]),
@@ -54,9 +54,8 @@ class SimularAgenteTest extends EmpresaTestCase
         config([
             'app.FOR_USER' => 'prueba',
             'app.USER_ID' => $this->dueno->id,
-            'services.anthropic.api_key' => 'clave-falsa',
-            'services.anthropic.base_url' => 'https://anthropic.test',
-            'services.deepseek.api_key' => null,
+            'services.deepseek.api_key' => 'clave-falsa',
+            'services.deepseek.base_url' => 'https://deepseek.test/anthropic',
             'services.openai.api_key' => 'clave-falsa',
         ]);
         $this->otorgar_agentes_ia($this->dueno);
@@ -85,7 +84,7 @@ class SimularAgenteTest extends EmpresaTestCase
             return strpos($request->url(), 'api.openai.com') !== false && $request['input'] === self::PREGUNTA;
         });
         Http::assertSent(function (Request $request) {
-            if ($request->url() !== 'https://anthropic.test/v1/messages') {
+            if ($request->url() !== 'https://deepseek.test/anthropic/v1/messages') {
                 return false;
             }
             $mensaje = $request['messages'][0];
@@ -174,7 +173,7 @@ class SimularAgenteTest extends EmpresaTestCase
         $this->assertFalse($chat->messages()->where('ai_status', 'a_confirmar')->exists());
 
         Http::assertNotSent(function (Request $request) {
-            return strpos($request->url(), 'api.openai.com/') === false && strpos($request->url(), 'https://anthropic.test/') !== 0;
+            return strpos($request->url(), 'api.openai.com/') === false && strpos($request->url(), 'https://deepseek.test/') !== 0;
         });
     }
 

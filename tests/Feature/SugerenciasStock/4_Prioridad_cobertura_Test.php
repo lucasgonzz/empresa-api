@@ -46,7 +46,7 @@ class Prioridad_cobertura_Test extends TestCase
         // Sin credencial de Anthropic el job del resumen no se despacha (degradación D28).
         // Con la cola sync de phpunit.xml y la clave real del .env.testing, el pipeline
         // completo saldría a la API de verdad en cada corrida: costo y flakiness.
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
 
         $this->comercio = User::create([
             'name'     => 'Comercio sugerencias P5',

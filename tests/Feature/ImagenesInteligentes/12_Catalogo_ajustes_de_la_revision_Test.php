@@ -80,7 +80,7 @@ class Catalogo_ajustes_de_la_revision_Test extends ImagenesInteligentesTestCase
 
         $previa = $this->getJson('api/image-assignment-runs/catalogo/previa')->assertStatus(200);
         $this->assertFalse($previa->json('ia_configurada'));
-        $this->assertStringContainsString('ANTHROPIC_API_KEY', (string) $previa->json('ia_motivo'));
+        $this->assertStringContainsString('DEEPSEEK_API_KEY', (string) $previa->json('ia_motivo'));
 
         Queue::fake();
 

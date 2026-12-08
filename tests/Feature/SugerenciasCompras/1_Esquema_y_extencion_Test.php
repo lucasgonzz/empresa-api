@@ -46,7 +46,7 @@ class Esquema_y_extencion_Test extends TestCase
         Notification::fake();
         // Si no, el pipeline sale a la API real de Anthropic (la clave real vive
         // en el .env.testing y la cola de phpunit corre en sync).
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
     }
 
     /**

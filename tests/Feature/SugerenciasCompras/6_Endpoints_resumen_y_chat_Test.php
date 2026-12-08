@@ -50,17 +50,17 @@ class Endpoints_resumen_y_chat_Test extends TestCase
     protected $texto_de_resumen_fake = '';
 
     /**
-     * true cuando el stub de api.anthropic.com ya quedó registrado en este test.
+     * true cuando el stub de api.deepseek.com ya quedó registrado en este test.
      * @var bool
      */
-    protected $fake_de_anthropic_registrado = false;
+    protected $fake_de_deepseek_registrado = false;
 
     protected function setUp(): void
     {
         parent::setUp();
 
         Notification::fake();
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
 
         $this->comercio = User::create([
             'name'     => 'Comercio endpoints P6',
@@ -137,12 +137,12 @@ class Endpoints_resumen_y_chat_Test extends TestCase
      */
     protected function correr_el_job($suggestion, $texto, $con_posta = false)
     {
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         $this->texto_de_resumen_fake = $texto;
 
-        if (!$this->fake_de_anthropic_registrado) {
+        if (!$this->fake_de_deepseek_registrado) {
             Http::fake([
-                'api.anthropic.com/*' => function () {
+                'api.deepseek.com/*' => function () {
                     return Http::response([
                         'model'   => 'claude-modelo-fake',
                         'content' => [
@@ -153,7 +153,7 @@ class Endpoints_resumen_y_chat_Test extends TestCase
                 },
             ]);
 
-            $this->fake_de_anthropic_registrado = true;
+            $this->fake_de_deepseek_registrado = true;
         }
 
         (new GenerarResumenSugerenciaCompraJob($suggestion->id, $con_posta))->handle();
@@ -358,7 +358,7 @@ class Endpoints_resumen_y_chat_Test extends TestCase
     public function post_resumen_con_credenciales_despacha_el_job_sin_la_posta()
     {
         $this->dar_extension('agentes_ia', 'Sugerencias de compra a proveedores');
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         Queue::fake();
 
         $suggestion = $this->crear_suggestion(['status' => 'terminado']);
@@ -486,7 +486,7 @@ class Endpoints_resumen_y_chat_Test extends TestCase
     public function con_credenciales_el_chunk_job_no_notifica_y_el_aviso_sale_del_job_del_resumen()
     {
         $this->dar_extension('agentes_ia', 'Asistente IA');
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         Queue::fake();
 
         $articulo = Article::create(['name' => 'Taladro posta P6', 'user_id' => $this->comercio->id]);
@@ -510,7 +510,7 @@ class Endpoints_resumen_y_chat_Test extends TestCase
         // Mitad 2: corre el job del resumen (lo que en producción hace el
         // worker de la cola database) y el aviso sale con el botón del chat.
         Http::fake([
-            'api.anthropic.com/*' => Http::response([
+            'api.deepseek.com/*' => Http::response([
                 'content' => [['type' => 'text', 'text' => 'Habria que reponer el taladro pronto.']],
                 'usage'   => ['input_tokens' => 300, 'output_tokens' => 60],
             ], 200),
@@ -543,7 +543,7 @@ class Endpoints_resumen_y_chat_Test extends TestCase
      */
     public function sin_credenciales_notifica_el_chunk_job_y_no_se_despacha_el_resumen()
     {
-        config(['services.anthropic.api_key' => '']);
+        config(['services.deepseek.api_key' => '']);
         Queue::fake();
 
         $articulo = Article::create(['name' => 'Taladro sin IA P6', 'user_id' => $this->comercio->id]);

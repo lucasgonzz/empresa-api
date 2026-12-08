@@ -52,7 +52,7 @@ class Dedupe_del_pivot_Test extends TestCase
         parent::setUp();
 
         Notification::fake();
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
     }
 
     /**

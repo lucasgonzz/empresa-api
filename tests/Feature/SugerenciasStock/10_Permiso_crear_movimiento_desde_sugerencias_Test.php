@@ -58,7 +58,7 @@ class Permiso_crear_movimiento_desde_sugerencias_Test extends TestCase
         Notification::fake();
 
         // Sin credencial de Anthropic nada sale a la API aunque algún job se despache.
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
 
         $this->comercio = User::create([
             'name'     => 'Comercio permiso crear movimiento',

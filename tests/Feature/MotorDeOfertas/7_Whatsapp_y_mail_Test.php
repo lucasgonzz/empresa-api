@@ -49,7 +49,7 @@ class Whatsapp_y_mail_Test extends TestCase
         Notification::fake();
         Mail::fake();
         // Sin esto los tests salen a la API real de Anthropic (clave en .env.testing).
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         $this->user = User::find(500);
         if (is_null($this->user)) {
             $this->markTestSkipped('La base de testing no tiene el usuario 500 sembrado.');

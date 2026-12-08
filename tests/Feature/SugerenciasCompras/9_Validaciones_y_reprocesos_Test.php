@@ -50,7 +50,7 @@ class Validaciones_y_reprocesos_Test extends TestCase
 
         Notification::fake();
         // Si no, el pipeline sale a la API real de Anthropic.
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
 
         $this->comercio = User::create([
             'name'     => 'Comercio validaciones P9',
