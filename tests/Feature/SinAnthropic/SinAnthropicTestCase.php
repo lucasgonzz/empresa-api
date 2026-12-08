@@ -288,17 +288,25 @@ abstract class SinAnthropicTestCase extends TestCase
     }
 
     /**
-     * Cero pedidos de ningún tipo: ni a Anthropic ni a DeepSeek ni a otro host, aunque un fake lo atienda.
+     * Cero pedidos a un modelo de lenguaje: ni a Anthropic ni a DeepSeek ni a otro host, aunque un fake lo atienda.
+     * Se exceptúa `api.openai.com`: es el vectorizador (embeddings) del RAG del bot de WhatsApp, otro proveedor que se
+     * conserva y que no es el modelo de lenguaje.
      *
      * @param  string  $contexto
      * @return void
      */
     protected function afirmar_cero_pedidos_en_total(string $contexto): void
     {
-        $this->assertSame([], $this->hosts_vistos, $contexto . ': no tendría que haber salido ningún pedido.');
+        $hosts = array_values(array_filter($this->hosts_vistos, function ($host) {
+            return $host !== 'api.openai.com';
+        }));
+
+        $this->assertSame([], $hosts, $contexto . ': no tendría que haber salido ningún pedido al modelo de lenguaje.');
         $this->assertSame(0, $this->pedidos_a_deepseek, $contexto . ': no tendría que haber salido ningún pedido a DeepSeek.');
 
-        Http::assertNothingSent();
+        Http::assertNotSent(function ($request) {
+            return strpos((string) $request->url(), 'api.openai.com') === false;
+        });
     }
 
     /**
