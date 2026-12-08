@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Helpers\asistente_ia;
 
+use App\Exceptions\BaseUrlDeIaInvalidaException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -279,12 +280,71 @@ class ProveedorIaHelper
     /**
      * La URL del endpoint de mensajes del proveedor: `{base_url}/v1/messages`.
      *
+     * La base se valida antes de armar nada: si apunta a Anthropic (o no se puede interpretar) se lanza
+     * BaseUrlDeIaInvalidaException y no sale ningún pedido.
+     *
      * @param  string  $proveedor
      * @return string
+     * @throws BaseUrlDeIaInvalidaException
      */
     public static function url_messages($proveedor): string
     {
-        return rtrim((string) config('services.' . (string) $proveedor . '.base_url'), '/') . self::RUTA_MESSAGES;
+        $variable = strtoupper((string) $proveedor) . '_BASE_URL';
+        $base_url = self::validar_base_url((string) config('services.' . (string) $proveedor . '.base_url'), $variable);
+
+        return rtrim($base_url, '/') . self::RUTA_MESSAGES;
+    }
+
+    /**
+     * Valida la URL base de la IA: el host (parseado, sin mayúsculas, sin punto final y sin %-codificación) no puede
+     * ser `anthropic.com` ni `*.anthropic.com`. Cubre userinfo (`https://api.deepseek.com@api.anthropic.com` es
+     * Anthropic), puertos, esquemas relativos, URLs sin esquema y barras invertidas. Una URL vacía pasa (no sale
+     * ningún pedido); una con espacios, caracteres de control o sin host interpretable se rechaza.
+     *
+     * @param  string  $url       La URL base tal como está en la configuración.
+     * @param  string  $variable  Nombre de la variable de entorno, para el mensaje (ej. DEEPSEEK_BASE_URL).
+     * @return string  La misma URL, si es válida.
+     * @throws BaseUrlDeIaInvalidaException
+     */
+    public static function validar_base_url($url, $variable = 'DEEPSEEK_BASE_URL'): string
+    {
+        $url = (string) $url;
+
+        if ($url === '') {
+            return $url;
+        }
+
+        $candidata = trim($url);
+        $motivo    = null;
+
+        // Las barras invertidas y los caracteres de control o espacios internos hacen que curl y parse_url lean
+        // hosts distintos: se rechazan de entrada.
+        if (strpos($candidata, '\\') !== false || preg_match('/[\x00-\x20\x7f]/', $candidata)) {
+            $motivo = 'tiene caracteres no permitidos';
+        } else {
+            // Sin esquema (`api.anthropic.com/x`) parse_url no ve host: se lo anteponemos con `//` para leerlo igual.
+            $con_esquema = preg_match('#^[a-z][a-z0-9+.-]*://#i', $candidata) || strpos($candidata, '//') === 0
+                ? $candidata
+                : '//' . $candidata;
+
+            $host = parse_url($con_esquema, PHP_URL_HOST);
+
+            if (! is_string($host) || $host === '') {
+                $motivo = 'no tiene un host interpretable';
+            } else {
+                $host = strtolower(rtrim(rawurldecode($host), '.'));
+
+                if ($host === 'anthropic.com' || substr($host, -14) === '.anthropic.com') {
+                    $motivo = 'apunta a Anthropic (' . $host . '), que este producto no usa';
+                }
+            }
+        }
+
+        if ($motivo !== null) {
+            throw new BaseUrlDeIaInvalidaException('La variable ' . $variable . ' está mal configurada: ' . $motivo . '. No se hace ningún pedido.');
+        }
+
+        return $url;
     }
 
     /**
