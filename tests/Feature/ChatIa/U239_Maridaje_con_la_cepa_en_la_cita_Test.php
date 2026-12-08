@@ -73,7 +73,7 @@ class U239_Maridaje_con_la_cepa_en_la_cita_Test extends TestCase
         $this->owner = User::create(['name' => 'Maridaje vinos', 'email' => uniqid('maridaje') . '@test.local', 'password' => 'sin-uso']);
 
         config(['app.USER_ID' => $this->owner->id, 'services.deepseek.api_key' => 'falsa',
-            'services.deepseek.base_url' => 'https://api.deepseek.com', 'services.serper.api_key' => '',
+            'services.deepseek.base_url' => 'https://api.deepseek.com/anthropic', 'services.serper.api_key' => '',
             'services.asistente_ia.busqueda_codigo_barras.tope_diario_defecto' => 30]);
 
         $extension = ExtencionEmpresa::where('slug', 'agentes_ia')->first();
