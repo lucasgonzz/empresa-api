@@ -1698,9 +1698,9 @@ class ArticleEmbeddingService
             'Content-Type'  => 'application/json',
         ])->timeout($timeout);
 
-        // Usar la misma configuración TLS que Anthropic para consistencia entre entornos.
-        $verify_ssl = (bool) config('services.anthropic.verify_ssl', true);
-        $ca_bundle  = config('services.anthropic.ca_bundle');
+        // Usar la misma configuración TLS que el proveedor de IA (services.deepseek) para consistencia entre entornos.
+        $verify_ssl = (bool) config('services.deepseek.verify_ssl', true);
+        $ca_bundle  = config('services.deepseek.ca_bundle');
 
         if (! $verify_ssl) {
             $http = $http->withoutVerifying();

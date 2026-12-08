@@ -23,7 +23,7 @@ use App\Http\Controllers\Helpers\import\excel\ExcelHeaderDetector;
 use App\Http\Controllers\Helpers\import\excel\ExcelWorkbookReader;
 
 /**
- * Helper que analiza un archivo Excel utilizando la API de Claude (Anthropic).
+ * Helper que analiza un archivo Excel utilizando la IA (DeepSeek).
  *
  * Responsabilidades:
  * 1. Leer las primeras filas del Excel usando OpenSpout.
@@ -40,16 +40,6 @@ class AiExcelAnalyzer
      * @var int
      */
     protected const SAMPLE_ROWS = 10;
-
-    /**
-     * El modelo de Claude que usaba la importación ANTES de la misión modelos-ia-por-cliente
-     * (30/9/2026). Ya no se usa para la llamada: el modelo lo resuelve ModelosIaHelper y el
-     * legado de Anthropic sale de `services.importacion_excel_ia.model_anthropic`, cuyo
-     * default es este mismo valor. Queda como referencia de ese default.
-     *
-     * @var string
-     */
-    protected const CLAUDE_MODEL = 'claude-sonnet-4-5';
 
     /**
      * Tokens máximos para la respuesta de Claude (primer intento). Si la respuesta llega cortada
@@ -96,7 +86,7 @@ class AiExcelAnalyzer
      * clase. Ya pasó en este módulo que un arreglo se hizo en uno solo y se perdió en los
      * otros dos sin que nadie se enterara. Si tocás uno, tocá los tres.
      *
-     * Ninguno lleva detalle técnico. El status HTTP y el body de Anthropic siguen yendo
+     * Ninguno lleva detalle técnico. El status HTTP y el body del proveedor de IA siguen yendo
      * completos al Log::error de call_claude(), que es donde sirven. Hasta esta misión el
      * body crudo de la API —y hasta el nombre de la variable de entorno que faltaba— se le
      * mostraban al usuario tal cual: eso le cuenta a un tercero cómo está configurado el
@@ -1987,8 +1977,7 @@ PROMPT;
      * Misión modelos-ia-por-cliente (30/9/2026): el nombre quedó de cuando era siempre Claude, pero
      * el proveedor y el modelo los elige el admin por cliente (`users.ia_modelo_excel`, default
      * DeepSeek Pro) y los resuelve ModelosIaHelper::resolver($dueño, 'excel'). Sin DEEPSEEK_API_KEY
-     * cae a Anthropic con `services.importacion_excel_ia.model_anthropic` (la vieja constante
-     * CLAUDE_MODEL): la producción sin esa clave sigue llamando al mismo modelo de siempre. El
+     * la importación queda "sin configurar" (mensaje claro, sin llamar a ningún otro proveedor). El
      * cliente HTTP, la URL y el `thinking` los arma ProveedorIaHelper; el timeout sale de
      * `services.importacion_excel_ia.timeout` (120: Pro razona antes de contestar).
      *
@@ -2015,7 +2004,7 @@ PROMPT;
          * Cortada por el techo de salida: la planilla es ancha y el column_mapping no entró. Se
          * repite UNA vez la misma llamada (mismo prompt) con el doble de techo y plazo propio; si el
          * modelo era DeepSeek Pro con razonamiento, el reintento va a Flash sin razonamiento
-         * (ModelosIaHelper::ia_del_reintento_por_corte()); con Anthropic o Flash, el mismo modelo.
+         * (ModelosIaHelper::ia_del_reintento_por_corte()); con Flash, el mismo modelo.
          * Los errores HTTP y de conexión no pasan por acá: salen de call_claude_con_techo() con sus
          * mismos mensajes, sin reintento propio.
          */
@@ -2068,7 +2057,7 @@ PROMPT;
              * El nombre de la variable de entorno NO va al mensaje del usuario: contarle a un
              * tercero cómo está configurado el servidor es información nuestra, no suya. Va al log.
              */
-            Log::error('AiExcelAnalyzer: falta la clave de API de la IA (Anthropic o DeepSeek) en la configuración del servidor');
+            Log::error('AiExcelAnalyzer: falta la clave de API de la IA (DEEPSEEK_API_KEY) en la configuración del servidor');
 
             throw new \RuntimeException(self::MENSAJE_IA_SIN_CONFIGURAR);
         }
@@ -2118,7 +2107,7 @@ PROMPT;
 
         /*
          * Con DeepSeek Pro viaja `thinking: enabled` (y el techo de salida sube al de profundo:
-         * el razonamiento podría contar contra max_tokens); con Anthropic no viaja ninguna clave
+         * el razonamiento podría contar contra max_tokens); con Flash viaja `thinking: disabled`; sin
          * `thinking` y el body es el de siempre.
          */
         $payload = ProveedorIaHelper::agregar_thinking([
@@ -2137,7 +2126,7 @@ PROMPT;
          * es `services.importacion_excel_ia.max_tokens_con_razonamiento` (16000 por defecto), no el
          * de profundo del asistente. El razonamiento puede contar contra max_tokens, y el column_mapping
          * de una planilla ancha es largo: con 8000 un Pro que piensa mucho puede cortar el JSON a la
-         * mitad. Sin thinking (Anthropic, Flash) el techo es el de siempre de este analizador.
+         * mitad. Sin thinking (Flash) el techo es el de siempre de este analizador.
          */
         if (is_array($ia['thinking']) && isset($ia['thinking']['type']) && (string) $ia['thinking']['type'] === 'enabled') {
             $techo_con_razonamiento = (int) config('services.importacion_excel_ia.max_tokens_con_razonamiento', 16000);
@@ -2183,7 +2172,7 @@ PROMPT;
             /*
              * Error transitorio (el proveedor saturado) → "no disponible, esperá unos segundos".
              * La regla por proveedor vive en ModelosIaHelper::error_transitorio_de_importacion():
-             * con Anthropic es la de siempre de este analizador; con DeepSeek, la de
+             * con DeepSeek es la de
              * ProveedorIaHelper (429/500/503 son su "saturado").
              */
             if (ModelosIaHelper::error_transitorio_de_importacion($response, $proveedor)) {

@@ -291,7 +291,6 @@ class ImageServiceCallLogger
 
         foreach (array_merge([
             config('services.serper.api_key'),
-            config('services.anthropic.api_key'),
             // Misión modelos-ia-por-cliente (30/9/2026): la validación con IA puede ir a DeepSeek, y
             // su mensaje de error (o el de cURL) podría traer la clave; se tacha igual que las demás.
             config('services.deepseek.api_key'),

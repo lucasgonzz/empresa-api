@@ -8,7 +8,11 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Haiku transcribe las fotos y DeepSeek recibe el texto para responder.
+ * DeepSeek Flash (el modelo de visión, `services.deepseek.model_vision`) transcribe las fotos y el modelo del
+ * turno recibe el texto para responder. Misión producto-sin-anthropic (8/12/2026): antes las leía Haiku de
+ * Anthropic con un modelo fijo; ahora es DeepSeek Flash con el thinking apagado (Flash ve imágenes; Pro no:
+ * api-docs.deepseek.com/quick_start/pricing, leído el 8/12/2026). Si DeepSeek no puede leerlas, el turno falla
+ * con el error de transcripción de siempre: no hay otro proveedor al que caer.
  * El caché por foto evita volver a pagar por las imágenes reenviadas.
  * El consumo se registra aparte y se suma al costo mensual del asistente.
  */
@@ -21,7 +25,7 @@ class TranscripcionDeFotosIaHelper
     const HORAS_DE_CACHE = 24;
 
     /** Prefijo de la clave de caché: `<prefijo><ai_message_imagenes.id>:<sha1>`. */
-    const PREFIJO_DE_CACHE = 'asistente_ia:transcripcion_foto_haiku:';
+    const PREFIJO_DE_CACHE = 'asistente_ia:transcripcion_foto_flash:';
 
     /**
      * Timeout de la llamada de transcripción, en segundos. Medido: 1,8 s para una foto. Corre ANTES
@@ -180,7 +184,7 @@ class TranscripcionDeFotosIaHelper
     }
 
     /**
-     * UNA llamada al modelo Haiku con todas las fotos que faltan.
+     * UNA llamada al modelo de visión de DeepSeek (Flash) con todas las fotos que faltan.
      * Devuelve [numero => texto] con un texto no vacío para CADA foto pedida, o null.
      *
      * @param  array<int, array>  $fotos
@@ -189,8 +193,8 @@ class TranscripcionDeFotosIaHelper
      */
     protected static function transcribir(array $fotos, $conversation, $pedido = '')
     {
-        $proveedor = ProveedorIaHelper::ANTHROPIC;
-        $modelo    = ProveedorIaHelper::MODELO_HAIKU_IMAGENES;
+        $proveedor = ProveedorIaHelper::DEEPSEEK;
+        $modelo    = ProveedorIaHelper::modelo_de_vision_de_deepseek();
 
         $content = [];
 
@@ -212,19 +216,20 @@ class TranscripcionDeFotosIaHelper
 
         $content[] = ['type' => 'text', 'text' => 'Transcribí ' . (count($fotos) === 1 ? 'la foto' : 'las ' . count($fotos) . ' fotos') . ' con el formato indicado.'];
 
-        $payload = [
+        /* Leer una foto no necesita razonar: thinking apagado (DeepSeek lo trae prendido por defecto). */
+        $payload = ProveedorIaHelper::agregar_thinking([
             'model'      => $modelo,
             'max_tokens' => self::MAX_TOKENS,
             'system'     => self::PROMPT_DE_TRANSCRIPCION,
             'messages'   => [['role' => 'user', 'content' => $content]],
-        ];
+        ], ProveedorIaHelper::thinking_de_deepseek(false));
 
         $response = ProveedorIaHelper::cliente_http($proveedor, self::TIMEOUT_SEGUNDOS)
             ->post(ProveedorIaHelper::url_messages($proveedor), $payload);
 
         if (! $response->successful()) {
             /* El body de un error de DeepSeek no trae la clave; igual se recorta, es para diagnosticar. */
-            Log::warning('TranscripcionDeFotosIaHelper: la API de Anthropic rechazó la transcripción.', [
+            Log::warning('TranscripcionDeFotosIaHelper: la API de DeepSeek rechazó la transcripción.', [
                 'ai_conversation_id' => $conversation->id,
                 'status'             => $response->status(),
                 'body'               => mb_substr((string) $response->body(), 0, 300),

@@ -39,16 +39,16 @@ use Illuminate\Support\Facades\Storage;
  * no se agrega nada y el prompt queda idéntico, byte por byte, al de antes de esa capa.
  *
  * Misión proveedores-ia-deepseek (22/9/2026): las tres llamadas siguen la elección de proveedor
- * del DUEÑO del negocio (`users.agente_proveedor`, Claude o DeepSeek por su endpoint compatible
- * con Anthropic), con el modelo "general" de ese proveedor (`services.<proveedor>.model`). Este
+ * del DUEÑO del negocio (DeepSeek, por su endpoint compatible de mensajes), con el modelo "general" de
+ * ese proveedor (`services.deepseek.model`). Este
  * service no sabe cuál es: ProveedorIaHelper le da el modelo, el cliente HTTP, la URL y el
  * bloque `thinking`, y el gasto se registra con el proveedor que efectivamente contestó.
  *
  * Misión modelos-ia-por-cliente (30/9/2026, decisión de Lucas): el bot YA NO SIGUE AL ASISTENTE.
  * Tiene su propio modelo, elegible por cliente desde el admin (`users.ia_modelo_whatsapp`; null =
- * DeepSeek Flash) y lo resuelve ModelosIaHelper::resolver($owner, 'whatsapp'). Sin clave de
- * DeepSeek cae a Anthropic con `services.anthropic.model`, el mismo modelo que usaba antes (así la
- * producción sin DEEPSEEK_API_KEY no cambia). Un turno con foto (visión prendida) y una opción que
+ * DeepSeek Flash) y lo resuelve ModelosIaHelper::resolver($owner, 'whatsapp'). Misión
+ * producto-sin-anthropic (8/12/2026): DeepSeek es el único proveedor; sin DEEPSEEK_API_KEY el bot queda
+ * "sin configurar" (`motivo = sin_configurar`) y no llama a ningún otro proveedor. Un turno con foto (visión prendida) y una opción que
  * no ve (DeepSeek Pro) va al modelo de visión de DeepSeek, igual que el asistente.
  */
 class WhatsappBotAiService
