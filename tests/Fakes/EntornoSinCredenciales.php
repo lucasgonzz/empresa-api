@@ -60,7 +60,7 @@ class EntornoSinCredenciales
      * @var array<string, string>
      */
     const REEMPLAZADAS = [
-        'ANTHROPIC_API_KEY'           => 'sk-ant-' . self::SIN_CREDENCIAL_REAL,
+        'DEEPSEEK_API_KEY'            => 'sk-deepseek-' . self::SIN_CREDENCIAL_REAL,
         'OPENAI_API_KEY'              => 'sk-' . self::SIN_CREDENCIAL_REAL,
         'TN_ACCESS_TOKEN'             => self::SIN_CREDENCIAL_REAL,
         'MERCADO_LIBRE_CLIENT_SECRET' => self::SIN_CREDENCIAL_REAL,
@@ -78,7 +78,7 @@ class EntornoSinCredenciales
      * @var array<int, string>
      */
     const VACIAS = [
-        'DEEPSEEK_API_KEY',
+        'ANTHROPIC_API_KEY',
         'GOOGLE_SEARCH_API_KEY',
         'SERPER_API_KEY',
         'GITHUB_ERROR_REPORTER_TOKEN',

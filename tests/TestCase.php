@@ -112,7 +112,58 @@ abstract class TestCase extends BaseTestCase
         parent::assertPostConditions();
 
         $this->exigir_que_el_freno_siga_puesto();
+        $this->exigir_que_no_se_haya_llamado_a_anthropic();
         $this->exigir_que_no_se_haya_frenado_ningun_pedido();
+    }
+
+    /**
+     * La alarma de Anthropic (misión producto-sin-anthropic, 8/12/2026): si el código bajo prueba intentó un pedido
+     * a un host `anthropic.com`, el test FALLA con «El test intentó llamar a Anthropic: …», aunque se haya tragado la
+     * excepción del freno y aunque un `Http::fake()` hubiera atendido ese host. Vacía su lista para no contárselo al
+     * test siguiente.
+     *
+     * @return void
+     *
+     * @throws AssertionFailedError Si se frenó algún pedido a Anthropic.
+     */
+    protected function exigir_que_no_se_haya_llamado_a_anthropic(): void
+    {
+        $frenados = HttpFactorySinSalida::anthropic_frenados();
+
+        if ($frenados === []) {
+            return;
+        }
+
+        $this->anotar_los_pedidos_a_anthropic($frenados);
+
+        HttpFactorySinSalida::vaciar();
+
+        throw new AssertionFailedError(
+            'El test intentó llamar a Anthropic: ' . implode('; ', $frenados) . '. Ningún componente de ComercioCity llama a '
+            . 'Anthropic (la IA es DeepSeek): el freno detuvo el pedido, pero el código bajo prueba todavía tiene un camino hacia ese host.'
+        );
+    }
+
+    /**
+     * Registro de auditoría de los pedidos a Anthropic frenados (nunca rompe un test).
+     *
+     * @param array<int, string> $frenados
+     *
+     * @return void
+     */
+    protected function anotar_los_pedidos_a_anthropic(array $frenados): void
+    {
+        try {
+            $lineas = '';
+
+            foreach ($frenados as $pedido) {
+                $lineas .= date('Y-m-d H:i:s') . ' ' . static::class . '::' . $this->getName(false) . ' ANTHROPIC ' . $pedido . PHP_EOL;
+            }
+
+            file_put_contents(storage_path('logs/http-frenado-en-tests.log'), $lineas, FILE_APPEND);
+        } catch (\Throwable $excepcion) {
+            // Es un registro de auditoría: si no se puede escribir, el test sigue igual.
+        }
     }
 
     /**
