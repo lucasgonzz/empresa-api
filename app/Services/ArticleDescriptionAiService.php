@@ -39,7 +39,21 @@ class ArticleDescriptionAiService
         'inalambric', 'bateria', 'electric', 'neumatic', 'hidraulic',
         'acero', 'inoxidable', 'aluminio', 'plastic', 'madera', 'cobre', 'bronce', 'hierro', 'laton',
         'galvaniz', 'cromad', 'caucho', 'goma', 'vidrio', 'ceramic', 'impermeable', 'antideslizante',
-        'certificad',
+        'certificad', 'recargabl', 'led\\b',
+    ];
+
+    /**
+     * @var array<string, string> Unidades que se comparan junto con la cifra (forma escrita => forma canónica).
+     * Sólo las de la lista: el resto de UNIDADES_DE_MEDIDA (a, hz, rpm...) sigue comparando el número solo, porque
+     * giros como «de 5 a 10» no son una medida. Las comillas dobles son pulgadas.
+     */
+    const UNIDADES_COMPARADAS = [
+        'mm' => 'mm', 'cm' => 'cm', 'm' => 'm', 'mt' => 'm', 'mts' => 'm', 'metro' => 'm', 'metros' => 'm',
+        'w' => 'w', 'watt' => 'w', 'watts' => 'w', 'vatio' => 'w', 'vatios' => 'w',
+        'kw' => 'kw', 'v' => 'v', 'volt' => 'v', 'volts' => 'v', 'voltio' => 'v', 'voltios' => 'v',
+        'l' => 'l', 'lt' => 'l', 'lts' => 'l', 'litro' => 'l', 'litros' => 'l',
+        'kg' => 'kg', 'kgs' => 'kg', 'g' => 'g', 'gr' => 'g', 'grs' => 'g',
+        'pulg' => 'pulg', 'pulgada' => 'pulg', 'pulgadas' => 'pulg', '"' => 'pulg', '”' => 'pulg', '″' => 'pulg',
     ];
 
     /** @var string Unidades que acompanan a una cifra (para mostrar «3 m» y no un «3» suelto en el motivo). */
@@ -235,6 +249,12 @@ class ArticleDescriptionAiService
             }
         }
 
+        // Cifras de la evidencia con unidad comparable («13|mm») y cifras que aparecen sueltas, sin unidad.
+        $cifras_con_unidad_de_la_evidencia = [];
+        $cifras_sueltas_de_la_evidencia    = [];
+
+        $this->cifras_con_unidad_en($evidencia, $cifras_con_unidad_de_la_evidencia, $cifras_sueltas_de_la_evidencia);
+
         $no_respaldados = [];
 
         foreach ($sections as $section) {
@@ -248,6 +268,22 @@ class ArticleDescriptionAiService
                     foreach ($this->formas_del_numero($coincidencia[1]) as $forma) {
                         if (isset($numeros_de_la_evidencia[$forma])) {
                             $respaldado = true;
+                        }
+                    }
+
+                    // Si el numero esta, la unidad tambien tiene que estar: «13 mm» en la evidencia no respalda «13 cm».
+                    // Una cifra que la evidencia trae suelta (sin unidad) no se contradice, asi que no se rechaza.
+                    if ($respaldado && !empty($coincidencia[2])) {
+                        $unidad = $this->unidad_comparable($coincidencia[2]);
+
+                        if ($unidad !== null) {
+                            $respaldado = false;
+
+                            foreach ($this->formas_del_numero($coincidencia[1]) as $forma) {
+                                if (isset($cifras_con_unidad_de_la_evidencia[$forma.'|'.$unidad]) || isset($cifras_sueltas_de_la_evidencia[$forma])) {
+                                    $respaldado = true;
+                                }
+                            }
                         }
                     }
 
@@ -268,6 +304,53 @@ class ArticleDescriptionAiService
         }
 
         return array_values($no_respaldados);
+    }
+
+    /**
+     * La forma canonica de una unidad comparable (mm, cm, m, w, kw, v, l, kg, g, pulg) o null si no es una de ellas.
+     *
+     * @param  string $unidad  Tal como esta escrita («Mts», «kW», «"», «pulgadas»).
+     * @return string|null
+     */
+    protected function unidad_comparable(string $unidad): ?string
+    {
+        $clave = mb_strtolower(trim($unidad), 'UTF-8');
+
+        return self::UNIDADES_COMPARADAS[$clave] ?? null;
+    }
+
+    /**
+     * Separa las cifras de un texto en las que traen una unidad comparable pegada («13 mm», «1/2"») y las que
+     * aparecen sueltas. Las claves de las primeras son «forma_del_numero|unidad_canonica».
+     *
+     * @param  string $texto            Texto normalizado (la evidencia).
+     * @param  array  $con_unidad       (salida) mapa «forma|unidad» => true.
+     * @param  array  $sueltas          (salida) mapa forma => true de las cifras sin unidad comparable.
+     * @return void
+     */
+    protected function cifras_con_unidad_en(string $texto, array &$con_unidad, array &$sueltas): void
+    {
+        $unidades = implode('|', array_map('preg_quote', array_keys(array_diff_key(self::UNIDADES_COMPARADAS, ['"' => 1, '”' => 1, '″' => 1]))));
+
+        // Las unidades largas primero evitan que «m» le gane a «mm»; las comillas no llevan \b.
+        $patron = '/(\d+(?:[.,]\d+)?)(?:\s?(?:('.$unidades.')(?![\p{L}\d])|(["”″])))?/iu';
+
+        if (!preg_match_all($patron, $texto, $coincidencias, PREG_SET_ORDER)) {
+            return;
+        }
+
+        foreach ($coincidencias as $coincidencia) {
+            $escrita = !empty($coincidencia[2]) ? $coincidencia[2] : (!empty($coincidencia[3]) ? $coincidencia[3] : '');
+            $unidad  = $escrita !== '' ? $this->unidad_comparable($escrita) : null;
+
+            foreach ($this->formas_del_numero($coincidencia[1]) as $forma) {
+                if ($unidad !== null) {
+                    $con_unidad[$forma.'|'.$unidad] = true;
+                } else {
+                    $sueltas[$forma] = true;
+                }
+            }
+        }
     }
 
     /**
