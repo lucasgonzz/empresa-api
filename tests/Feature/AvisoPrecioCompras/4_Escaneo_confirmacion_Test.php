@@ -40,7 +40,7 @@ class Escaneo_confirmacion_Test extends AvisoPrecioComprasTestCase
         Notification::fake();
         Queue::fake();
 
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
 
         /* El escaneo exige su propia extension. */
         $extencion = ExtencionEmpresa::where('slug', self::SLUG_ESCANEO)->first();
