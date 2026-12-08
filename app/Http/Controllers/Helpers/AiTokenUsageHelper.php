@@ -7,7 +7,8 @@ use Illuminate\Support\Facades\Log;
 
 /**
  * Registro del consumo de tokens de las llamadas a las APIs de IA
- * (Anthropic y, desde la misión tokens-por-cliente, también OpenAI).
+ * (DeepSeek y, desde la misión tokens-por-cliente, también OpenAI). Las filas históricas con
+ * `proveedor = 'anthropic'` (de antes de la misión producto-sin-anthropic, 8/12/2026) se conservan tal cual.
  *
  * Regla de oro: registrar() NUNCA lanza. El metering es contabilidad de
  * fondo; una falla acá no puede voltear una respuesta que el usuario ya está
@@ -21,7 +22,7 @@ use Illuminate\Support\Facades\Log;
 class AiTokenUsageHelper
 {
     /** Proveedor que se asume cuando el llamador no dice cuál es. */
-    const PROVEEDOR_POR_DEFECTO = 'anthropic';
+    const PROVEEDOR_POR_DEFECTO = 'deepseek';
 
     /**
      * Los cuatro contadores que se esperan en el bloque `usage`. Si no viene NINGUNO, la fila
@@ -43,13 +44,14 @@ class AiTokenUsageHelper
      * - body               (array, opcional: la respuesta JSON completa; de acá salen usage y model)
      * - usage              (array, opcional: el bloque usage suelto; pisa al de body)
      * - modelo             (string, opcional: pisa al model de body)
-     * - proveedor          (string, opcional: 'anthropic' por defecto; 'openai' para los embeddings)
+     * - proveedor          (string, opcional: 'deepseek' por defecto; 'openai' para los embeddings)
      * - auth_user_id       (int, opcional: la persona; null si lo disparó un job automático)
      * - ai_conversation_id (int, opcional)
      * - referencia_id      (int, opcional: p. ej. stock_suggestions.id)
      *
-     * Sobre `proveedor`: tiene default porque los 9 llamadores que existían antes de la
-     * misión tokens-por-cliente son todos de Anthropic y no lo pasan. No se deduce del
+     * Sobre `proveedor`: tiene default porque los llamadores que no lo pasan (los cuatro resúmenes de IA y
+     * otros que existían antes de la misión tokens-por-cliente) corren con DeepSeek desde la misión
+     * producto-sin-anthropic. No se deduce del
      * nombre del modelo a propósito — ver el comentario de la migración.
      *
      * @param  array  $datos

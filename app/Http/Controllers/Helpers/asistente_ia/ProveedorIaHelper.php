@@ -7,57 +7,37 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
 /**
- * El único lugar del repo que sabe que el asistente tiene DOS proveedores de IA: Claude (Anthropic)
- * y DeepSeek (misión proveedores-ia-deepseek, 22/9/2026).
+ * El único lugar del repo que sabe CÓMO se le habla al proveedor de IA: DeepSeek.
  *
- * Lo eligen por DUEÑO (`users.agente_proveedor`, mismo precedente que `agente_pensamiento` y
- * `agente_confianza`: la config es del comercio, no de la persona) y lo siguen dos caminos del
- * asistente: el chat del dueño (AsistenteIaService, en el sistema y por WhatsApp) y el título de
- * conversación (InferirTituloConversacionIaJob). Ninguno de los dos sabe cuántos proveedores hay ni
- * cómo se llaman: le piden a este helper el modelo, el cliente HTTP, la URL y el payload, y registran
- * el gasto con el `proveedor` que este helper les devolvió, que es el que efectivamente contestó.
+ * 🔴 MISIÓN producto-sin-anthropic (8/12/2026, pedido de Lucas: "que ningún componente de ComercioCity llame a
+ * la API de Claude/Anthropic"). Desde esa misión DeepSeek es el ÚNICO proveedor de IA: se borró la constante del
+ * otro proveedor, la visión con Haiku, los headers `anthropic-*` y el fallback por falta de clave. Sin clave de
+ * DeepSeek, cada flujo hace lo que ya hacía "sin configurar" (mensaje claro): nunca llama a otro proveedor.
  *
- * Misión modelos-ia-por-cliente (30/9/2026): el bot de WhatsApp a los clientes del negocio
- * (WhatsappBotAiService) YA NO sigue `agente_proveedor`: tiene su propio modelo por cliente
- * (`users.ia_modelo_whatsapp`), igual que la verificación de imágenes y la importación de Excel, y lo
- * decide ModelosIaHelper. Este helper les sigue dando el CÓMO (cliente HTTP, URL, thinking, errores
- * transitorios); el QUÉ modelo lo resuelve aquel.
+ * Lo siguen el chat del dueño (AsistenteIaService, en el sistema y por WhatsApp), el título de conversación
+ * (InferirTituloConversacionIaJob), el bot de WhatsApp a los clientes, la verificación de imágenes y la
+ * importación de Excel (estos tres eligen su modelo por cliente, ver ModelosIaHelper). Ninguno sabe cómo se le
+ * habla al proveedor: le piden a este helper el cliente HTTP, la URL y el payload, y registran el gasto con el
+ * `proveedor` que este helper les devolvió.
  *
- * 🔴 POR QUÉ NO HAY UN TRADUCTOR DE FORMATOS. DeepSeek publica un endpoint COMPATIBLE CON ANTHROPIC
- * (`https://api.deepseek.com/anthropic`, `POST /v1/messages`, header `x-api-key`; documentado en
- * api-docs.deepseek.com/guides/anthropic_api, leído el 22/9/2026) que acepta el mismo payload que
- * hoy se le manda a Anthropic —system, tools con input_schema, bloques tool_use / tool_result,
- * imágenes base64— y contesta con la misma forma (content[], stop_reason, usage). Ignora
- * `cache_control`, `anthropic-version` y `anthropic-beta` sin romper. Eso deja UN solo loop de tool
- * use para los dos: lo único que cambia por proveedor es la URL, la clave, el id del modelo y el
- * parámetro `thinking` (DeepSeek lo trae prendido por defecto y hay que decirle explícitamente si
- * se apaga; Anthropic no recibe ninguna clave `thinking`, exactamente como hasta hoy). Un traductor
- * OpenAI↔Anthropic sería código nuevo para un problema que el proveedor ya resolvió.
- *
- * 🔴 POR QUÉ HAY FALLBACK DE CREDENCIALES. La elección se guarda en la base del cliente y la clave
- * vive en el .env de su instalación: son dos cosas que pueden dejar de coincidir (un dueño eligió
- * DeepSeek y la clave se sacó después, o una base restaurada en una instalación sin esa clave). En
- * ese caso el asistente NO muere: cae al proveedor que sí tiene clave, con un warning en el log, y
- * el gasto se registra con el proveedor que efectivamente contestó. Si ninguno tiene clave, se
- * devuelve el elegido y el llamador falla por "sin credenciales", como hoy. El PUT de configuración
- * (AsistenteConfigController) es el que impide ELEGIR un proveedor sin clave; esto cubre lo que
- * pasa después.
+ * 🔴 POR QUÉ NO HAY UN TRADUCTOR DE FORMATOS. DeepSeek publica un endpoint COMPATIBLE CON EL FORMATO DE MENSAJES
+ * (`https://api.deepseek.com/anthropic`, `POST /v1/messages`; documentado en
+ * api-docs.deepseek.com/guides/anthropic_api, leído el 8/12/2026) que acepta —system, tools con input_schema,
+ * bloques tool_use / tool_result, imágenes base64— y contesta con la misma forma (content[], stop_reason, usage).
+ * Acepta la clave por `Authorization: Bearer` (es lo que se manda) e ignora `cache_control` y los headers de
+ * versión. Lo único que cambia por flujo es el id del modelo y el parámetro `thinking` (DeepSeek lo trae
+ * prendido por defecto y hay que decirle explícitamente si se apaga). Un traductor al formato OpenAI sería
+ * código nuevo para un problema que el proveedor ya resolvió.
  *
  * PHP 7.4: sin match, sin str_starts_with, sin argumentos nombrados, sin union types.
  */
 class ProveedorIaHelper
 {
-    /** Claude, de Anthropic: la alternativa más cara, la de siempre hasta el 28/9/2026. */
-    const ANTHROPIC = 'anthropic';
-
-    /** DeepSeek: por su endpoint compatible con Anthropic, el default del sistema desde el
-     * 28/9/2026 (misión agente-ia-default-deepseek-directo, pedido de Lucas). */
+    /** DeepSeek: el único proveedor de IA del producto (misión producto-sin-anthropic, 8/12/2026). */
     const DEEPSEEK = 'deepseek';
 
-    const MODELO_HAIKU_IMAGENES = 'claude-haiku-4-5-20251001';
-
-    /** Los proveedores válidos, en el orden en que se ofrecen (y en el que se cae al buscar clave). */
-    const PROVEEDORES = [self::ANTHROPIC, self::DEEPSEEK];
+    /** Los proveedores válidos: sólo DeepSeek. */
+    const PROVEEDORES = [self::DEEPSEEK];
 
     /** Default del proveedor (coincide con el default de la columna `users.agente_proveedor`). */
     const PROVEEDOR_POR_DEFECTO = self::DEEPSEEK;
@@ -66,19 +46,12 @@ class ProveedorIaHelper
     const PENSAMIENTO_POR_DEFECTO = 'agil';
 
     /**
-     * Qué variantes de "cómo piensa" tiene cada proveedor. Claude tiene las tres de siempre;
-     * DeepSeek tiene dos (Flash = agil, Pro = profundo) y NO tiene equilibrado.
+     * Qué variantes de "cómo piensa" tiene cada proveedor. DeepSeek tiene dos (Flash = agil, Pro = profundo) y
+     * NO tiene equilibrado: un `equilibrado` guardado de antes corre como `agil`.
      */
     const PENSAMIENTOS_POR_PROVEEDOR = [
-        self::ANTHROPIC => ['agil', 'equilibrado', 'profundo'],
-        self::DEEPSEEK  => ['agil', 'profundo'],
+        self::DEEPSEEK => ['agil', 'profundo'],
     ];
-
-    /** Versión de la API de Anthropic que se declara en cada llamada (DeepSeek la ignora). */
-    const ANTHROPIC_VERSION = '2023-06-01';
-
-    /** Beta de caché de prompt: los system y las tools llevan cache_control (DeepSeek lo ignora). */
-    const ANTHROPIC_BETA = 'prompt-caching-2024-07-31';
 
     /**
      * El selector de modelo de la app «ComercioCity IA» (misión app-ia-y-memoria, 29/10/2026): el dueño
@@ -92,7 +65,7 @@ class ProveedorIaHelper
 
     const MODELOS_PEDIDOS = [self::MODELO_PEDIDO_RAPIDO, self::MODELO_PEDIDO_PENSAMIENTO];
 
-    /** Ruta del endpoint de mensajes, común a los dos proveedores. */
+    /** Ruta del endpoint de mensajes de DeepSeek. */
     const RUTA_MESSAGES = '/v1/messages';
 
     /**
@@ -103,20 +76,21 @@ class ProveedorIaHelper
     const TIPOS_DE_ERROR_TRANSITORIO = ['overloaded_error', 'api_error'];
 
     /**
-     * Códigos HTTP que se tratan como transitorios. 529 es el de Anthropic saturado; 429, 500, 502
-     * y 503 son lo que devuelve DeepSeek saturado (y cualquier proxy o balanceador caído).
+     * Códigos HTTP que se tratan como transitorios: 429, 500, 502 y 503 son lo que devuelve DeepSeek
+     * saturado (y cualquier proxy o balanceador caído); 529 se conserva por los proxies que lo usan.
      */
     const CODIGOS_HTTP_TRANSITORIOS = [429, 500, 502, 503, 529];
 
     /**
-     * El nombre del proveedor tal como lo lee una persona: "Claude" / "DeepSeek".
+     * El nombre del proveedor tal como lo lee una persona: "DeepSeek". Un id desconocido se devuelve tal cual
+     * (nunca se lo disfraza de otro proveedor).
      *
      * @param  string  $proveedor
      * @return string
      */
     public static function nombre_de($proveedor): string
     {
-        return (string) $proveedor === self::DEEPSEEK ? 'DeepSeek' : 'Claude';
+        return (string) $proveedor === self::DEEPSEEK ? 'DeepSeek' : (string) $proveedor;
     }
 
     /**
@@ -177,7 +151,7 @@ class ProveedorIaHelper
 
     /**
      * La variante de "cómo piensa" del dueño, válida para ESE proveedor: `users.agente_pensamiento`
-     * si el proveedor la tiene; si no, el default. Así un `equilibrado` guardado con Claude cae a
+     * si el proveedor la tiene; si no, el default. Así un `equilibrado` guardado de antes cae a
      * `agil` cuando el asistente corre con DeepSeek, que no tiene equilibrado.
      *
      * @param  \App\Models\User|null  $owner
@@ -192,17 +166,18 @@ class ProveedorIaHelper
     }
 
     /**
-     * Modelo del asistente. La visión usa Haiku y el chat razona en DeepSeek.
-     * Los modos elegidos desde la app se aplican solo al turno actual.
+     * Modelo del asistente. Con una foto en el turno corre el modelo de visión de DeepSeek (Flash, thinking
+     * apagado); sin foto, la variante que eligió el dueño (Flash o Pro). Los modos elegidos desde la app se
+     * aplican solo al turno actual.
      */
     public static function modelo_del_asistente($owner, $necesita_vision = false, $forzar_profundo = false, $modelo_pedido = null): array
     {
         if ($necesita_vision) {
             return [
-                'proveedor'   => self::ANTHROPIC,
+                'proveedor'   => self::DEEPSEEK,
                 'pensamiento' => 'agil',
-                'modelo'      => self::MODELO_HAIKU_IMAGENES,
-                'thinking'    => null,
+                'modelo'      => self::modelo_de_vision_de_deepseek(),
+                'thinking'    => self::thinking_de_deepseek(false),
             ];
         }
 
@@ -273,9 +248,8 @@ class ProveedorIaHelper
     /**
      * Con qué corren las llamadas "generales" del asistente —el bot de WhatsApp a los clientes del
      * negocio y el título de conversación—, que no distinguen variante de pensamiento: el modelo
-     * general del proveedor efectivo (`services.<proveedor>.model`). Con DeepSeek va con el thinking
-     * apagado (son respuestas cortas y baratas, el análogo de Ágil); con Anthropic, sin clave
-     * `thinking`, como siempre.
+     * general de DeepSeek (`services.deepseek.model`) con el thinking apagado (son respuestas cortas y
+     * baratas, el análogo de Ágil).
      *
      * Misión modelos-ia-por-cliente (30/9/2026): el bot de WhatsApp YA NO pasa por acá. Tiene su
      * propio modelo elegible por cliente (`users.ia_modelo_whatsapp`, ver ModelosIaHelper), separado
@@ -292,7 +266,7 @@ class ProveedorIaHelper
         return [
             'proveedor' => $proveedor,
             'modelo'    => (string) config('services.' . $proveedor . '.model'),
-            'thinking'  => $proveedor === self::DEEPSEEK ? self::thinking_de_deepseek(false) : null,
+            'thinking'  => self::thinking_de_deepseek(false),
         ];
     }
 
@@ -308,10 +282,10 @@ class ProveedorIaHelper
     }
 
     /**
-     * Cliente HTTP hacia el proveedor: la clave en `x-api-key`, los headers de versión y de caché de
-     * prompt de Anthropic (DeepSeek los ignora sin romper), el timeout que pide el llamador y el
-     * bloque TLS del proveedor (WAMP/Windows suele requerir ca_bundle o verify_ssl=false). Es la
-     * misma lógica que tenían AsistenteIaService::build_http_client() y sus dos copias, movida acá.
+     * Cliente HTTP hacia el proveedor: la clave por `Authorization: Bearer` (DeepSeek la acepta así; no se
+     * manda ningún header `anthropic-*`), el timeout que pide el llamador y el bloque TLS del proveedor
+     * (WAMP/Windows suele requerir ca_bundle o verify_ssl=false). Es la misma lógica que tenían
+     * AsistenteIaService::build_http_client() y sus dos copias, movida acá.
      *
      * @param  string  $proveedor
      * @param  int  $timeout_segundos
@@ -322,10 +296,8 @@ class ProveedorIaHelper
         $proveedor = (string) $proveedor;
 
         $http = Http::withHeaders([
-            'x-api-key'         => (string) config('services.' . $proveedor . '.api_key'),
-            'anthropic-version' => self::ANTHROPIC_VERSION,
-            'anthropic-beta'    => self::ANTHROPIC_BETA,
-            'content-type'      => 'application/json',
+            'Authorization' => 'Bearer ' . (string) config('services.' . $proveedor . '.api_key'),
+            'content-type'  => 'application/json',
         ])->timeout((int) $timeout_segundos);
 
         $verify_ssl = (bool) config('services.' . $proveedor . '.verify_ssl', true);
@@ -488,11 +460,11 @@ class ProveedorIaHelper
     }
 
     /**
-     * Le suma la clave `thinking` al payload SOLO si el proveedor la necesita: con null (Anthropic)
-     * el payload vuelve tal cual, byte por byte lo mismo que se mandaba antes de esta misión.
+     * Le suma la clave `thinking` al payload SOLO si hay un bloque que mandar: con null el payload vuelve
+     * tal cual.
      *
      * 🔴 Y CON EL THINKING PRENDIDO SUBE `max_tokens` AL TECHO DE PROFUNDO. No está documentado si
-     * el endpoint compatible con Anthropic de DeepSeek cuenta los tokens de razonamiento contra
+     * el endpoint compatible de DeepSeek cuenta los tokens de razonamiento contra
      * `max_tokens` (en el formato OpenAI no los cuenta; en el de Anthropic sí): con los 1500 del
      * asistente, un razonamiento largo podría agotar el techo antes de escribir una sola palabra
      * de respuesta, y Profundo cortaría "sin texto". Por eso, cuando el `thinking` que se agrega es
@@ -544,7 +516,7 @@ class ProveedorIaHelper
      * MODELO sigue siendo el escalado (Pro), solo que sin razonamiento explícito, que es lo único
      * que DeepSeek acepta con ese historial. Un turno que arranca con el thinking prendido
      * (dueño en Profundo) guarda los bloques que devolvió el modelo y no se toca. Sin `thinking`
-     * (Anthropic, null) y con `disabled` el resultado es el mismo que entró.
+     * (null) y con `disabled` el resultado es el mismo que entró.
      *
      * @param  array|null  $thinking  El bloque que eligió modelo_del_asistente().
      * @param  array  $messages  Los mensajes que van en este pedido.
@@ -611,8 +583,7 @@ class ProveedorIaHelper
     /**
      * true si la respuesta fallida es un rechazo por FALTA DE SALDO o de facturación del proveedor
      * (misión asistente-diario-20261118, M1): HTTP 402 (DeepSeek: «Insufficient Balance»), tipo de error
-     * `billing_error` / `insufficient_*` o `permission_error` con texto de crédito (Anthropic: «credit
-     * balance is too low»). NO es transitorio: reintentar no sirve hasta que alguien cargue saldo, así que
+     * `billing_error` / `insufficient_*` o un mensaje de saldo insuficiente. NO es transitorio: reintentar no sirve hasta que alguien cargue saldo, así que
      * no se le dice a la persona «probá en unos segundos».
      *
      * @param  \Illuminate\Http\Client\Response  $response
@@ -635,8 +606,7 @@ class ProveedorIaHelper
             return true;
         }
 
-        return strpos($mensaje, 'insufficient balance') !== false
-            || strpos($mensaje, 'credit balance is too low') !== false;
+        return strpos($mensaje, 'insufficient balance') !== false;
     }
 
     /**
