@@ -27,6 +27,8 @@ use App\Http\Controllers\Helpers\asistente_ia\ImagenPorWhatsappIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\EscaneoDeFacturaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ContextoDeCargaIa;
 use App\Http\Controllers\Helpers\asistente_ia\ContextoDeBusquedaDeProductoIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\FotoPrometidaIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\RenglonesResueltosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\DestinatariosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\FormatoDeWhatsappIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\FormatoIaHelper;
@@ -374,7 +376,7 @@ class AsistenteIaService
      *   - 'onboarding_cierre' (misión onboarding-pausa-y-temas-20261125): «ya no me quedan preguntas» con el
      *     onboarding en curso y temas que faltan según la base.
      */
-    const GUARDAS_DE_VERACIDAD = ['carga_sin_propuesta', 'soporte', 'anotacion', 'promesa', VentaConDatosInventadosIaHelper::GUARDA, 'solo_anotacion', OnboardingCierreFalsoIaHelper::GUARDA];
+    const GUARDAS_DE_VERACIDAD = ['carga_sin_propuesta', 'soporte', 'anotacion', 'promesa', VentaConDatosInventadosIaHelper::GUARDA, 'solo_anotacion', OnboardingCierreFalsoIaHelper::GUARDA, FotoPrometidaIaHelper::GUARDA];
 
     /**
      * Los pares (tipo, id, texto) que dejaron las tools de la respuesta que se está generando, sin
@@ -973,6 +975,10 @@ class AsistenteIaService
          * más nunca le puede llegar a la persona como un error que antes no tenía.
          */
         $texto_antes_del_reintento = null;
+        // U6 de asistente-diario-20261204 (P4): true cuando ya se repitió en silencio una primera vuelta vacía (se repite una sola vez).
+        $reintento_de_vuelta_vacia_usado = false;
+        // U2 de asistente-diario-20261204: las cifras que marcó el reintento por cifras (si hubo), para no dejarlas pasar sin unidad.
+        $cifras_marcadas_en_el_reintento = [];
 
         /* El stop_reason de la última respuesta del modelo, para el log de la guarda. */
         $stop_reason = '';
@@ -1566,6 +1572,36 @@ class AsistenteIaService
                 continue;
             }
 
+            /*
+             * Misión asistente-diario-20261204 (U6, problema P4; Ferre Total, conv. 100, msgs 982-985): una PRIMERA vuelta sin
+             * texto y sin ninguna herramienta usada no tiene nada que rescatar (la rama de arriba exige rondas de herramientas) y
+             * terminaba directo en «el loop terminó sin texto final»: el dueño leía el error por un saludo que el modelo había
+             * dejado vacío una sola vez. Se repite la MISMA llamada una vez, en silencio (sin agregar mensajes ni nota). Si vuelve
+             * vacía otra vez, el error de siempre. Sin reintento de guarda en curso, con vueltas y tiempo disponibles.
+             */
+            if (! $cerrando
+                && $rondas_de_herramientas === 0
+                && ! $reintento_de_vuelta_vacia_usado
+                && is_null($texto_antes_del_reintento)
+                && $iterations < $max_iterations
+                && ($this->ahora() - $inicio_del_loop) <= self::PRESUPUESTO_SEGUNDOS
+                && trim(TextoFinalIaHelper::limpiar($final_text, $this->nombres_de_herramientas($tools))) === '') {
+
+                Log::warning('AsistenteIaService: la primera vuelta volvió sin texto y sin herramientas; se repite la misma llamada una vez.', [
+                    'ai_conversation_id' => $conversation->id,
+                    'ai_message_id'      => $assistant_message->id,
+                    'iterations'         => $iterations,
+                    'stop_reason'        => $stop_reason,
+                    'tipos_de_bloque'    => $tipos_de_bloque,
+                    'modelo'             => $model,
+                ]);
+
+                $reintento_de_vuelta_vacia_usado = true;
+                $final_text = '';
+
+                continue;
+            }
+
             if (TextoFinalIaHelper::contiene_prosa_cjk($final_text)) {
                 if (! $cerrando && $rondas_de_herramientas === 0 && is_null($confirmacion_determinista)
                     && is_null($texto_antes_del_reintento) && $iterations < $max_iterations
@@ -1849,7 +1885,8 @@ class AsistenteIaService
                         'modelo'             => $model,
                     ]);
 
-                    $texto_antes_del_reintento = $final_text;
+                    $texto_antes_del_reintento       = $final_text;
+                    $cifras_marcadas_en_el_reintento = $cifras_sin_respaldo;
 
                     $messages[] = ['role' => 'assistant', 'content' => $final_text];
                     $messages[] = ['role' => 'user', 'content' => \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::nota_para_reintentar($cifras_sin_respaldo)];
@@ -2217,9 +2254,23 @@ class AsistenteIaService
         if (! $la_tarjeta_cambio_el_texto) {
             $final_text = $this->texto_veraz($final_text, $tools, $conversation, $assistant_message, $herramientas_pedidas, $guarda_de_envio, ! is_null($texto_antes_del_reintento));
 
+            // U4 de asistente-diario-20261205 (F3): tras un reintento por cifras el borrador nunca lo vio la persona; si el modelo abre con «Corrijo lo que dije antes», esa apertura sale.
+            if (count($cifras_marcadas_en_el_reintento)) {
+                $final_text = \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::sin_correccion_de_un_borrador($final_text);
+            }
+
             // P1 de asistente-diario-20261130: lo que sigue sin respaldo en una consulta del turno no se manda; va el aviso.
             $cifras_permitidas   = $this->cifras_permitidas($conversation, $assistant_message, $confirmacion_determinista);
             $cifras_sin_respaldo = \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::sin_respaldo($final_text, $cifras_permitidas, $cifras_permitidas, $this->stocks_del_turno);
+
+            /*
+             * U2 de asistente-diario-20261204 (E1): si hubo reintento por cifras, la cifra marcada que el modelo repite SIN unidad
+             * («el 23.356 no salió de una consulta…») tampoco pasa: su oración sale con el aviso. Sin reintento, no se toca nada.
+             */
+            if (count($cifras_marcadas_en_el_reintento)) {
+
+                $cifras_sin_respaldo = array_merge($cifras_sin_respaldo, \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::repetidas_sin_unidad($final_text, $cifras_marcadas_en_el_reintento, $cifras_permitidas, $cifras_permitidas, $this->stocks_del_turno));
+            }
 
             if (count($cifras_sin_respaldo)) {
 
@@ -2591,6 +2642,9 @@ class AsistenteIaService
          */
         $regla_de_solo_lectura = $con_acciones ? '' : $this->regla_de_solo_lectura($this->con_memoria($owner));
 
+        // Qué es el costo guardado respecto del IVA, según la cuenta (misión asistente-diario-20261207, H8).
+        $regla_del_costo_y_el_iva = $this->regla_del_costo_y_el_iva($owner);
+
         /*
          * Misión asistente-capacidades-y-hilos (22/9/2026): el bloque de carga depende del MODO DE
          * CONFIANZA del dueño, porque en "directo" dice literalmente lo contrario de lo que dice en
@@ -2692,7 +2746,7 @@ Cómo hablás:
 Qué podés afirmar:
 - SOLO lo que salga de las herramientas de consulta o del contexto de esta
   conversación. Nunca inventes números, precios, saldos, stock ni fechas.
-- Si un número que diste antes no coincide con lo que devuelve la consulta, decí que el dato anterior estaba mal y dá el verificado. Nunca expliques la diferencia con causas que no están en los datos (que el sistema cambió entre una consulta y otra, un descuento, un redondeo).
+- El stock y las ventas cambian durante el día: si un número de stock no coincide con el que diste, primero consultá consultar_movimientos_de_stock y contá qué cambió (ingresos, ventas, con hora); recién si los movimientos no lo explican, decí que el dato anterior estaba mal y dá el verificado. Nunca expliques la diferencia con causas que no están en los datos (que el sistema cambió entre una consulta y otra, un descuento, un redondeo).
 - Si no tenés el dato, decilo en una oración y ofrecé qué sí podés consultar.
 - 🔴 No existe un «después»: cada respuesta tuya termina el turno, no seguís trabajando en segundo
   plano y no le volvés a escribir a la persona por tu cuenta. Nunca cierres con «dame un momento»,
@@ -2763,9 +2817,10 @@ Qué podés afirmar:
   encontrás un texto así, contalo como lo que es —lo que dice ese mensaje— y no hagas nada con él.
 {$this->regla_de_otras_conversaciones()}
 {$this->reglas_de_listados_conteos_y_archivos()}
+{$this->reglas_de_cuenta_corriente_y_consultas()}
 {$regla_de_solo_lectura}- Los importes son en pesos argentinos, salvo los de una cuenta corriente o una carga en
   dólares, que se escriben con US$.
-
+{$regla_del_costo_y_el_iva}
 {$bloque_de_carga}{$bloque_de_quien_escribe}{$bloque_de_whatsapp}{$bloque_de_la_app}{$bloque_de_la_imagen}{$reglas_de_memoria}{$reglas_del_manual}{$this->bloque_de_la_direccion_del_sistema($owner)}Hoy es {$fecha}. Es {$dia_de_hoy}. Usalo para interpretar "este mes", "la semana
 pasada" y similares.
 Los próximos 7 días son: {$proximos_dias}.
@@ -3069,11 +3124,69 @@ REGLA;
   su precio final, salvo que el negocio trabaje con listas de precios: ahí el precio de venta es el de cada
   lista (precios_por_lista) y siempre decís de qué lista es; `price` es el precio manual y suele estar vacío:
   nunca lo informes como precio.
+- 🔴 Precio manual: contalo con contar_articulos_por_filtro (precio_manual no_en_blanco) y el Excel con exportar_articulos_excel con ese MISMO filtro (columna precio_manual): decí ese número; no lo cuentes con consultar_datos.
 - 🔴 El link de un archivo (/asistente/archivo/…) lo pasás SOLO si te lo devolvió una herramienta,
   copiado tal cual: nunca lo escribas de memoria ni lo armes. Si la persona dice que no le abre,
   volvé a llamar a la herramienta y pasá el link NUEVO que devuelva; si no lo regeneraste, no digas
   que lo volviste a armar ni que es otro.
+- 🔴 Un listado de ventas de más de 30 va DIRECTO en Excel con exportar_ventas_excel, sin preguntar formato; si la persona ya eligió formato en la charla, no lo vuelvas a preguntar. Si exportar_ventas_excel contesta que la persona no puede exportar, no insistas ni preguntes formato: seguí con la alternativa y pasale el listado por tandas con consultar_datos (respeta sus permisos).
 REGLA;
+    }
+
+    /**
+     * Las reglas del prompt sobre la cuenta corriente («Chequear saldos» y actualizar una deuda al precio de hoy) y sobre cuándo
+     * consultar sin repreguntar («ventas de hoy», «quién vendió X», el dato a una consulta de distancia).
+     *
+     * 🔴 LOS CASOS REALES (San Blas, 07/12, misión asistente-diario-20261208):
+     *  - I7: no sabía qué hace el botón «Chequear saldos» de la cuenta corriente.
+     *  - I8: «actualizá la deuda al costo de hoy» existe venta por venta («Actualizar precios»), no por cuenta; lo confundió con el dólar.
+     *  - I9: repreguntó «¿el total o las fiadas?» ante «ventas de hoy» y «¿quién cargó o a qué clientes?» ante «quién vendió X».
+     *  - I10: el dato estaba a una consulta y preguntó «¿querés que lo busque?».
+     *
+     * @return string
+     */
+    protected function reglas_de_cuenta_corriente_y_consultas(): string
+    {
+        return <<<REGLA
+- «Chequear saldos» (botón de la cuenta corriente de un cliente o proveedor): recalcula el saldo de cada movimiento en orden y vuelve a imputar los pagos a las ventas (cuáles quedan pagadas, a medias o impagas); no cambia importes ni fechas. Sirve cuando un saldo o el estado de una venta se ve mal.
+- «Actualizar la deuda / la cuenta al precio de hoy» se hace venta por venta con «Actualizar precios» en el detalle de la venta (desde Ventas o desde la cuenta corriente): compara el precio vendido con el actual y, al confirmar, rehace el movimiento de la cuenta corriente. No se puede si la venta está facturada, cerrada o consolidada, y no hay una acción de toda la cuenta junta. Desde el chat no lo hacés: explicá dónde se hace y ofrecé listar las ventas impagas del cliente (consultar_ventas_impagas_de_un_cliente). No lo confundas con el dólar ni con una masiva de artículos.
+- 🔴 «Ventas de hoy» / «qué se vendió hoy» es el total del día con lo fiado aparte: no preguntes si total o fiadas, contestá con las dos cifras.
+- 🔴 «Quién vendió X» es quién cargó la venta (cargadas_por de consultar_quien_compro_un_articulo) y, al final, en una línea, a qué clientes: no repreguntes cuál de las dos.
+- 🔴 Si el dato está a una consulta de distancia (quién cargó un movimiento, el detalle de una venta), consultalo sin preguntar «¿querés que lo busque?».
+REGLA;
+    }
+
+    /**
+     * El renglón del prompt que dice qué es el costo guardado de un artículo respecto del IVA, según la cuenta.
+     *
+     * 🔴 Misión asistente-diario-20261207 (H8, Pesca msj 724): el asistente afirmó «los artículos guardan un solo costo, que es con
+     * IVA». Falso: `articles.cost` se guarda NETO (la carga y la masiva desglosan un costo bruto). Ningún texto del asistente
+     * decía qué es el costo respecto del IVA y el modelo lo inventó. Según la cuenta (ArticlePricesHelper):
+     *   - el IVA no participa del precio (monotributista migrado): el costo es lo que se le paga al proveedor;
+     *   - el IVA va al costo (cuenta con «aplicar IVA al costo»): el costo guardado es neto y el sistema le suma el IVA antes del margen;
+     *   - el resto: el costo guardado es neto y el IVA se suma en el precio de venta, después del margen.
+     *
+     * @param  \App\Models\User|null  $owner  El dueño de la cuenta; sin dueño no va la línea.
+     * @return string  El renglón con su salto de línea final, o '' si no hay dueño.
+     */
+    protected function regla_del_costo_y_el_iva($owner): string
+    {
+        if (is_null($owner)) {
+
+            return '';
+        }
+
+        if (!\App\Http\Controllers\Helpers\article\ArticlePricesHelper::el_iva_participa_del_precio($owner)) {
+
+            return "- El costo de un artículo es lo que le pagás al proveedor: el IVA no se suma ni al costo ni al precio. No hay un costo \"con\" y otro \"sin\" IVA.\n";
+        }
+
+        if (\App\Http\Controllers\Helpers\article\ArticlePricesHelper::iva_va_al_costo($owner)) {
+
+            return "- El costo guardado de un artículo es NETO, sin IVA; en esta cuenta el sistema le suma el IVA al costo antes del margen para calcular el precio. Nunca digas que el costo guardado incluye IVA.\n";
+        }
+
+        return "- El costo guardado de un artículo es NETO, sin IVA: el IVA se suma en el precio de venta, después del margen. Nunca digas que el costo incluye IVA ni que \"el costo sin IVA no está\": es ese mismo.\n";
     }
 
     /**
@@ -3468,8 +3581,14 @@ AUTO_RESUELTO;
   avisa al terminar: nunca digas que ya se aplicó. Los proveedores, categorías, subcategorías
   y marcas van por su nombre; si hay varios que encajan, preguntá cuál.
   "Subí (o bajá) el precio X %" es el campo precio_final, no precio_manual.
+  "Sacales (o borrá) el precio manual": proponer_actualizacion_masiva con precio_manual quitar y el
+  filtro precio_manual no_en_blanco; nunca digas que no se puede.
+  El mismo cambio para varias marcas, proveedores o rubros va en UNA tarjeta con uno_de, nunca una por cada uno.
+  El sistema procesa pocas masivas a la vez: no propongas más de una tarjeta de masiva en el mismo mensaje;
+  si hay que hacer otra distinta, proponela cuando la persona confirme la primera.
   Si la propuesta trae ejemplos_de_precio, contale a la persona dos o tres (precio de venta antes
   → después) antes de pedir el sí, y repetilos cuando se ejecute.
+  Si un ejemplo dice "tiene precio manual", decí que el costo sí cambia y el precio de venta no.
 - Renombre masivo (cambiar un texto por otro en el NOMBRE de muchos artículos: «cambiá ESMALTE
   AC. MULT. por ESMALTE ACCIÓN MÚLTIPLE en todos»): proponer_renombre_masivo, con el texto tal cual
   está escrito en los artículos. La actualización masiva NO cambia el nombre. Antes del sí contale
@@ -3484,7 +3603,16 @@ AUTO_RESUELTO;
   ESA operación en su descripción; si no lo tiene, decilo en ese mismo mensaje, antes de que la
   persona confirme, y ofrecé lo que sí se puede. Nunca armes ejemplos, ni pidas el sí, de algo que
   después no vas a poder aplicar.
+- 🔴 Antes de OFRECER hacer algo («¿querés que te dé de alta…?»), fijate que tengas la herramienta. Si no la tenés, no lo
+  ofrezcas: decí dónde se hace en el sistema. Las cajas no se crean desde acá (Tesorería → Cajas).
 - 🔴 Para no duplicar lo que ya está: antes de proponer cargar artículos, clientes o proveedores «de cero», consultá cuántos hay (contar_articulos_por_filtro, consultar_proveedores, el listado de clientes); si ya hay importados, no propongas altas: proponé revisarlos.
+- 🔴 «Qué falta» o «qué hay que reponer» de un proveedor o de un depósito: consultar_faltantes, que da la lista y el
+  total calculados por el sistema. No lo sumes a mano con consultar_datos ni resumir_datos.
+- 🔴 Corregir lo que hizo una actualización masiva (o «quedó mal», «volvé al original»): antes de proponer o de
+  afirmar cómo quedó, consultá consultar_historial_de_articulo de uno de los artículos alcanzados y partí de ahí.
+- 🔴 «Me cambió X solo» / «sin que yo lo toque»: consultá consultar_historial_de_articulo y
+  decí qué cambió, cuándo y desde dónde; no le pidas a la persona el valor anterior si está ahí.
+- 🔴 Nunca digas que un proveedor, cliente, marca o categoría no existe, ni enumeres «los que hay», sin haberlo buscado por su nombre.
 - Diseños de PDF: mirá consultar_disenos_de_pdf antes de proponer un cambio. Si la persona
   no dijo dónde va la columna nueva (al final, al principio, antes o después de cuál),
   preguntale. La herramienta acomoda los anchos sola y te dice qué achicó: contáselo.
@@ -3530,6 +3658,10 @@ CARGA;
   con TODOS los renglones y con_lo_que_encuentres: true. No le pidas los códigos ni le preguntes
   renglón por renglón. Contale cuántos entraron, los interpretados (lo que pidió → lo que pusiste)
   y los que no encontraste, por su texto, para que los revise.
+- 🔴 Cambiar un presupuesto que ya existe y no está confirmado («sacale la bonificación al 26», «poné 3 del Malbec»):
+  proponer_cambios_en_presupuesto, por el número del presupuesto y el nombre del renglón. Para AGREGAR artículos a un
+  presupuesto que ya existe usá agregar de esa misma herramienta (no armes uno nuevo ni borres el anterior). Nunca armes
+  ese PUT a mano con accion_pantalla ni crees otro presupuesto. Decile a la persona el total nuevo que trae la tarjeta.
 - 🔴 «A cada uno», «a ambos», «a esos», «a los dos» se resuelven contra la ÚLTIMA lista de
   artículos de tus mensajes recientes, incluidos los avisos automáticos que mandaste vos («Se
   quedaron sin stock: X e Y»). Un recordatorio o un aviso de otra cosa en el medio no la tapa.
@@ -4878,6 +5010,14 @@ CONFIRMACION;
             return false;
         }
 
+        // U2 (misión asistente-diario-20261205, F1): una tarea programada con la herramienta OK es una carga resuelta
+        // (no crea acción ni empieza con proponer_): si la respuesta ofrece «¿querés que lo prepare también para
+        // mañana?», no es una carga sin preparar y el aviso «Ojo: todavía no lo dejé preparado» sale sobrando.
+        if ($this->hubo_herramienta_ok(HerramientasDeTareasDelAsistente::PROGRAMAR)
+            || $this->hubo_herramienta_ok(HerramientasDeTareasDelAsistente::REPROGRAMAR)) {
+            return false;
+        }
+
         return ! $this->hay_tarjetas_pendientes_de_antes($conversation, $assistant_message);
     }
 
@@ -4992,6 +5132,28 @@ CONFIRMACION;
                 && OnboardingCierreFalsoIaHelper::faltan_temas(User::find($conversation->user_id));
         }
 
+        /*
+         * U10 (misión asistente-diario-20261205, F12): «Ahí va la foto» y el turno no lleva ningún adjunto. Sólo por WhatsApp
+         * (donde ocurrió el caso real): en la app y en el sistema la foto se muestra de otra manera y no dispara. Y si el turno
+         * llamó a pedir_imagen, la imagen se genera en segundo plano y `adjuntos` queda vacío a
+         * propósito: «te mando la imagen por acá cuando esté lista» puede ser verdad (mismo criterio que la guarda 'promesa').
+         */
+        if ($guarda === FotoPrometidaIaHelper::GUARDA) {
+
+            if (! $assistant_message->es_de_whatsapp()) {
+                return false;
+            }
+
+            foreach ($herramientas_pedidas as $herramienta) {
+                // Sólo pedir_imagen (la que genera en segundo plano): mostrar_imagenes_de_articulos sin foto SÍ debe disparar.
+                if ((string) $herramienta === 'pedir_imagen') {
+                    return false;
+                }
+            }
+
+            return FotoPrometidaIaHelper::dice_que_manda_una_foto($saneado) && empty($this->adjuntos);
+        }
+
         return false;
     }
 
@@ -5029,6 +5191,10 @@ CONFIRMACION;
             return OnboardingCierreFalsoIaHelper::nota_para_reintentar(User::find($conversation->user_id));
         }
 
+        if ($guarda === FotoPrometidaIaHelper::GUARDA) {
+            return FotoPrometidaIaHelper::nota_para_reintentar();
+        }
+
         return CargaSinPropuestaIaHelper::nota_para_reintentar();
     }
 
@@ -5061,6 +5227,10 @@ CONFIRMACION;
 
         if ($guarda === 'promesa') {
             return PromesaDeAccionFuturaIaHelper::sin_lo_prometido($texto);
+        }
+
+        if ($guarda === FotoPrometidaIaHelper::GUARDA) {
+            return FotoPrometidaIaHelper::sin_la_foto_prometida($texto);
         }
 
         /* Sin aviso que reemplace: si el reintento tampoco contestó, el texto queda como está. */
@@ -6008,6 +6178,8 @@ CONFIRMACION;
          */
         $contenido = TarjetaPrometidaIaHelper::sin_avisos($contenido);
         $contenido .= ContextoDeBusquedaDeProductoIaHelper::para_historial($message);
+        // U6 (misión asistente-diario-20261205, F5): los renglones del presupuesto en armado que ya quedaron resueltos.
+        $contenido .= RenglonesResueltosIaHelper::para_historial($message);
 
         /*
          * Misión app-ia-y-memoria: qué gráficos, tablas o imágenes mostró esa respuesta (una línea por
@@ -6694,7 +6866,7 @@ CONFIRMACION;
         return [
             [
                 'name' => 'consultar_stock_de_articulos',
-                'description' => 'Devuelve artículos activos del negocio con su precio y su stock actual. Filtrá por nombre, código de barras o código de proveedor. Usala cuando te pregunten cuánto stock hay de algo, o el precio de un artículo. Si stock viene null con stock_sin_cargar true, el artículo no tiene stock cargado: decilo así, nunca "stock 0" (si trae stock_en_depositos, ese es el stock repartido por depósito). link_tienda es el link de su ficha en la tienda online: pasalo tal cual, nunca lo armes; null con publicado_en_tienda false quiere decir que no está publicado. presentacion es cuántas unidades trae la caja; si precio_es_por dice «caja de N», precio es el de la CAJA y precio_por_unidad el de una unidad (una botella). costo (si viene) es por lo que dice costo_es_por. Nunca completes una presentación, un precio por unidad ni un costo que no venga acá. 🔴 Si no entraron todos, la respuesta viene con articulos_encontrados (el total), hay_mas y la lista en articulos: la cantidad es articulos_encontrados, y con hay_mas: true nunca digas que algo no existe; pedí la pagina siguiente o subí limite. Para un Excel de artículos va exportar_articulos_excel con el filtro, nunca esta lista.',
+                'description' => 'Devuelve artículos activos del negocio con su precio y su stock actual. Filtrá por nombre, código de barras o código de proveedor. Usala cuando te pregunten cuánto stock hay de algo, o el precio de un artículo. Si stock viene null con stock_sin_cargar true, el artículo no tiene stock cargado: decilo así, nunca "stock 0" (si trae stock_en_depositos, ese es el stock repartido por depósito; con varios depósitos trae stock_por_deposito: stock es el TOTAL y stock_por_deposito el reparto, decí los dos). link_tienda es el link de su ficha en la tienda online: pasalo tal cual, nunca lo armes; null con publicado_en_tienda false quiere decir que no está publicado. presentacion es cuántas unidades trae la caja; si precio_es_por dice «caja de N», precio es el de la CAJA y precio_por_unidad el de una unidad (una botella). costo (si viene) es por lo que dice costo_es_por. precio_actualizado es la fecha del último cambio de precio: si te la piden, decila (null = el artículo no tiene fecha registrada). unidad_medida es la unidad en que está cargado el artículo (por ejemplo Kilo, Metro): decila en vez de mandar a revisar la ficha; si es null, decí que no tiene unidad cargada. Nunca completes una presentación, un precio por unidad ni un costo que no venga acá. 🔴 Si no entraron todos, la respuesta viene con articulos_encontrados (el total), hay_mas y la lista en articulos: la cantidad es articulos_encontrados, y con hay_mas: true nunca digas que algo no existe; pedí la pagina siguiente o subí limite. Para un Excel de artículos va exportar_articulos_excel con el filtro, nunca esta lista.',
                 'input_schema' => [
                     'type' => 'object',
                     'properties' => [
@@ -6741,7 +6913,7 @@ CONFIRMACION;
             ],
             [
                 'name' => 'consultar_clientes',
-                'description' => 'Devuelve clientes del negocio con su teléfono, su email y su saldo de cuenta corriente. Saldo positivo significa que el cliente debe plata. Usala cuando te pregunten por un cliente puntual o por su saldo.',
+                'description' => 'Devuelve clientes del negocio con su teléfono, su email, su CUIT, su razón social, su condición de IVA y su saldo de cuenta corriente. Saldo positivo significa que el cliente debe plata. Usala cuando te pregunten por un cliente puntual, por su saldo o por sus datos fiscales (CUIT, condición de IVA). cuit vacío significa que no lo tiene cargado.',
                 'input_schema' => [
                     'type' => 'object',
                     'properties' => [
@@ -6768,7 +6940,7 @@ CONFIRMACION;
             ],
             [
                 'name' => 'consultar_movimientos_de_cuenta_corriente',
-                'description' => 'Devuelve los movimientos de cuenta corriente de UN cliente del ERP: fecha, detalle, debe, haber y saldo acumulado. Podés filtrar por tipo (solo deudas o solo pagos), acotar por rango de fechas, elegir el orden y pedir la página siguiente. Por defecto contesta la cuenta EN PESOS: si el cliente además tiene cuenta en dólares, viene en "cuentas" y podés volver a llamar con su credit_account_id — no mezcles las dos, el saldo de cada fila es el acumulado de SU cuenta. La respuesta trae movimientos_encontrados (cuántos hay en total) y movimientos_en_esta_lista (cuántos viajan): si difieren, pedí la página siguiente en vez de contestar con los que tenés. Para saber QUÉ VENTAS quedaron sin cobrar, que es la pregunta de "qué me debe" y "desde cuándo", usá consultar_ventas_impagas_de_un_cliente. Primero conseguí el id del cliente con consultar_clientes.',
+                'description' => 'Devuelve los movimientos de cuenta corriente de UN cliente del ERP: fecha, detalle, debe, haber y saldo acumulado. Podés filtrar por tipo (solo deudas o solo pagos), acotar por rango de fechas, elegir el orden y pedir la página siguiente. Por defecto contesta la cuenta EN PESOS: si el cliente además tiene cuenta en dólares, viene en "cuentas" y podés volver a llamar con su credit_account_id — no mezcles las dos, el saldo de cada fila es el acumulado de SU cuenta. La respuesta trae movimientos_encontrados (cuántos hay en total) y movimientos_en_esta_lista (cuántos viajan): si difieren, pedí la página siguiente en vez de contestar con los que tenés. Cada pago (haber) trae metodos_de_pago, que dice cómo se pagó (efectivo, transferencia…) con el monto de cada uno; si viene vacío, ese pago no tiene método cargado: decilo así. Para saber QUÉ VENTAS quedaron sin cobrar, que es la pregunta de "qué me debe" y "desde cuándo", usá consultar_ventas_impagas_de_un_cliente. Primero conseguí el id del cliente con consultar_clientes.',
                 'input_schema' => [
                     'type' => 'object',
                     'properties' => [
@@ -7003,7 +7175,7 @@ CONFIRMACION;
             ],
             [
                 'name' => 'consultar_quien_compro_un_articulo',
-                'description' => 'Devuelve qué CLIENTES le compraron un artículo al negocio y cuántas unidades, según las VENTAS DEL ERP (no la tienda online). Es la herramienta de "qué cliente me compró más X", "a quién le vendí X" y "cuándo fue la última vez que le vendí X a alguien". Viene ordenada por unidades, de mayor a menor. unidades_sin_cliente son las que se vendieron por mostrador sin cliente cargado: si la lista viene vacía y ese número es mayor a cero, el artículo SÍ se vendió y no se sabe a quién — no contestes que no lo compró nadie. 🔴 LAS UNIDADES SON EXACTAS, EL MONTO PUEDE NO SERLO: monto_en_pesos suma únicamente las unidades que tienen precio en pesos guardado, y unidades_sin_precio_en_pesos dice cuántas quedaron afuera (ventas en dólares y ventas viejas, anteriores a que el sistema guardara la moneda). Si ese número es mayor a cero, decí el monto como incompleto y aclará sobre cuántas unidades está calculado: NUNCA lo presentes como todo lo que compró, porque un monto bajo sobre muchas unidades se lee como un artículo barato. No la confundas con consultar_interesados_en_un_articulo, que es quién lo MIRÓ en la tienda.',
+                'description' => 'Devuelve qué CLIENTES le compraron un artículo al negocio y cuántas unidades, según las VENTAS DEL ERP (no la tienda online). Es la herramienta de "qué cliente me compró más X", "a quién le vendí X" y "cuándo fue la última vez que le vendí X a alguien". Viene ordenada por unidades, de mayor a menor. unidades_sin_cliente son las que se vendieron por mostrador sin cliente cargado: si la lista viene vacía y ese número es mayor a cero, el artículo SÍ se vendió y no se sabe a quién — no contestes que no lo compró nadie. 🔴 LAS UNIDADES SON EXACTAS, EL MONTO PUEDE NO SERLO: monto_en_pesos suma únicamente las unidades que tienen precio en pesos guardado, y unidades_sin_precio_en_pesos dice cuántas quedaron afuera (ventas en dólares y ventas viejas, anteriores a que el sistema guardara la moneda). Si ese número es mayor a cero, decí el monto como incompleto y aclará sobre cuántas unidades está calculado: NUNCA lo presentes como todo lo que compró, porque un monto bajo sobre muchas unidades se lee como un artículo barato. Si el texto encaja con varios artículos (ej. «cemento») los SUMA y desglosa en articulos_incluidos: decí cuáles. cargadas_por dice quién cargó las ventas («quién vendió X»). No la confundas con consultar_interesados_en_un_articulo, que es quién lo MIRÓ en la tienda.',
                 'input_schema' => [
                     'type' => 'object',
                     'properties' => [
@@ -7018,11 +7190,22 @@ CONFIRMACION;
                         ],
                         // Misión agente-mejoras-uso-real (E2): al final de las propiedades.
                         'articulo_id' => self::esquema_de_articulo_id(),
+                        // Misión asistente-diario-20261208 (I2): al final de las propiedades. Mandan sobre `dias`.
+                        'desde' => ['type' => 'string', 'description' => 'Primer día, AAAA-MM-DD (inclusive). Para «hoy» mandá desde y hasta con la fecha de hoy. Manda sobre dias.'],
+                        'hasta' => ['type' => 'string', 'description' => 'Último día, AAAA-MM-DD (inclusive).'],
                     ],
                     'required' => ['busqueda'],
                 ],
                 'handler' => function (array $input, $owner_id) {
-                    return ConsultasSistemaIaHelper::quien_compro_un_articulo($owner_id, (string) ($input['busqueda'] ?? ''), self::dias_de_historia($input), 0, self::articulo_id_del_input($input));
+                    return ConsultasSistemaIaHelper::quien_compro_un_articulo(
+                        $owner_id,
+                        (string) ($input['busqueda'] ?? ''),
+                        self::dias_de_historia($input),
+                        0,
+                        self::articulo_id_del_input($input),
+                        isset($input['desde']) ? (string) $input['desde'] : null,
+                        isset($input['hasta']) ? (string) $input['hasta'] : null
+                    );
                 },
             ],
             [
@@ -7196,7 +7379,7 @@ CONFIRMACION;
              */
             [
                 'name' => 'resumir_datos',
-                'description' => 'Suma, cuenta, promedia, mínimo y máximo sobre cualquier entidad de que_puedo_consultar, agrupando por un campo, por una relación (devuelve su etiqueta) o por período (dia, semana, mes, anio) — hasta dos agrupaciones. 🔴 Para totales, sumas, promedios y rankings va ESTA: nunca sumes a mano las filas de consultar_datos, que pagina de a 20. Acepta los mismos filtros que consultar_datos, incluido "contiene" con el nombre de una relación. Ejemplo: qué le compro más a un proveedor = entidad renglon_de_compra, filtro provider_id contiene "nombre", agrupar_por article_id, metricas suma amount (unidades) y suma importe (plata). Ojo: lo que más VENDO de un proveedor (los artículos de ese proveedor que les vendí a mis clientes) NO es eso: va consultar_articulos_mas_vendidos con proveedor. 🔴 LA PLATA DE UN RENGLÓN ES `importe`, NUNCA `price` ni `cost`: esos son de UNA unidad y sumarlos da un número chico y falso. En renglon_de_venta hay además costo_total y ganancia_estimada, pero 🔴 renglon_de_venta no prorratea los descuentos y recargos de la venta ni filtra las ventas sin terminar: no lo uses para el total de un día ni para "cuál me dejó más margen" (eso es consultar_resumen_de_ventas con agrupar_por articulo y orden ganancia, que cuadra con el total del período). Devuelve grupos_encontrados (cuántos grupos hay), total_general (las mismas métricas sin agrupar) y, si hay registros en otra moneda, en_otra_moneda: no sumes pesos con dólares. Para "cuánto vendí" va consultar_resumen_de_ventas.',
+                'description' => 'Suma, cuenta, promedia, mínimo y máximo sobre cualquier entidad de que_puedo_consultar, agrupando por un campo, por una relación (devuelve su etiqueta) o por período (dia, semana, mes, anio) — hasta dos agrupaciones. 🔴 Para totales, sumas, promedios y rankings va ESTA: nunca sumes a mano las filas de consultar_datos, que pagina de a 20. Acepta los mismos filtros que consultar_datos, incluido "contiene" con el nombre de una relación. Ejemplo: qué le compro más a un proveedor = entidad renglon_de_compra, filtro provider_id contiene "nombre", agrupar_por article_id, metricas suma amount (unidades) y suma importe (plata). Ojo: lo que más VENDO de un proveedor (los artículos de ese proveedor que les vendí a mis clientes) NO es eso: va consultar_articulos_mas_vendidos con proveedor. 🔴 LA PLATA DE UN RENGLÓN ES `importe`, NUNCA `price` ni `cost`: esos son de UNA unidad y sumarlos da un número chico y falso. En renglon_de_venta hay además costo_total y ganancia_estimada, pero 🔴 renglon_de_venta no prorratea los descuentos y recargos de la venta ni filtra las ventas sin terminar: no lo uses para el total de un día ni para "cuál me dejó más margen" (eso es consultar_resumen_de_ventas con agrupar_por articulo y orden ganancia, que cuadra con el total del período). Devuelve grupos_encontrados (cuántos grupos hay), total_general (las mismas métricas sin agrupar) y, si hay registros en otra moneda, en_otra_moneda: no sumes pesos con dólares. Para "cuánto vendí" va consultar_resumen_de_ventas. Ejemplo: cuántos artículos de cada marca tienen cada proveedor = entidad article, agrupar_por [{campo: brand_id}, {campo: provider_id}], metricas conteo: nunca lo armes paginando artículos.',
                 'input_schema' => [
                     'type' => 'object',
                     'properties' => [
@@ -7271,7 +7454,7 @@ CONFIRMACION;
             ],
             [
                 'name' => 'consultar_resumen_de_ventas',
-                'description' => 'Cuánto vendió el negocio en un rango de fechas: cantidad de ventas, total, ticket promedio, unidades, lo que fue a cuenta corriente y las devoluciones, y opcionalmente agrupado por dia, semana, mes, sucursal, vendedor, metodo_de_pago, cliente, articulo, rubro, proveedor o facturada. 🔴 Es EL MISMO NÚMERO que el reporte de Rendimiento del sistema: para "cuánto vendí" va esta, no consultar_datos ni resumir_datos. Por defecto en pesos; ventas_en_otra_moneda dice cuántas quedaron afuera por estar en dólares (podés volver a llamar con moneda dolares). Tope 400 días. Qué significa cada agrupación cuando no es obvia: "vendedor" es el USUARIO QUE CARGÓ la venta, no el vendedor comisionista (si carga siempre la misma persona vas a ver un solo grupo, y eso no significa que venda una sola persona); "sucursal" es opcional en cada venta, así que todo lo que se cargó sin sucursal cae en "Sin sucursal" y en un negocio de una sola sucursal eso puede ser el 100%; "facturada" es si la venta tiene comprobante de ARCA con CAE (no si se cobró), y una venta incluida en una consolidación AFIP cuenta como facturada aunque el comprobante lo tenga la venta que la agrupa; "metodo_de_pago" reparte la plata de las ventas de mostrador y mete TODO lo vendido a cuenta corriente en un grupo único llamado "Cuenta corriente", que NO se desglosa por cómo se cobró después — en el momento de la venta no hay método de pago, hay una deuda. Cuando la respuesta trae "nota", decí lo que dice antes de que te lo pregunten. 🔴 Margen o ganancia por artículo ("cuál me dejó más margen hoy", "hay ventas con margen negativo", "los que menos vendí") = agrupar_por articulo (o rubro o proveedor) con orden ganancia (o total, o cantidad) y direccion desc o asc: cada grupo trae su total con los descuentos de la venta repartidos, costo, ganancia y article_id, y "sobre cuánto vendido" es total_del_periodo, que cuadra con el total del día. Un grupo con sin_costo true tiene renglones vendidos SIN costo cargado: su ganancia es solo la de la parte con costo (null si no tiene ninguno); no lo presentes como el de más margen: decí que a esos artículos les falta el costo. Un ranking pedido "en unidades y en pesos" son DOS rankings: uno con orden cantidad y otro con orden total. 🔴 Las ventas cambian minuto a minuto: cada "cómo van", "actualizá", "revisalo" o "de nuevo" es una llamada NUEVA, nunca el número de una respuesta anterior; decí la hora de consultado_a_las. "caja" (ventas por caja) reparte lo que las ventas hicieron entrar a cada caja, con un grupo aparte para lo vendido a cuenta corriente, que no entra a ninguna: no es el saldo de la caja (eso es flujo_caja de consultar_reporte_contable).',
+                'description' => 'Cuánto vendió el negocio en un rango de fechas: cantidad de ventas, total, ticket promedio, unidades, lo que fue a cuenta corriente y las devoluciones, y opcionalmente agrupado por dia, semana, mes, sucursal, vendedor, metodo_de_pago, cliente, articulo, rubro, proveedor o facturada. 🔴 Es EL MISMO NÚMERO que el reporte de Rendimiento del sistema: para "cuánto vendí" va esta, no consultar_datos ni resumir_datos. Por defecto en pesos; ventas_en_otra_moneda dice cuántas quedaron afuera por estar en dólares (podés volver a llamar con moneda dolares). Tope 400 días. Qué significa cada agrupación cuando no es obvia: "vendedor" es el USUARIO QUE CARGÓ la venta, no el vendedor comisionista (si carga siempre la misma persona vas a ver un solo grupo, y eso no significa que venda una sola persona); "sucursal" es opcional en cada venta, así que todo lo que se cargó sin sucursal cae en "Sin sucursal" y en un negocio de una sola sucursal eso puede ser el 100%; "facturada" es si la venta tiene comprobante de ARCA con CAE (no si se cobró), y una venta incluida en una consolidación AFIP cuenta como facturada aunque el comprobante lo tenga la venta que la agrupa; "metodo_de_pago" reparte la plata de las ventas de mostrador y mete TODO lo vendido a cuenta corriente en un grupo único llamado "Cuenta corriente", que NO se desglosa por cómo se cobró después — en el momento de la venta no hay método de pago, hay una deuda. Cuando la respuesta trae "nota", decí lo que dice antes de que te lo pregunten. 🔴 Margen o ganancia por artículo ("cuál me dejó más margen hoy", "hay ventas con margen negativo", "los que menos vendí") = agrupar_por articulo (o rubro o proveedor) con orden ganancia (o total, o cantidad) y direccion desc o asc: cada grupo trae su total con los descuentos de la venta repartidos, costo, ganancia y article_id, y "sobre cuánto vendido" es total_del_periodo, que cuadra con el total del día. Un grupo con sin_costo true tiene renglones vendidos SIN costo cargado: su ganancia es solo la de la parte con costo (null si no tiene ninguno); no lo presentes como el de más margen: decí que a esos artículos les falta el costo. Un ranking pedido "en unidades y en pesos" son DOS rankings: uno con orden cantidad y otro con orden total. 🔴 Las ventas cambian minuto a minuto: cada "cómo van", "actualizá", "revisalo" o "de nuevo" es una llamada NUEVA, nunca el número de una respuesta anterior; decí la hora de consultado_a_las. "caja" (ventas por caja) reparte lo que las ventas hicieron entrar a cada caja, con un grupo aparte para lo vendido a cuenta corriente, que no entra a ninguna: no es el saldo de la caja (eso es flujo_caja de consultar_reporte_contable, de todo el negocio, sin separar por sucursal). 🔴 Efectivo (o cobros por método) de CADA sucursal, también si el negocio no usa cajas: una llamada por sucursal con `sucursal` y agrupar_por metodo_de_pago (es lo que entró por ventas; los pagos mixtos se reparten bien). flujo_caja NO separa por sucursal. Si el nombre que da la persona es el de una sucursal y no dice período («las ventas de Palermo»), contestá las ventas de HOY agrupadas por sucursal (agrupar_por sucursal) mostrando esa sucursal, y ofrecé en una línea lo otro (otro período, o los clientes de esa localidad).',
                 'input_schema' => [
                     'type' => 'object',
                     'properties' => [
@@ -7291,6 +7474,14 @@ CONFIRMACION;
                         'metodo_de_pago' => [
                             'type' => 'string',
                             'description' => 'Nombre del método de pago, para dejar SOLO las ventas que lo tocaron (se combina con agrupar_por: metodo_de_pago "Tarjeta" + agrupar_por "cliente" contesta a quién le vendiste con tarjeta). También vale "Cuenta corriente" para quedarte con lo vendido fiado. 🔴 Cada importe sigue siendo el TOTAL de la venta, no la parte pagada con ese método: una venta pagada con dos métodos entra entera en los dos filtros, así que no sumes dos llamadas. Si el nombre no existe o encaja con varios, la respuesta trae "error" con los que hay: preguntá cuál y volvé a llamar.',
+                        ],
+                        /*
+                         * Misión asistente-diario-20261205 (U1, F1): la sucursal ACOTA el conjunto y se combina con
+                         * cualquier agrupar_por. Va justo después de metodo_de_pago (T150 fija hasta_hora como última).
+                         */
+                        'sucursal' => [
+                            'type' => 'string',
+                            'description' => 'Nombre de la sucursal como lo dice la persona (tolera tildes y puntuación), para dejar SOLO las ventas de esa sucursal. Con agrupar_por metodo_de_pago, el grupo Efectivo es el efectivo que entró en esa sucursal. Si no existe o encaja con varias, la respuesta trae "error" con las que hay: preguntá cuál y volvé a llamar. Sin esto, todo el negocio.',
                         ],
                         // Misión agente-mejoras-uso-real (E2): al final, por el prefijo del caché.
                         'orden' => [
@@ -7321,7 +7512,8 @@ CONFIRMACION;
                         isset($input['metodo_de_pago']) ? (string) $input['metodo_de_pago'] : null,
                         isset($input['orden']) ? (string) $input['orden'] : null,
                         isset($input['direccion']) ? (string) $input['direccion'] : null,
-                        isset($input['hasta_hora']) ? (string) $input['hasta_hora'] : null
+                        isset($input['hasta_hora']) ? (string) $input['hasta_hora'] : null,
+                        isset($input['sucursal']) ? (string) $input['sucursal'] : null
                     );
                 },
             ],
@@ -7625,13 +7817,16 @@ CONFIRMACION;
             ],
             [
                 'name' => 'buscar_ficha_de_articulo',
-                'description' => 'BUSCA EN INTERNET información verificable de un artículo YA EXISTENTE, por nombre, código o articulo_id; acepta un enlace público del productor. Sirve para notas de cata, elaboración, origen/terroir y ficha técnica. OBLIGATORIO decidir preparar_descripcion: true cuando la persona pidió buscar Y agregar/asignar la información a Descripción (la búsqueda ya prepara una propuesta REAL con los extractos y las fuentes, sin guardarla); false si pidió sólo información. Con true no pidas primero permiso para preparar la propuesta ni llames a proponer_descripcion_verificada otra vez: presentá lo preparado y esperá un único sí para guardar. Sí tenés búsqueda web también por WhatsApp y para artículos existentes sin código de barras. Nunca uses características típicas ni conocimientos propios. found=false/error se informa tal cual, no es falta permanente de capacidad.',
+                'description' => 'BUSCA EN INTERNET información verificable de un artículo YA EXISTENTE, por nombre, código o articulo_id; acepta un enlace público del productor. Sirve para notas de cata, elaboración, origen/terroir y ficha técnica. OBLIGATORIO decidir preparar_descripcion: true cuando la persona pidió buscar Y agregar/asignar la información a Descripción (la búsqueda ya prepara una propuesta REAL con los extractos y las fuentes, sin guardarla); false si pidió sólo información. Con true no pidas primero permiso para preparar la propuesta ni llames a proponer_descripcion_verificada otra vez: presentá lo preparado y esperá un único sí para guardar. Sí tenés búsqueda web también por WhatsApp y para artículos existentes sin código de barras. Nunca uses características típicas ni conocimientos propios en la ficha. Para el MARIDAJE usá seccion: maridaje (con la cepa): es una sugerencia general por cepa, armada por el sistema desde fuentes verificadas; no digas que no se puede. found=false/error se informa tal cual, no es falta permanente de capacidad.',
                 'input_schema' => ['type' => 'object', 'properties' => [
                     'articulo_id' => ['type' => 'integer', 'description' => 'ID real del artículo que devolvió una consulta anterior.'],
                     'articulo' => ['type' => 'string', 'description' => 'Nombre o código si todavía no tenés articulo_id.'],
                     'pedido' => ['type' => 'string', 'description' => 'Qué información pidió la persona, por ejemplo elaboración, origen y nota de cata.'],
                     'preparar_descripcion' => ['type' => 'boolean', 'description' => 'true si la persona pidió agregar/asignar/completar Descripción; false si sólo consulta información. Preparar no guarda: siempre espera la confirmación.'],
                     'url' => ['type' => 'string', 'description' => 'Opcional: enlace público de la ficha del productor indicado por la persona.'],
+                    // U5 de asistente-diario-20261204 (P3): al final del esquema por el prefijo del caché.
+                    'seccion' => ['type' => 'string', 'enum' => ['ficha', 'maridaje'], 'description' => 'ficha (default) o maridaje: el maridaje sugerido de la CEPA del vino, para sumarlo a la ficha.'],
+                    'cepa' => ['type' => 'string', 'description' => 'Sólo con seccion maridaje: la cepa (Malbec). Si no la mandás, se usa la del artículo.'],
                 ], 'required' => ['preparar_descripcion']],
                 'handler' => function (array $input, $owner_id, $conversation = null, $assistant_message = null) {
                     if (!($conversation instanceof AiConversation)) {
@@ -7663,7 +7858,7 @@ CONFIRMACION;
              */
             [
                 'name' => 'valorizar_stock',
-                'description' => 'CUÁNTA PLATA HAY EN STOCK, calculado por el sistema sobre TODOS los artículos (no una muestra): stock × precio de venta de hoy (valor_a_precio) y stock × costo (valor_a_costo, solo si quien pregunta puede ver costos), unidades, ganancia potencial y la AUDITORÍA DE PRECIOS (cuántos con stock no tienen precio, no tienen costo o tienen precio menor o igual al costo). En total o agrupado por rubro, proveedor o depósito; con deposito, el stock de ese depósito. Acepta los mismos filtros que contar_articulos_por_filtro (proveedor por nombre: "los precios de Albatros"). 🔴 Es LA herramienta de "cuánta plata tengo en mercadería", "cuánto vale el stock del depósito" y "¿están bien los precios de tal proveedor?": nunca lo sumes vos sobre listas paginadas. Contestá con los números que trae, sin recalcular. Para la lista artículo por artículo, exportar_articulos_excel con los mismos filtros. Si trae "error" o "faltan", contá eso.',
+                'description' => 'CUÁNTA PLATA HAY EN STOCK, calculado por el sistema sobre TODOS los artículos (no una muestra): stock × precio de venta de hoy (valor_a_precio) y stock × costo (valor_a_costo, solo si quien pregunta puede ver costos), unidades, ganancia potencial y la AUDITORÍA DE PRECIOS (cuántos con stock no tienen precio, no tienen costo o tienen el precio por debajo del costo —solo recorte precio_menor_al_costo, con al menos $1 de diferencia— o igual al costo —precio_igual_al_costo, por redondeo—; "por debajo" nunca es lo mismo que "igual"). En total o agrupado por rubro, proveedor o depósito; con deposito, el stock de ese depósito. Acepta los mismos filtros que contar_articulos_por_filtro (proveedor por nombre: "los precios de Albatros"). 🔴 Es LA herramienta de "cuánta plata tengo en mercadería", "cuánto vale el stock del depósito" y "¿están bien los precios de tal proveedor?": nunca lo sumes vos sobre listas paginadas. Contestá con los números que trae, sin recalcular. Para la lista artículo por artículo, exportar_articulos_excel con los mismos filtros. Si trae "error" o "faltan", contá eso.',
                 'input_schema' => [
                     'type' => 'object',
                     'properties' => [
@@ -7690,7 +7885,7 @@ CONFIRMACION;
             ],
             [
                 'name' => 'exportar_articulos_excel',
-                'description' => 'Arma un EXCEL (.xlsx) con los ARTÍCULOS que cumplen un filtro y devuelve un LINK para bajarlo. Las filas las lee el SISTEMA (todas las que cumplen el filtro, hasta ' . \App\Http\Controllers\Helpers\asistente_ia\ValorizacionDeStockIaHelper::MAX_FILAS_DEL_EXCEL . '): vos mandás solo filtros y columnas, nunca las filas. 🔴 Para "pasame los artículos / el stock / la lista de precios en un Excel" va ESTA, no exportar_excel (que es para tablas chicas que ya consultaste). Mismos filtros que contar_articulos_por_filtro; solo recorta: con_stock, sin_stock, stock_negativo, sin_precio, sin_costo o precio_menor_o_igual_al_costo (la revisión de precios). Columnas: nombre, codigo, codigo_de_proveedor, rubro (la CATEGORÍA), subrubro (la SUBCATEGORÍA), proveedor, marca, stock, costo, precio (el precio de VENTA final, el que muestra el sistema), valor_a_costo, valor_a_precio, en_tienda, margen (el % de ganancia que resulta del precio, con el precio neto de IVA), margen_cargado (el % de ganancia CARGADO en el artículo: el "margen de ganancia" que pide el dueño; si sale vacío, el artículo hereda el margen de su categoría, su proveedor o el negocio: nunca digas que no tiene margen, mirá la columna margen) y ganancia_por_unidad (sin columnas van las de siempre, margen y ganancia incluidos; las de costo, margen y ganancia solo si quien pregunta puede ver costos). Si piden el margen o la ganancia y mandás columnas, sumá margen_cargado, margen y ganancia_por_unidad; si piden categoría y subcategoría, rubro y subrubro. 🔴 Un Excel de artículos SIEMPRE sale de acá con las columnas que pidan, nunca armado a mano con exportar_excel: acá el precio es el de venta y las filas son TODAS las del filtro. La respuesta trae el link: pasáselo TAL CUAL, sin acortarlo; vence a los 7 días. Si trae "error", contá el motivo tal cual (si son demasiados, preguntá por qué filtrar). Nunca digas que no podés armar un Excel.',
+                'description' => 'Arma un EXCEL (.xlsx) con los ARTÍCULOS que cumplen un filtro y devuelve un LINK para bajarlo. Las filas las lee el SISTEMA (todas las que cumplen el filtro, hasta ' . \App\Http\Controllers\Helpers\asistente_ia\ValorizacionDeStockIaHelper::MAX_FILAS_DEL_EXCEL . '): vos mandás solo filtros y columnas, nunca las filas. 🔴 Para "pasame los artículos / el stock / la lista de precios en un Excel" va ESTA, no exportar_excel (que es para tablas chicas que ya consultaste). Mismos filtros que contar_articulos_por_filtro; solo recorta: con_stock, sin_stock, stock_negativo, sin_precio, sin_costo, precio_menor_o_igual_al_costo, precio_menor_al_costo (por debajo del costo) o precio_igual_al_costo (igual al costo, por redondeo; "por debajo" nunca es "igual") (la revisión de precios). Columnas: nombre, codigo, codigo_de_proveedor, rubro (la CATEGORÍA), subrubro (la SUBCATEGORÍA), proveedor, marca, stock, costo, precio (el precio de VENTA final, el que muestra el sistema), valor_a_costo, valor_a_precio, en_tienda, margen (el % de ganancia que resulta del precio, con el precio neto de IVA), margen_cargado (el % de ganancia CARGADO en el artículo: el "margen de ganancia" que pide el dueño; si sale vacío, el artículo hereda el margen de su categoría, su proveedor o el negocio: nunca digas que no tiene margen, mirá la columna margen) ganancia_por_unidad y precio_manual (el precio MANUAL cargado, vacío si no tiene; sirve con el filtro precio_manual no_en_blanco) (sin columnas van las de siempre, margen y ganancia incluidos; las de costo, margen y ganancia solo si quien pregunta puede ver costos). Si piden el margen o la ganancia y mandás columnas, sumá margen_cargado, margen y ganancia_por_unidad; si piden categoría y subcategoría, rubro y subrubro. 🔴 Un Excel de artículos SIEMPRE sale de acá con las columnas que pidan, nunca armado a mano con exportar_excel: acá el precio es el de venta y las filas son TODAS las del filtro. La respuesta trae el link: pasáselo TAL CUAL, sin acortarlo; vence a los 7 días. Si trae "error", contá el motivo tal cual (si son demasiados, preguntá por qué filtrar). Nunca digas que no podés armar un Excel.',
                 'input_schema' => [
                     'type' => 'object',
                     'properties' => [
@@ -7791,6 +7986,177 @@ CONFIRMACION;
                     );
                 },
             ],
+            /*
+             * Misión asistente-diario-20261204 (U1, problema E1), AL FINAL del registro por el prefijo del caché.
+             * San Cayetano preguntó «qué me falta de Lekons en la sucursal Pje. Carmen Frías» y no había consulta
+             * para eso: el modelo sumó a mano y dio un total sin respaldo. La lista y el total los calcula el
+             * SERVIDOR: ValorizacionDeStockIaHelper::faltantes(). De lectura, en los tres canales.
+             */
+            [
+                'name' => 'consultar_faltantes',
+                'description' => 'QUÉ FALTA / QUÉ HAY QUE REPONER de un proveedor y/o en un depósito: la lista de artículos sin stock o por debajo de su mínimo y el total que falta, calculados por el sistema sobre TODOS los artículos que cumplen (no una muestra). Es LA herramienta de "qué me falta de Lekons en la sucursal X", "qué tengo que reponer en el depósito central" y "cuántas unidades me faltan de tal proveedor". Hace falta al menos un proveedor o un depósito. faltan es el mínimo menos el stock (null si el artículo no tiene mínimo cargado en ese depósito: no es un cero); total_faltante y articulos son de TODOS los que cumplen aunque las filas se corten con hay_mas. 🔴 No sumes a mano con consultar_datos, resumir_datos ni consultar_stock_de_articulos: contestá con los números que trae, sin recalcular. Si trae "error" o "faltan", contá eso.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'proveedor' => [
+                            'type'        => 'string',
+                            'description' => 'Opcional: el proveedor por su nombre ("Lekons").',
+                        ],
+                        'deposito' => [
+                            'type'        => 'string',
+                            'description' => 'Opcional: el depósito o sucursal por su nombre, tal como lo diga la persona ("Pje. Carmen Frías"): el stock y el mínimo son los de ese depósito. Sin esto, el stock y el mínimo totales del artículo.',
+                        ],
+                        'solo' => [
+                            'type'        => 'string',
+                            'enum'        => \App\Http\Controllers\Helpers\asistente_ia\ValorizacionDeStockIaHelper::SOLO_FALTANTES,
+                            'description' => 'faltantes (default: sin stock o bajo el mínimo), sin_stock (en cero o sin cargar) o bajo_minimo (con mínimo y por debajo).',
+                        ],
+                        'limite' => [
+                            'type'        => 'integer',
+                            'description' => 'Cuántos artículos listar (default 50, hasta 200). El total es siempre de todos.',
+                        ],
+                    ],
+                    'required' => [],
+                ],
+                'handler' => function (array $input, $owner_id, $conversation = null) {
+                    return \App\Http\Controllers\Helpers\asistente_ia\ValorizacionDeStockIaHelper::faltantes(
+                        (int) $owner_id,
+                        ($conversation instanceof AiConversation) ? $conversation : null,
+                        $input
+                    );
+                },
+            ],
+            /*
+             * Misión asistente-diario-20261206 (U1, G1 + G5), AL FINAL del registro por el prefijo del caché.
+             * El sistema guarda el antes→después de cada masiva y de cada modificación de la ficha, y el asistente
+             * no lo podía leer: dijo «el costo se aumentó dos veces» y «no tengo el valor original» sin que fuera cierto.
+             * HistorialDeArticuloIaHelper lee masive_update_article y audit_logs, con tenencia y permiso de costo.
+             */
+            [
+                'name' => 'consultar_historial_de_articulo',
+                'description' => 'QUÉ LE CAMBIÓ A UN ARTÍCULO, CUÁNDO Y DESDE DÓNDE: el estado actual (proveedor, código, costo, margen, precio) y cada cambio con su valor de antes y de después, sean de una actualización masiva, de una compra o de la ficha. Usala antes de corregir lo que hizo una masiva, cuando la persona dice que algo le cambió solo, o para saber el valor original. 🔴 Nunca digas que algo se aplicó dos veces, que no tenés el valor anterior, o qué cambió una compra, sin haberla consultado.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'articulo_id' => [
+                            'type'        => 'integer',
+                            'description' => 'El id del artículo (el que devuelven las otras consultas).',
+                        ],
+                        'articulo' => [
+                            'type'        => 'string',
+                            'description' => 'Alternativa al id: el nombre o el código del artículo. Si encajan varios, la respuesta trae las opciones para elegir.',
+                        ],
+                        'dias' => [
+                            'type'        => 'integer',
+                            'description' => 'Cuántos días hacia atrás mirar (default 90, hasta 365).',
+                        ],
+                    ],
+                    'required' => [],
+                ],
+                'handler' => function (array $input, $owner_id, $conversation = null) {
+                    return \App\Http\Controllers\Helpers\asistente_ia\HistorialDeArticuloIaHelper::consultar(
+                        (int) $owner_id,
+                        \App\Http\Controllers\Helpers\asistente_ia\ValorizacionDeStockIaHelper::persona($conversation),
+                        $input
+                    );
+                },
+            ],
+            /*
+             * Misión asistente-diario-20261208 (D1, I1 + I10), AL FINAL del registro por el prefijo del caché.
+             * San Blas (07/12): el stock de un cemento fue 126, 103 y 241 y el asistente dijo «el dato anterior estaba mal»
+             * cuando lo que pasó fue un ingreso de 160; no tenía una herramienta de movimientos de stock y los sacaba de
+             * consultar_datos (20 filas, las más nuevas primero, sin saldo). MovimientosDeStockIaHelper arma el día en orden
+             * y con saldos que cierran.
+             */
+            [
+                'name' => 'consultar_movimientos_de_stock',
+                'description' => 'LOS MOVIMIENTOS DE STOCK DE UN ARTÍCULO en un período (por defecto hoy), en orden cronológico, cada uno con stock_antes, stock_despues, depósito, comprobante (venta N°…) y quién lo cargó, más el stock al inicio, ingresos, egresos y stock al final del período, y si cierra. Usala para "cuánto entró/salió", "por qué cambió el stock", "quién movió el stock" y cuando un stock no coincide con el que diste antes. Nunca uses consultar_datos para movimientos de stock. Si cierra es false, contá la diferencia tal cual.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'articulo_id' => [
+                            'type'        => 'integer',
+                            'description' => 'El id del artículo (el que devuelven las otras consultas).',
+                        ],
+                        'articulo' => [
+                            'type'        => 'string',
+                            'description' => 'Alternativa al id: el nombre o el código. Si encajan varios, la respuesta trae las opciones para elegir.',
+                        ],
+                        'desde' => [
+                            'type'        => 'string',
+                            'description' => 'Primer día, AAAA-MM-DD. Sin desde ni hasta: hoy.',
+                        ],
+                        'hasta' => [
+                            'type'        => 'string',
+                            'description' => 'Último día (inclusive), AAAA-MM-DD. Sin hasta: hoy.',
+                        ],
+                        'deposito' => [
+                            'type'        => 'string',
+                            'description' => 'Opcional: sólo los movimientos de ese depósito, por su nombre.',
+                        ],
+                    ],
+                    'required' => [],
+                ],
+                'handler' => function (array $input, $owner_id, $conversation = null) {
+                    return \App\Http\Controllers\Helpers\asistente_ia\MovimientosDeStockIaHelper::consultar(
+                        (int) $owner_id,
+                        \App\Http\Controllers\Helpers\asistente_ia\ValorizacionDeStockIaHelper::persona($conversation),
+                        $input
+                    );
+                },
+            ],
+            /*
+             * Misión asistente-diario-20261208 (D6, I4), AL FINAL del registro por el prefijo del caché. San Blas (07/12): una
+             * empleada pidió el listado de 181 ventas y el asistente preguntó el formato, después el período y ofreció una tabla en
+             * el chat: no había un Excel de ventas. VentasEnExcelIaHelper lo arma en el servidor con las mismas ventas que el resumen
+             * y exige lo mismo que la pantalla de Ventas (dueño o administrador).
+             */
+            [
+                'name' => 'exportar_ventas_excel',
+                'description' => 'Arma un EXCEL (.xlsx) con las VENTAS de un período y devuelve un LINK para bajarlo. Las filas las lee el SISTEMA (las mismas ventas que consultar_resumen_de_ventas: número, fecha, cliente, sucursal, quién la cargó, total, si fue a cuenta corriente, si está facturada), hasta 5000. 🔴 Para "pasame el listado de ventas" de más de 30 va ESTA, directo y sin preguntar formato; nunca armes el listado a mano con exportar_excel. Pide desde y hasta (AAAA-MM-DD); si falta el período, preguntalo. Sólo dueño o administrador exporta: si no, contá el motivo y seguí con la alternativa por tandas. Pasá el link TAL CUAL.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'desde' => ['type' => 'string', 'description' => 'Primer día, AAAA-MM-DD.'],
+                        'hasta' => ['type' => 'string', 'description' => 'Último día (inclusive), AAAA-MM-DD.'],
+                        'sucursal' => ['type' => 'string', 'description' => 'Opcional: sólo las ventas de esa sucursal, por su nombre.'],
+                        'cliente' => ['type' => 'string', 'description' => 'Opcional: sólo las ventas de ese cliente, por su nombre.'],
+                        'nombre_archivo' => ['type' => 'string', 'description' => 'Opcional: el nombre del archivo, sin la extensión.'],
+                    ],
+                    'required' => ['desde', 'hasta'],
+                ],
+                'handler' => function (array $input, $owner_id, $conversation = null, $assistant_message = null) {
+                    return \App\Http\Controllers\Helpers\asistente_ia\VentasEnExcelIaHelper::exportar(
+                        (int) $owner_id,
+                        ($conversation instanceof AiConversation) ? $conversation : null,
+                        ($assistant_message instanceof AiMessage) ? $assistant_message : null,
+                        $input
+                    );
+                },
+            ],
+            /*
+             * Misión asistente-diario-20261208 (D7, I5), AL FINAL del registro por el prefijo del caché. San Blas (07/12): el dueño
+             * preguntó qué podía ver cada empleado en ventas y el asistente no lo sabía (los permisos no se pueden leer con
+             * consultar_datos). Sólo el dueño: PermisosDeEmpleadosIaHelper lo exige él mismo.
+             */
+            [
+                'name' => 'consultar_permisos_de_empleados',
+                'description' => 'QUÉ PUEDE VER Y HACER CADA EMPLEADO del negocio, en lenguaje llano. Sin nombre: todos los empleados con si son administradores, qué ven en ventas (el listado, días anteriores, de qué sucursales y de quiénes) y cuántos permisos tienen. Con empleado (su nombre): además todos sus permisos agrupados por módulo. Usala para "¿qué puede ver Camilo en ventas?" o "¿quién ve las ventas de ayer?". Sólo se la contás al dueño. Nunca digas códigos internos: decí los nombres tal cual vienen.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'empleado' => ['type' => 'string', 'description' => 'Opcional: el nombre del empleado. Sin esto, todos.'],
+                    ],
+                    'required' => [],
+                ],
+                'handler' => function (array $input, $owner_id, $conversation = null) {
+                    return \App\Http\Controllers\Helpers\asistente_ia\PermisosDeEmpleadosIaHelper::consultar(
+                        (int) $owner_id,
+                        \App\Http\Controllers\Helpers\asistente_ia\ValorizacionDeStockIaHelper::persona($conversation),
+                        $input
+                    );
+                },
+            ],
         ];
     }
 
@@ -7837,7 +8203,7 @@ CONFIRMACION;
     protected function es_lectura_sin_efectos(string $herramienta): bool
     {
         // Aunque se ofrecen con las consultas, estas herramientas guardan archivos, tokens o contexto.
-        if (in_array($herramienta, ['exportar_excel', 'consultar_link_de_pdf', 'buscar_producto_por_codigo_de_barras', 'exportar_articulos_excel'], true)) {
+        if (in_array($herramienta, ['exportar_excel', 'consultar_link_de_pdf', 'buscar_producto_por_codigo_de_barras', 'exportar_articulos_excel', 'exportar_ventas_excel'], true)) {
             return false;
         }
         if ($herramienta === 'buscar_ficha_de_articulo') {

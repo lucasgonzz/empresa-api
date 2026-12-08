@@ -5,6 +5,7 @@ namespace App\Jobs;
 use App\Http\Controllers\Helpers\BackgroundProcessHelper;
 use App\Http\Controllers\Helpers\SetFinalPricesNotificationHelper;
 use App\Http\Controllers\Helpers\combo\ComboCalculadoHelper;
+use App\Http\Controllers\Helpers\formulas\FormulaCostPropagationHelper;
 use App\Models\PriceUpdateRun;
 use Carbon\Carbon;
 use Illuminate\Bus\Queueable;
@@ -243,6 +244,19 @@ class FinalizeSetFinalPrices implements ShouldQueue
          * tiene combos calculados.
          */
         ComboCalculadoHelper::encolar_recalculo_de_un_dueno($this->user_id);
+
+        /*
+         * Produccion desde pedidos (a2b): una nueva cotizacion del dolar (del usuario o de un proveedor)
+         * cambia lo que valen en pesos los insumos en dolares sin cambiar su costo guardado, asi que el
+         * historial de precios no lo ve: los productos de las formulas con costo automatico se
+         * recalculan aca. Solo mira el origen de la corrida (en memoria) y, si es del dolar o de un
+         * proveedor, la extension del dueño; un fallo nunca rompe el cierre de la corrida.
+         */
+        try {
+            FormulaCostPropagationHelper::propagate_after_dollar_run($this->user_id, $run->origen);
+        } catch (\Throwable $e) {
+            Log::error('FinalizeSetFinalPrices: no se pudo recalcular el costo de las formulas: '.$e->getMessage());
+        }
     }
 
     /**

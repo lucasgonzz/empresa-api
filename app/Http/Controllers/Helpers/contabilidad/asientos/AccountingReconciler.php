@@ -2,6 +2,9 @@
 
 namespace App\Http\Controllers\Helpers\contabilidad\asientos;
 
+use App\Http\Controllers\Helpers\fixed_assets\FixedAssetGate;
+use App\Http\Controllers\Helpers\import_dispatches\ImportDispatchGate;
+use App\Http\Controllers\Helpers\unit_transfers\UnitTransferGate;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -115,9 +118,9 @@ class AccountingReconciler
      *
      * @return array
      */
-    protected static function sources()
+    protected static function sources($owner_id = null)
     {
-        return [
+        $sources = [
             'sales' => [
                 'date' => 'sales.created_at', 'soft_delete' => true,
                 'scope' => function ($q, $owner) {
@@ -200,5 +203,57 @@ class AccountingReconciler
                 },
             ],
         ];
+
+        // Bienes de uso (d2): la corrida anual no se vuelve a pedir sola cuando llega su fecha, y la baja puede
+        // quedar sin asiento. Solo para quien tiene la extension (el resto no suma ni una consulta).
+        if (FixedAssetGate::owner_enabled($owner_id)) {
+
+            $sources['fixed_asset_depreciation_runs'] = [
+                'date' => 'fixed_asset_depreciation_runs.entry_date', 'soft_delete' => false,
+                'scope' => function ($q, $owner) {
+                    $q->where('fixed_asset_depreciation_runs.user_id', $owner);
+                },
+            ];
+
+            $sources['fixed_assets'] = [
+                'date' => 'fixed_assets.disposed_at', 'soft_delete' => false,
+                'scope' => function ($q, $owner) {
+                    $q->where('fixed_assets.user_id', $owner)->whereNotNull('fixed_assets.disposed_at');
+                },
+            ];
+        }
+
+        // Importaciones (d3): el registro de los gastos y la liquidacion de cada despacho. Solo para quien tiene la
+        // extension (el resto no suma ni una consulta).
+        if (ImportDispatchGate::owner_enabled($owner_id)) {
+
+            $sources['import_dispatches'] = [
+                'date' => 'import_dispatches.dispatch_date', 'soft_delete' => false,
+                'scope' => function ($q, $owner) {
+                    $q->where('import_dispatches.user_id', $owner);
+                },
+            ];
+
+            $sources['import_dispatch_settlements'] = [
+                'date' => 'import_dispatch_settlements.settled_at', 'soft_delete' => false,
+                'scope' => function ($q, $owner) {
+                    $q->where('import_dispatch_settlements.user_id', $owner);
+                },
+            ];
+        }
+
+        // Mermas de las transferencias entre unidades (c2): el faltante, el sobrante y la devolucion no asientan. Solo para
+        // quien tiene `multiempresa` (el resto no consulta ni la tabla: puede no existir todavia en su base).
+        if (UnitTransferGate::owner_enabled($owner_id)) {
+
+            $sources['deposit_movement_differences'] = [
+                'date' => 'deposit_movement_differences.created_at', 'soft_delete' => false,
+                'scope' => function ($q, $owner) {
+                    $q->where('deposit_movement_differences.user_id', $owner)->where('deposit_movement_differences.kind', 'merma');
+                },
+            ];
+        }
+
+        return $sources;
     }
 }

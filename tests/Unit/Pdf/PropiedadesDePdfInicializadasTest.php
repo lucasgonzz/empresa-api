@@ -75,6 +75,9 @@ class PropiedadesDePdfInicializadasTest extends TestCase
         'OrderProductionArticlesPdf.php' => [],
         'OrderProductionPdf.php' => [],
         'PagoPdf.php' => [],
+        // Alta del 8/12/2026 (gate del release 4.3.103): "Parte de produccion" (ordenes de produccion). Entra con []
+        // porque el escaner no encuentra ninguna propiedad leida sin inicializar.
+        'ProductionRunPdf.php' => [],
         'ProfileDocumentPdf.php' => [],
         'ProviderOrderPdf.php' => [],
         // Alta del 21/8/2026 (sistema de puntos). Entra con [] a proposito: es la entrada mas
@@ -99,6 +102,9 @@ class PropiedadesDePdfInicializadasTest extends TestCase
         'Ticket/PiezasDeTicket.php' => [],
         'Ticket/TextoDeTicket.php' => [],
         'Ticket/TicketComanderaEscPos.php' => [],
+        // Alta del 8/12/2026 (gate del release 4.3.103): remito de transferencia entre unidades. Entra con []
+        // porque el escaner no encuentra ninguna propiedad leida sin inicializar.
+        'UnitTransferNotePdf.php' => [],
         '__base.php' => ['budget', 'with_prices'],
         'reportes/ClientesPdf.php' => [],
         'reportes/InventarioPdf.php' => [],

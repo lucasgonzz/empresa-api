@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Http\Controllers\Helpers\AiTokenUsageHelper;
 use App\Http\Controllers\Helpers\CotizacionEnvioGuardHelper;
 use App\Http\Controllers\Helpers\WhatsappAgentPromosHelper;
+use App\Http\Controllers\Helpers\WhatsappMultiItemSearchHelper;
 use App\Http\Controllers\Helpers\WhatsappTurnCatalogHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ModelosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ProveedorIaHelper;
@@ -195,6 +196,26 @@ SUMMARY;
      * texto, así que el modelo no pierde el hilo: pierde la vista de las fotos viejas.
      */
     private const VISION_IMAGE_LIMIT = 3;
+
+    /**
+     * Tope de imágenes que viajan cuando el cliente mandó una RÁFAGA de fotos sin respuesta (mensajes entrantes seguidos hasta el
+     * primer mensaje saliente). Misión asistente-diario-20261208 (I6, Ferre Total): con el tope de 3, de una ráfaga de 5 fotos las
+     * 2 más viejas viajaban como un texto suelto y el agente dijo que no podía leer imágenes. El tope efectivo es
+     * max(VISION_IMAGE_LIMIT, min(VISION_IMAGE_LIMIT_BURST, fotos de la ráfaga)); fuera de la ráfaga sigue valiendo el de 3.
+     */
+    private const VISION_IMAGE_LIMIT_BURST = 6;
+
+    /**
+     * Regla fija del prompt que explica la marca de {@see self::PHOTO_NOT_ATTACHED_MARK}: el agente no puede ver esa foto, pero
+     * tampoco debe decir que no lee imágenes ni inventar lo que muestra.
+     */
+    private const CUSTOMER_PHOTO_RULE = 'Las marcas [foto del cliente que no te llegó adjunta] son fotos que mandó el cliente y no podés ver: nunca digas que no podés leer imágenes ni que viste una foto que no te llegó; decí que la recibiste y preguntale qué producto le interesa.';
+
+    /**
+     * Marca que lleva, después de su texto, una foto del cliente que NO viaja como imagen al modelo (visión apagada, fuera del tope
+     * o archivo ilegible). Sin ella el modelo veía sólo «[Imagen recibida]» y no sabía que era una foto que él no puede ver.
+     */
+    private const PHOTO_NOT_ATTACHED_MARK = '[foto del cliente que no te llegó adjunta]';
 
     /**
      * Traducción del mime guardado al `media_type` que acepta la API de Anthropic.
@@ -572,10 +593,18 @@ RULE;
 
             $articles = [];
             if ($pending_customer_messages !== '') {
-                $embedding_service = new ArticleEmbeddingService();
-                $articles = $embedding_service
-                    ->search_hybrid_articles($pending_customer_messages, (int) $chat->user_id, self::RAG_LIMIT)
-                    ->all();
+                // Un solo producto: la misma llamada única de siempre. Varios: una búsqueda por ítem y unión
+                // en ronda con tope (WhatsappMultiItemSearchHelper), para no perder los últimos productos.
+                $multi_item_search = WhatsappMultiItemSearchHelper::search_articles(
+                    new ArticleEmbeddingService(),
+                    $pending_customer_messages,
+                    (int) $chat->user_id,
+                    self::RAG_LIMIT
+                );
+                $articles = $multi_item_search['articles'];
+                if ($multi_item_search['items'] >= 2) {
+                    Log::info('WhatsappBotAiService: pedido de varios productos, búsqueda por ítem.', ['whatsapp_chat_id' => $chat->id, 'items' => $multi_item_search['items'], 'articles' => count($articles)]);
+                }
             }
 
             // Capa de mixes, combos y promos (ticket 190): modo ('' | 'soft' | 'strict') y bloque de nota del turno.
@@ -625,6 +654,10 @@ RULE;
                 $articles = array_values(array_filter($articles, function ($article) use ($agreed_ids) {
                     return ! in_array((int) $this->article_field($article, 'id', 0), $agreed_ids, true);
                 }));
+
+                // La búsqueda por ítem puede traer más de RAG_LIMIT: se recorta la cola (la unión está en ronda,
+                // así que se conserva primero lo de cada ítem) para que búsqueda + acordados + agotados <= CARRIED_MAX.
+                $articles = array_slice($articles, 0, max(self::RAG_LIMIT, WhatsappTurnCatalogHelper::CARRIED_MAX - count($agreed_articles) - count($sold_out_articles)));
 
                 $carried_articles = WhatsappTurnCatalogHelper::carried_articles(
                     WhatsappTurnCatalogHelper::previous_catalog_article_ids($history),
@@ -1536,6 +1569,8 @@ RULE;
             $blocks[] = self::HUMAN_REPLIES_RULE;
         }
         $blocks[] = $photo_rule;
+        // Fotos del cliente que no llegaron adjuntas (misión asistente-diario-20261208, I6): fija y antes de las capas opcionales.
+        $blocks[] = self::CUSTOMER_PHOTO_RULE;
         $blocks[] = self::ALTERNATIVES_RULE;
 
         // Marcas de seguimiento (misión senal-pedidos-y-consultas-del-agente): es una parte FIJA del prompt, de
@@ -1950,6 +1985,9 @@ RULE;
 
         $turns = [];
 
+        // Misión asistente-diario-20261205 (U5, F4): a qué mensaje del chat responde cada entrante que cita (una sola consulta).
+        $reply_lines = $this->reply_context_lines($history_messages);
+
         foreach ($history_messages as $message) {
             $body = trim((string) $message->body);
 
@@ -1961,6 +1999,12 @@ RULE;
             }
 
             if (is_null($content)) {
+                // Una foto del cliente que no viaja como imagen lleva la marca (después de su texto, si lo tiene): el
+                // `body` guardado no cambia, sólo lo que viaja al modelo.
+                if ($message->direction === 'in' && (string) $message->media_type === 'image') {
+                    $body = trim($body . ' ' . self::PHOTO_NOT_ATTACHED_MARK);
+                }
+
                 if ($body === '') {
                     continue;
                 }
@@ -1968,6 +2012,11 @@ RULE;
             }
 
             $role = $message->direction === 'in' ? 'user' : 'assistant';
+
+            // El cliente respondió a un mensaje o a una foto: el modelo tiene que saber a cuál.
+            if (isset($reply_lines[(int) $message->id])) {
+                $content = $this->prefix_turn_content($content, $reply_lines[(int) $message->id]);
+            }
 
             // Lo que escribió una persona del negocio entra rotulado: sin eso el modelo lo leía como un turno suyo más.
             if (self::is_human_reply($message)) {
@@ -2017,6 +2066,93 @@ RULE;
     }
 
     /**
+     * Las líneas «[Responde a …]» de los entrantes del historial que citan un mensaje (misión asistente-diario-20261205,
+     * U5, F4: el cliente contesta «este cuál es?» con el «Responder» de WhatsApp sobre una de las fotos).
+     *
+     * Busca de una vez, en el MISMO chat, las filas cuyo `wa_message_id` es alguno de los citados:
+     *  - una foto (la que mandó el agente): «[Responde a la foto que mandaste: <pie de la foto o "sin nombre">]»;
+     *  - un texto del agente: «[Responde a tu mensaje: "<hasta 200 caracteres>"]»;
+     *  - un mensaje del propio cliente: «[Responde a un mensaje suyo anterior: "<hasta 200 caracteres>"]»;
+     *  - un wamid que no está en el chat: «[Responde a un mensaje anterior que no está en este historial]».
+     * Un entrante sin cita no aparece en el resultado y su contenido queda exactamente como antes.
+     *
+     * @param \Illuminate\Support\Collection<int, WhatsappChatMessage> $history_messages Historial en orden cronológico.
+     *
+     * @return array<int,string> id de la fila entrante => línea que se antepone a su contenido.
+     */
+    private function reply_context_lines($history_messages): array
+    {
+        // Wamids citados por los entrantes del historial.
+        $cited_ids = [];
+
+        foreach ($history_messages as $message) {
+            if ($message->direction === 'in' && trim((string) $message->reply_to_wa_message_id) !== '') {
+                $cited_ids[] = trim((string) $message->reply_to_wa_message_id);
+            }
+        }
+
+        if (empty($cited_ids)) {
+            return [];
+        }
+
+        // Filas citadas, por wamid, buscadas en el mismo chat que el historial.
+        $first = $history_messages->first();
+        $cited_rows = [];
+
+        foreach (WhatsappChatMessage::where('whatsapp_chat_id', $first->whatsapp_chat_id)
+            ->whereIn('wa_message_id', array_values(array_unique($cited_ids)))
+            ->get(['id', 'direction', 'body', 'media_type', 'wa_message_id']) as $row) {
+            $cited_rows[(string) $row->wa_message_id] = $row;
+        }
+
+        $lines = [];
+
+        foreach ($history_messages as $message) {
+            $cited_id = $message->direction === 'in' ? trim((string) $message->reply_to_wa_message_id) : '';
+
+            if ($cited_id === '') {
+                continue;
+            }
+
+            if (! isset($cited_rows[$cited_id])) {
+                $lines[(int) $message->id] = '[Responde a un mensaje anterior que no está en este historial]';
+                continue;
+            }
+
+            $cited = $cited_rows[$cited_id];
+            $cited_body = trim((string) $cited->body);
+
+            if ((string) $cited->media_type === 'image') {
+                $lines[(int) $message->id] = $cited->direction === 'out'
+                    ? '[Responde a la foto que mandaste: ' . ($cited_body !== '' ? $cited_body : 'sin nombre') . ']'
+                    : '[Responde a una foto que él mismo mandó antes]';
+            } else {
+                $lines[(int) $message->id] = '[Responde a ' . ($cited->direction === 'out' ? 'tu mensaje' : 'un mensaje suyo anterior') . ': "' . mb_substr($cited_body, 0, 200) . '"]';
+            }
+        }
+
+        return $lines;
+    }
+
+    /**
+     * Antepone una línea de contexto al contenido de un turno, sea texto o bloques de visión.
+     *
+     * @param string|array $content Contenido del turno.
+     * @param string       $prefix  Línea que va adelante.
+     *
+     * @return string|array
+     */
+    private function prefix_turn_content($content, string $prefix)
+    {
+        if (is_string($content)) {
+            return $prefix . ' ' . $content;
+        }
+
+        // Con visión el contenido son bloques: la línea entra como un bloque de texto al principio.
+        return array_merge([['type' => 'text', 'text' => $prefix]], $this->as_content_blocks($content));
+    }
+
+    /**
      * Ids de los mensajes entrantes con imagen que van a viajar como bloques de visión: los
      * `VISION_IMAGE_LIMIT` más recientes del historial (D22).
      *
@@ -2035,8 +2171,11 @@ RULE;
     {
         $ids = [];
 
+        // Tope efectivo: 3 como siempre, o hasta 6 si la ráfaga final sin responder trae más fotos.
+        $limit = $this->vision_image_limit($history_messages);
+
         for ($index = $history_messages->count() - 1; $index >= 0; $index--) {
-            if (count($ids) >= self::VISION_IMAGE_LIMIT) {
+            if (count($ids) >= $limit) {
                 break;
             }
 
@@ -2056,6 +2195,38 @@ RULE;
         }
 
         return $ids;
+    }
+
+    /**
+     * Cuántas imágenes pueden viajar en este turno: `VISION_IMAGE_LIMIT`, o más (hasta `VISION_IMAGE_LIMIT_BURST`) cuando el cliente
+     * mandó una ráfaga de fotos sin respuesta.
+     *
+     * La ráfaga son los mensajes entrantes seguidos desde el final del historial hasta el primer saliente (el mismo criterio que
+     * `pending_customer_messages_body`). Se cuentan las fotos con archivo de esa ráfaga; las de antes de la respuesta no suman.
+     *
+     * @param \Illuminate\Support\Collection<int, WhatsappChatMessage> $history_messages
+     *
+     * @return int
+     */
+    private function vision_image_limit($history_messages): int
+    {
+        // Fotos con archivo dentro de la ráfaga final.
+        $burst_photos = 0;
+
+        for ($index = $history_messages->count() - 1; $index >= 0; $index--) {
+            $message = $history_messages->get($index);
+
+            // El primer mensaje saliente corta la ráfaga.
+            if ($message->direction !== 'in') {
+                break;
+            }
+
+            if ((string) $message->media_type === 'image' && trim((string) $message->media_path) !== '') {
+                $burst_photos++;
+            }
+        }
+
+        return max(self::VISION_IMAGE_LIMIT, min(self::VISION_IMAGE_LIMIT_BURST, $burst_photos));
     }
 
     /**
@@ -2231,16 +2402,19 @@ RULE;
             return self::CATALOG_EMPTY;
         }
 
+        // Misión asistente-diario-20261206 (U8, G12): los artículos cuyo precio es el de la CAJA, una consulta para todo el catálogo.
+        $boxes = $this->box_presentations_for_catalog(array_merge($articles, $carried_articles, $agreed_articles, $sold_out_articles), $owner_user);
+
         $lines = [];
         foreach ($articles as $article) {
-            $lines[] = $this->format_article_line($article, $owner_user, $photo_urls);
+            $lines[] = $this->format_article_line($article, $owner_user, $photo_urls, $boxes);
         }
 
         // Productos que ya se le ofrecieron al cliente (con stock), en su propia sección.
         if (! empty($agreed_articles)) {
             $lines[] = WhatsappTurnCatalogHelper::AGREED_HEADER;
             foreach ($agreed_articles as $article) {
-                $lines[] = $this->format_article_line($article, $owner_user, $photo_urls);
+                $lines[] = $this->format_article_line($article, $owner_user, $photo_urls, $boxes);
             }
         }
 
@@ -2248,7 +2422,7 @@ RULE;
         if (! empty($sold_out_articles)) {
             $lines[] = WhatsappTurnCatalogHelper::SOLD_OUT_HEADER;
             foreach ($sold_out_articles as $article) {
-                $lines[] = $this->format_article_line($article, $owner_user, $photo_urls) . WhatsappTurnCatalogHelper::SOLD_OUT_SUFFIX;
+                $lines[] = $this->format_article_line($article, $owner_user, $photo_urls, $boxes) . WhatsappTurnCatalogHelper::SOLD_OUT_SUFFIX;
             }
         }
 
@@ -2256,11 +2430,56 @@ RULE;
         if (! empty($carried_articles)) {
             $lines[] = WhatsappTurnCatalogHelper::CARRIED_HEADER;
             foreach ($carried_articles as $article) {
-                $lines[] = $this->format_article_line($article, $owner_user, $photo_urls);
+                $lines[] = $this->format_article_line($article, $owner_user, $photo_urls, $boxes);
             }
         }
 
         return self::CATALOG_HEADER."\n".implode("\n", $lines);
+    }
+
+    /**
+     * Qué artículos del catálogo se venden por CAJA: id => unidades de la caja (Truvari, chat 75: el agente dio como precio por
+     * unidad el de la caja, porque la línea no decía la unidad de venta).
+     *
+     * Usa la misma regla que el asistente del dueño (`ArticleHelper::presentacion_multiplica_el_precio()`: vinoteca + presentación +
+     * precio calculado). Sin el módulo Vinoteca no hace ninguna consulta. Una sola consulta por lote para todo el catálogo.
+     *
+     * @param  array                 $articles   Los artículos de todas las secciones del catálogo (stdClass o array).
+     * @param  \App\Models\User|null $owner_user Dueño del bot.
+     *
+     * @return array<int,string>  id del artículo => unidades de la caja, ya dicho («6»). Sólo los de caja de 2 o más.
+     */
+    private function box_presentations_for_catalog(array $articles, $owner_user = null): array
+    {
+        if (is_null($owner_user) || ! \App\Http\Controllers\Helpers\UserHelper::hasExtencion('vinoteca', $owner_user)) {
+            return [];
+        }
+
+        $ids = [];
+        foreach ($articles as $article) {
+            $id = (int) $this->article_field($article, 'id', 0);
+            if ($id > 0) {
+                $ids[] = $id;
+            }
+        }
+
+        if (empty($ids)) {
+            return [];
+        }
+
+        $boxes = [];
+
+        foreach (\App\Models\Article::whereIn('id', array_unique($ids))->with('provider')->get() as $row) {
+            if ((float) $row->presentacion < 2) {
+                continue;
+            }
+
+            if (\App\Http\Controllers\Helpers\ArticleHelper::presentacion_multiplica_el_precio($row, $owner_user)) {
+                $boxes[(int) $row->id] = rtrim(rtrim(number_format((float) $row->presentacion, 2, '.', ''), '0'), '.');
+            }
+        }
+
+        return $boxes;
     }
 
     /**
@@ -2271,10 +2490,11 @@ RULE;
      * @param array|object          $article
      * @param \App\Models\User|null $owner_user Dueño del bot, para el link a su tienda online.
      * @param array<int,string>     $photo_urls id => URL de los artículos con foto cargada.
+     * @param array<int,string>     $boxes      id => unidades de la caja (box_presentations_for_catalog()): esos llevan « | Precio por: caja de N» al final.
      *
      * @return string
      */
-    private function format_article_line($article, $owner_user = null, array $photo_urls = []): string
+    private function format_article_line($article, $owner_user = null, array $photo_urls = [], array $boxes = []): string
     {
         $name  = (string) $this->article_field($article, 'name', '');
         $price = $this->article_field($article, 'final_price', null);
@@ -2314,6 +2534,11 @@ RULE;
         $article_id = (int) $this->article_field($article, 'id', 0);
         if ($article_id > 0) {
             $line .= ' | Foto: '.(isset($photo_urls[$article_id]) ? 'sí' : 'no').' | Ref: art'.$article_id;
+        }
+
+        // El precio es el de la caja, no el de la unidad (U8, G12). Va al FINAL: lo que viene antes no cambia.
+        if ($article_id > 0 && isset($boxes[$article_id])) {
+            $line .= ' | Precio por: caja de '.$boxes[$article_id];
         }
 
         return $line;

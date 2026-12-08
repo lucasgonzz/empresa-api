@@ -1007,6 +1007,11 @@ class MasiveUpdateHelper
             $viejo = $article_changes['price']['old'];
             $nuevo = $article_changes['price']['new'];
 
+            // Quitar el precio manual (U3, 07/12): que `price` quede null ES el valor nuevo, no un «no persistió».
+            if (is_null($nuevo) && is_null($persistido)) {
+                continue;
+            }
+
             // Quedó en el valor nuevo: el cambio es real.
             if (!is_null($persistido) && !is_null($nuevo) && abs((float) $persistido - (float) $nuevo) < $tolerancia) {
                 if (!empty($comercio['listas_de_precio'])) {
@@ -1694,6 +1699,25 @@ class MasiveUpdateHelper
             ];
         }
 
+        /*
+         * Quitar el PRECIO MANUAL (misión asistente-diario-20261207, U3): sólo lo manda el asistente, con `vaciar: true`.
+         * `price` vuelve a null y la tanda recalcula el precio. La pantalla no manda `vaciar` (sigue la rama `set_`).
+         * Un 0 no sirve para quitarlo: se leería como un precio manual de $0.
+         */
+        if ($form['type'] == 'number' && $form['key'] === 'set_price' && !empty($form['vaciar'])) {
+            $old_value = $model->price;
+
+            // Ya no tenía precio manual (null o vacío): no hay nada que quitar ni que revertir.
+            if (is_null($old_value) || $old_value === '') {
+                return null;
+            }
+
+            $model->price = null;
+            $model->save();
+
+            return ['prop_key' => 'price', 'old_value' => $old_value, 'new_value' => null, 'operation' => 'set', 'form_key' => 'set_price'];
+        }
+
         if ($form['type'] == 'number' && strpos($form['key'], 'set_') !== false && self::form_scalar_value_is_filled($form['value'])) {
             $prop_key = substr($form['key'], 4);
             $old_value = $model->{$prop_key};
@@ -1725,6 +1749,32 @@ class MasiveUpdateHelper
                 'new_value' => $model->{$prop_key},
                 'operation' => 'set',
                 'form_key' => $form['key'],
+            ];
+        }
+
+        /*
+         * Dejar al artículo SIN proveedor (misión asistente-diario-20261206, U3): sólo lo manda el asistente, con
+         * `vaciar: true`. La pantalla nunca lo manda, y sin esa marca un valor vacío o 0 sigue sin cambiar nada (rama de abajo).
+         */
+        if (
+            $form['type'] == 'search'
+            && $form['key'] === 'provider_id'
+            && !empty($form['vaciar'])
+        ) {
+            $old_value = $model->provider_id;
+            $model->provider_id = null;
+            $model->save();
+
+            if (is_null($old_value)) {
+                return null;
+            }
+
+            return [
+                'prop_key' => 'provider_id',
+                'old_value' => $old_value,
+                'new_value' => null,
+                'operation' => 'set',
+                'form_key' => 'provider_id',
             ];
         }
 
@@ -2007,7 +2057,15 @@ class MasiveUpdateHelper
 
                 $provider_id_de_la_masiva = $revert_changes['provider_id']['old'];
 
-                if (!is_null($model->provider_id)) {
+                if (!is_null($model->provider_id) && is_null($provider_id_de_la_masiva)) {
+
+                    /*
+                     * Reversión de una masiva que QUITÓ el proveedor (misión asistente-diario-20261206, revisión 1): la ida dejó
+                     * provider_id en null y no tocó los descuentos (la guarda «sin proveedor nuevo» de
+                     * aplicar_al_asignar_proveedor), así que el artículo nunca los perdió. Volver a materializarlos los duplicaba
+                     * y bajaba costo y precio. No hay nada que rehacer.
+                     */
+                } elseif (!is_null($model->provider_id)) {
 
                     ArticleProviderDiscountHelper::aplicar_al_asignar_proveedor(
                         $model,

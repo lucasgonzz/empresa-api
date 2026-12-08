@@ -166,12 +166,29 @@ class ReporteContableIaHelper
             $podado[] = 'plata_en_transito.liquidaciones_pendientes y .cheques_diferidos: son las mismas filas que calendario, separadas por origen';
         }
 
-        return [
+        $respuesta = [
             'reporte'  => 'flujo_caja',
             'que_es'   => 'Percibido: la plata que efectivamente entro y salio en el periodo (cobros, pagos a proveedores, gastos pagados), con su desglose por caja y metodo de pago. plata_en_transito son liquidaciones pendientes y cheques diferidos: NO suma al flujo neto. Si moneda no coincide con la pedida es porque el negocio no tiene la extension de ventas en dolares.',
             'datos'    => $datos,
             'podado'   => $podado,
         ];
+
+        /*
+         * U1 (misión asistente-diario-20261205, F1): el flujo de caja es de TODO el negocio y no se puede separar por
+         * sucursal (las cobranzas de cuenta corriente no filtran por sucursal y sin cajas no hay arqueo). Con dos o
+         * más sucursales se avisa para que el modelo no conteste «no puedo separarte cuánto entró en cada una»
+         * cuando el efectivo por sucursal sí sale de las ventas.
+         */
+        $sucursales = DB::table('addresses')
+            ->where('user_id', $owner_id)
+            ->whereNull('buyer_id')
+            ->count();
+
+        if ($sucursales >= 2) {
+            $respuesta['nota_sucursales'] = 'Este reporte es de todo el negocio: no separa por sucursal. Para el efectivo de cada sucursal usa consultar_resumen_de_ventas con sucursal y agrupar_por metodo_de_pago.';
+        }
+
+        return $respuesta;
     }
 
     /**

@@ -103,10 +103,34 @@ class CurrentAcountFromSaleHelper extends Controller {
         // Al editar se borra/recrea el débito; el saldo previo puede incluir el débito borrado.
         // Buscar créditos evita depender de esa foto para decidir si hay que volver a imputar.
         if ($this->tiene_movimientos_posteriores() || $this->saldo_actual < 0
-            || \App\Http\Controllers\Helpers\currentAcount\CreditosHistoricosHelper::tiene_creditos($this->credit_account->id)) {
+            || \App\Http\Controllers\Helpers\currentAcount\CreditosHistoricosHelper::tiene_creditos($this->credit_account->id)
+            || $this->tiene_cobro_con_unidad()) {
 
             CurrentAcountHelper::checkPagos($this->credit_account->id, true);
         }
+    }
+
+    /**
+     * Cuentas por unidad (mision cuentas-por-unidad, c3): ¿la cuenta tiene un cobro o nota con unidad?
+     *
+     * Un cobro de una unidad solo salda deudas de esa unidad y lo que sobra queda a favor de ELLA, aunque la cuenta entera
+     * deba plata (el saldo consolidado es positivo). Esa venta nueva de la unidad tiene que re-imputarse para que tome el
+     * sobrante, y la condicion `saldo_actual < 0` de arriba no lo ve.
+     *
+     * 🔴 Costo cero sin la extension: la primera condicion es la compuerta cacheada de `multiempresa` (memo + cache de Laravel,
+     * sin consultas en regimen). Con la extension, solo se re-imputa si la cuenta tiene un cobro con unidad que quedo con
+     * SOBRANTE (flag de cache por cuenta); un cobro con unidad ya imputado del todo no cuesta nada.
+     *
+     * @return bool
+     */
+    function tiene_cobro_con_unidad() {
+
+        if (!\App\Http\Controllers\Helpers\business_units\MultiempresaGate::owner_enabled($this->credit_account->user_id)) {
+            return false;
+        }
+
+        // Flag de cache por cuenta ("tiene un cobro con unidad con sobrante"): sin consultas en regimen y sin traer todos los haberes.
+        return \App\Http\Controllers\Helpers\business_units\CuentaPorUnidadHelper::tiene_sobrante_por_unidad($this->credit_account->id);
     }
 
     /**

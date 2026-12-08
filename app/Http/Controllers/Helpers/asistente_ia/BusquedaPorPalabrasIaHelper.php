@@ -120,7 +120,7 @@ class BusquedaPorPalabrasIaHelper
 
                         if (is_null($compacto)) {
 
-                            $todas->where($nombre, 'LIKE', self::patron_like_de_la_palabra($palabra));
+                            self::donde_la_palabra($todas, $nombre, $palabra);
 
                             continue;
                         }
@@ -130,7 +130,7 @@ class BusquedaPorPalabrasIaHelper
                         // Un código: en el nombre como lo dijo, o compacto en el nombre y en los códigos del artículo.
                         $todas->where(function ($codigo) use ($palabra, $compacto, $nombre, $columnas) {
 
-                            $codigo->where($nombre, 'LIKE', self::patron_like_de_la_palabra($palabra));
+                            self::donde_la_palabra($codigo, $nombre, $palabra);
 
                             self::alguna_columna_compacta($codigo, $compacto, $columnas);
                         });
@@ -166,10 +166,16 @@ class BusquedaPorPalabrasIaHelper
         $condiciones = [];
         $bindings = [];
 
+        // Misión asistente-diario-20261208 (I3): con tilde en la frase, también la variante sin tilde (no depende de la collation).
+        $patrones = self::patrones_con_y_sin_tilde($escapado);
+
         foreach ($columnas as $columna) {
 
-            $condiciones[] = $columna . ' LIKE ?';
-            $bindings[] = $escapado;
+            foreach ($patrones as $patron) {
+
+                $condiciones[] = $columna . ' LIKE ?';
+                $bindings[] = $patron;
+            }
         }
 
         // Un código dicho sin guiones («QB202») también cuenta como la frase entera: el exacto primero.
@@ -497,7 +503,7 @@ class BusquedaPorPalabrasIaHelper
      * @param  string  $texto
      * @return string
      */
-    protected static function normalizar($texto)
+    public static function normalizar($texto)
     {
         $texto = strtr(mb_strtolower(trim((string) $texto)), [
             'á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u', 'ñ' => 'n',
@@ -953,16 +959,83 @@ class BusquedaPorPalabrasIaHelper
     {
         $escapado = '%' . addcslashes((string) $texto, '%_\\') . '%';
 
-        foreach ($columnas as $indice => $columna) {
+        // Misión asistente-diario-20261208 (I3): con tilde en el texto, cada columna también se busca con la variante sin tilde.
+        $patrones = self::patrones_con_y_sin_tilde($escapado);
 
-            if ($indice === 0) {
+        $es_la_primera = true;
 
-                $query->where($columna, 'LIKE', $escapado);
+        foreach ($columnas as $columna) {
 
-            } else {
+            foreach ($patrones as $patron) {
 
-                $query->orWhere($columna, 'LIKE', $escapado);
+                if ($es_la_primera) {
+
+                    $query->where($columna, 'LIKE', $patron);
+
+                    $es_la_primera = false;
+
+                } else {
+
+                    $query->orWhere($columna, 'LIKE', $patron);
+                }
             }
         }
+    }
+
+    /**
+     * Le agrega al grupo la condición «la columna contiene la palabra», y si la palabra lleva tilde o diéresis, «o contiene la variante
+     * sin tilde» (misión asistente-diario-20261208, I3).
+     *
+     * 🔴 «sillón» tiene que encontrar «SILLON REPOSERA». En una base con collation `_ci` de unicode eso ya anda (la collation trata
+     * «ó» y «o» como iguales), pero con otra (`_bin`, `_general_ci` distinta o una base migrada) no, y no hay forma de saberlo
+     * desde acá: el SQL lleva las dos variantes y no depende de la collation. La ñ NO se toca («caño» no es «cano»).
+     *
+     * @param  mixed  $query  El grupo (Builder) al que se suma la condición (como un `where`: se une con AND).
+     * @param  string  $columna  La columna del nombre.
+     * @param  string  $palabra  La palabra (ya en minúscula).
+     * @return void
+     */
+    protected static function donde_la_palabra($query, $columna, $palabra)
+    {
+        $patrones = self::patrones_con_y_sin_tilde(self::patron_like_de_la_palabra($palabra));
+
+        if (count($patrones) === 1) {
+
+            $query->where($columna, 'LIKE', $patrones[0]);
+
+            return;
+        }
+
+        $query->where(function ($variantes) use ($columna, $patrones) {
+
+            foreach ($patrones as $indice => $patron) {
+
+                if ($indice === 0) {
+
+                    $variantes->where($columna, 'LIKE', $patron);
+
+                } else {
+
+                    $variantes->orWhere($columna, 'LIKE', $patron);
+                }
+            }
+        });
+    }
+
+    /**
+     * El patrón LIKE tal cual y, si lleva una vocal con tilde o diéresis (á é í ó ú ü, en minúscula o mayúscula), también el mismo sin
+     * tilde. La ñ no se toca. Sin tildes devuelve sólo el patrón: el SQL queda idéntico al de antes.
+     *
+     * @param  string  $patron  El patrón ya armado (con sus %).
+     * @return array<int, string>  El patrón primero; la variante sin tilde, si es distinta, después.
+     */
+    protected static function patrones_con_y_sin_tilde($patron)
+    {
+        $sin_tilde = strtr((string) $patron, [
+            'á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u',
+            'Á' => 'A', 'É' => 'E', 'Í' => 'I', 'Ó' => 'O', 'Ú' => 'U', 'Ü' => 'U',
+        ]);
+
+        return $sin_tilde === (string) $patron ? [(string) $patron] : [(string) $patron, $sin_tilde];
     }
 }

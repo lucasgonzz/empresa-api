@@ -328,6 +328,11 @@ class DepositMovementController extends Controller
                 return ['status' => 404, 'message' => 'No se encontró el movimiento de depósito.'];
             }
 
+            // Una transferencia entre unidades se borra desde su propia pantalla (c2).
+            if (!is_null($model->transfer_status)) {
+                return ['status' => 422, 'message' => DepositMovementHelper::MENSAJE_ES_TRANSFERENCIA];
+            }
+
             $helper = new DepositMovementHelper($model);
 
             if ($helper->stock_movido()) {

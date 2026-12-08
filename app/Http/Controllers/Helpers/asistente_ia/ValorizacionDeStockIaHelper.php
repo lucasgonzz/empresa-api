@@ -70,7 +70,16 @@ class ValorizacionDeStockIaHelper
     const PERMISO_COSTO = 'article.cost';
 
     /** Los recortes de la auditoría de precios (V16) que también sirven de filtro del Excel. */
-    const SOLO = ['con_stock', 'sin_stock', 'stock_negativo', 'sin_precio', 'sin_costo', 'precio_menor_o_igual_al_costo'];
+    const SOLO = ['con_stock', 'sin_stock', 'stock_negativo', 'sin_precio', 'sin_costo', 'precio_menor_o_igual_al_costo', 'precio_menor_al_costo', 'precio_igual_al_costo'];
+
+    /**
+     * Cuánto pueden diferir el precio y el costo (en pesos) para decir que el precio está «igual al costo».
+     * Cubre los redondeos de centavos y a entero (un costo de 1000 vendido a 999,50 o a 1000,40 es «igual»).
+     * «Por debajo del costo» es que el precio sea al menos esto MENOR que el costo. Misión
+     * asistente-diario-20261207 (H2): el asistente contestó «por debajo» con el recorte «menor o igual», que
+     * mezcla los dos casos, y después no tenía con qué separarlos.
+     */
+    const TOLERANCIA_IGUAL_AL_COSTO = 1.0;
 
     /**
      * Las columnas que se pueden pedir en el Excel: clave → [etiqueta, formato, de_costo].
@@ -109,6 +118,12 @@ class ValorizacionDeStockIaHelper
          */
         'subrubro'            => ['Subrubro', 'texto', false],
         'margen_cargado'      => ['Margen de ganancia cargado %', 'porcentaje', true],
+        /*
+         * Misión asistente-diario-20261207 (U7, H13): el precio MANUAL del artículo (articles.price), vacío si no tiene (null o 0).
+         * Pesca contó 570, 569 y 567 artículos con precio manual según qué herramienta usó el asistente: el Excel no tenía esta
+         * columna y consultar_datos cuenta `price = 0` como cargado. No es de costo: es un precio de venta.
+         */
+        'precio_manual'       => ['Precio manual', 'moneda', false],
     ];
 
     /**
@@ -173,6 +188,8 @@ class ValorizacionDeStockIaHelper
             $respuesta['valor_a_costo'] = round((float) $totales->valor_a_costo, 2);
             $respuesta['con_stock_sin_costo'] = (int) $totales->sin_costo;
             $respuesta['con_stock_y_precio_menor_o_igual_al_costo'] = (int) $totales->precio_bajo;
+            $respuesta['con_stock_y_precio_menor_al_costo'] = (int) $totales->precio_menor;
+            $respuesta['con_stock_y_precio_igual_al_costo'] = (int) $totales->precio_igual;
             $respuesta['ganancia_potencial'] = round((float) $totales->valor_a_precio_con_costo - (float) $totales->valor_a_costo, 2);
         }
 
@@ -197,6 +214,146 @@ class ValorizacionDeStockIaHelper
         $respuesta['nota'] = self::nota_de_valorizar($ver_costo, $agrupar, !is_null($promos));
 
         return $respuesta;
+    }
+
+    /** Los recortes de consultar_faltantes: sin stock, bajo el mínimo, o las dos cosas juntas (el default). */
+    const SOLO_FALTANTES = ['faltantes', 'sin_stock', 'bajo_minimo'];
+
+    /** Cuántas filas devuelve consultar_faltantes si no se pide otra cantidad. */
+    const LIMITE_FALTANTES = 50;
+
+    /** Tope de filas de consultar_faltantes (el total y la cantidad encontrada son siempre de todas). */
+    const MAX_LIMITE_FALTANTES = 200;
+
+    /**
+     * Herramienta consultar_faltantes (misión asistente-diario-20261204, U1, problema E1).
+     *
+     * 🔴 EL CASO REAL (San Cayetano, conversación 11): «qué me falta de Lekons en la sucursal Pje. Carmen Frías».
+     * No había una consulta de «qué falta de un proveedor en un depósito»: el modelo sumaba a mano sobre
+     * páginas de otras herramientas y dio un total («23.356») que ningún dato respaldaba. Acá la lista y el
+     * total los calcula el servidor, en una consulta, sobre TODOS los artículos que cumplen.
+     *
+     * Qué es «lo que falta» (`solo`):
+     *  - `sin_stock`: stock vacío o en cero (sin fila en el depósito = sin stock en ese depósito).
+     *  - `bajo_minimo`: hay un mínimo mayor a cero y el stock está por debajo. El mínimo es el del DEPÓSITO
+     *    (`address_article.stock_min`) cuando se pregunta por un depósito, y el del artículo (`articles.stock_min`)
+     *    cuando no: el mínimo global es del total, no de un local, así que con depósito no se usa.
+     *  - `faltantes` (default): las dos cosas juntas.
+     * `faltan` de cada fila es mínimo − stock (null si no hay mínimo con qué comparar) y `total_faltante` es la suma
+     * de todos los `faltan`, también de los que no entran en el límite de filas.
+     *
+     * Sin costos ni precios: no necesita el gate del permiso de costo. Es SOLO LECTURA.
+     *
+     * @param  int  $owner_id  Dueño. Nunca Auth.
+     * @param  AiConversation|null  $conversation  Para saber QUIÉN pregunta (el empleado de una sola sucursal).
+     * @param  array  $input  proveedor, deposito, solo, limite.
+     * @return array<string, mixed>
+     */
+    public static function faltantes($owner_id, $conversation, array $input): array
+    {
+        $proveedor = isset($input['proveedor']) ? trim((string) $input['proveedor']) : '';
+        $deposito  = isset($input['deposito']) ? trim((string) $input['deposito']) : '';
+
+        // Sin ningún filtro sería listar todo el catálogo: se pide al menos un proveedor o un depósito.
+        if ($proveedor === '' && ($deposito === '' || mb_strtolower($deposito) === 'todos')) {
+
+            return RespuestaDeCargaIa::error('Decime de qué proveedor o de qué depósito querés saber lo que falta: sin proveedor ni depósito sería listar todo el catálogo.');
+        }
+
+        $solo = isset($input['solo']) && trim((string) $input['solo']) !== '' ? (string) $input['solo'] : 'faltantes';
+
+        if (!in_array($solo, self::SOLO_FALTANTES, true)) {
+
+            return RespuestaDeCargaIa::error('solo tiene que ser ' . implode(', ', self::SOLO_FALTANTES) . '.');
+        }
+
+        $limite = isset($input['limite']) ? (int) $input['limite'] : self::LIMITE_FALTANTES;
+        $limite = max(1, min(self::MAX_LIMITE_FALTANTES, $limite > 0 ? $limite : self::LIMITE_FALTANTES));
+
+        // El proveedor entra como el mismo filtro de valorizar_stock (por nombre, sin adivinar si hay varios).
+        $para_preparar = ['deposito' => $deposito];
+
+        if ($proveedor !== '') {
+
+            $para_preparar['filtros'] = [['campo' => 'proveedor', 'operador' => 'igual', 'valor' => $proveedor]];
+        }
+
+        $preparado = self::preparar((int) $owner_id, $conversation, $para_preparar);
+
+        if (isset($preparado['ok']) && $preparado['ok'] === false) {
+
+            return $preparado;
+        }
+
+        // Stock y mínimo de lo que se mira: los del depósito elegido, o los del artículo.
+        $stock  = 'COALESCE(' . self::expresion_stock($preparado) . ', 0)';
+        $minimo = is_null($preparado['deposito']) ? 'articles.stock_min' : 'stock_del_deposito.stock_min';
+
+        $sin_stock   = '(' . $stock . ' <= 0)';
+        $bajo_minimo = '(' . $minimo . ' > 0 AND ' . $stock . ' < ' . $minimo . ')';
+        $faltan      = '(CASE WHEN ' . $bajo_minimo . ' THEN ' . $minimo . ' - ' . $stock . ' ELSE 0 END)';
+
+        $condiciones = [
+            'sin_stock'   => $sin_stock,
+            'bajo_minimo' => $bajo_minimo,
+            'faltantes'   => '(' . $sin_stock . ' OR ' . $bajo_minimo . ')',
+        ];
+
+        // La base con los filtros del proveedor y el join del stock del depósito, sin ningún recorte de `solo`.
+        $consulta = self::con_el_stock(clone $preparado['base_filtrada'], $preparado)
+            ->whereRaw($condiciones[$solo]);
+
+        $totales = (clone $consulta)->selectRaw('COUNT(*) as articulos, COALESCE(SUM(' . $faltan . '), 0) as total_faltante')->first();
+
+        // U4 (misión asistente-diario-20261205, F3): cuántos artículos cumplen el filtro (proveedor y/o depósito) SIN el
+        // recorte de `solo`: es «de cuántos artículos sale» el faltante, y la cifra con la que el modelo dice «tenés N
+        // artículos de este proveedor» (antes la armaba con números de otras consultas y no conciliaban).
+        $considerados = (int) self::con_el_stock(clone $preparado['base_filtrada'], $preparado)->count();
+
+        $filas_crudas = (clone $consulta)
+            ->selectRaw(
+                'articles.id as id, articles.name as nombre, articles.bar_code as codigo, providers.name as proveedor,'
+                . ' ' . $stock . ' as stock, ' . $minimo . ' as stock_minimo'
+            )
+            ->orderByRaw($faltan . ' DESC')
+            ->orderBy('articles.name')
+            ->limit($limite)
+            ->get();
+
+        $filas = [];
+
+        foreach ($filas_crudas as $fila) {
+
+            // Sin mínimo con qué comparar no hay «cuánto falta»: null, no 0 (no es lo mismo que «no falta nada»).
+            $con_minimo = !is_null($fila->stock_minimo) && (float) $fila->stock_minimo > 0;
+
+            $filas[] = [
+                'articulo_id'  => (int) $fila->id,
+                'articulo'     => (string) $fila->nombre,
+                'codigo'       => is_null($fila->codigo) ? '' : (string) $fila->codigo,
+                'proveedor'    => is_null($fila->proveedor) ? '' : (string) $fila->proveedor,
+                'stock'        => round((float) $fila->stock, 2),
+                'stock_minimo' => $con_minimo ? round((float) $fila->stock_minimo, 2) : null,
+                'faltan'       => $con_minimo ? max(0, round((float) $fila->stock_minimo - (float) $fila->stock, 2)) : null,
+            ];
+        }
+
+        $encontrados = (int) $totales->articulos;
+
+        return [
+            'ok'               => true,
+            'deposito'         => is_null($preparado['deposito']) ? 'todos (stock total del artículo)' : $preparado['deposito']['nombre'],
+            'filtros_legibles' => $preparado['legibles'],
+            'recorte'          => $solo,
+            'articulos'        => $encontrados,
+            'articulos_considerados' => $considerados,
+            'total_faltante'   => round((float) $totales->total_faltante, 2),
+            'hay_mas'          => $encontrados > count($filas),
+            'faltantes'        => $filas,
+            'nota'             => 'articulos y total_faltante son de TODOS los que cumplen, no solo de las filas que vienen. faltan es mínimo menos stock; es null cuando el artículo no tiene mínimo cargado'
+                . (is_null($preparado['deposito']) ? ' (sin depósito se usa el mínimo del artículo)' : ' en ese depósito (el mínimo global del artículo no se usa para un depósito)')
+                . '. Contestá con estos números, sin sumar ni recalcular. Decí siempre el alcance (deposito) y de cuántos artículos sale (articulos_considerados): la cantidad de artículos del proveedor es articulos_considerados, no la saques de otra consulta.',
+        ];
     }
 
     /**
@@ -397,7 +554,7 @@ class ValorizacionDeStockIaHelper
 
         $ver_costo = self::puede_ver_costo($conversation);
 
-        foreach (['sin_costo', 'precio_menor_o_igual_al_costo'] as $de_costo) {
+        foreach (['sin_costo', 'precio_menor_o_igual_al_costo', 'precio_menor_al_costo', 'precio_igual_al_costo'] as $de_costo) {
 
             if (!$ver_costo && in_array($de_costo, $solo, true)) {
 
@@ -490,14 +647,15 @@ class ValorizacionDeStockIaHelper
             ->orderBy('id')
             ->get(['id', 'street']);
 
-        $pedido = self::sin_tildes($texto);
+        // Sin tildes y sin puntuación: «Pje, Carmen Frías» encuentra «LOCAL (PJE CARMEN FRIAS)» (misión asistente-diario-20261204, U1).
+        $pedido = self::sin_puntuacion($texto);
 
         $exactas = [];
         $parecidas = [];
 
         foreach ($sucursales as $sucursal) {
 
-            $nombre = self::sin_tildes((string) $sucursal->street);
+            $nombre = self::sin_puntuacion((string) $sucursal->street);
 
             if ($nombre === $pedido) {
                 $exactas[] = $sucursal;
@@ -560,6 +718,14 @@ class ValorizacionDeStockIaHelper
             } elseif ($recorte === 'precio_menor_o_igual_al_costo') {
                 $base->where('articles.cost', '>', 0)
                     ->whereRaw('COALESCE(' . self::expresion_precio($preparado) . ', 0) <= ' . self::expresion_costo_unitario($preparado), self::bindings_del_costo($preparado));
+            } elseif ($recorte === 'precio_menor_al_costo') {
+                // Por debajo del costo: el precio es al menos TOLERANCIA_IGUAL_AL_COSTO pesos menor.
+                $base->where('articles.cost', '>', 0)
+                    ->whereRaw(self::expresion_costo_unitario($preparado) . ' - COALESCE(' . self::expresion_precio($preparado) . ', 0) >= ' . self::TOLERANCIA_IGUAL_AL_COSTO, self::bindings_del_costo($preparado));
+            } elseif ($recorte === 'precio_igual_al_costo') {
+                // Igual al costo: la diferencia (en cualquier sentido) es menor a TOLERANCIA_IGUAL_AL_COSTO pesos.
+                $base->where('articles.cost', '>', 0)
+                    ->whereRaw('ABS(COALESCE(' . self::expresion_precio($preparado) . ', 0) - ' . self::expresion_costo_unitario($preparado) . ') < ' . self::TOLERANCIA_IGUAL_AL_COSTO, self::bindings_del_costo($preparado));
             }
         }
 
@@ -707,10 +873,12 @@ class ValorizacionDeStockIaHelper
             . ' COALESCE(SUM(CASE WHEN ' . $con_stock . ' AND (COALESCE(' . $precio . ', 0) <= 0) THEN 1 ELSE 0 END), 0) as sin_precio,'
             . ' COALESCE(SUM(CASE WHEN ' . $con_stock . ' AND NOT (' . $tiene_costo . ') THEN 1 ELSE 0 END), 0) as sin_costo,'
             . ' COALESCE(SUM(CASE WHEN ' . $con_stock . ' AND ' . $tiene_costo . ' AND COALESCE(' . $precio . ', 0) <= ' . $costo . ' THEN 1 ELSE 0 END), 0) as precio_bajo,'
+            . ' COALESCE(SUM(CASE WHEN ' . $con_stock . ' AND ' . $tiene_costo . ' AND ' . $costo . ' - COALESCE(' . $precio . ', 0) >= ' . self::TOLERANCIA_IGUAL_AL_COSTO . ' THEN 1 ELSE 0 END), 0) as precio_menor,'
+            . ' COALESCE(SUM(CASE WHEN ' . $con_stock . ' AND ' . $tiene_costo . ' AND ABS(COALESCE(' . $precio . ', 0) - ' . $costo . ') < ' . self::TOLERANCIA_IGUAL_AL_COSTO . ' THEN 1 ELSE 0 END), 0) as precio_igual,'
             . ' COALESCE(SUM(CASE WHEN ' . $stock . ' < 0 THEN 1 ELSE 0 END), 0) as negativos';
 
-        // El costo aparece DOS veces en el SELECT (valor_a_costo y precio_bajo): un binding (el dólar) por cada una.
-        $bindings = [$dolar, $dolar];
+        // El costo aparece CUATRO veces en el SELECT (valor_a_costo, precio_bajo, precio_menor y precio_igual): un binding (el dólar) por cada una.
+        $bindings = [$dolar, $dolar, $dolar, $dolar];
 
         $query = clone $preparado['base'];
 
@@ -836,6 +1004,8 @@ class ValorizacionDeStockIaHelper
             $grupo['valor_a_costo'] = round((float) $fila->valor_a_costo, 2);
             $grupo['con_stock_sin_costo'] = (int) $fila->sin_costo;
             $grupo['con_stock_y_precio_menor_o_igual_al_costo'] = (int) $fila->precio_bajo;
+            $grupo['con_stock_y_precio_menor_al_costo'] = (int) $fila->precio_menor;
+            $grupo['con_stock_y_precio_igual_al_costo'] = (int) $fila->precio_igual;
         }
 
         return $grupo;
@@ -964,7 +1134,7 @@ class ValorizacionDeStockIaHelper
             ->leftJoin('sub_categories as fila_subcategoria', 'fila_subcategoria.id', '=', 'articles.sub_category_id')
             ->selectRaw(
                 'articles.id as id, articles.name as nombre, articles.bar_code as codigo, articles.provider_code as codigo_de_proveedor,'
-                . ' fila_categoria.name as rubro, fila_subcategoria.name as subrubro, articles.percentage_gain as margen_cargado,'
+                . ' fila_categoria.name as rubro, fila_subcategoria.name as subrubro, articles.percentage_gain as margen_cargado, articles.price as precio_manual,'
                 . ' providers.name as proveedor, fila_marca.name as marca, articles.online as en_tienda,'
                 . ' ' . $stock . ' as stock, ' . self::expresion_precio($preparado) . ' as precio,'
                 . ' CASE WHEN articles.cost IS NULL OR articles.cost <= 0 THEN NULL ELSE ' . self::expresion_costo_unitario($preparado) . ' END as costo'
@@ -1148,6 +1318,8 @@ class ValorizacionDeStockIaHelper
             // M2 (asistente-diario-20261119): sin dato, celda vacía (nunca 0).
             'subrubro'            => (isset($fila->subrubro) && !is_null($fila->subrubro)) ? (string) $fila->subrubro : null,
             'margen_cargado'      => (isset($fila->margen_cargado) && !is_null($fila->margen_cargado)) ? round((float) $fila->margen_cargado, 2) : null,
+            // U7 (asistente-diario-20261207): el precio manual; un null o un 0 es «sin precio manual» y sale vacío (como en el filtro).
+            'precio_manual'       => (isset($fila->precio_manual) && !is_null($fila->precio_manual) && (float) $fila->precio_manual > 0) ? round((float) $fila->precio_manual, 2) : null,
         ];
 
         $salida = ['__orden' => (string) $fila->nombre];
@@ -1176,7 +1348,8 @@ class ValorizacionDeStockIaHelper
         if ($ver_costo) {
             $nota .= 'valor_a_costo es stock × costo (en pesos; el costo en dólares pasado con la cotización del proveedor o de la cuenta) y deja afuera a los con_stock_sin_costo. '
                 . 'ganancia_potencial es lo que se ganaría vendiendo todo ese stock (solo los que tienen costo). '
-                . 'Para revisar precios (precio menor o igual al costo, sin precio, sin costo), los números están acá y la lista completa sale con exportar_articulos_excel y solo. ';
+                . 'Para revisar precios (por debajo del costo, igual al costo, sin precio, sin costo), los números están acá y la lista completa sale con exportar_articulos_excel y solo. '
+                . '"Por debajo del costo" es con_stock_y_precio_menor_al_costo (el precio es al menos $' . self::TOLERANCIA_IGUAL_AL_COSTO . ' menor que el costo); "igual al costo" es con_stock_y_precio_igual_al_costo (diferencia menor a $' . self::TOLERANCIA_IGUAL_AL_COSTO . ', por redondeo); con_stock_y_precio_menor_o_igual_al_costo (precio <= costo) mezcla los dos casos: nunca contestes una con la otra. ';
         } else {
             $nota .= 'Quien pregunta NO tiene permiso para ver costos: no hay valor a costo ni ganancia, y no los estimes. ';
         }
@@ -1190,6 +1363,20 @@ class ValorizacionDeStockIaHelper
         }
 
         return trim($nota . 'Si quieren la lista artículo por artículo, ofrecé el Excel con exportar_articulos_excel (mismos filtros).');
+    }
+
+    /**
+     * Como sin_tildes() y además sin la puntuación que separa palabras (. , ; : ( ) -): cada signo vale un espacio.
+     * Sirve para comparar el nombre de un depósito con cómo lo dice una persona.
+     *
+     * @param  string  $texto
+     * @return string
+     */
+    protected static function sin_puntuacion($texto)
+    {
+        $limpio = (string) preg_replace('/[.,;:()\-]+/u', ' ', self::sin_tildes($texto));
+
+        return trim((string) preg_replace('/\s+/u', ' ', $limpio));
     }
 
     /**

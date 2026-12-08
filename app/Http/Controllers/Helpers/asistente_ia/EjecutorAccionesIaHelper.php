@@ -760,6 +760,12 @@ class EjecutorAccionesIaHelper {
              * emite la notificación de alta: por eso su tipo está en TIPOS_DE_DOS_ETAPAS.
              */
             case AiMessageAction::TIPO_PRESUPUESTO:
+                // U4 de asistente-diario-20261204 (D2): la tarjeta de cambios en un presupuesto que ya existe va por `PUT api/budget/{id}`.
+                if (is_array($accion->datos) && isset($accion->datos['operacion']) && $accion->datos['operacion'] === EdicionDePresupuestoIaHelper::OPERACION) {
+
+                    return EdicionDePresupuestoIaHelper::ejecutar($contexto, $accion);
+                }
+
                 return PropuestaPresupuestoIaHelper::ejecutar($contexto, $accion);
 
             /*

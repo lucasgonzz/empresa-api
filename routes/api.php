@@ -157,6 +157,17 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
         Route::get('mi-consumo-ia', 'AsistenteConfigController@mi_consumo');
     });
 
+    // Acceso a datos para tableros externos (mision api-datos-tableros, f2): la ADMINISTRACION de las claves, desde la
+    // pantalla "Tableros externos". Cookie del sistema (auth:sanctum: ninguna clave MCP ni de datos pasa), extension
+    // `api_datos` y solo el dueño o un administrador. Solo se puede listar, ver el catalogo, crear y revocar: no hay
+    // edicion. `datasets` va ANTES de `{id}`. El endpoint de datos en si esta al final de este archivo, fuera de sanctum.
+    Route::middleware(['check_extencion_empresa:api_datos', 'solo_el_dueno_ia'])->group(function () {
+        Route::get('data-api-keys/datasets', 'DataApiKeyController@datasets');
+        Route::get('data-api-keys', 'DataApiKeyController@index');
+        Route::post('data-api-keys', 'DataApiKeyController@store');
+        Route::delete('data-api-keys/{id}', 'DataApiKeyController@destroy');
+    });
+
     // Agente de impresion: lo que consume el SPA. El agente en si tiene su propio grupo mas abajo,
     // fuera de sanctum, porque es un programa y no una persona con sesion.
     Route::post('print-agents/codigo', 'PrintAgentController@codigo');
@@ -1627,6 +1638,17 @@ Route::middleware(['auth:sanctum', 'check_extencion_empresa:lotes_vencimientos']
     Route::put('article-lots/{id}', 'ArticleLotController@update');
 });
 
+// Centros de costo (mision centros-de-costo, d1): gateados por Sanctum + la extension 'centros_de_costo'
+// (ver ExtencionCentrosDeCostoSeeder). Las rutas fijas van antes de `{id}`.
+Route::middleware(['auth:sanctum', 'check_extencion_empresa:centros_de_costo'])->group(function () {
+    Route::get('cost-center-report', 'CostCenterController@report');
+    Route::get('cost-center-allocations/{tipo}/{id}', 'CostCenterController@allocations');
+    Route::get('cost-center', 'CostCenterController@index');
+    Route::post('cost-center', 'CostCenterController@store');
+    Route::put('cost-center/{id}', 'CostCenterController@update');
+    Route::delete('cost-center/{id}', 'CostCenterController@destroy');
+});
+
 // Contabilidad por partida doble (mision contabilidad-nucleo, b1), gateada por Sanctum + la extension
 // 'contabilidad' (ver ExtencionContabilidadSeeder). Las rutas fijas van antes de `{id}`.
 Route::middleware(['auth:sanctum', 'check_extencion_empresa:contabilidad'])->prefix('contabilidad')->group(function () {
@@ -1655,12 +1677,47 @@ Route::middleware(['auth:sanctum', 'check_extencion_empresa:contabilidad'])->pre
     Route::get('posicion-iva', 'AccountingVatBookController@position');
     // Estados contables y ejercicios (mision contabilidad-libros-cierre, b2).
     Route::get('estado-de-resultados', 'AccountingStatementController@income');
+    // Resultados por centro de costo (mision centros-de-costo, d1): pide ademas la extension de centros.
+    Route::get('resultados-por-centro', 'AccountingStatementController@results_by_cost_center')->middleware('check_extencion_empresa:centros_de_costo');
     Route::get('balance', 'AccountingStatementController@balance');
     Route::get('ejercicios', 'AccountingFiscalYearController@index');
     Route::put('ejercicios/{id}', 'AccountingFiscalYearController@update');
     Route::get('ejercicios/{id}/vista-previa', 'AccountingFiscalYearController@preview');
     Route::post('ejercicios/{id}/cerrar', 'AccountingFiscalYearController@close');
     Route::post('ejercicios/{id}/reabrir', 'AccountingFiscalYearController@reopen');
+});
+
+// Bienes de uso y amortizaciones (mision bienes-de-uso, d2), gateado por Sanctum + la extension 'bienes_de_uso'
+// (ver ExtencionBienesDeUsoSeeder). Las rutas fijas (settings, categories, depreciate) van antes de `{id}`.
+Route::middleware(['auth:sanctum', 'check_extencion_empresa:bienes_de_uso'])->prefix('fixed-assets')->group(function () {
+    Route::get('/', 'FixedAssetController@index');
+    Route::post('/', 'FixedAssetController@store');
+    Route::post('depreciate', 'FixedAssetController@depreciate');
+    Route::get('settings', 'FixedAssetController@settings');
+    Route::put('settings', 'FixedAssetController@update_settings');
+    Route::get('categories', 'FixedAssetCategoryController@index');
+    Route::post('categories', 'FixedAssetCategoryController@store');
+    Route::put('categories/{id}', 'FixedAssetCategoryController@update');
+    Route::delete('categories/{id}', 'FixedAssetCategoryController@destroy');
+    Route::get('{id}', 'FixedAssetController@show');
+    Route::put('{id}', 'FixedAssetController@update');
+    Route::delete('{id}', 'FixedAssetController@destroy');
+    Route::get('{id}/disposal-preview', 'FixedAssetController@disposal_preview');
+    Route::post('{id}/dispose', 'FixedAssetController@dispose');
+    Route::post('{id}/undo-disposal', 'FixedAssetController@undo_disposal');
+});
+
+// Importaciones: despachos con costo puesto (mision importaciones-despachos, d3), gateado por Sanctum + la extension
+// 'importaciones' (ver ExtencionImportacionesSeeder). Las rutas fijas van antes de `{id}`.
+Route::middleware(['auth:sanctum', 'check_extencion_empresa:importaciones'])->prefix('import-dispatches')->group(function () {
+    Route::get('/', 'ImportDispatchController@index');
+    Route::post('/', 'ImportDispatchController@store');
+    Route::get('{id}', 'ImportDispatchController@show');
+    Route::put('{id}', 'ImportDispatchController@update');
+    Route::delete('{id}', 'ImportDispatchController@destroy');
+    Route::post('{id}/preview', 'ImportDispatchController@preview');
+    Route::post('{id}/settle', 'ImportDispatchController@settle');
+    Route::post('{id}/undo-settlement', 'ImportDispatchController@undo_settlement');
 });
 
 // Formulas y produccion (mision formulas-produccion-lotes, a2a), gateado por Sanctum + la extension
@@ -1678,6 +1735,10 @@ Route::middleware(['auth:sanctum', 'check_extencion_empresa:formulas_produccion'
     Route::post('production-runs/preview', 'ProductionRunController@preview');
     Route::post('production-runs/{id}/cancel', 'ProductionRunController@cancel');
     Route::get('production-runs/{id}', 'ProductionRunController@show');
+    // Produccion desde pedidos (a2b): rutas fijas, el analisis exige ademas remitos_entregas (lo dice la respuesta).
+    Route::get('production-plans/pending-orders', 'ProductionPlanController@pending_orders');
+    Route::post('production-plans/analyze', 'ProductionPlanController@analyze');
+    Route::post('production-plans', 'ProductionPlanController@store');
 });
 
 // Remitos y entregas (mision remitos-entregas, a3a), gateado por Sanctum + la extension 'remitos_entregas'
@@ -2162,4 +2223,45 @@ Route::middleware(['throttle:print-agent', 'print.agent.token'])->group(function
     Route::post('print-agent/heartbeat', 'PrintAgentApiController@heartbeat');
     Route::get('print-agent/jobs', 'PrintAgentApiController@jobs');
     Route::post('print-agent/jobs/{id}/resultado', 'PrintAgentApiController@resultado');
+});
+
+/*
+|--------------------------------------------------------------------------
+| Acceso a datos para tableros externos (mision api-datos-tableros, f2)
+|--------------------------------------------------------------------------
+|
+| `GET api/datos/v1/{dataset}`: solo lectura, FUERA de `auth:sanctum` a proposito. Lo consumen Power BI, Excel y
+| Looker Studio con una clave del comercio (Bearer, Basica o ?clave=) que NO autentica ninguna otra ruta. El middleware
+| `datos.api.clave` resuelve la clave, el limite por clave, la extension y los bloqueos; el dueño sale SOLO de la clave
+| (nunca de la sesion ni de USER_ID). Cualquier otro metodo da 405.
+*/
+Route::middleware('datos.api.clave')->group(function () {
+    Route::get('datos/v1/{dataset}', 'DataApiController@show');
+});
+
+// Unidades de negocio / multiempresa (mision unidades-de-negocio, c1), gateado por Sanctum + la extension 'multiempresa'
+// (ver ExtencionMultiempresaSeeder). La ruta fija `dashboard` va antes de `{id}`.
+Route::middleware(['auth:sanctum', 'check_extencion_empresa:multiempresa'])->prefix('business-units')->group(function () {
+    Route::get('/', 'BusinessUnitController@index');
+    Route::post('/', 'BusinessUnitController@store');
+    Route::get('dashboard', 'BusinessUnitController@dashboard');
+    // Cuentas por unidad (mision cuentas-por-unidad, c3): fijas, antes de las rutas `{id}`.
+    Route::get('opciones', 'BusinessUnitController@opciones');
+    Route::get('credit-account/{credit_account_id}/saldos', 'BusinessUnitController@saldos_de_cuenta');
+    Route::put('{id}', 'BusinessUnitController@update');
+    Route::delete('{id}', 'BusinessUnitController@destroy');
+});
+
+// Transferencias entre unidades (mision transferencias-entre-unidades, c2), gateado por Sanctum + la extension 'multiempresa'.
+// La ruta fija `in-transit` va antes de `{id}`. Los permisos se chequean en el controlador.
+Route::middleware(['auth:sanctum', 'check_extencion_empresa:multiempresa'])->prefix('unit-transfers')->group(function () {
+    Route::get('/', 'UnitTransferController@index');
+    Route::get('in-transit', 'UnitTransferController@in_transit');
+    Route::post('/', 'UnitTransferController@store');
+    Route::get('{id}', 'UnitTransferController@show');
+    Route::delete('{id}', 'UnitTransferController@destroy');
+    Route::post('{id}/send', 'UnitTransferController@send');
+    Route::post('{id}/receive', 'UnitTransferController@receive');
+    Route::post('{id}/reject', 'UnitTransferController@reject');
+    Route::post('{id}/resolve-missing', 'UnitTransferController@resolve_missing');
 });

@@ -364,6 +364,17 @@ class Vision_del_agente_Test extends TestCase
         $this->prender_vision();
 
         $this->entrante_con_foto('foto uno', 'uno');
+
+        // Misión asistente-diario-20261208 (R3 del PLAN, único cambio autorizado de este test): el agente ya contestó la primera foto.
+        // Sin esta respuesta las cuatro fotos son UNA ráfaga sin responder y la ráfaga viaja entera (hasta 6); con ella la ráfaga es de
+        // tres y la foto vieja sigue degradando a texto. Ninguna aserción cambia.
+        WhatsappChatMessage::create([
+            'whatsapp_chat_id' => $this->chat->id,
+            'direction'        => 'out',
+            'source'           => 'manual',
+            'body'             => 'Ya te la miro.',
+        ]);
+
         $this->entrante_con_foto('foto dos', 'dos');
         $this->entrante_con_foto('foto tres', 'tres');
         $this->entrante_con_foto('foto cuatro', 'cuatro');
