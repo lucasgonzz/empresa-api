@@ -2,11 +2,15 @@
 
 namespace Tests\Feature\SinAnthropic;
 
+use App\Models\ProviderOrder;
+use App\Models\ProviderOrderScan;
+use App\Models\ProviderOrderScanImage;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Http;
 use Tests\Fakes\HttpFactorySinSalida;
 use Tests\TestCase;
@@ -321,5 +325,57 @@ abstract class SinAnthropicTestCase extends TestCase
         imagepng($recurso);
 
         return (string) ob_get_clean();
+    }
+
+    /**
+     * U3: un escaneo de factura con UNA foto chica (JPEG gris generado con GD) del dueño de prueba, listo para que
+     * EscaneoFacturaCompraService::escanear() lo lea. La foto se escribe en disco y se borra al terminar el test.
+     *
+     * @return \App\Models\ProviderOrderScan
+     */
+    protected function escaneo_con_foto(): ProviderOrderScan
+    {
+        $compra = ProviderOrder::create(['provider_id' => 0, 'user_id' => $this->dueno->id]);
+
+        $scan = ProviderOrderScan::create([
+            'uuid'              => Str::uuid()->toString(),
+            'user_id'           => $this->dueno->id,
+            'auth_user_id'      => $this->dueno->id,
+            'provider_order_id' => $compra->id,
+            'estado'            => 'pendiente',
+            'progreso'          => 0,
+        ]);
+
+        $ruta_relativa = 'provider_order_scans/' . $scan->user_id . '/' . $scan->uuid . '/1.jpg';
+        $ruta_absoluta = storage_path('app/' . $ruta_relativa);
+
+        if (! is_dir(dirname($ruta_absoluta))) {
+            mkdir(dirname($ruta_absoluta), 0777, true);
+        }
+
+        $gd = imagecreatetruecolor(120, 90);
+        imagefilledrectangle($gd, 0, 0, 119, 89, imagecolorallocate($gd, 235, 235, 235));
+        imagejpeg($gd, $ruta_absoluta);
+        imagedestroy($gd);
+
+        $this->beforeApplicationDestroyed(function () use ($ruta_absoluta) {
+            if (is_file($ruta_absoluta)) {
+                @unlink($ruta_absoluta);
+                @rmdir(dirname($ruta_absoluta));
+            }
+        });
+
+        ProviderOrderScanImage::create([
+            'provider_order_scan_id' => $scan->id,
+            'provider_order_id'      => $scan->provider_order_id,
+            'user_id'                => $scan->user_id,
+            'orden'                  => 1,
+            'path'                   => $ruta_relativa,
+            'mime'                   => 'image/jpeg',
+            'bytes'                  => filesize($ruta_absoluta),
+            'nombre_original'        => 'pagina1.jpg',
+        ]);
+
+        return $scan;
     }
 }

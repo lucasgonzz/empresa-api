@@ -22,3 +22,19 @@ Las unidades U2 y U3 agregan acá sus propias fixtures.
   descripciones de la evidencia ficticia «Taladro percutor 13 mm 650 W»: una fiel y dos que agregan lo que la evidencia no dice.
 - `paletas_validas_flash.json`, `paletas_con_color_invalido_flash.json`, `paletas_con_prosa_flash.json`: tres paletas `#RRGGBB`.
 - `catalogo_pdf_flash.json`: tabla de un catálogo PDF ficticio de 2 páginas.
+
+## Agregadas por U3 (flujos con capacidades de empresa-api)
+
+- `busqueda_web_declaracion_deepseek.json`: la DECLARACIÓN de la herramienta de búsqueda web de DeepSeek, copiada de
+  api-docs.deepseek.com/guides/web_tools/ («Declare the Tools») y api-docs.deepseek.com/guides/anthropic_api
+  («Server tool usage»), leídas el 08/12/2026, con sus notas (sin `max_uses`, `tool_choice` no puede nombrarla).
+  Ojo: el ejemplo de la página anthropic_api dice `web_search_20250305`; la guía propia de las herramientas web de
+  DeepSeek dice `deepseek_web_search`. Se usa la segunda (la de DeepSeek) y la guardia de código prohíbe la primera.
+- `busqueda_web_flash.json`, `busqueda_web_sin_confirmar_flash.json`, `busqueda_web_error_flash.json`: respuestas con
+  los bloques `server_tool_use` / `web_search_tool_result` (forma de la doc; datos ficticios), una con `citations`.
+- `codigo_de_barras_redaccion_flash.json`, `ficha_producto_flash.json`: redacción desde una base abierta y extracción de ficha.
+- `escaneo_factura_flash.json`, `escaneo_factura_mal_leida_flash.json`: factura ficticia de 3 renglones que cierra
+  (cantidad × costo × (1 − descuento) = total del renglón; neto 26.571,50; IVA 21 % 5.580,02; total 32.151,52) y una
+  lectura con el total del renglón 2 sin el descuento (no cierra: pide relectura).
+- `hechos_web_flash.json`, `hechos_web_con_cita_inventada_flash.json`: hechos de una ficha web con cita literal y con
+  una cita que NO está en la página.

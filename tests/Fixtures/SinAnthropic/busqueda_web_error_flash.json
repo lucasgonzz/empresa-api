@@ -1,0 +1,38 @@
+{
+  "_fuente": "Bloque de error documentado en api-docs.deepseek.com/guides/web_tools/ (leída el 08/12/2026): [{type:'web_search_tool_result_error', error_code:'unavailable'}].",
+  "id": "msg_fixture_u3_web_error",
+  "type": "message",
+  "role": "assistant",
+  "model": "deepseek-flash",
+  "content": [
+    {
+      "type": "server_tool_use",
+      "id": "srvtoolu_u3_3",
+      "name": "deepseek_web_search",
+      "input": {
+        "action": "search",
+        "queries": [
+          "7799999000018"
+        ]
+      },
+      "caller": {
+        "type": "direct"
+      }
+    },
+    {
+      "type": "web_search_tool_result",
+      "tool_use_id": "srvtoolu_u3_3",
+      "content": [
+        {
+          "type": "web_search_tool_result_error",
+          "error_code": "unavailable"
+        }
+      ]
+    }
+  ],
+  "stop_reason": "end_turn",
+  "usage": {
+    "input_tokens": 700,
+    "output_tokens": 5
+  }
+}

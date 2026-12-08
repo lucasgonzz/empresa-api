@@ -15,10 +15,17 @@ use App\Models\WhatsappChat;
 use App\Models\WhatsappChatMessage;
 use App\Models\User;
 use App\Services\ActividadDeClientes\ResumenIaActividadService;
+use App\Models\Article as ArticuloU3;
 use App\Services\ArticleDescriptionAiService;
 use App\Services\ArticleImageValidationService;
 use App\Services\AsistenteIa\AsistenteIaService;
+use App\Services\BusquedaPorCodigoDeBarrasService;
 use App\Services\CategoriaImagenValidacionService;
+use App\Services\EscaneoFacturaCompraService;
+use App\Services\ProductFacts\ArticleWebFactsService;
+use App\Services\ProductFacts\Gtin;
+use App\Services\ProductFacts\ProductFactsException;
+use App\Services\ProductFacts\ProductFactsResearchService;
 use App\Services\Importacion\CatalogoPdf;
 use App\Services\LogoPaletteAiService;
 use App\Services\OfertasClientes\ResumenIaOfertasService;
@@ -121,14 +128,28 @@ class FallasDeDeepSeekPorFlujoTest extends SinAnthropicTestCase
     }
 
     /**
-     * U3 (flujos con capacidades: escaneo, código de barras, fichas web) llena este método con
-     * `$this->casos_de([...])`. Declarado vacío por U1.
+     * Los flujos de U3 (capacidades que DeepSeek tiene distinto): el escaneo de facturas con foto, la búsqueda por
+     * código de barras (búsqueda web y redacción desde una base abierta), la ficha por código con fuentes y las fichas
+     * web de artículos (búsqueda y extracción de hechos).
+     *
+     * @return array<int, string>
+     */
+    protected function flujos_de_u3(): array
+    {
+        return [
+            'escaneo_factura', 'codigo_de_barras_web', 'codigo_de_barras_redaccion',
+            'ficha_producto', 'fichas_web_busqueda', 'fichas_web_extraccion',
+        ];
+    }
+
+    /**
+     * Casos de U3 (misión producto-sin-anthropic): flujo × falla × configuración.
      *
      * @return array<string, array>
      */
     public function proveedor_de_casos_u3(): array
     {
-        return [];
+        return $this->casos_de($this->flujos_de_u3());
     }
 
     /**
@@ -712,5 +733,267 @@ class FallasDeDeepSeekPorFlujoTest extends SinAnthropicTestCase
         $this->assertGreaterThanOrEqual(1, $resultado['pedidos'], 'La validación tuvo que intentar con DeepSeek.');
         $this->assertFalse($resultado['veredicto']['evaluated'], 'Con DeepSeek fallando (' . $falla . ') la candidata no se evalúa.');
         $this->assertSame('dudosa', $resultado['veredicto']['veredicto'], 'Sin evaluar es dudosa, nunca «usar».');
+    }
+
+    /* =====================================================================
+     * U3 — escaneo de facturas con foto (E5)
+     * ================================================================== */
+
+    /**
+     * Escanea una factura ficticia con una foto. Lee la RuntimeException (lo que el job traduce a `estado = error`).
+     *
+     * @param  string  $falla
+     * @return array
+     */
+    protected function ejecutar_flujo_escaneo_factura(string $falla): array
+    {
+        $mensaje = null;
+        $listo   = null;
+
+        try {
+            $listo = (new EscaneoFacturaCompraService())->escanear($this->escaneo_con_foto());
+        } catch (\RuntimeException $e) {
+            $mensaje = $e->getMessage();
+        }
+
+        return ['mensaje' => $mensaje, 'listo' => $listo, 'pedidos' => $this->pedidos_a_deepseek];
+    }
+
+    protected function verificar_flujo_escaneo_factura(string $falla, array $resultado): void
+    {
+        $this->assertNull($resultado['listo'], 'Con DeepSeek fallando (' . $falla . ') no hay una lectura inventada.');
+        $this->assertNotNull($resultado['mensaje'], 'El escaneo termina en su error existente (el job lo deja en estado error).');
+        $this->assertStringNotContainsStringIgnoringCase('claude', $resultado['mensaje']);
+        $this->assertStringNotContainsStringIgnoringCase('anthropic', $resultado['mensaje']);
+
+        switch ($falla) {
+            case 'timeout':
+                $this->assertSame('No se pudo conectar con el servicio de IA para leer la factura. Probá de nuevo en un rato.', $resultado['mensaje']);
+                $this->assertSame(2, $resultado['pedidos'], 'La lectura y la relectura de revisión (que también falla).');
+                break;
+
+            case 'vacio':
+            case 'json_invalido':
+                $this->assertSame(EscaneoFacturaCompraService::MENSAJE_LECTURA_ILEGIBLE, $resultado['mensaje']);
+                $this->assertSame(3, $resultado['pedidos'], 'Lectura, revisión y UN reintento del JSON inválido (T163): nunca un cuarto.');
+                break;
+
+            default:
+                $this->assertStringStartsWith('El servicio de IA respondió con un error al leer la factura', $resultado['mensaje']);
+                $this->assertSame(2, $resultado['pedidos'], 'La lectura y la relectura: un error de la API no se reintenta de nuevo.');
+        }
+    }
+
+    /* =====================================================================
+     * U3 — búsqueda por código de barras (E6): búsqueda web y redacción
+     * ================================================================== */
+
+    /**
+     * La búsqueda web del código con la herramienta de DeepSeek. Devuelve null si no se pudo consultar.
+     *
+     * @param  string  $falla
+     * @return array
+     */
+    protected function ejecutar_flujo_codigo_de_barras_web(string $falla): array
+    {
+        $servicio  = new BusquedaPorCodigoDeBarrasService($this->dueno);
+        $resultado = $servicio->buscar_en_la_web('7799999000018');
+
+        return ['resultado' => $resultado, 'motivo' => $servicio->motivo_de_falla(), 'pedidos' => $this->pedidos_a_deepseek];
+    }
+
+    protected function verificar_flujo_codigo_de_barras_web(string $falla, array $resultado): void
+    {
+        $this->assertSame(1, $resultado['pedidos'], 'La búsqueda web es un solo pedido: sin respaldo ni reintento (la herramienta es de DeepSeek).');
+
+        if ($falla === 'json_invalido') {
+            /* Un texto que no es JSON no inventa un producto: o no hay resultado, o no hay nombre. */
+            $this->assertTrue($resultado['resultado'] === null || $resultado['resultado']['nombre'] === null, 'Sin JSON no se inventa un nombre.');
+
+            return;
+        }
+
+        $this->assertNull($resultado['resultado'], 'Con DeepSeek fallando (' . $falla . ') «No pude buscar en internet»: sin resultado.');
+        $this->assertSame('busqueda_web_no_disponible', $resultado['motivo']);
+    }
+
+    /**
+     * La redacción del nombre y la descripción desde la ficha de una base abierta (sin búsqueda web).
+     *
+     * @param  string  $falla
+     * @return array
+     */
+    protected function ejecutar_flujo_codigo_de_barras_redaccion(string $falla): array
+    {
+        $servicio = new BusquedaPorCodigoDeBarrasService($this->dueno);
+
+        $redaccion = $servicio->redactar_desde_base_abierta('7790070012050', [
+            'base'       => 'open_food_facts',
+            'url'        => 'https://world.openfoodfacts.org/product/7790070012050',
+            'producto'   => ['product_name' => 'Aceite de girasol', 'brands' => 'Ficticio,Otra', 'quantity' => '1,5 L'],
+            'imagen_url' => null,
+        ]);
+
+        return ['redaccion' => $redaccion, 'pedidos' => $this->pedidos_a_deepseek];
+    }
+
+    protected function verificar_flujo_codigo_de_barras_redaccion(string $falla, array $resultado): void
+    {
+        $this->assertGreaterThanOrEqual(1, $resultado['pedidos'], 'La redacción tuvo que intentar con DeepSeek.');
+        $this->assertLessThanOrEqual(2, $resultado['pedidos'], 'Un pedido y, a lo sumo, uno de respaldo Flash↔Pro.');
+
+        /* Si la IA falla, la ficha ya identificó el producto: se arma con los datos crudos y sin descripción. */
+        $this->assertSame('Aceite de girasol 1,5 L', $resultado['redaccion']['nombre']);
+        $this->assertSame('Ficticio', $resultado['redaccion']['marca']);
+        $this->assertNull($resultado['redaccion']['descripcion'], 'Sin respuesta útil de la IA no se inventa una descripción.');
+    }
+
+    /* =====================================================================
+     * U3 — ficha pública por código de barras (E7)
+     * ================================================================== */
+
+    /**
+     * Un servicio de ficha por código con el descargador y el DNS fuera de juego, que expone la extracción.
+     *
+     * @return object
+     */
+    protected function servicio_de_ficha_expuesto()
+    {
+        return new class($this->dueno) extends ArticleWebFactsService {
+            /** Páginas que el test le "descarga" a la extracción. */
+            public $html = [];
+
+            public function extraer_para_el_test($gtin, array $pages)
+            {
+                return $this->extraer_ficha($gtin, $pages);
+            }
+
+            protected function descargar($url, $tipo, $timeout_maximo)
+            {
+                return isset($this->html[$url]) ? $this->html[$url] : null;
+            }
+        };
+    }
+
+    /**
+     * Extrae una ficha desde una página ficticia que SÍ trae el código.
+     *
+     * @param  string  $falla
+     * @return array
+     */
+    protected function ejecutar_flujo_ficha_producto(string $falla): array
+    {
+        $servicio = $this->servicio_de_ficha_expuesto();
+        $url      = 'https://tienda.example/cinta-ferrolux-5m';
+        $mensaje  = null;
+        $ficha    = null;
+
+        try {
+            $ficha = $servicio->extraer_para_el_test(Gtin::canonical('7799999000018'), [$url => ['url' => $url, 'title' => 'Cinta Ferrolux', 'text' => 'Cinta métrica Ferrolux 5 m. EAN 7799999000018.']]);
+        } catch (ProductFactsException $e) {
+            $mensaje = $e->getMessage();
+        }
+
+        return ['ficha' => $ficha, 'mensaje' => $mensaje, 'pedidos' => $this->pedidos_a_deepseek];
+    }
+
+    protected function verificar_flujo_ficha_producto(string $falla, array $resultado): void
+    {
+        $this->assertGreaterThanOrEqual(1, $resultado['pedidos']);
+        $this->assertLessThanOrEqual(2, $resultado['pedidos'], 'Un pedido y, a lo sumo, uno de respaldo.');
+        $this->assertNull($resultado['ficha'], 'Con DeepSeek fallando (' . $falla . ') no se inventa una ficha.');
+        $this->assertNotNull($resultado['mensaje']);
+        $this->assertStringContainsString('Podés continuar manualmente', $resultado['mensaje']);
+        $this->assertStringNotContainsStringIgnoringCase('anthropic', $resultado['mensaje']);
+        $this->assertStringNotContainsStringIgnoringCase('claude', $resultado['mensaje']);
+    }
+
+    /* =====================================================================
+     * U3 — fichas web de artículos (E7): búsqueda con DeepSeek y extracción de hechos
+     * ================================================================== */
+
+    /**
+     * Un artículo ficticio (un vino) para las fichas web.
+     *
+     * @return \App\Models\Article
+     */
+    protected function articulo_de_vino(): ArticuloU3
+    {
+        return ArticuloU3::create(['name' => 'Malbec Ficticio Reserva', 'user_id' => $this->dueno->id, 'bar_code' => '7799999000018']);
+    }
+
+    /**
+     * La ficha web SIN enlace y SIN clave de Serper: la búsqueda web la hace DeepSeek (nunca Serper ni otro).
+     *
+     * @param  string  $falla
+     * @return array
+     */
+    protected function ejecutar_flujo_fichas_web_busqueda(string $falla): array
+    {
+        config(['services.serper.api_key' => '']);
+
+        $resultado = null;
+        $mensaje   = null;
+
+        try {
+            $resultado = $this->servicio_de_ficha_expuesto()->investigar($this->articulo_de_vino());
+        } catch (ProductFactsException $e) {
+            $mensaje = $e->getMessage();
+        }
+
+        return ['resultado' => $resultado, 'mensaje' => $mensaje, 'pedidos' => $this->pedidos_a_deepseek, 'hosts' => $this->hosts_vistos];
+    }
+
+    protected function verificar_flujo_fichas_web_busqueda(string $falla, array $resultado): void
+    {
+        $this->assertSame(1, $resultado['pedidos'], 'La búsqueda web es un solo pedido a DeepSeek.');
+
+        foreach ($resultado['hosts'] as $host) {
+            $this->assertStringNotContainsString('serper', $host, 'Nunca Serper en silencio.');
+        }
+
+        if ($resultado['mensaje'] !== null) {
+            $this->assertStringContainsString('No pude buscar en internet', $resultado['mensaje']);
+            $this->assertStringNotContainsStringIgnoringCase('anthropic', $resultado['mensaje']);
+
+            return;
+        }
+
+        /* Sin páginas que leer la ficha dice que no pudo: nunca datos inventados. */
+        $this->assertFalse($resultado['resultado']['found']);
+    }
+
+    /**
+     * La ficha web con un enlace que indicó la persona: la lectura de la página es local y DeepSeek extrae los hechos.
+     *
+     * @param  string  $falla
+     * @return array
+     */
+    protected function ejecutar_flujo_fichas_web_extraccion(string $falla): array
+    {
+        $servicio = $this->servicio_de_ficha_expuesto();
+        $url      = 'https://bodega.test/malbec-ficticio';
+
+        $servicio->html[$url] = '<html><body><p>Los viñedos están en Luján de Cuyo, Mendoza, a 980 metros sobre el nivel del mar.</p></body></html>';
+
+        $resultado = null;
+        $mensaje   = null;
+
+        try {
+            $resultado = $servicio->investigar($this->articulo_de_vino(), '', $url);
+        } catch (ProductFactsException $e) {
+            $mensaje = $e->getMessage();
+        }
+
+        return ['resultado' => $resultado, 'mensaje' => $mensaje, 'pedidos' => $this->pedidos_a_deepseek];
+    }
+
+    protected function verificar_flujo_fichas_web_extraccion(string $falla, array $resultado): void
+    {
+        $this->assertGreaterThanOrEqual(1, $resultado['pedidos']);
+        $this->assertLessThanOrEqual(2, $resultado['pedidos'], 'Un pedido y, a lo sumo, uno de respaldo.');
+        $this->assertNull($resultado['resultado'], 'Con DeepSeek fallando (' . $falla . ') no se publica una ficha.');
+        $this->assertNotNull($resultado['mensaje']);
+        $this->assertStringContainsString('Podés continuar manualmente', $resultado['mensaje']);
     }
 }

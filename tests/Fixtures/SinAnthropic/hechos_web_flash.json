@@ -1,0 +1,17 @@
+{
+  "id": "msg_fixture_u3_hechos",
+  "type": "message",
+  "role": "assistant",
+  "model": "deepseek-flash",
+  "content": [
+    {
+      "type": "text",
+      "text": "{\"coincide\": true, \"sections\": [{\"title\": \"Origen\", \"evidence\": \"Los viñedos están en Luján de Cuyo, Mendoza, a 980 metros sobre el nivel del mar.\", \"source_url\": \"https://bodega.test/malbec-ficticio\"}, {\"title\": \"Elaboración\", \"evidence\": \"Fermentación en tanques de acero inoxidable y 12 meses en barricas de roble francés.\", \"source_url\": \"https://bodega.test/malbec-ficticio\"}], \"faltantes\": \"No informa la temperatura de servicio.\"}"
+    }
+  ],
+  "stop_reason": "end_turn",
+  "usage": {
+    "input_tokens": 1800,
+    "output_tokens": 210
+  }
+}

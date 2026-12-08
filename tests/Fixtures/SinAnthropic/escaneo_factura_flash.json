@@ -1,0 +1,17 @@
+{
+  "id": "msg_fixture_u3_factura",
+  "type": "message",
+  "role": "assistant",
+  "model": "deepseek-flash",
+  "content": [
+    {
+      "type": "text",
+      "text": "{\"columnas_detectadas\": [{\"clave\": \"codigo_proveedor\", \"etiqueta_en_factura\": \"Cód.\", \"confianza\": 0.95}], \"articulos\": [{\"fila\": 1, \"pagina\": 1, \"bar_code\": null, \"codigo_proveedor\": \"TOR-100\", \"nombre\": \"TORNILLO AUTOPERFORANTE 6X1 CAJA X100\", \"cantidad\": 10, \"costo_unitario\": 1250.0, \"descuento_porcentaje\": null, \"iva_porcentaje\": 21, \"total_linea\": 12500.0, \"notas\": null, \"confianza_fila\": 0.95, \"campos_dudosos\": []}, {\"fila\": 2, \"pagina\": 1, \"bar_code\": null, \"codigo_proveedor\": \"MEC-044\", \"nombre\": \"MECHA WIDIA 8 MM\", \"cantidad\": 4, \"costo_unitario\": 3200.0, \"descuento_porcentaje\": 10, \"iva_porcentaje\": 21, \"total_linea\": 11520.0, \"notas\": null, \"confianza_fila\": 0.95, \"campos_dudosos\": []}, {\"fila\": 3, \"pagina\": 1, \"bar_code\": null, \"codigo_proveedor\": \"CIN-005\", \"nombre\": \"CINTA METRICA 5 M\", \"cantidad\": 3, \"costo_unitario\": 850.5, \"descuento_porcentaje\": null, \"iva_porcentaje\": 21, \"total_linea\": 2551.5, \"notas\": null, \"confianza_fila\": 0.95, \"campos_dudosos\": []}], \"factura\": {\"es_factura_afip\": true, \"confianza\": 0.95, \"tipo_comprobante\": \"A\", \"punto_venta\": \"0005\", \"numero\": \"00001234\", \"issued_at\": \"2026-11-20\", \"emisor_cuit\": null, \"emisor_razon_social\": \"Distribuidora Ficticia S.A.\", \"receptor_cuit\": null, \"neto_gravado\": 26571.5, \"total_iva\": 5580.02, \"total\": 32151.52, \"percepcion_iibb\": null, \"percepcion_iva\": null, \"ivas\": [{\"porcentaje\": 21, \"neto\": 26571.5, \"importe\": 5580.02}], \"campos_dudosos\": []}, \"avisos\": []}"
+    }
+  ],
+  "stop_reason": "end_turn",
+  "usage": {
+    "input_tokens": 2400,
+    "output_tokens": 620
+  }
+}

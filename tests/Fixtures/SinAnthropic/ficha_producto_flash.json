@@ -1,0 +1,17 @@
+{
+  "id": "msg_fixture_u3_ficha",
+  "type": "message",
+  "role": "assistant",
+  "model": "deepseek-flash",
+  "content": [
+    {
+      "type": "text",
+      "text": "{\"matched_gtin\": \"7799999000018\", \"name\": \"Cinta Métrica Ferrolux 5 m x 19 mm\", \"description\": \"Cinta métrica de 5 metros con carcasa de plástico.\", \"brand\": \"Ferrolux\", \"net_content\": \"5 m\", \"weight_kg\": null, \"width_cm\": null, \"height_cm\": null, \"length_cm\": null, \"sources\": [{\"url\": \"https://tienda.example/cinta-ferrolux-5m\", \"title\": \"Cinta Ferrolux\"}]}"
+    }
+  ],
+  "stop_reason": "end_turn",
+  "usage": {
+    "input_tokens": 1100,
+    "output_tokens": 120
+  }
+}

@@ -27,6 +27,10 @@ use App\Services\LogoPaletteAiService;
 use App\Services\OfertasClientes\ResumenIaOfertasService;
 use App\Services\PurchaseSuggestion\ResumenIaComprasService;
 use App\Services\StockSuggestion\ResumenIaService;
+use App\Services\BusquedaPorCodigoDeBarrasService;
+use App\Services\EscaneoFacturaCompraService;
+use App\Services\ProductFacts\ArticleWebFactsService;
+use App\Services\ProductFacts\Gtin;
 use App\Services\WhatsappBotAiService;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
@@ -97,13 +101,18 @@ class CalidadYFormatoTest extends SinAnthropicTestCase
     }
 
     /**
-     * U3 llena este método con `$this->filas_de([...])` (escaneo, código de barras, fichas web).
+     * Los flujos de U3: el escaneo de una factura ficticia (lectura que cierra y relectura de revisión), la ficha por
+     * código de barras (búsqueda web, sin confirmar y extracción con fuentes) y los hechos web de un artículo.
      *
      * @return array<string, array>
      */
     public function proveedor_de_flujos_u3(): array
     {
-        return [];
+        return $this->filas_de([
+            'escaneo_factura', 'escaneo_factura_relectura',
+            'codigo_de_barras_ficha', 'codigo_de_barras_sin_confirmar', 'ficha_producto_con_fuentes',
+            'hechos_web_con_fuentes', 'hechos_web_con_cita_inventada',
+        ]);
     }
 
     /**
@@ -921,5 +930,312 @@ class CalidadYFormatoTest extends SinAnthropicTestCase
 
         $this->assertStringStartsWith('Falta la clave de la IA (DEEPSEEK_API_KEY)', $imagenes['motivo']);
         $this->assertSame(0, $this->pedidos_a_deepseek);
+    }
+
+    /* =====================================================================
+     * U3 — escaneo de una factura ficticia (E5)
+     * ================================================================== */
+
+    /**
+     * La cuenta de un renglón: cantidad × costo × (1 − descuento %) tiene que dar el total impreso del renglón.
+     *
+     * @param  array  $renglon
+     * @return void
+     */
+    protected function afirmar_que_el_renglon_cierra(array $renglon): void
+    {
+        $descuento = $renglon['descuento_porcentaje'] === null ? 0 : $renglon['descuento_porcentaje'];
+
+        $this->assertEqualsWithDelta(
+            $renglon['cantidad'] * $renglon['costo_unitario'] * (1 - $descuento / 100),
+            $renglon['total_linea'],
+            0.01,
+            'El renglón ' . $renglon['codigo_proveedor'] . ' no cierra: cantidad × costo × (1 − descuento) ≠ total.'
+        );
+    }
+
+    /**
+     * Los tipos y el cierre de totales de una factura leída: renglones numéricos, suma de renglones = neto,
+     * neto + IVA = total, y el número de comprobante armado con punto de venta y número.
+     *
+     * @param  array  $lectura  Lo que devuelve escanear().
+     * @return void
+     */
+    protected function afirmar_factura_ficticia_bien_leida(array $lectura): void
+    {
+        $this->assertSame(EscaneoFacturaCompraService::VERSION_CONTRATO, $lectura['version']);
+        $this->assertSame(1, $lectura['paginas_procesadas']);
+        $this->assertCount(3, $lectura['articulos'], 'La factura ficticia tiene tres renglones.');
+
+        $suma = 0;
+
+        foreach ($lectura['articulos'] as $renglon) {
+            foreach (['cantidad', 'costo_unitario', 'total_linea'] as $campo) {
+                $this->assertIsNumeric($renglon[$campo], $campo . ' tiene que ser un número.');
+            }
+
+            $this->assertIsString($renglon['nombre']);
+            $this->assertIsString($renglon['codigo_proveedor']);
+            $this->assertGreaterThan(0, $renglon['cantidad']);
+            $this->assertGreaterThan(0, $renglon['costo_unitario']);
+            $this->afirmar_que_el_renglon_cierra($renglon);
+
+            $suma += $renglon['total_linea'];
+        }
+
+        $factura = $lectura['factura'];
+
+        $this->assertEqualsWithDelta($suma, $factura['neto_gravado'], 0.01, 'La suma de los renglones es el neto gravado.');
+        $this->assertEqualsWithDelta($factura['neto_gravado'] + $factura['total_iva'], $factura['total'], 0.01, 'Neto + IVA = total.');
+        $this->assertSame('0005-00001234', $factura['code']);
+        $this->assertSame('A', $factura['tipo_comprobante']);
+        $this->assertCount(1, $factura['ivas']);
+        $this->assertEquals(21, $factura['ivas'][0]['porcentaje']);
+    }
+
+    protected function calidad_escaneo_factura(): void
+    {
+        $this->fingir_deepseek(function () {
+            return Http::response($this->fixture('escaneo_factura_flash.json'), 200);
+        });
+
+        $scan    = $this->escaneo_con_foto();
+        $lectura = (new EscaneoFacturaCompraService())->escanear($scan);
+
+        $this->afirmar_factura_ficticia_bien_leida($lectura);
+
+        /* La lectura cierra: UN pedido, sin relectura. */
+        $this->assertSame(1, $this->pedidos_a_deepseek);
+        $this->assertFalse($lectura['lectura']['revisada']);
+        $this->assertSame('deepseek-flash', $lectura['lectura']['modelo']);
+        $this->assertSame(2400, $lectura['tokens']['input']);
+
+        $payload = $this->payloads_a_deepseek[0];
+
+        $this->assertSame('deepseek-flash', $payload['model'], 'La foto se lee con Flash, el único DeepSeek con visión.');
+        $this->assertSame('disabled', $payload['thinking']['type']);
+        $this->assertArrayNotHasKey('fallbacks', $payload, 'El fallback de servidor era de Anthropic: no existe.');
+        $this->assertArrayNotHasKey('tools', $payload);
+
+        $headers = array_change_key_case($this->pedidos_detalle[0]['headers'], CASE_LOWER);
+
+        $this->assertSame(['Bearer sk-deepseek-de-prueba'], $headers['authorization']);
+        $this->assertArrayNotHasKey('anthropic-beta', $headers);
+        $this->assertArrayNotHasKey('x-api-key', $headers);
+
+        $tipos = [];
+
+        foreach ($payload['messages'][0]['content'] as $bloque) {
+            $tipos[] = $bloque['type'];
+        }
+
+        $this->assertContains('image', $tipos, 'La foto viaja como bloque de imagen.');
+
+        $fila = AiTokenUsage::where('user_id', $this->dueno->id)->where('proceso', 'escaneo_factura_compra')->first();
+
+        $this->assertNotNull($fila);
+        $this->assertSame('deepseek', $fila->proveedor);
+        $this->assertSame('deepseek-flash', $fila->modelo);
+        $this->assertEquals($scan->id, $fila->referencia_id);
+    }
+
+    protected function calidad_escaneo_factura_relectura(): void
+    {
+        /* La primera lectura no cierra (el renglón 2 sin el descuento): relee Flash con el razonamiento prendido. */
+        $this->fingir_deepseek(function ($numero) {
+            return Http::response($this->fixture($numero === 1 ? 'escaneo_factura_mal_leida_flash.json' : 'escaneo_factura_flash.json'), 200);
+        });
+
+        $lectura = (new EscaneoFacturaCompraService())->escanear($this->escaneo_con_foto());
+
+        $this->assertSame(2, $this->pedidos_a_deepseek);
+        $this->assertTrue($lectura['lectura']['revisada']);
+        $this->assertNotNull($lectura['lectura']['motivo_revision']);
+        $this->assertNull($lectura['lectura']['sigue_sin_cerrar'], 'La revisión cierra.');
+        $this->afirmar_factura_ficticia_bien_leida($lectura);
+
+        $this->assertSame('disabled', $this->payloads_a_deepseek[0]['thinking']['type']);
+        $this->assertSame('enabled', $this->payloads_a_deepseek[1]['thinking']['type'], 'La relectura razona.');
+        $this->assertSame('deepseek-flash', $this->payloads_a_deepseek[1]['model'], 'Pro no ve imágenes: la relectura de una foto es de Flash.');
+        $this->assertArrayNotHasKey('fallbacks', $this->payloads_a_deepseek[1]);
+
+        $filas = AiTokenUsage::where('user_id', $this->dueno->id)->where('proceso', 'escaneo_factura_compra')->get();
+
+        $this->assertCount(2, $filas, 'Las dos lecturas se pagan y se registran.');
+
+        foreach ($filas as $fila) {
+            $this->assertSame('deepseek', $fila->proveedor);
+        }
+
+        $this->assertSame(4800, $lectura['tokens']['input'], 'El escaneo informa lo que costaron las dos lecturas.');
+    }
+
+    /* =====================================================================
+     * U3 — ficha por código de barras con búsqueda web de DeepSeek (E6)
+     * ================================================================== */
+
+    protected function calidad_codigo_de_barras_ficha(): void
+    {
+        $this->fingir_con_fixture('busqueda_web_flash.json');
+
+        $servicio = new BusquedaPorCodigoDeBarrasService($this->dueno);
+        $web      = $servicio->buscar_en_la_web('7799999000018');
+
+        $this->assertNotNull($web);
+        $this->assertSame('Cinta Métrica Ferrolux 5 m x 19 mm', $web['nombre']);
+        $this->assertSame('Ferrolux', $web['marca']);
+        $this->assertSame(['https://tienda.example/cinta-ferrolux-5m'], $web['fuentes']);
+        $this->assertSame(['https://tienda.example/cinta-ferrolux-5m', 'https://otra.example/ferrolux-5m'], $web['resultados'], 'Los resultados salen de los bloques web_search_tool_result.');
+        $this->assertSame(1, $web['busquedas'], 'Las búsquedas se cuentan por bloques server_tool_use, sin depender de usage.');
+        $this->assertSame(1450, $web['usage']['input_tokens']);
+        $this->assertSame('deepseek-flash', $web['modelo']);
+        $this->assertNull($servicio->motivo_de_falla());
+
+        /* La descripción no trae ninguna palabra que las fuentes no digan: no inventa características. */
+        $respuesta = $this->fixture('busqueda_web_flash.json');
+        $snippets  = '';
+
+        foreach ($respuesta['content'] as $bloque) {
+            if ($bloque['type'] === 'web_search_tool_result') {
+                foreach ($bloque['content'] as $resultado) {
+                    $snippets .= ' ' . $resultado['snippet'] . ' ' . $resultado['title'];
+                }
+            }
+        }
+
+        $palabras_de_las_fuentes = array_unique(preg_split('/[^\p{L}\p{N}]+/u', mb_strtolower($snippets), -1, PREG_SPLIT_NO_EMPTY));
+
+        foreach (preg_split('/[^\p{L}\p{N}]+/u', mb_strtolower((string) $web['descripcion']), -1, PREG_SPLIT_NO_EMPTY) as $palabra) {
+            $this->assertContains($palabra, $palabras_de_las_fuentes, 'La descripción dice «' . $palabra . '» y las fuentes no.');
+        }
+
+        /* El pedido: Flash, sin razonar, con la herramienta de DeepSeek declarada tal cual la publica su doc. */
+        $declaracion = $this->fixture('busqueda_web_declaracion_deepseek.json');
+        $payload     = $this->payloads_a_deepseek[0];
+
+        $this->assertSame($declaracion['declaracion'], $payload['tools']);
+        $this->assertSame('deepseek-flash', $payload['model']);
+        $this->assertSame('disabled', $payload['thinking']['type']);
+        $this->assertArrayNotHasKey('tool_choice', $payload, 'La doc: tool_choice no puede nombrar la herramienta.');
+        $this->assertStringContainsString('SIEMPRE EN ESPAÑOL', $payload['system']);
+        $this->assertStringContainsString('no inventes', $payload['system']);
+        $this->assertStringContainsString('7799999000018', json_encode($payload['messages']));
+    }
+
+    protected function calidad_codigo_de_barras_sin_confirmar(): void
+    {
+        $this->fingir_con_fixture('busqueda_web_sin_confirmar_flash.json');
+
+        $web = (new BusquedaPorCodigoDeBarrasService($this->dueno))->buscar_en_la_web('7799999000025');
+
+        $this->assertNotNull($web, 'La búsqueda funcionó: no confirmó ningún producto.');
+        $this->assertNull($web['nombre'], 'Sin una fuente que confirme el código, NO se inventa un producto.');
+        $this->assertNull($web['marca']);
+        $this->assertNull($web['descripcion']);
+        $this->assertSame([], $web['fuentes']);
+    }
+
+    /* =====================================================================
+     * U3 — ficha por código con fuentes y hechos web de un artículo (E7)
+     * ================================================================== */
+
+    /**
+     * Un servicio de fichas con el descargador reemplazado: sirve el HTML que le dé el test.
+     *
+     * @param  array<string, string>  $paginas  url => html
+     * @return object
+     */
+    protected function servicio_de_fichas_con_paginas(array $paginas)
+    {
+        $servicio = new class($this->dueno) extends ArticleWebFactsService {
+            public $html = [];
+
+            public function extraer_para_el_test($gtin, array $pages)
+            {
+                return $this->extraer_ficha($gtin, $pages);
+            }
+
+            protected function descargar($url, $tipo, $timeout_maximo)
+            {
+                return isset($this->html[$url]) ? $this->html[$url] : null;
+            }
+        };
+
+        $servicio->html = $paginas;
+
+        return $servicio;
+    }
+
+    protected function calidad_ficha_producto_con_fuentes(): void
+    {
+        $this->fingir_con_fixture('ficha_producto_flash.json');
+
+        $url   = 'https://tienda.example/cinta-ferrolux-5m';
+        $ficha = $this->servicio_de_fichas_con_paginas([])->extraer_para_el_test(Gtin::canonical('7799999000018'), [
+            $url => ['url' => $url, 'title' => 'Cinta Ferrolux', 'text' => 'Cinta métrica Ferrolux 5 m. EAN 7799999000018.'],
+        ]);
+
+        $this->assertSame('Cinta Métrica Ferrolux 5 m x 19 mm', $ficha['name']);
+        $this->assertSame('Ferrolux', $ficha['brand']);
+        $this->assertSame('5 m', $ficha['net_content']);
+        $this->assertSame([['url' => $url, 'title' => 'Cinta Ferrolux']], $ficha['sources'], 'Sólo fuentes que SON las páginas leídas.');
+
+        foreach (['weight_kg', 'width_cm', 'height_cm', 'length_cm'] as $campo) {
+            $this->assertNull($ficha[$campo], 'Sin evidencia de envío en la página no se inventa ' . $campo . '.');
+        }
+
+        $this->assertSame('deepseek-flash', $this->payloads_a_deepseek[0]['model']);
+
+        $fila = AiTokenUsage::where('user_id', $this->dueno->id)->where('proceso', 'ficha_producto_extraccion')->first();
+
+        $this->assertNotNull($fila);
+        $this->assertSame('deepseek', $fila->proveedor);
+    }
+
+    /** La página ficticia de la bodega: trae las dos citas del fixture `hechos_web_flash.json`. */
+    const PAGINA_DE_LA_BODEGA = '<html><body><h1>Malbec Ficticio Reserva</h1><p>Los viñedos están en Luján de Cuyo, Mendoza, a 980 metros sobre el nivel del mar.</p><p>Fermentación en tanques de acero inoxidable y 12 meses en barricas de roble francés.</p></body></html>';
+
+    protected function calidad_hechos_web_con_fuentes(): void
+    {
+        $this->fingir_con_fixture('hechos_web_flash.json');
+
+        $url      = 'https://bodega.test/malbec-ficticio';
+        $articulo = Article::create(['name' => 'Malbec Ficticio Reserva', 'user_id' => $this->dueno->id]);
+        $ficha    = $this->servicio_de_fichas_con_paginas([$url => self::PAGINA_DE_LA_BODEGA])->investigar($articulo, '', $url);
+
+        $this->assertTrue($ficha['found']);
+        $this->assertSame(['Origen', 'Elaboración'], array_column($ficha['sections'], 'title'));
+
+        foreach ($ficha['sections'] as $seccion) {
+            $this->assertStringContainsString($seccion['evidence'], strip_tags(self::PAGINA_DE_LA_BODEGA), 'Cada hecho es una cita LITERAL de la página.');
+            $this->assertSame($seccion['evidence'], $seccion['content'], 'Se publica el extracto literal, no un resumen del modelo.');
+            $this->assertSame($url, $seccion['source_url']);
+        }
+
+        $this->assertCount(1, $ficha['sources']);
+        $this->assertSame($url, $ficha['sources'][0]['url']);
+        $this->assertCount(2, $ficha['sources'][0]['evidence']);
+        $this->assertSame('No informa la temperatura de servicio.', $ficha['faltantes']);
+
+        $this->assertSame(1, $this->pedidos_a_deepseek, 'Con un enlace de la persona no hay búsqueda: sólo la extracción.');
+        $this->assertArrayNotHasKey('tools', $this->payloads_a_deepseek[0]);
+
+        $fila = AiTokenUsage::where('user_id', $this->dueno->id)->where('proceso', 'ficha_articulo_extraccion')->first();
+
+        $this->assertNotNull($fila);
+        $this->assertSame('deepseek', $fila->proveedor);
+        $this->assertSame('deepseek-flash', $fila->modelo);
+    }
+
+    protected function calidad_hechos_web_con_cita_inventada(): void
+    {
+        $this->fingir_con_fixture('hechos_web_con_cita_inventada_flash.json');
+
+        $url      = 'https://bodega.test/malbec-ficticio';
+        $articulo = Article::create(['name' => 'Malbec Ficticio Reserva', 'user_id' => $this->dueno->id]);
+        $ficha    = $this->servicio_de_fichas_con_paginas([$url => self::PAGINA_DE_LA_BODEGA])->investigar($articulo, '', $url);
+
+        $this->assertTrue($ficha['found']);
+        $this->assertSame(['Origen'], array_column($ficha['sections'], 'title'), 'La «Vista» cita algo que la página NO dice: se descarta.');
     }
 }

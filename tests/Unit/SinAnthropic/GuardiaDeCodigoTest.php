@@ -70,16 +70,12 @@ class GuardiaDeCodigoTest extends TestCase
     const PENDIENTES_U2 = [];
 
     /**
-     * PENDIENTE TEMPORAL de U3 (flujos con capacidades: escaneo, código de barras, ProductFacts). U3 vacía
-     * esta lista a medida que migra cada archivo.
+     * PENDIENTE TEMPORAL de U3 (flujos con capacidades: escaneo, código de barras, ProductFacts). U3 migró los tres
+     * archivos y vació la lista: ahora la guardia los exige limpios (CA1 / CA4a).
      *
      * @var array<int, string>
      */
-    const PENDIENTES_U3 = [
-        'app/Services/EscaneoFacturaCompraService.php',
-        'app/Services/BusquedaPorCodigoDeBarrasService.php',
-        'app/Services/ProductFacts/ArticleWebFactsService.php',
-    ];
+    const PENDIENTES_U3 = [];
 
     /**
      * PENDIENTE FUERA DEL BLOQUE `archivos` DEL PLAN: eran tres archivos que sólo nombraban `ANTHROPIC_API_KEY`
