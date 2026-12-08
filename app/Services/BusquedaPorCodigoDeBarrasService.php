@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Http\Controllers\Helpers\asistente_ia\ProveedorIaHelper;
 use App\Http\Controllers\Helpers\ImagenesAutomaticasHelper;
 use App\Models\Article;
 use App\Models\ImageServiceCall;
@@ -14,19 +15,21 @@ use Illuminate\Support\Facades\Log;
 
 /**
  * Las llamadas a afuera de la búsqueda de un producto por su código de barras (misión
- * asistente-fotos-barras-y-compras, 24/9/2026): Open Food Facts / Open Beauty Facts, Claude con
- * búsqueda web, las páginas de las fuentes (para su foto `og:image`), la validación por visión de
- * cada foto candidata y, como último recurso, la búsqueda de imágenes de Google que ya usa el
- * sistema.
+ * asistente-fotos-barras-y-compras, 24/9/2026): Open Food Facts / Open Beauty Facts, DeepSeek con su
+ * herramienta de búsqueda web, las páginas de las fuentes (para su foto `og:image`), la validación por visión de
+ * cada foto candidata y, como último recurso, la búsqueda de imágenes de Google que ya usa el sistema.
  *
  * La orquestación (tope, "ya existe", dónde se guarda la foto, qué se le devuelve al modelo) vive en
  * BusquedaPorCodigoDeBarrasIaHelper. Acá solo hay red y parseo, para que el helper se lea de arriba
  * abajo como el pedido de Lucas.
  *
- * 🔴 TODO VA CON LA CLAVE DE ANTHROPIC DE LA PLATAFORMA (`services.anthropic.api_key`), nunca con la
- * del proveedor que el dueño eligió para el chat. La búsqueda web (`web_search_20250305`) es una
- * herramienta del servidor de Anthropic: si el dueño usa DeepSeek, mandarla por su proveedor no
- * daría error, daría una respuesta inventada. Mismo criterio que EscaneoFacturaCompraService.
+ * 🔴 TODO VA CON LA CLAVE DE DEEPSEEK DE LA PLATAFORMA (`services.deepseek.api_key`), nunca con la del proveedor
+ * que el dueño eligió para el chat (misión producto-sin-anthropic, 8/12/2026: DeepSeek es el único proveedor de IA).
+ * La búsqueda web es una herramienta DEL SERVIDOR de DeepSeek (`deepseek_web_search`, declarada con la forma exacta
+ * de su doc: api-docs.deepseek.com/guides/web_tools/, leída el 8/12/2026): DeepSeek busca y lee, el cliente no
+ * ejecuta nada. Si DeepSeek la rechaza o falla, el resultado es «no se pudo buscar» (`motivo_de_falla()` =
+ * `busqueda_web_no_disponible`): NUNCA se cae a Serper ni a otro proveedor en silencio. Mismo criterio que
+ * EscaneoFacturaCompraService.
  *
  * Reusa sin copiar: la validación GS1 y los clientes HTTP (GoogleSearchHelpers), la búsqueda de
  * imágenes de Google con su cuota diaria (BusquedaDeImagenesEnGoogle, que pide `$user_id`,
@@ -70,11 +73,24 @@ class BusquedaPorCodigoDeBarrasService
     const MAX_PAGINAS = 4;
 
     /**
-     * Cuántas fotos se validan por visión como máximo en una búsqueda (Haiku, ~2 s cada una). Todo
+     * Cuántas fotos se validan por visión como máximo en una búsqueda (Flash, ~2 s cada una). Todo
      * esto corre adentro del turno del chat: el techo es tiempo de espera del dueño, no solo plata.
      * Eran 4 y el chequeo del 24/9/2026 lo bajó a 2 junto con el presupuesto de abajo.
      */
     const MAX_VALIDACIONES = 2;
+
+    /**
+     * Id de la herramienta de búsqueda web de DeepSeek. Es el `type` Y el `name` de la declaración y el `name` de los
+     * bloques `server_tool_use` de la respuesta (api-docs.deepseek.com/guides/web_tools/, 8/12/2026). La doc no
+     * admite `max_uses` ni un `tool_choice` que la nombre.
+     */
+    const HERRAMIENTA_BUSQUEDA_WEB = 'deepseek_web_search';
+
+    /** Motivo de falla cuando DeepSeek no pudo buscar (rechazó la herramienta, error HTTP, corte o vacío). */
+    const MOTIVO_BUSQUEDA_WEB_NO_DISPONIBLE = 'busqueda_web_no_disponible';
+
+    /** Motivo de falla cuando la instalación no tiene `DEEPSEEK_API_KEY`: no se sale a ningún host. */
+    const MOTIVO_SIN_CLAVE_DE_DEEPSEEK = 'sin_clave_de_deepseek';
 
     /** Reenvíos ante `pause_turn` (la API corta un turno largo de búsqueda y hay que pedirle que siga). */
     const MAX_REENVIOS_PAUSE_TURN = 2;
@@ -123,6 +139,9 @@ class BusquedaPorCodigoDeBarrasService
     /** @var float microtime en que se acaba el presupuesto de esta búsqueda. */
     protected $vence_en;
 
+    /** @var string|null Por qué falló la última llamada a DeepSeek (una de las constantes MOTIVO_*), o null si salió bien. */
+    protected $motivo_de_falla = null;
+
     /**
      * @param  \App\Models\User|null  $owner
      */
@@ -141,6 +160,17 @@ class BusquedaPorCodigoDeBarrasService
         }
 
         $this->validador = new ArticleImageValidationService();
+    }
+
+    /**
+     * Por qué falló la última llamada a DeepSeek de este servicio (para que el llamador distinga «no se pudo buscar»
+     * de «buscó y no encontró»).
+     *
+     * @return string|null  `busqueda_web_no_disponible`, `sin_clave_de_deepseek` o null si la última llamada salió bien.
+     */
+    public function motivo_de_falla()
+    {
+        return $this->motivo_de_falla;
     }
 
     // ------------------------------------------------------------------ código
@@ -273,7 +303,7 @@ class BusquedaPorCodigoDeBarrasService
     }
 
     /**
-     * Claude (sin búsqueda web) redacta el nombre comercial y la descripción EN ESPAÑOL a partir de
+     * DeepSeek Flash (sin búsqueda web) redacta el nombre comercial y la descripción EN ESPAÑOL a partir de
      * la ficha de la base abierta. Las fichas están en cualquier idioma y con nombres a medio
      * cargar; lo que se le devuelve al dueño tiene que ser lo que pondría en su tienda.
      *
@@ -321,7 +351,7 @@ class BusquedaPorCodigoDeBarrasService
             'Armá el JSON pedido usando SOLO estos datos.',
         ]);
 
-        $body = $this->llamar_a_claude([
+        $body = $this->llamar_a_deepseek([
             'max_tokens' => 600,
             'system'     => $this->prompt_de_redaccion(),
             'messages'   => [['role' => 'user', 'content' => $usuario]],
@@ -353,49 +383,58 @@ class BusquedaPorCodigoDeBarrasService
     // ------------------------------------------------------------------ búsqueda web
 
     /**
-     * Claude Haiku con la herramienta de búsqueda web de Anthropic busca el código en internet y
-     * devuelve nombre, marca, descripción en español y las páginas donde lo vio.
+     * DeepSeek Flash con su herramienta de búsqueda web busca el código en internet y devuelve nombre, marca,
+     * descripción en español y las páginas donde lo vio.
      *
-     * 🔴 SIN `user_location`, a propósito (decisión de Lucas, 24/9/2026): busca en todo el mundo.
-     * Un producto importado o de marca chica puede no estar en ninguna tienda argentina y sí en una
-     * de afuera; la descripción igual sale en español porque lo exige el prompt.
+     * 🔴 SIN ubicación, a propósito (decisión de Lucas, 24/9/2026): busca en todo el mundo. Un producto importado o de
+     * marca chica puede no estar en ninguna tienda argentina y sí en una de afuera; la descripción igual sale en
+     * español porque lo exige el prompt.
      *
-     * 🔴 `pause_turn`: con búsquedas largas la API corta el turno y devuelve lo que lleva; se le
-     * reenvía la respuesta tal cual como turno del assistant para que siga (hasta dos veces).
-     * Tratar ese corte como respuesta final daría "no lo encontré" con el producto a medio buscar.
+     * 🔴 Con thinking APAGADO (`disabled`): la doc de DeepSeek trata el `tool_choice` forzado como `auto` si el
+     * razonamiento está prendido, y acá no hace falta razonar para buscar un código. No se manda `max_uses` (la doc no
+     * lo admite para la herramienta de DeepSeek): el tope de búsquedas se le pide en el prompt.
+     *
+     * 🔴 Una búsqueda que falló NO deja pasar un nombre: si el buscador devolvió su bloque de error, o no hubo una sola
+     * búsqueda ni resultado, el modelo estaría contestando de memoria y un producto inventado es peor que ninguno; el
+     * nombre, la marca y la descripción quedan en null y el llamador le pide el nombre a la persona.
+     *
+     * `pause_turn`: se conserva el reenvío (hasta dos veces) por si DeepSeek corta un turno largo; tratar ese corte
+     * como respuesta final daría «no lo encontré» con el producto a medio buscar.
      *
      * @param  string  $ean
-     * @return array|null  null si no se pudo consultar (sin clave, sin red o error de la API).
+     * @return array|null  null si no se pudo consultar (sin clave, sin red, error de la API, herramienta rechazada o
+     *                     respuesta vacía; ver motivo_de_falla()).
      *                     ['nombre','marca','descripcion','fuentes','resultados','usage','modelo','busquedas']
      */
     public function buscar_en_la_web($ean)
     {
+        $this->motivo_de_falla = null;
+
         if ($this->api_key() === '') {
+            $this->motivo_de_falla = self::MOTIVO_SIN_CLAVE_DE_DEEPSEEK;
+
             return null;
         }
 
         $max_busquedas = (int) config('services.asistente_ia.busqueda_codigo_barras.max_busquedas', 3);
+        $max_busquedas = $max_busquedas > 0 ? $max_busquedas : 3;
         $timeout       = (int) config('services.asistente_ia.busqueda_codigo_barras.timeout', 60);
 
         $mensajes = [[
             'role'    => 'user',
             'content' => 'Código de barras: ' . $ean . "\n\n" .
-                         'Buscá qué producto es y respondé con el JSON pedido.',
+                         'Buscá qué producto es (como máximo ' . $max_busquedas . ' búsquedas) y respondé con el JSON pedido.',
         ]];
 
         $cuerpos = [];
 
         for ($intento = 0; $intento <= self::MAX_REENVIOS_PAUSE_TURN; $intento++) {
 
-            $body = $this->llamar_a_claude([
+            $body = $this->llamar_a_deepseek([
                 'max_tokens' => 1500,
                 'system'     => $this->prompt_de_busqueda_web(),
                 'messages'   => $mensajes,
-                'tools'      => [[
-                    'type'     => 'web_search_20250305',
-                    'name'     => 'web_search',
-                    'max_uses' => $max_busquedas > 0 ? $max_busquedas : 3,
-                ]],
+                'tools'      => $this->herramientas_de_busqueda_web(),
             ], $timeout > 0 ? $timeout : 60);
 
             if (is_null($body)) {
@@ -419,7 +458,24 @@ class BusquedaPorCodigoDeBarrasService
             return null;
         }
 
-        $json = $this->ultimo_json($this->texto_de_la_respuesta($cuerpos));
+        $resultados = $this->urls_de_los_resultados($cuerpos);
+        $busquedas  = $this->busquedas_hechas($cuerpos);
+        $texto      = trim($this->texto_de_la_respuesta($cuerpos));
+
+        /*
+         * Sin texto, o con el buscador caído (su bloque de error y ni un resultado): no se buscó de verdad. Nada de
+         * contestar de memoria.
+         */
+        if ($texto === '' || (empty($resultados) && $this->el_buscador_fallo($cuerpos))) {
+            $this->motivo_de_falla = self::MOTIVO_BUSQUEDA_WEB_NO_DISPONIBLE;
+
+            Log::warning('BusquedaPorCodigoDeBarras: DeepSeek no pudo buscar en internet (sin texto o buscador caído).');
+
+            return null;
+        }
+
+        /* Un nombre sin una sola búsqueda ni resultado que lo respalde no es una ficha: vuelve sin datos. */
+        $json = ($busquedas === 0 && empty($resultados)) ? null : $this->ultimo_json($texto);
 
         $nombre = is_null($json) ? '' : $this->texto($json, ['nombre']);
 
@@ -438,11 +494,52 @@ class BusquedaPorCodigoDeBarrasService
             'marca'       => is_null($json) || $this->texto($json, ['marca']) === '' ? null : $this->texto($json, ['marca']),
             'descripcion' => is_null($json) || $this->texto($json, ['descripcion']) === '' ? null : $this->texto($json, ['descripcion']),
             'fuentes'     => array_values(array_unique($fuentes)),
-            'resultados'  => $this->urls_de_los_resultados($cuerpos),
+            'resultados'  => $resultados,
             'usage'       => $this->usage_sumado($cuerpos),
             'modelo'      => $this->modelo_de($cuerpos[count($cuerpos) - 1]),
-            'busquedas'   => $this->busquedas_hechas($cuerpos),
+            'busquedas'   => $busquedas,
         ];
+    }
+
+    /**
+     * La declaración de la herramienta de búsqueda web de DeepSeek, con la forma EXACTA de su doc
+     * (api-docs.deepseek.com/guides/web_tools/, «Declare the Tools», leída el 8/12/2026; fijada en la fixture
+     * `tests/Fixtures/SinAnthropic/busqueda_web_declaracion_deepseek.json`). No se inventa el esquema.
+     *
+     * @return array<int, array<string, string>>
+     */
+    protected function herramientas_de_busqueda_web()
+    {
+        return [[
+            'type' => self::HERRAMIENTA_BUSQUEDA_WEB,
+            'name' => self::HERRAMIENTA_BUSQUEDA_WEB,
+        ]];
+    }
+
+    /**
+     * ¿Alguna búsqueda de estas respuestas terminó en el bloque de error del buscador
+     * (`web_search_tool_result_error`, p. ej. `error_code: unavailable`)?
+     *
+     * @param  array<int, array>  $cuerpos
+     * @return bool
+     */
+    protected function el_buscador_fallo(array $cuerpos)
+    {
+        foreach ($cuerpos as $cuerpo) {
+            foreach ((isset($cuerpo['content']) && is_array($cuerpo['content']) ? $cuerpo['content'] : []) as $bloque) {
+                if (! is_array($bloque) || ($bloque['type'] ?? '') !== 'web_search_tool_result' || ! isset($bloque['content']) || ! is_array($bloque['content'])) {
+                    continue;
+                }
+
+                foreach ($bloque['content'] as $resultado) {
+                    if (is_array($resultado) && ($resultado['type'] ?? '') === 'web_search_tool_result_error') {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
     }
 
     // ------------------------------------------------------------------ foto
@@ -1188,35 +1285,56 @@ class BusquedaPorCodigoDeBarrasService
         return max(self::SEGUNDOS_MINIMOS_POR_LLAMADA, min((int) $maximo, $disponible));
     }
 
-    // ------------------------------------------------------------------ Anthropic
+    // ------------------------------------------------------------------ DeepSeek
 
     /**
-     * POST a `/v1/messages` con la clave de la plataforma. Null ante cualquier falla (se loguea):
-     * quien llama decide qué significa no tener respuesta.
+     * POST a `/v1/messages` de DeepSeek con la clave de la plataforma, por ProveedorIaHelper (URL, `Authorization:
+     * Bearer`, TLS y respaldo Flash↔Pro en un solo lugar). Null ante cualquier falla (se loguea y queda el motivo en
+     * motivo_de_falla()): quien llama decide qué significa no tener respuesta.
      *
-     * @param  array  $payload  Sin `model`: se agrega acá desde config.
+     * El respaldo Flash↔Pro corre sólo para pedidos de texto: con una herramienta de servidor (`tools` con `type`) no
+     * hay respaldo, porque la herramienta es de DeepSeek y un segundo pedido gastaría el presupuesto sin cambiar nada.
+     *
+     * @param  array  $payload  Sin `model` ni `thinking`: se agregan acá (Flash sin razonar, salvo que el llamador pida otra cosa).
      * @param  int  $timeout
      * @return array|null  El body decodificado.
      */
-    protected function llamar_a_claude(array $payload, $timeout)
+    protected function llamar_a_deepseek(array $payload, $timeout)
     {
+        $this->motivo_de_falla = null;
+
+        $con_herramienta = isset($payload['tools']);
+        $motivo          = $con_herramienta ? self::MOTIVO_BUSQUEDA_WEB_NO_DISPONIBLE : 'ia_no_disponible';
+
+        if ($this->api_key() === '') {
+            $this->motivo_de_falla = self::MOTIVO_SIN_CLAVE_DE_DEEPSEEK;
+
+            return null;
+        }
+
         /* El timeout pedido, recortado a lo que queda del presupuesto de la herramienta. */
         $timeout = $this->timeout_para($timeout);
 
         if (is_null($timeout)) {
-            Log::info('BusquedaPorCodigoDeBarras: sin presupuesto para otra llamada a Anthropic');
+            Log::info('BusquedaPorCodigoDeBarras: sin presupuesto para otra llamada a DeepSeek');
+
+            $this->motivo_de_falla = $motivo;
 
             return null;
         }
 
         $payload = array_merge(['model' => $this->modelo()], $payload);
 
+        if (! isset($payload['thinking'])) {
+            $payload = ProveedorIaHelper::agregar_thinking($payload, ProveedorIaHelper::thinking_de_deepseek(false));
+        }
+
         try {
-            $respuesta = $this->anthropic_http()
-                ->timeout($timeout)
-                ->post($this->url_de_messages(), $payload);
+            list($respuesta) = ProveedorIaHelper::pedir_mensaje(ProveedorIaHelper::DEEPSEEK, (int) $timeout, $payload, ! $con_herramienta);
         } catch (\Throwable $e) {
-            Log::warning('BusquedaPorCodigoDeBarras: error de conexión con Anthropic', ['error' => $e->getMessage()]);
+            Log::warning('BusquedaPorCodigoDeBarras: error de conexión con DeepSeek', ['error' => $e->getMessage()]);
+
+            $this->motivo_de_falla = $motivo;
 
             return null;
         }
@@ -1224,73 +1342,52 @@ class BusquedaPorCodigoDeBarrasService
         if (! $respuesta->successful()) {
             $body = $respuesta->json();
 
-            Log::warning('BusquedaPorCodigoDeBarras: Anthropic respondió con error', [
+            Log::warning('BusquedaPorCodigoDeBarras: DeepSeek respondió con error', [
                 'status' => $respuesta->status(),
                 'error'  => isset($body['error']['message']) ? $body['error']['message'] : null,
             ]);
+
+            $this->motivo_de_falla = $motivo;
 
             return null;
         }
 
         $body = $respuesta->json();
 
-        return is_array($body) ? $body : null;
+        if (! is_array($body)) {
+            $this->motivo_de_falla = $motivo;
+
+            return null;
+        }
+
+        return $body;
     }
 
     /**
+     * El modelo de estas llamadas: `services.asistente_ia.busqueda_codigo_barras.model` (por .env) o el de
+     * `services.deepseek.model_codigo_barras`, que por defecto es Flash.
+     *
      * @return string
      */
     protected function modelo()
     {
-        $modelo = (string) config('services.asistente_ia.busqueda_codigo_barras.model', '');
+        $modelo = trim((string) config('services.asistente_ia.busqueda_codigo_barras.model', ''));
 
-        return $modelo !== '' ? $modelo : 'claude-haiku-4-5-20251001';
+        if ($modelo === '') {
+            $modelo = trim((string) config('services.deepseek.model_codigo_barras', ''));
+        }
+
+        return $modelo !== '' ? $modelo : ProveedorIaHelper::modelo_de_vision_de_deepseek();
     }
 
     /**
+     * La clave de DeepSeek de la plataforma ('' si la instalación no la tiene).
+     *
      * @return string
      */
     protected function api_key()
     {
-        return trim((string) config('services.anthropic.api_key'));
-    }
-
-    /**
-     * La URL de messages sobre la base de Anthropic de config (no la del proveedor del chat).
-     *
-     * @return string
-     */
-    protected function url_de_messages()
-    {
-        $base = trim((string) config('services.anthropic.base_url'));
-
-        return rtrim($base !== '' ? $base : 'https://api.anthropic.com', '/') . '/v1/messages';
-    }
-
-    /**
-     * Cliente hacia Anthropic con TLS del entorno. Mismo patrón que
-     * EscaneoFacturaCompraService::build_anthropic_http_client().
-     *
-     * @return \Illuminate\Http\Client\PendingRequest
-     */
-    protected function anthropic_http()
-    {
-        $http = Http::withHeaders([
-            'x-api-key'         => $this->api_key(),
-            'anthropic-version' => '2023-06-01',
-            'content-type'      => 'application/json',
-        ]);
-
-        $verify_ssl = (bool) config('services.anthropic.verify_ssl', true);
-        $ca_bundle  = config('services.anthropic.ca_bundle');
-
-        if (! $verify_ssl) {
-            $http = $http->withoutVerifying();
-        } elseif (is_string($ca_bundle) && $ca_bundle !== '' && is_file($ca_bundle)) {
-            $http = $http->withOptions(['verify' => $ca_bundle]);
-        }
-
-        return $http;
+        return trim((string) config('services.deepseek.api_key'));
     }
 
     /**
@@ -1495,7 +1592,9 @@ class BusquedaPorCodigoDeBarrasService
     }
 
     /**
-     * Cuántas búsquedas web hizo de verdad (lo informa la API en usage.server_tool_use).
+     * Cuántas búsquedas web hizo de verdad: se cuentan los bloques `server_tool_use` de la herramienta de búsqueda
+     * (`name` = deepseek_web_search), sin depender de `usage.server_tool_use`, que DeepSeek reporta con otros
+     * contadores (búsquedas, lecturas, imágenes).
      *
      * @param  array<int, array>  $cuerpos
      * @return int
@@ -1505,9 +1604,11 @@ class BusquedaPorCodigoDeBarrasService
         $total = 0;
 
         foreach ($cuerpos as $cuerpo) {
-            $total += isset($cuerpo['usage']['server_tool_use']['web_search_requests'])
-                ? (int) $cuerpo['usage']['server_tool_use']['web_search_requests']
-                : 0;
+            foreach ((isset($cuerpo['content']) && is_array($cuerpo['content']) ? $cuerpo['content'] : []) as $bloque) {
+                if (is_array($bloque) && ($bloque['type'] ?? '') === 'server_tool_use' && ($bloque['name'] ?? '') === self::HERRAMIENTA_BUSQUEDA_WEB) {
+                    $total++;
+                }
+            }
         }
 
         return $total;
