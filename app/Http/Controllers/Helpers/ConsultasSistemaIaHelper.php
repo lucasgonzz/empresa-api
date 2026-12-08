@@ -116,7 +116,11 @@ class ConsultasSistemaIaHelper
 
             $extras = self::stock_y_tienda($owner_id, [$articulo], $con_costo);
 
-            return self::con_precio_actualizado_y_unidad([self::con_codigo_de_proveedor(array_merge($fila, $extras[(int) $articulo->id]), $articulo)], [$articulo]);
+            return self::con_stock_por_deposito(
+                self::con_precio_actualizado_y_unidad([self::con_codigo_de_proveedor(array_merge($fila, $extras[(int) $articulo->id]), $articulo)], [$articulo]),
+                [$articulo],
+                $owner_id
+            );
         }
 
         $busqueda = trim($busqueda);
@@ -161,7 +165,79 @@ class ConsultasSistemaIaHelper
             ], $extras[(int) $article->id]), $article);
         }
 
-        return self::con_precio_actualizado_y_unidad($result, $articles->all());
+        return self::con_stock_por_deposito(self::con_precio_actualizado_y_unidad($result, $articles->all()), $articles->all(), $owner_id);
+    }
+
+    /**
+     * Suma AL FINAL de cada fila `stock_por_deposito` (misión asistente-diario-20261208, D2, I1): el reparto del stock del artículo
+     * entre los depósitos del negocio, `[{deposito, stock}]`, con TODOS los depósitos (también los que están en cero).
+     *
+     * 🔴 El `stock` de la fila es el TOTAL de la ficha y `stock_en_depositos` sólo la suma del reparto: nunca decían cuánto había en
+     * cada depósito, y en San Blas el asistente mezcló el total con el de un depósito. Sólo se suma con DOS O MÁS depósitos (el mismo
+     * criterio que `stock_por_deposito()`): con uno solo la fila queda idéntica a la de siempre. Los depósitos son las `addresses` del
+     * dueño sin comprador. Una sola consulta para todo el lote.
+     *
+     * @param  array<int, array<string, mixed>>  $filas  Las filas ya armadas, en el mismo orden que $articulos.
+     * @param  array<int, \App\Models\Article>  $articulos  Los artículos de esas filas.
+     * @param  int  $owner_id  Dueño (nunca Auth).
+     * @return array<int, array<string, mixed>>
+     */
+    protected static function con_stock_por_deposito(array $filas, array $articulos, int $owner_id): array
+    {
+        if (!count($filas)) {
+
+            return $filas;
+        }
+
+        // Los depósitos del negocio, en el orden en que se crearon.
+        $depositos = DB::table('addresses')
+            ->where('user_id', $owner_id)
+            ->whereNull('buyer_id')
+            ->orderBy('id')
+            ->get(['id', 'street']);
+
+        // Con un solo depósito (o ninguno) no hay reparto que contar: las filas quedan como estaban.
+        if ($depositos->count() < 2) {
+
+            return $filas;
+        }
+
+        $ids = [];
+
+        foreach ($articulos as $articulo) {
+
+            $ids[] = (int) $articulo->id;
+        }
+
+        // article_id → address_id → cantidad.
+        $cantidades = [];
+
+        foreach (DB::table('address_article')->whereIn('article_id', $ids)->get(['article_id', 'address_id', 'amount']) as $fila_de_stock) {
+
+            $cantidades[(int) $fila_de_stock->article_id][(int) $fila_de_stock->address_id] = is_null($fila_de_stock->amount) ? 0.0 : (float) $fila_de_stock->amount;
+        }
+
+        foreach (array_values($articulos) as $indice => $articulo) {
+
+            if (!isset($filas[$indice])) {
+
+                continue;
+            }
+
+            $reparto = [];
+
+            foreach ($depositos as $deposito) {
+
+                $reparto[] = [
+                    'deposito' => (string) $deposito->street,
+                    'stock'    => isset($cantidades[(int) $articulo->id][(int) $deposito->id]) ? $cantidades[(int) $articulo->id][(int) $deposito->id] : 0.0,
+                ];
+            }
+
+            $filas[$indice]['stock_por_deposito'] = $reparto;
+        }
+
+        return $filas;
     }
 
     /**
