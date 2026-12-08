@@ -156,7 +156,7 @@ class CatalogoDeTablasDelResetHelper
         'business_units',
         // Centros de costo: los centros son configuracion del dueño (las imputaciones se vacian, ver TABLAS_A_VACIAR).
         'cost_centers',
-        'acceso_soporte_tokens', 'addresses', 'afip_information', 'afip_selected_payment_methods', 'afip_tipo_comprobantes',
+        'acceso_soporte_tokens', 'address_caja', 'addresses', 'afip_information', 'afip_selected_payment_methods', 'afip_tipo_comprobantes',
         'agente_contexto_archivos', 'agente_contexto_revisiones', 'ai_conocimiento_del_negocio', 'article_pdf_observations', 'article_pdfs',
         'article_price_type_groups', 'article_property_types', 'article_property_values', 'article_ticket_designs',
         'article_ticket_infos', 'article_ubications', 'balanzas', 'budget_statuses', 'business_hours_configs',
