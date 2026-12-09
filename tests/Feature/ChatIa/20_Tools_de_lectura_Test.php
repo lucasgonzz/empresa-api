@@ -166,6 +166,8 @@ class Tools_de_lectura_Test extends TestCase
             'consultar_movimientos_de_stock'           => ['articulo' => 'Articulo tools B'],
             'exportar_ventas_excel'                    => ['desde' => '2026-12-01', 'hasta' => '2026-12-02'],
             'consultar_permisos_de_empleados'          => [],
+            // asistente-diario-20261209 (J3): cómo quedó una actualización masiva (sin masiva_id: la última).
+            'consultar_actualizacion_masiva'           => [],
         ];
 
         $nombres = $this->service->nombres_de_lectura();

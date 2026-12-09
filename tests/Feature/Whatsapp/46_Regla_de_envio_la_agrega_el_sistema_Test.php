@@ -445,7 +445,7 @@ class Regla_de_envio_la_agrega_el_sistema_Test extends TestCase
         $this->correr_job($this->chat_con(['Hola']));
         $con_regla = (string) $payloads[count($payloads) - 1]['system'];
         $this->assertStringContainsString($linea, $con_regla);
-        $this->assertStringNotContainsString('Córdoba capital', $con_regla, 'La regla no va en el prompt.');
+        $this->assertStringContainsString('Córdoba capital', $con_regla, 'La regla con importes SÍ va en el prompt (J5, misión asistente-diario-20261209).');
 
         WhatsappChatMessage::query()->update(['ai_status' => null]);
         foreach ([false, true] as $flag) {
@@ -480,8 +480,43 @@ class Regla_de_envio_la_agrega_el_sistema_Test extends TestCase
         $system = (string) $payloads[count($payloads) - 1]['system'];
         $constantes = (new \ReflectionClass(\App\Services\WhatsappBotAiService::class))->getConstants();
         $this->assertStringContainsString((string) $constantes['COTIZACION_RULE'], $system, 'COTIZACION_RULE de develop sigue en el prompt (ENMIENDA 2 suma una línea después).');
-        $this->assertStringNotContainsString('Córdoba capital', $system, 'La regla no va en el prompt.');
+        $this->assertStringContainsString('Córdoba capital', $system, 'La regla con importes SÍ va en el prompt (J5, misión asistente-diario-20261209).');
         $this->assertStringNotContainsString('Regla de envío del negocio', $system);
+    }
+
+    /**
+     * 🔴 J5 (misión asistente-diario-20261209) — una regla de envío SIN importes (no hay monto que informar) NO viaja al prompt: queda
+     * como siempre (la regla se agrega después, literal, por el sistema). Es el contraste de las dos aserciones que pasaron a
+     * «la regla con importes sí va»: sólo cambia cuando el texto trae un monto.
+     *
+     * @group whatsapp
+     * @test
+     */
+    public function test_una_regla_sin_importes_no_viaja_al_prompt()
+    {
+        $regla_sin_importes = 'Hacemos envíos a todo Córdoba y el interior; el costo lo coordinamos con vos por mensaje.';
+
+        $payloads = [];
+        Http::fake([
+            'api.anthropic.com/*' => function ($request) use (&$payloads) {
+                $payloads[] = $request->data();
+
+                return Http::response(['model' => 'x', 'content' => [['type' => 'text', 'text' => 'Hola.']], 'usage' => ['input_tokens' => 1, 'output_tokens' => 1]], 200);
+            },
+            '*' => Http::response(['data' => [['embedding' => [1.0, 0.0, 0.0]]]], 200),
+        ]);
+
+        foreach ([false, true] as $flag) {
+            $this->cargar_regla($regla_sin_importes, $flag);
+            $this->correr_job($this->chat_con(['Hola']));
+
+            $system = (string) $payloads[count($payloads) - 1]['system'];
+
+            $this->assertStringNotContainsString('coordinamos con vos por mensaje', $system, 'Sin importes la regla no va en el prompt (flag ' . ($flag ? 'prendido' : 'apagado') . ').');
+            $this->assertStringNotContainsString('Regla de envío del negocio', $system);
+
+            WhatsappChatMessage::query()->update(['ai_status' => null]);
+        }
     }
 
 }

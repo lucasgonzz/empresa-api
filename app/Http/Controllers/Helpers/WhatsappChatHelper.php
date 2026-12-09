@@ -57,6 +57,37 @@ class WhatsappChatHelper
     const ENVIO_FALLIDO = 'fallido';
 
     /**
+     * Cuántos minutos se calla el agente automático después de que una persona del comercio contestó el chat (J7, misión
+     * asistente-diario-20261209). Vuelta atrás: subir o bajar esta constante.
+     */
+    const MINUTOS_PAUSA_POR_PERSONA = 10;
+
+    /** Las fuentes de un saliente que son UNA PERSONA del comercio: desde el sistema (`manual`) o desde el celular (`celular`). */
+    const FUENTES_DE_UNA_PERSONA = ['manual', 'celular'];
+
+    /**
+     * 🔴 J7 (asistente-diario-20261209). ¿Una persona del comercio atendió este chat hace poco? Es true si hay un mensaje saliente con
+     * fuente `manual` o `celular` creado en los últimos MINUTOS_PAUSA_POR_PERSONA minutos. Ferre Total (chat 120): el vendedor contestaba
+     * desde el celular y el cliente respondía, pero el agente contestó igual encima suyo, porque el eco del celular sólo cancelaba el job
+     * que estaba en curso y el próximo mensaje del cliente lo reagendaba. Un saliente de la IA no cuenta como persona.
+     *
+     * @param  WhatsappChat  $chat
+     * @return bool
+     */
+    public static function una_persona_atendio_hace_poco(WhatsappChat $chat)
+    {
+        return WhatsappChatMessage::where('whatsapp_chat_id', (int) $chat->id)
+            ->where('direction', 'out')
+            ->whereIn('source', self::FUENTES_DE_UNA_PERSONA)
+            // Un comprobante (PDF) mandado desde el modal de Ventas queda con source `manual` y media_type `document`: no es atender el chat.
+            ->where(function ($sin_comprobante) {
+                $sin_comprobante->where('source', '!=', 'manual')->orWhereNull('media_type')->orWhere('media_type', '!=', 'document');
+            })
+            ->where('created_at', '>=', now()->subMinutes(self::MINUTOS_PAUSA_POR_PERSONA))
+            ->exists();
+    }
+
+    /**
      * Orden de "avance" de los estados de entrega: un estado nunca retrocede
      * (ej: si ya está `leido`, un evento `delivered` tardío no lo vuelve a `entregado`).
      *

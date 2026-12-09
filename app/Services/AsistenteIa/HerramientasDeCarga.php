@@ -1190,7 +1190,11 @@ class HerramientasDeCarga
                         ],
                         'descuento_porcentaje' => [
                             'type'        => 'number',
-                            'description' => 'Descuento sobre el total, en porcentaje (0 a 100).',
+                            'description' => 'Descuento sobre el total, en porcentaje (mayor a 0 y menor a 100), con el decimal que dijo la persona. Si hay un descuento cargado con ese porcentaje se usa ese; si no, se aplica como «Descuento acordado» (necesita el permiso de aplicar descuentos). No lo uses junto con total_final.',
+                        ],
+                        'total_final'          => [
+                            'type'        => 'number',
+                            'description' => 'El TOTAL de la venta que acordó la persona con el cliente ("dejalo en 639.000", "hacele 500 mil redondo"): el sistema calcula el descuento que lleva el total a ese número y lo aplica como «Descuento acordado», sin tocar los precios. Tiene que ser mayor a 0 y menor al total de la venta; necesita el permiso de aplicar descuentos. Uno u otro: no lo mandes junto con descuento_porcentaje.',
                         ],
                         'observaciones'        => [
                             'type' => 'string',

@@ -1110,6 +1110,19 @@ class ConsultasSistemaIaHelper
             return null;
         }
 
+        /*
+         * 🔴 UTC (asistente-diario-20261209, informe del 08/12): el modelo mandó «2026-12-08T00:00:00Z» y strtotime + date lo pasaron a la
+         * zona del servidor: medianoche UTC son las 21:00 del 07/12 en Argentina y la consulta contó el día equivocado. El día es el que la
+         * fecha trae ESCRITO (fecha_del_rango, la misma que usa el permiso de «sólo hoy»), sin pasar por ninguna zona. strtotime queda
+         * sólo para lo que no tiene ese formato («hoy», «ayer», «8 dec 2026»).
+         */
+        $literal = self::fecha_del_rango($limpio);
+
+        if (!is_null($literal)) {
+
+            return $literal;
+        }
+
         $momento = strtotime($limpio);
 
         return $momento === false ? null : date('Y-m-d', $momento);

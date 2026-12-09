@@ -86,6 +86,8 @@ class PermisosDeLecturaIaHelper
         'consultar_resumen_de_ventas'          => [['sale.index'], 'ventas'],
         // Misión asistente-diario-20261208 (D6): el Excel de ventas. Además el helper exige ser dueño o administrador (como la pantalla).
         'exportar_ventas_excel'                => [['sale.index'], 'ventas'],
+        // Misión asistente-diario-20261209 (J3): verificar cómo quedó una actualización masiva de artículos.
+        'consultar_actualizacion_masiva'       => [['article.index'], 'artículos'],
         // `consultar_permisos_de_empleados` no figura a propósito: sólo la usa el dueño y el helper lo exige él mismo (con su mensaje).
         // Contabilidad.
         'consultar_reporte_contable'           => [['contabilidad.index'], 'contabilidad'],

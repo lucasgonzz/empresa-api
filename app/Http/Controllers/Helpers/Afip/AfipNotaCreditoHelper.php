@@ -18,6 +18,7 @@ use App\Models\Afip\WSFE;
 use App\Models\Afip\WSFEX;
 use App\Models\Afip\WSSRConstanciaInscripcion;
 use App\Models\Article;
+use App\Models\FceTracking;
 use App\Models\Sale;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -25,6 +26,11 @@ use Illuminate\Support\Facades\Log;
 
 class AfipNotaCreditoHelper
 {
+
+    /**
+     * Id del opcional 22 «Anulación» de ARCA (WSFE): "S" si la NC/ND de FCE anula una FCE rechazada, "N" si no.
+     */
+    const OPCIONAL_ANULACION = 22;
 
     public $nota_credito;
     public $monto_minimo_para_factura_de_credito = 546737;
@@ -51,10 +57,8 @@ class AfipNotaCreditoHelper
         if (abs((float) $analisis['total'] - (float) $venta->total_facturado) > 0.01) {
             FacturaDeVentaHelper::rechazar('El total facturado de la venta no coincide con sus comprobantes autorizados. Pedí a soporte revisar y reparar el acumulado antes de emitir la nota de crédito.');
         }
-        // La NC de una FCE también informa el CBU del emisor: se frena antes de crear nada ni llamar a ARCA.
-        if ($this->getTipoCbte() > 200) {
-            FceCbuHelper::exigir($this->afip_ticket->afip_information);
-        }
+        // La NC de una FCE ya NO informa CBU/alias/SCA (ARCA 10172), así que no se exige CBU del emisor:
+        // frenarla por eso impediría anular una FCE rechazada por el comprador.
         $this->create_afip_ticket();
 
         $this->notaCredito();
@@ -708,24 +712,51 @@ class AfipNotaCreditoHelper
         ]);
     }
 
+    /**
+     * Vencimiento de pago (FchVtoPago) de la nota de crédito: nunca se informa.
+     *
+     * ARCA 10175: en la NC/ND de FCE no debe informarse salvo que sea de anulación, y aun así es opcional;
+     * no mandarlo es válido tanto para la NC que anula como para la que no. Las NC comunes tampoco lo llevan.
+     *
+     * @return null siempre.
+     */
     function FchVtoPago() {
+        return null;
+    }
+
+    /**
+     * Opcionales de ARCA de la nota de crédito.
+     *
+     * Para la NC de una FCE (cbte_tipo de la NC > 200) devuelve SÓLO el opcional 22 «Anulación»:
+     *  - ARCA 10173: es obligatorio informarlo en NC/ND de FCE.
+     *  - ARCA 10154 y 10167: "S" si el comprobante asociado está RECHAZADO por el comprador (la NC lo anula);
+     *    "N" en cualquier otro caso (pendiente, aceptado, aceptación tácita, NC parcial o ajuste).
+     *  - ARCA 10172: NO se informan CBU (2101), alias (2102) ni transferencia (27), por eso ya no se
+     *    llama a FceCbuHelper::opcionales().
+     * Las NC comunes no llevan opcionales.
+     *
+     * @return array|null Lista de opcionales para ARCA, o null si la NC no es de FCE.
+     */
+    function getOpcionales() {
         if ($this->getTipoCbte() > 200) {
-            return Carbon::today()->addDays(30)->format('Ymd');
+            return [
+                ['Id' => self::OPCIONAL_ANULACION, 'Valor' => $this->fce_asociada_rechazada() ? 'S' : 'N'],
+            ];
         }
         return null;
     }
 
     /**
-     * Opcionales de ARCA de la FCE: CBU/alias de la razón social emisora y opción SCA.
-     * Sin CBU cargado lanza excepción (nunca se manda un CBU ajeno).
+     * Indica si la FCE asociada a esta NC figura como rechazada por el comprador en su seguimiento
+     * (`fce_trackings.acceptance_status = 'rejected'` del ticket de la factura, `$this->afip_ticket`).
+     * Sin seguimiento (o en cualquier otro estado) devuelve false.
      *
-     * @return array|null null si el comprobante no es FCE.
+     * @return bool
      */
-    function getOpcionales() {
-        if ($this->getTipoCbte() > 200) {
-            return FceCbuHelper::opcionales($this->afip_ticket->afip_information);
-        }
-        return null;
+    function fce_asociada_rechazada() {
+        return FceTracking::where('afip_ticket_id', $this->afip_ticket->id)
+                            ->where('acceptance_status', 'rejected')
+                            ->exists();
     }
 
     function getTipoCbte() {

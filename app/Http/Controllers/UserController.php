@@ -60,6 +60,38 @@ class UserController extends Controller
     function update(Request $request, $id) {
         /** @var User|null $model Usuario autenticado (puede ser owner o empleado). */
         $model = Auth()->user();
+
+        /**
+         * Artículo elegido para el descuento del medio de pago en Personalizado (sólo dueño y sólo si el request
+         * trae la clave). Se valida ANTES de cualquier asignación o efecto: si es de otro negocio se responde 422
+         * sin guardar nada y el valor anterior queda intacto.
+         *
+         * @var int|null $custom_price_payment_discount_article_id
+         */
+        $custom_price_payment_discount_article_id = null;
+        $guardar_articulo_descuento_en_personalizado = is_null($model->owner_id)
+            && $request->has('custom_price_payment_discount_article_id');
+        if ($guardar_articulo_descuento_en_personalizado) {
+            /** @var mixed $article_id_recibido Valor que manda el formulario del perfil. */
+            $article_id_recibido = $request->input('custom_price_payment_discount_article_id');
+            // Si el id es el mismo que ya está guardado (comparado como entero) no se valida de nuevo:
+            // el artículo pudo haberse borrado (soft delete) y eso no debe bloquear el resto del perfil.
+            $id_guardado = (int) $model->custom_price_payment_discount_article_id;
+            if ($id_guardado > 0 && $article_id_recibido !== null && $article_id_recibido !== ''
+                && (int) $article_id_recibido === $id_guardado) {
+                $custom_price_payment_discount_article_id = $id_guardado;
+            } else {
+                $custom_price_payment_discount_article_id = UserHelper::articulo_para_descuento_de_pago_en_personalizado(
+                    $model,
+                    $article_id_recibido
+                );
+            }
+            if ($custom_price_payment_discount_article_id === false) {
+                return response()->json([
+                    'message' => 'El artículo elegido para el descuento por medio de pago no es de este negocio.',
+                ], 422);
+            }
+        }
         
         /** @var User|null $owner_user Usuario dueño (owner) al que se le aplica el flag listas_de_precio. */
         // El flag listas_de_precio vive en el usuario dueño (owner). El auth_user puede ser empleado.
@@ -126,6 +158,11 @@ class UserController extends Controller
         }
         if (is_null($model->owner_id) && $request->has('cuenta_corriente_como_medio_de_pago')) {
             $model->cuenta_corriente_como_medio_de_pago = $request->boolean('cuenta_corriente_como_medio_de_pago');
+        }
+        // Artículo cuyos precios escritos en Personalizado reciben el descuento del medio de pago (null = apagada).
+        // Ya viene validado al inicio del método; una SPA anterior que no manda la clave no lo toca.
+        if ($guardar_articulo_descuento_en_personalizado) {
+            $model->custom_price_payment_discount_article_id = $custom_price_payment_discount_article_id;
         }
         $model->discount_stock_from_recipe_after_advance_to_next_status               = $request->discount_stock_from_recipe_after_advance_to_next_status;
         $model->article_ticket_info_id          = $request->article_ticket_info_id;
@@ -382,6 +419,21 @@ class UserController extends Controller
          */
         if ($owner_user && $request->has('sale_factura_print_option')) {
             $owner_user->sale_factura_print_option = $this->resolve_sale_factura_print_option($request->sale_factura_print_option);
+            $owner_user->save();
+        }
+
+        /**
+         * Opción del negocio: mostrar en el ticket de venta una línea informativa con el descuento
+         * automático por medio de pago. Es del dueño y sólo la cambia el dueño.
+         *
+         * 🔴 Mismo criterio que `fechar_ventas_por_fecha_de_entrega`: `ModelForm` postea el modelo
+         * entero, campos ocultos incluidos, y la columna propia de un empleado vale 0 (nadie se la
+         * escribe ni se la copia `set_employee_props`). Sin `is_null($model->owner_id)`, un empleado
+         * que entra a Configuración a cambiarse la contraseña le apagaría la opción al dueño sin
+         * ningún error. Un request sin la clave tampoco la cambia.
+         */
+        if ($owner_user && is_null($model->owner_id) && $request->has('sale_ticket_show_payment_discount')) {
+            $owner_user->sale_ticket_show_payment_discount = $request->boolean('sale_ticket_show_payment_discount');
             $owner_user->save();
         }
 

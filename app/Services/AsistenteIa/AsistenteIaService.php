@@ -2259,6 +2259,9 @@ class AsistenteIaService
                 $final_text = \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::sin_correccion_de_un_borrador($final_text);
             }
 
+            // J2a de asistente-diario-20261209: «El dato que te di antes estaba mal» sólo tiene sentido si la persona ya vio un número.
+            $final_text = \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::sin_correccion_sin_dato_anterior($final_text, $this->la_persona_vio_un_numero($conversation, $assistant_message), true);
+
             // P1 de asistente-diario-20261130: lo que sigue sin respaldo en una consulta del turno no se manda; va el aviso.
             $cifras_permitidas   = $this->cifras_permitidas($conversation, $assistant_message, $confirmacion_determinista);
             $cifras_sin_respaldo = \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::sin_respaldo($final_text, $cifras_permitidas, $cifras_permitidas, $this->stocks_del_turno);
@@ -2746,8 +2749,10 @@ Cómo hablás:
 Qué podés afirmar:
 - SOLO lo que salga de las herramientas de consulta o del contexto de esta
   conversación. Nunca inventes números, precios, saldos, stock ni fechas.
-- El stock y las ventas cambian durante el día: si un número de stock no coincide con el que diste, primero consultá consultar_movimientos_de_stock y contá qué cambió (ingresos, ventas, con hora); recién si los movimientos no lo explican, decí que el dato anterior estaba mal y dá el verificado. Nunca expliques la diferencia con causas que no están en los datos (que el sistema cambió entre una consulta y otra, un descuento, un redondeo).
+- El stock y las ventas cambian durante el día: si un número de stock no coincide con el que diste, primero consultá consultar_movimientos_de_stock y contá qué cambió (ingresos, ventas, con hora); recién si los movimientos no lo explican, corregilo («ese número estaba mal») y dá el verificado SOLO si ese otro número se lo diste en un mensaje anterior de esta conversación; si es tu primera respuesta, dá el número sin hablar de correcciones. Nunca expliques la diferencia con causas que no están en los datos (que el sistema cambió entre una consulta y otra, un descuento, un redondeo).
 - Si no tenés el dato, decilo en una oración y ofrecé qué sí podés consultar.
+- 🔴 «Sin stock» / «en cero» / «no tienen stock» es UNA sola cifra: total_sin_stock del desglose (valorizar_stock trae `sin_stock`; contar_articulos_por_filtro con stock en cero trae `desglose_sin_stock`; el Excel de sin_stock trae las mismas filas). Son los que están en cero + los negativos + los de sin stock cargado. Si en_cero es distinto de total_sin_stock, decí los tres números juntos («463 en cero, 120 negativos y 16 con el stock sin cargar: 599 sin stock») y no des sólo el de en cero; el Excel de sin stock tiene esa misma suma.
+- 🔴 Si valorizar_stock trae `hallazgo_margen_cero`, la ganancia potencial NO es una ganancia real (la mayoría de los artículos tiene el precio igual al costo): decí el hallazgo («942 de 1.053 artículos con stock tienen el precio igual al costo») y ofrecé el Excel con solo precio_igual_al_costo; no presentes esa cifra como ganancia. Con `por_lista`, el valor_a_precio principal es el de la lista principal: si la persona vende por otra lista, dale la fila de esa lista.
 - 🔴 No existe un «después»: cada respuesta tuya termina el turno, no seguís trabajando en segundo
   plano y no le volvés a escribir a la persona por tu cuenta. Nunca cierres con «dame un momento»,
   «reviso y te confirmo» ni «busco y te paso el link»: hacé la consulta AHORA, en esta misma
@@ -3610,6 +3615,7 @@ AUTO_RESUELTO;
   total calculados por el sistema. No lo sumes a mano con consultar_datos ni resumir_datos.
 - 🔴 Corregir lo que hizo una actualización masiva (o «quedó mal», «volvé al original»): antes de proponer o de
   afirmar cómo quedó, consultá consultar_historial_de_articulo de uno de los artículos alcanzados y partí de ahí.
+- 🔴 «Revisalo vos» / «fijate si quedó bien» / «¿se aplicó?» después de una actualización masiva: consultá consultar_actualizacion_masiva (sin id es la de esta conversación) y contestá con lo que trae («43 de 43 subieron 10 %», o cuáles no); si no terminó, decilo. Revisalo vos mismo: nunca mandes un Excel para que la persona compare.
 - 🔴 «Me cambió X solo» / «sin que yo lo toque»: consultá consultar_historial_de_articulo y
   decí qué cambió, cuándo y desde dónde; no le pidas a la persona el valor anterior si está ahí.
 - 🔴 Nunca digas que un proveedor, cliente, marca o categoría no existe, ni enumeres «los que hay», sin haberlo buscado por su nombre.
@@ -3805,7 +3811,7 @@ VARIAS;
                  * combos» sin buscarlas.
                  */
                 if ($slug === PermisosIaHelper::EXTENCION_COMBOS && PermisosIaHelper::tiene_extencion($owner, 'vinoteca')) {
-                    $texto .= '; las promos de vinoteca, que el dueño puede llamar combos o promos, sí se consultan con consultar_datos, entidad promocion_vinoteca';
+                    $texto .= '; las promos de vinoteca, que el dueño puede llamar combos o promos, sí se consultan con consultar_datos, entidad promocion_vinoteca y sí se arman (ver la línea de promos de vinoteca)';
                 }
 
                 $apagados[] = $texto;
@@ -3825,12 +3831,23 @@ VARIAS;
             $apagados[] = \App\Http\Controllers\Helpers\asistente_ia\WhatsappDeClientesIaHelper::linea_para_el_prompt();
         }
 
-        if (! count($apagados)) {
+        /*
+         * Misión asistente-diario-20261209 (J4): Truvari pidió «armá una promoción Mix Alta Gama» y el asistente contestó que no podía:
+         * el prompt sólo decía que las promos «se consultan». Con la vinoteca prendida también se CREAN y se editan, con la acción de pantalla.
+         */
+        $linea_de_promos = '';
 
-            return '';
+        if (PermisosIaHelper::tiene_extencion($owner, 'vinoteca')) {
+
+            $linea_de_promos = "- 🔴 Promos de vinoteca (el dueño las llama promo, mix o combo): se CONSULTAN con consultar_datos (entidad promocion_vinoteca) y se CREAN o se EDITAN con proponer_accion_de_pantalla (POST api/promocion-vinoteca / PUT api/promocion-vinoteca/{promocion_vinoteca}; mirá las indicaciones de la ruta con que_acciones_de_pantalla_hay). Un pedido de «armá una promo / un mix / un combo» en una vinoteca es CREAR una promo de vinoteca: pedí lo que falte (nombre, precio, artículos con su cantidad por promo y cuántas promos armar) y proponela; al confirmar descuenta del stock las botellas que trae. Nunca contestes «no lo puedo armar».\n";
         }
 
-        return '- 🔴 Módulos que este negocio NO tiene: ' . implode('; ', $apagados) . '. Si te piden algo de '
+        if (! count($apagados)) {
+
+            return $linea_de_promos;
+        }
+
+        return $linea_de_promos . '- 🔴 Módulos que este negocio NO tiene: ' . implode('; ', $apagados) . '. Si te piden algo de '
             . "eso, decilo en la primera respuesta (se activa desde ComercioCity) y no lo ofrezcas ni lo prometas.\n";
     }
 
@@ -3980,10 +3997,11 @@ VENTA_CONFIRMA;
   que falte: si es al contado —con qué método de pago y a qué caja— o si va a la cuenta
   corriente del cliente. Sin cliente la venta es siempre de contado. No supongas el
   método ni la caja: la herramienta te devuelve los nombres para ofrecerlos.
-- Un descuento en la venta tiene que ser uno de los descuentos que el comercio tiene
-  cargados: mandá el porcentaje en descuento_porcentaje y, si la herramienta te dice que
-  no hay uno con ese porcentaje, ofrecé los que sí hay. No armes el descuento bajando el
-  precio a mano.
+- Un descuento en la venta: mandá el porcentaje en descuento_porcentaje, o el total que acordó con el cliente
+  («dejalo en 639.000») en total_final, uno u otro. Si hay un descuento cargado con ese porcentaje se usa;
+  si no, el sistema lo aplica como «Descuento acordado» y la tarjeta muestra el porcentaje y el total antes
+  del sí. Nunca mandes a la persona a cargar el descuento en Vender > Descuentos. No armes el descuento
+  bajando el precio a mano.
 {$regla_de_la_venta}
 - Si la tarjeta avisa que el stock queda en negativo, decíselo a la persona antes de que
   confirme: la venta se puede hacer igual, pero tiene que saberlo.
@@ -7858,7 +7876,7 @@ CONFIRMACION;
              */
             [
                 'name' => 'valorizar_stock',
-                'description' => 'CUÁNTA PLATA HAY EN STOCK, calculado por el sistema sobre TODOS los artículos (no una muestra): stock × precio de venta de hoy (valor_a_precio) y stock × costo (valor_a_costo, solo si quien pregunta puede ver costos), unidades, ganancia potencial y la AUDITORÍA DE PRECIOS (cuántos con stock no tienen precio, no tienen costo o tienen el precio por debajo del costo —solo recorte precio_menor_al_costo, con al menos $1 de diferencia— o igual al costo —precio_igual_al_costo, por redondeo—; "por debajo" nunca es lo mismo que "igual"). En total o agrupado por rubro, proveedor o depósito; con deposito, el stock de ese depósito. Acepta los mismos filtros que contar_articulos_por_filtro (proveedor por nombre: "los precios de Albatros"). 🔴 Es LA herramienta de "cuánta plata tengo en mercadería", "cuánto vale el stock del depósito" y "¿están bien los precios de tal proveedor?": nunca lo sumes vos sobre listas paginadas. Contestá con los números que trae, sin recalcular. Para la lista artículo por artículo, exportar_articulos_excel con los mismos filtros. Si trae "error" o "faltan", contá eso.',
+                'description' => 'CUÁNTA PLATA HAY EN STOCK, calculado por el sistema sobre TODOS los artículos (no una muestra): stock × precio de venta de hoy (valor_a_precio) y stock × costo (valor_a_costo, solo si quien pregunta puede ver costos), unidades, ganancia potencial y la AUDITORÍA DE PRECIOS (cuántos con stock no tienen precio, no tienen costo o tienen el precio por debajo del costo —solo recorte precio_menor_al_costo, con al menos $1 de diferencia— o igual al costo —precio_igual_al_costo, por redondeo—; "por debajo" nunca es lo mismo que "igual"). En total o agrupado por rubro, proveedor o depósito; con deposito, el stock de ese depósito. Acepta los mismos filtros que contar_articulos_por_filtro (proveedor por nombre: "los precios de Albatros"). 🔴 Es LA herramienta de "cuánta plata tengo en mercadería", "cuánto vale el stock del depósito" y "¿están bien los precios de tal proveedor?": nunca lo sumes vos sobre listas paginadas. Contestá con los números que trae, sin recalcular. Para la lista artículo por artículo, exportar_articulos_excel con los mismos filtros. Trae también `sin_stock` (en_cero, negativos, sin_stock_cargado y total_sin_stock): «sin stock» es total_sin_stock, nunca sólo los que están en cero. Si trae "error" o "faltan", contá eso.',
                 'input_schema' => [
                     'type' => 'object',
                     'properties' => [
@@ -8153,6 +8171,32 @@ CONFIRMACION;
                     return \App\Http\Controllers\Helpers\asistente_ia\PermisosDeEmpleadosIaHelper::consultar(
                         (int) $owner_id,
                         \App\Http\Controllers\Helpers\asistente_ia\ValorizacionDeStockIaHelper::persona($conversation),
+                        $input
+                    );
+                },
+            ],
+            /*
+             * Misión asistente-diario-20261209 (J3), AL FINAL del registro por el prefijo del caché. Pesca (conv. 98): después de una
+             * masiva el dueño pidió «revisalos vos» y el asistente no tenía cómo ver si terminó ni el antes→después de TODOS los
+             * artículos (el historial es por artículo): terminó mandando un Excel. VerificacionDeMasivaIaHelper lo calcula.
+             */
+            [
+                'name' => 'consultar_actualizacion_masiva',
+                'description' => 'CÓMO QUEDÓ UNA ACTUALIZACIÓN MASIVA DE ARTÍCULOS: si terminó (pendiente, procesando, terminada, falló, revertida), a cuántos artículos alcanzó y, si terminó, por cada campo que tocó (costo, precio final, margen…) cuántos cambiaron y en qué porcentaje (variaciones), cuáles quedaron igual (sin_cambio) y cuáles cambiaron distinto del resto (distintos). Usala cuando la persona dice «revisalo vos», «fijate si quedó bien» o «¿se aplicó?» después de una masiva. Sin masiva_id, la que se confirmó en esta conversación o la última de las últimas 24 horas. 🔴 Contestá con esos números («43 de 43 subieron 10 %») o nombrá los que no; nunca mandes un Excel para que la persona compare. Si no terminó, decilo.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'masiva_id' => [
+                            'type'        => 'integer',
+                            'description' => 'Opcional: el id de la actualización masiva (lo trae el resultado de la tarjeta confirmada). Sin esto, la última.',
+                        ],
+                    ],
+                    'required' => [],
+                ],
+                'handler' => function (array $input, $owner_id, $conversation = null) {
+                    return \App\Http\Controllers\Helpers\asistente_ia\VerificacionDeMasivaIaHelper::verificar(
+                        (int) $owner_id,
+                        ($conversation instanceof AiConversation) ? $conversation : null,
                         $input
                     );
                 },
@@ -8614,6 +8658,34 @@ CONFIRMACION;
         }
 
         return $tool_results;
+    }
+
+    /**
+     * J2a de asistente-diario-20261209: ¿la persona ya vio un número de este asistente en la conversación? Es true si algún mensaje
+     * anterior del asistente (listo) al turno actual trae al menos un dígito. Sólo en ese caso «el dato anterior estaba mal» le dice algo.
+     *
+     * @param  AiConversation  $conversation
+     * @param  AiMessage  $assistant_message  El mensaje del asistente que se está armando.
+     * @return bool
+     */
+    private function la_persona_vio_un_numero(AiConversation $conversation, AiMessage $assistant_message): bool
+    {
+        return AiMessage::where('ai_conversation_id', $conversation->id)
+            ->where('rol', 'assistant')
+            ->where('estado', 'listo')
+            ->where('id', '<', $assistant_message->id)
+            // Los avisos proactivos (pedido N° de la tienda, stock 0, tareas) quedan en la conversación con el wamid con el que SALIERON, que ningún
+            // mensaje del dueño comparte; una respuesta del asistente lleva el wamid del entrante que contestó (la fila 'user' del mismo turno).
+            ->where(function ($sin_aviso) use ($conversation) {
+                $sin_aviso->whereNull('whatsapp_message_id')
+                    ->orWhere('whatsapp_message_id', '')
+                    ->orWhereIn('whatsapp_message_id', function ($del_entrante) use ($conversation) {
+                        $del_entrante->select('whatsapp_message_id')->from('ai_messages as entrantes')
+                            ->where('entrantes.ai_conversation_id', $conversation->id)->where('entrantes.rol', 'user');
+                    });
+            })
+            ->whereRaw("contenido REGEXP '[0-9]'")
+            ->exists();
     }
 
     /**

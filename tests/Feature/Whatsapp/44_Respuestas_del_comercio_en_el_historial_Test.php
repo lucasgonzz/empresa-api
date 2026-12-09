@@ -215,6 +215,11 @@ class Respuestas_del_comercio_en_el_historial_Test extends TestCase
         $this->saliente($chat, $texto_saliente, $source, $sent_by_user_id);
         $this->entrante($chat, '¿entonces no pago envío?');
 
+        // J7 (asistente-diario-20261209): una persona que contestó hace menos de 10 minutos pausa al agente; la escena es de hace un rato.
+        $ids = WhatsappChatMessage::where('whatsapp_chat_id', $chat->id)->orderBy('id')->pluck('id')->all();
+        \Illuminate\Support\Facades\DB::table('whatsapp_chat_messages')->where('id', $ids[0])->update(['created_at' => now()->subMinutes(20)]);
+        \Illuminate\Support\Facades\DB::table('whatsapp_chat_messages')->where('id', $ids[1])->update(['created_at' => now()->subMinutes(15)]);
+
         return $chat;
     }
 

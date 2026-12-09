@@ -432,7 +432,7 @@ class Regla_de_envio_del_comercio_Test extends TestCase
 
             // ENMIENDA 2: COTIZACION_RULE de develop más UNA línea que pide la marca de consulta de envío.
             $this->assertStringStartsWith($base . "\n\n" . $this->cotizacion_rule(), $system, $caso . ': prompt de develop con COTIZACION_RULE.');
-            $this->assertStringNotContainsString('Córdoba capital', $system, $caso . ': el texto de la regla no va al modelo.');
+            $this->assertStringContainsString('Córdoba capital', $system, $caso . ': la regla con importes SÍ viaja al modelo (J5, misión asistente-diario-20261209).');
             $this->assertStringNotContainsString('Regla de envío del negocio', $system, $caso . ': ni una capa de la regla.');
         }
     }
@@ -596,6 +596,11 @@ class Regla_de_envio_del_comercio_Test extends TestCase
             'sent_by_user_id'  => $this->empleado->id,
         ]);
         $this->entrante($chat, '¿entonces no pago envío?');
+
+        // J7 (asistente-diario-20261209): una persona que contestó hace menos de 10 minutos pausa al agente; la escena es de hace un rato.
+        $ids = WhatsappChatMessage::where('whatsapp_chat_id', $chat->id)->orderBy('id')->pluck('id')->all();
+        \Illuminate\Support\Facades\DB::table('whatsapp_chat_messages')->where('id', $ids[0])->update(['created_at' => now()->subMinutes(20)]);
+        \Illuminate\Support\Facades\DB::table('whatsapp_chat_messages')->where('id', $ids[1])->update(['created_at' => now()->subMinutes(15)]);
 
         $this->texto_de_la_ia = 'Para su zona no tiene costo de envío.';
         $mensaje              = $this->correr_job($chat);

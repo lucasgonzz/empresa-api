@@ -263,7 +263,7 @@ class T154_Rendimiento_de_compras_Test extends TestCase
         $nombres = $service->nombres_de_lectura();
         // La misión asistente-diario-20261117 (parte B, A2) sumó consultar_lo_que_hizo_el_asistente detrás: lo que
         // se cuida es lo mismo (que esta se agregó al final y no se movió), ahora con la nueva atrás.
-        $this->assertSame(['consultar_rendimiento_de_compras', 'consultar_lo_que_hizo_el_asistente'], array_slice($nombres, -7, 2), '(asistente-diario-20261208: 3 herramientas nuevas al final del registro) Al final del registro (prefijo del caché; detrás, consultar_faltantes de asistente-diario-20261204 y consultar_historial_de_articulo de asistente-diario-20261206).');
+        $this->assertSame(['consultar_rendimiento_de_compras', 'consultar_lo_que_hizo_el_asistente'], array_slice($nombres, -8, 2), '(asistente-diario-20261208: 3 herramientas nuevas al final del registro) Al final del registro (prefijo del caché; detrás, consultar_faltantes de asistente-diario-20261204 y consultar_historial_de_articulo de asistente-diario-20261206).');
     }
 
     // ---------------------------------------------------------------------

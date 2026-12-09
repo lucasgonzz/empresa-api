@@ -26,6 +26,7 @@ class ArticlePdfController extends Controller
             'texto_personalizado' => 'nullable|string',
             'motrar_fecha_impresion' => 'boolean',
             'mostrar_precio_efectivo' => 'boolean',
+            'texto_negro' => 'boolean',
         ];
     }
 
@@ -86,6 +87,8 @@ class ArticlePdfController extends Controller
             'motrar_fecha_impresion' => $request->boolean('motrar_fecha_impresion'),
             // Formato "pagando en efectivo o transferencia": apagado si el campo no viene.
             'mostrar_precio_efectivo' => $request->boolean('mostrar_precio_efectivo'),
+            // Textos del cartel en negro en vez de azul marino: apagado si el campo no viene.
+            'texto_negro' => $request->boolean('texto_negro'),
             // Descuento general vinculado al recuadro de efectivo: null si el campo no viene.
             'discount_id' => $discount_id,
             'user_id' => $this->userId(),
@@ -132,6 +135,10 @@ class ArticlePdfController extends Controller
          */
         if ($request->has('mostrar_precio_efectivo')) {
             $model->mostrar_precio_efectivo = $request->boolean('mostrar_precio_efectivo');
+        }
+        // Mismo criterio para `texto_negro`: un PUT sin el campo no apaga la opción.
+        if ($request->has('texto_negro')) {
+            $model->texto_negro = $request->boolean('texto_negro');
         }
         // Mismo criterio: un SPA viejo que no manda `discount_id` no puede borrar el vínculo.
         if ($request->has('discount_id')) {

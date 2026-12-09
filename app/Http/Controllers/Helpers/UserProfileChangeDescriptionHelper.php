@@ -37,7 +37,9 @@ class UserProfileChangeDescriptionHelper
         'default_current_acount_payment_method_id',
         'vender_exigir_eleccion_medio_pago',
         'recargos_en_precios_personalizados',
+        'sale_ticket_show_payment_discount',
         'cuenta_corriente_como_medio_de_pago',
+        'custom_price_payment_discount_article_id',
         'discount_stock_from_recipe_after_advance_to_next_status',
         'article_ticket_info_id',
         'dias_alertar_empleados_ventas_no_cobradas',
@@ -106,7 +108,9 @@ class UserProfileChangeDescriptionHelper
         'default_current_acount_payment_method_id' => 'Medio de pago por defecto en cuenta corriente',
         'vender_exigir_eleccion_medio_pago' => 'Elegir el medio de pago en cada venta',
         'recargos_en_precios_personalizados' => 'Aplicar recargos y descuentos de la venta también a los precios personalizados',
+        'sale_ticket_show_payment_discount' => 'Mostrar en el ticket el descuento por medio de pago',
         'cuenta_corriente_como_medio_de_pago' => 'Elegir la cuenta corriente como un medio de pago',
+        'custom_price_payment_discount_article_id' => 'Artículo cuyo precio personalizado recibe el descuento del medio de pago',
         'discount_stock_from_recipe_after_advance_to_next_status' => 'Descontar stock de recetas al avanzar estado',
         'article_ticket_info_id' => 'Información en ticket de artículo',
         'dias_alertar_empleados_ventas_no_cobradas' => 'Días para alertar empleados (ventas no cobradas)',
@@ -269,6 +273,12 @@ class UserProfileChangeDescriptionHelper
             return self::format_bool_spanish((int) (bool) $v);
         }
 
+        // El artículo elegido se muestra por nombre (aunque esté borrado) y, si no existe, por su id.
+        if ($field_key === 'custom_price_payment_discount_article_id') {
+            $article = \App\Models\Article::withTrashed()->find((int) $v);
+            return $article ? (string) $article->name : '#'.(int) $v;
+        }
+
         if ($field_key === 'dollar' || $field_key === 'percentage_gain') {
             return (string) $v;
         }
@@ -350,6 +360,7 @@ class UserProfileChangeDescriptionHelper
             'ask_amount_in_vender',
             'siempre_omitir_en_cuenta_corriente',
             'recargos_en_precios_personalizados',
+            'sale_ticket_show_payment_discount',
             'cuenta_corriente_como_medio_de_pago',
             // Tarea 4: siguen siendo boolish (por si se muestran sueltas en otro contexto), y se
             // suma redondear_miles_en_vender, que faltaba.

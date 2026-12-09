@@ -315,6 +315,9 @@ class AvisosDelAsistenteHelper
 
             foreach (AvisosDeTurnosIaHelper::pendientes_de_aviso($dueno, self::TOPE_AVISOS) as $fila) {
 
+                // D9 (ronda 2): desde que el admin lo lee, el texto de este aviso no se reescribe (lo que cuelga después arma otro).
+                Cache::add(AvisosDeTurnosIaHelper::CLAVE_OFRECIDO . (string) $fila->uuid, 1, Carbon::now()->addHours(self::HORAS_DEL_AVISO * 2));
+
                 $avisos[] = [
                     'id'                 => self::TIPO_TURNO_SIN_TERMINAR . ':' . (string) $fila->uuid,
                     'tipo'               => self::TIPO_TURNO_SIN_TERMINAR,

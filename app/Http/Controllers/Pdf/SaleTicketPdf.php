@@ -10,6 +10,7 @@ use App\Http\Controllers\Helpers\AfipHelper;
 use App\Http\Controllers\Helpers\SaleHelper;
 use App\Http\Controllers\Helpers\UserHelper;
 use App\Http\Controllers\Helpers\sale\SalePdfHelper;
+use App\Http\Controllers\Helpers\sale\DescuentoAutomaticoDelTicketHelper;
 use App\Http\Controllers\Pdf\Afip\AfipPdfHelper;
 use App\Http\Controllers\Pdf\AfipQrPdf;
 use App\Http\Controllers\Pdf\Puntos\PuntosComprobanteHelper;
@@ -306,6 +307,8 @@ class SaleTicketPdf extends fpdf {
 		$this->total_forzado();
 
 		$this->total();
+
+		$this->descuento_automatico_informativo();
 
 		$this->puntos_del_cliente();
 
@@ -737,6 +740,41 @@ class SaleTicketPdf extends fpdf {
 	}
 
 	/**
+	 * Línea informativa con el descuento automático por medio de pago ("Incluye descuento por pago en
+	 * Efectivo (5%): $5,00"), debajo del TOTAL. Sólo se imprime si el negocio activó la opción. No
+	 * resta nada: el descuento ya está adentro del total.
+	 *
+	 * @return void
+	 */
+	function descuento_automatico_informativo() {
+
+		$textos = $this->get_descuento_automatico_textos();
+
+		if (!count($textos)) {
+			return;
+		}
+
+		$this->y += 2;
+		$this->SetFont('Arial', '', 9);
+
+		foreach ($textos as $texto) {
+			$this->x = $this->x_incial;
+			$this->MultiCell($this->cell_ancho, 4, $texto, 0, 'L', 0);
+		}
+	}
+
+	/**
+	 * Los textos del descuento automático informativo ([] si la opción está apagada). Los usan el
+	 * pie y getPdfHeight(), que reserva el alto antes de dibujar.
+	 *
+	 * @return array
+	 */
+	function get_descuento_automatico_textos() {
+
+		return DescuentoAutomaticoDelTicketHelper::textos($this->sale, $this->user);
+	}
+
+	/**
 	 * Los puntos que el cliente sumo con esta compra y los que tiene acumulados.
 	 *
 	 * Va DESPUES de la banda del total: es informacion para el cliente, no un renglon de la
@@ -977,6 +1015,9 @@ class SaleTicketPdf extends fpdf {
 		 * puede partirse en dos: se reservan 8mm por renglon para no cortar el ultimo.
 		 */
 		$height += count($this->get_puntos_renglones()) * 8;
+
+		// La línea informativa del descuento automático: 8mm por renglón (puede partirse en dos).
+		$height += count($this->get_descuento_automatico_textos()) * 8;
 
 		return $height;
 	}

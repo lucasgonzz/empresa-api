@@ -155,13 +155,18 @@ class CotizacionEnvioGuardHelper
      * para el envío; un importe distinto sigue derivándose. Y la frase fija no se suma si el texto que quedó ya dice
      * que el equipo confirma el envío y el total (si no, se leía dos veces).
      *
+     * Misión asistente-diario-20261209 (J5): con la regla de envío del comercio (tercer parámetro), una oración con importes también se
+     * CONSERVA si todos sus importes están literalmente en esa regla, no es un total ni una cuenta y, si afirma gratuidad, la regla
+     * trae gratuidad (lo_dice_la_regla()). Todo lo demás se deriva como siempre.
+     *
      * @param  string  $cuerpo  Texto ya sin marcadores internos.
      * @param  array<int, string>  $dichos_del_negocio  Textos de los mensajes que escribió una persona del negocio en
      *                                                  este chat (vacío = el filtro de siempre).
+     * @param  string  $regla  La regla de envío que cargó el dueño ('' = ninguna).
      * @return array{body: string, derivo: bool, frases: int}
      *         `frases` es la cantidad de oraciones sacadas.
      */
-    public static function revisar(string $cuerpo, array $dichos_del_negocio = []): array
+    public static function revisar(string $cuerpo, array $dichos_del_negocio = [], string $regla = ''): array
     {
         $sin_cambios = ['body' => $cuerpo, 'derivo' => false, 'frases' => 0];
 
@@ -198,7 +203,7 @@ class CotizacionEnvioGuardHelper
             $anterior = $previo;
             $previo   = $texto;
 
-            if (trim($texto) === '' || ! self::es_cotizacion($texto, $anterior) || self::lo_dijo_el_comercio($texto, $dichos_del_negocio)) {
+            if (trim($texto) === '' || ! self::es_cotizacion($texto, $anterior) || self::lo_dijo_el_comercio($texto, $dichos_del_negocio) || self::lo_dice_la_regla($texto, $regla)) {
                 $conservadas[] = [$texto, $separador];
                 continue;
             }
@@ -376,6 +381,74 @@ class CotizacionEnvioGuardHelper
         }
 
         return false;
+    }
+
+    /**
+     * true si la regla de envío trae al menos un importe (J5): sólo entonces hay un monto que el modelo pueda informar.
+     *
+     * @param  string  $regla
+     * @return bool
+     */
+    public static function tiene_importes(string $regla): bool
+    {
+        return (bool) preg_match(self::PATRON_IMPORTE, $regla);
+    }
+
+    /**
+     * Conector que une un monto con su CONDICIÓN («el envío cuesta $X porque el pedido no supera $Y», «sin cargo ya que supera $Y»). Sin él
+     * la oración es un monto suelto (o una paráfrasis de la regla) y se deriva como siempre: sólo se rescata «el monto y la condición».
+     */
+    const PATRON_CONDICION_DEL_MONTO = '/\b(?:porque|ya\s+que|dado\s+que)\b/iu';
+
+    /**
+     * 🔴 J5 (asistente-diario-20261209). ¿La oración que el filtro sacaría dice un monto que está LITERALMENTE en la regla de envío del
+     * comercio? Caso real (08/12): la regla decía «el envío cuesta $X… desde $Y sin cargo» y el filtro borraba toda oración con un
+     * importe, así que el cliente sólo recibía «lo confirma el equipo». Se rescata sólo si:
+     *  - trae al menos un importe y todos se pueden leer como cifra (nada de «siete mil»);
+     *  - cada cifra está, igual, en la regla (un monto que la regla no dice se sigue derivando);
+     *  - el monto viene con su condición (PATRON_CONDICION_DEL_MONTO): «El envío cuesta $X» a secas no dice a quién le toca;
+     *  - no es un total («Total con envío…») ni una cuenta a la vista: sumar es del equipo;
+     *  - si afirma gratuidad, la regla también la afirma.
+     * La condición (a quién le toca ese monto) no se puede verificar por patrones: la consigna del prompt exige decirla junto al monto.
+     *
+     * @param  string  $oracion  La oración del modelo.
+     * @param  string  $regla  La regla de envío ('' = ninguna: no rescata nada).
+     * @return bool
+     */
+    private static function lo_dice_la_regla(string $oracion, string $regla): bool
+    {
+        if (trim($regla) === '' || preg_match(self::PATRON_TOTAL, $oracion) || preg_match(self::PATRON_ARITMETICA, $oracion) || ! preg_match(self::PATRON_CONDICION_DEL_MONTO, $oracion)) {
+            return false;
+        }
+
+        $importes = self::importes_con_papel($oracion, false);
+
+        if (! count($importes)) {
+            return false;
+        }
+
+        // Un importe que no se pudo leer como cifra no se puede comparar: se deriva.
+        $sin_cifras = preg_replace(self::PATRON_CIFRA_DEL_IMPORTE, ' ', $oracion);
+
+        if (preg_match(self::PATRON_IMPORTE, (string) $sin_cifras)) {
+            return false;
+        }
+
+        $cifras_de_la_regla = array_column(self::importes_con_papel($regla, false), 'cifra');
+
+        foreach ($importes as $importe) {
+
+            if (! in_array($importe['cifra'], $cifras_de_la_regla, true)) {
+                return false;
+            }
+        }
+
+        // Una gratuidad sólo vale si la regla también la dice.
+        if (preg_match(self::PATRON_GRATUIDAD, $oracion) && ! preg_match(self::PATRON_GRATUIDAD, $regla)) {
+            return false;
+        }
+
+        return true;
     }
 
     /**

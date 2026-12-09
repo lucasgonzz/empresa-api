@@ -776,6 +776,20 @@ class PropuestaAccionDePantallaIaHelper
             }
         }
 
+        // J4 (asistente-diario-20261209): el alta de una promo de vinoteca se valida y se resume antes de dejar la tarjeta.
+        $alta_promo = null;
+        if ($declaracion['accion'] === AltaPromocionVinotecaIaHelper::ACCION) {
+
+            $validada = AltaPromocionVinotecaIaHelper::validar($contexto->owner_id, $cuerpo);
+
+            if (RespuestaDeCargaIa::es_negativa($validada)) {
+                return $validada;
+            }
+
+            $alta_promo = ['resumen' => AltaPromocionVinotecaIaHelper::resumen($validada)];
+            $descripcion = 'Crear promo '.$validada['nombre'];
+        }
+
         // Pasar a «Recibido» una compra sin artículos no carga stock: se frena antes de dejar tarjeta (A4, CA3).
         if ($declaracion['accion'] === 'ProviderOrderController@update') {
 
@@ -877,7 +891,7 @@ class PropuestaAccionDePantallaIaHelper
                 $edicion_promo ? ['referencia_edicion_promo' => $edicion_promo['referencia']] : []),
             [
                 'titulo'    => mb_substr($descripcion, 0, self::LARGO_TITULO),
-                'renglones' => $fiscal ? $fiscal['resumen'] : ($edicion_promo ? $edicion_promo['resumen'] : self::renglones($accion_legible, $cuerpo)),
+                'renglones' => $fiscal ? $fiscal['resumen'] : ($edicion_promo ? $edicion_promo['resumen'] : ($alta_promo ? $alta_promo['resumen'] : self::renglones($accion_legible, $cuerpo))),
                 'aviso'     => $aviso,
             ],
             $reemplaza_a
