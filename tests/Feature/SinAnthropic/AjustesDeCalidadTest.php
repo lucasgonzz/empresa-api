@@ -248,6 +248,47 @@ class AjustesDeCalidadTest extends SinAnthropicTestCase
     }
 
     /**
+     * Hallazgo del revisor: una frase de mecanismo sólo es inventada si el CONCEPTO (boca, llave, rosca, tubo...) no
+     * aparece en la evidencia. Si la evidencia dice lo mismo con otras palabras, la descripción fiel pasa.
+     *
+     * @return array<string, array>
+     */
+    public function proveedor_de_descripciones_fieles_con_otras_palabras(): array
+    {
+        return [
+            'boca-estria'  => ['Llave combinada boca-estria 10 mm', 'Llave combinada de boca y estría de 10 mm.'],
+            'llaves'       => ['Candado de bronce 40 mm con 3 llaves', 'Candado de bronce de 40 mm con llave.'],
+            'rosca hembra' => ['Codo polipropileno 1/2 rosca hembra', 'Codo de polipropileno de 1/2 a rosca hembra.'],
+            'tapa rosca'   => ['Frasco tapa rosca 500 ml', 'Frasco de 500 ml con tapa a rosca.'],
+        ];
+    }
+
+    /**
+     * @dataProvider proveedor_de_descripciones_fieles_con_otras_palabras
+     *
+     * @param  string  $evidencia
+     * @param  string  $descripcion
+     * @return void
+     */
+    public function test_la_descripcion_fiel_con_otras_palabras_pasa(string $evidencia, string $descripcion): void
+    {
+        $this->assertSame([], $this->faltantes_de($evidencia, $descripcion));
+    }
+
+    /**
+     * Los inventos medidos siguen descartándose cuando la evidencia no menciona el concepto: «tubo», «boca», «copa».
+     *
+     * @return void
+     */
+    public function test_los_inventos_medidos_siguen_descartandose_sin_el_concepto(): void
+    {
+        $this->assertNotSame([], $this->faltantes_de('Llave combinada de acero cromo vanadio, medida 10 mm.', 'Combina el formato de llave de un extremo con el de llave de tubo del otro.'));
+        $this->assertNotSame([], $this->faltantes_de('Llave combinada de acero cromo vanadio, medida 10 mm.', 'Es una herramienta de boca combinada.'));
+        $this->assertNotSame([], $this->faltantes_de('Llave combinada de acero cromo vanadio, medida 10 mm.', 'Funciones de llave de boca fija y llave de tubo.'));
+        $this->assertNotSame([], $this->faltantes_de('Juego de herramientas 10 mm', 'Trae una llave de copa.'));
+    }
+
+    /**
      * Una descripción fiel de la llave (sólo lo que dice la evidencia) pasa entera.
      *
      * @return void
