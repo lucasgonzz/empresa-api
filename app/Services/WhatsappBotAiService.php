@@ -765,16 +765,16 @@ RULE;
             // Va acá, en el único lugar que produce el texto, para cubrir al job, a «Sugerir respuesta» y al
             // simulador sin que ninguno tenga que acordarse.
             if ($this->filters_shipping_quotes($config)) {
-                $resultado = $this->derivar_cotizacion($resultado, $chat, self::human_replies_texts($history));
+                $resultado = $this->derivar_cotizacion($resultado, $chat, self::human_replies_texts($history), $this->shipping_rule_text($config));
             }
 
             // Regla de envío del comercio (misión asistente-diario-20261128-envio): la agrega el SISTEMA, literal y
             // DESPUÉS del filtro (así no se filtra), cuando el cliente pregunta por envío. El modelo no habla de costos.
-            $resultado = $this->agregar_regla_de_envio($resultado, $config, $history, $modelo_marco_envio);
+            $resultado = $this->agregar_regla_de_envio($resultado, $config, $history, $modelo_marco_envio, $chat);
 
             // Regla de venta del comercio (misión agente-regla-de-venta): la agrega el SISTEMA, literal, después del
             // bloque de envío, cuando el modelo marcó que el cliente preguntó cómo se vende.
-            $resultado = $this->agregar_regla_de_venta($resultado, $config, $history, $venta['marco'], $venta['otra_marca']);
+            $resultado = $this->agregar_regla_de_venta($resultado, $config, $history, $venta['marco'], $venta['otra_marca'], $chat);
 
             if ($resultado['body'] === '') {
                 // El modelo contestó, pero la respuesta entera eran marcadores ([FOTO:...] y/o una marca de
@@ -812,11 +812,13 @@ RULE;
      * @param array<int, string> $human_replies Lo que escribió una persona del negocio en este chat (P8b): lo que
      *                                          el filtro no puede sacar porque ya lo dijo el comercio.
      *
+     * @param string $regla La regla de envío del comercio (J5): los montos que ella dice literalmente no se derivan.
+     *
      * @return array{body: string, bar_code: string, follow_up: string, follow_up_note: string}
      */
-    private function derivar_cotizacion(array $resultado, WhatsappChat $chat, array $human_replies = []): array
+    private function derivar_cotizacion(array $resultado, WhatsappChat $chat, array $human_replies = [], string $regla = ''): array
     {
-        $revision = CotizacionEnvioGuardHelper::revisar($resultado['body'], $human_replies);
+        $revision = CotizacionEnvioGuardHelper::revisar($resultado['body'], $human_replies, $regla);
 
         if (! $revision['derivo']) {
             return $resultado;
@@ -1627,6 +1629,13 @@ RULE;
             $blocks[] = self::SALES_RULE_ASK_MARKER;
         }
 
+        // J5 (asistente-diario-20261209): con una regla de envío que trae importes, la regla viaja al modelo en una capa AL FINAL (después
+        // de todo lo de develop, que sigue siendo prefijo) para que diga el monto con su condición. Sin importes, nada cambia.
+        $regla_de_envio = $this->shipping_rule_text($config);
+        if ($regla_de_envio !== '' && CotizacionEnvioGuardHelper::tiene_importes($regla_de_envio)) {
+            $blocks[] = self::SHIPPING_RULE_AMOUNTS_LAYER_HEAD . "\n" . $regla_de_envio . "\n\n" . self::SHIPPING_RULE_AMOUNTS_LAYER_RULES;
+        }
+
         return implode("\n\n", $blocks);
     }
 
@@ -1635,6 +1644,17 @@ RULE;
      * marca la consulta y el sistema agrega la regla tal cual.
      */
     private const SALES_RULE_ASK_MARKER = 'Si el cliente pregunta cómo vendemos un producto (por unidad, por caja o bulto, cantidades mínimas o compra mínima), no le digas que sí, que no ni que lo consultás, y no escribas nada sobre eso: terminá con [CONSULTA:regla de venta] (puede ir además de otra marca) y el sistema le pasa nuestra regla de venta.';
+
+    /**
+     * Capa (J5, asistente-diario-20261209) que se suma AL FINAL del prompt cuando la regla de envío del comercio trae importes. Truvari
+     * (08/12): el cliente preguntaba «¿cuánto sale el envío?» y el modelo nunca veía la regla, así que contestaba «lo confirma el equipo».
+     * Revierte a propósito, SÓLO para lo que la regla dice literalmente, la enmienda 2 de la misión asistente-diario-20261128-envio.
+     * Ojo: no puede llevar el texto de la capa vieja (los tests 45 y 46 lo niegan).
+     */
+    private const SHIPPING_RULE_AMOUNTS_LAYER_HEAD = 'Lo que el comercio dice sobre sus envíos (literal, lo escribió el dueño):';
+
+    /** Las consignas de la capa de montos de la regla de envío (J5). */
+    private const SHIPPING_RULE_AMOUNTS_LAYER_RULES = 'Si la regla dice cuánto cuesta el envío para el caso del cliente, decilo con el monto y la condición (p. ej. "$7.000, porque el pedido no supera $80.000"; "sin cargo porque supera $80.000"): es la excepción a lo de arriba sobre no informar el costo de envío, y vale sólo para lo que la regla dice. Lo que la regla no dice (el peaje vigente, el interior, otra zona) decí que lo confirmamos y terminá con [CONSULTA:cotizar envío y total]. No sumes totales con envío.';
 
     /** Encabezado fijo del bloque que el sistema agrega con la regla de venta. */
     private const SALES_RULE_BLOCK_HEADER = 'Nuestra regla de venta:';
@@ -1679,7 +1699,7 @@ RULE;
      *
      * @return array{body: string, bar_code: string, follow_up: string, follow_up_note: string}
      */
-    private function agregar_regla_de_envio(array $resultado, WhatsappBotConfig $config, $history, bool $modelo_marco_envio = false): array
+    private function agregar_regla_de_envio(array $resultado, WhatsappBotConfig $config, $history, bool $modelo_marco_envio = false, $chat = null): array
     {
         $regla = $this->shipping_rule_text($config);
 
@@ -1698,9 +1718,35 @@ RULE;
 
         $bloque = self::SHIPPING_RULE_BLOCK_HEADER . "\n" . $regla;
 
-        // Los últimos mensajes salientes del historial: ¿ya llevaban el bloque?
+        // J8 (asistente-diario-20261209): la regla no se repite aunque el dueño la haya editado entre mensajes (ver el método).
+        if ($this->el_bloque_ya_salio_en_el_chat(self::SHIPPING_RULE_BLOCK_HEADER, $bloque, self::SHIPPING_RULE_BLOCK_LOOKBACK, $history, $chat)) {
+            return $resultado;
+        }
+
+        $resultado['body'] = trim($resultado['body']) === '' ? $bloque : rtrim($resultado['body']) . "\n\n" . $bloque;
+
+        return $resultado;
+    }
+
+    /**
+     * J8 (asistente-diario-20261209). ¿Ya recibió el cliente el bloque de la regla («Nuestra regla de envío:» o «Nuestra regla de venta:»)?
+     * Sí si (1) el bloque de hoy está en los últimos salientes (como siempre), o (2) en cualquier punto del chat hay un saliente con el
+     * MISMO encabezado y otro texto: una versión anterior de la regla que el dueño editó después. Truvari (chat 77): el dueño editó la regla
+     * entre mensajes, la comparación era sólo por el texto de hoy y el bloque salió cuatro veces.
+     *
+     * @param string $encabezado El encabezado fijo del bloque.
+     * @param string $bloque El bloque de HOY (encabezado y regla actual).
+     * @param int $ventana Cuántos salientes recientes se miran para el bloque idéntico.
+     * @param \Illuminate\Support\Collection<int, WhatsappChatMessage> $history Historial del turno (sirve cuando el chat no está guardado).
+     * @param WhatsappChat|null $chat El chat del turno.
+     *
+     * @return bool
+     */
+    private function el_bloque_ya_salio_en_el_chat(string $encabezado, string $bloque, int $ventana, $history, $chat = null): bool
+    {
+        // (1) El bloque de HOY (idéntico) dentro de los últimos mensajes salientes: lo de siempre (tests 46 y 49).
         $vistos = 0;
-        for ($index = $history->count() - 1; $index >= 0 && $vistos < self::SHIPPING_RULE_BLOCK_LOOKBACK; $index--) {
+        for ($index = $history->count() - 1; $index >= 0 && $vistos < $ventana; $index--) {
             $message = $history->get($index);
 
             if ($message->direction !== 'out') {
@@ -1709,13 +1755,27 @@ RULE;
 
             $vistos++;
             if (strpos((string) $message->body, $bloque) !== false) {
-                return $resultado;
+                return true;
             }
         }
 
-        $resultado['body'] = trim($resultado['body']) === '' ? $bloque : rtrim($resultado['body']) . "\n\n" . $bloque;
+        // (2) Una versión ANTERIOR de la regla (el encabezado con otro texto) en cualquier punto del chat: el dueño la editó y el cliente ya
+        // la recibió una vez. Sin esto el bloque salió cuatro veces en el chat 77 de Truvari.
+        if ($chat instanceof WhatsappChat && $chat->exists) {
 
-        return $resultado;
+            $con_encabezado = WhatsappChatMessage::where('whatsapp_chat_id', (int) $chat->id)
+                ->where('direction', 'out')
+                ->where('body', 'like', '%' . $encabezado . '%')
+                ->pluck('body');
+
+            foreach ($con_encabezado as $cuerpo) {
+                if (strpos((string) $cuerpo, $bloque) === false) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -1776,7 +1836,7 @@ RULE;
      *
      * @return array{body: string, bar_code: string, follow_up: string, follow_up_note: string}
      */
-    private function agregar_regla_de_venta(array $resultado, WhatsappBotConfig $config, $history, bool $modelo_marco_venta, bool $hubo_otra_marca): array
+    private function agregar_regla_de_venta(array $resultado, WhatsappBotConfig $config, $history, bool $modelo_marco_venta, bool $hubo_otra_marca, $chat = null): array
     {
         $regla = $this->sales_rule_text($config);
 
@@ -1786,22 +1846,8 @@ RULE;
 
         $bloque = self::SALES_RULE_BLOCK_HEADER . "\n" . $regla;
 
-        // ¿El bloque ya salió en los últimos mensajes salientes del chat?
-        $ya_salio = false;
-        $vistos   = 0;
-        for ($index = $history->count() - 1; $index >= 0 && $vistos < self::SALES_RULE_BLOCK_LOOKBACK; $index--) {
-            $message = $history->get($index);
-
-            if ($message->direction !== 'out') {
-                continue;
-            }
-
-            $vistos++;
-            if (strpos((string) $message->body, $bloque) !== false) {
-                $ya_salio = true;
-                break;
-            }
-        }
+        // J8: ¿el bloque ya salió alguna vez en este chat (con la regla de hoy o con una anterior)?
+        $ya_salio = $this->el_bloque_ya_salio_en_el_chat(self::SALES_RULE_BLOCK_HEADER, $bloque, self::SALES_RULE_BLOCK_LOOKBACK, $history, $chat);
 
         $cuerpo_vacio = trim($resultado['body']) === '';
 
