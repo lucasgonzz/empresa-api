@@ -43,6 +43,34 @@ class ArticleDescriptionAiService
     ];
 
     /**
+     * Frases que describen el MECANISMO, la forma o el funcionamiento del producto (como se ajusta, como se conecta,
+     * que tipo de boca tiene). Medido con DeepSeek el 9/12/2026: una llave combinada «de acero cromo vanadio, 10 mm»
+     * salio descripta como «llave de tubo» en 2 de 3 corridas; no hay cifra ni material de RASGOS_QUE_NO_SE_INVENTAN
+     * que el verificador viera, y el comprador reclama igual. Si la descripcion nombra una de estas frases y la
+     * evidencia no, la IA la invento.
+     *
+     * Lista deliberadamente CORTA y de frases (no de palabras sueltas): cada entrada es una expresion regular que se
+     * compara sobre el texto normalizado (minuscula, sin tildes) con limites de palabra. Una palabra comun como
+     * «mandril» (todo taladro lo tiene y la evidencia suele decirlo) o «rosca» a secas no entran: darian descartes
+     * de descripciones fieles.
+     *
+     * @var array
+     */
+    const MECANISMOS_QUE_NO_SE_INVENTAN = [
+        'llave\\s+de\\s+tubo', 'llave\\s+de\\s+copa',
+        'boca\\s+(?:fija|abierta|combinada)', 'de\\s+boca',
+        'autoajustable', 'con\\s+llave', 'a\\s+rosca',
+    ];
+
+    /**
+     * Magnitudes electricas (potencia en W/kW, tension en V, amperaje en A) pegadas a una cifra, sobre texto
+     * normalizado. Si la evidencia trae una, «electrico/electrica» esta respaldado: un artefacto que declara «500 W»
+     * es electrico aunque nadie escriba la palabra (medido: un taladro correcto se descarto 3 de 3 por eso). El
+     * amperaje «A» pelado se acepta sólo si no es el «a» de un rango («de 5 a 10»).
+     */
+    const MAGNITUD_ELECTRICA = '/\\d(?:[.,]\\d+)?\\s?(?:kw|w|watts?|vatios?|volts?|voltios?|v|amperes?|amperios?|amp)\\b|\\d\\s?a\\b(?!\\s*\\d)/u';
+
+    /**
      * @var array<string, string> Unidades que se comparan junto con la cifra (forma escrita => forma canónica).
      * Sólo las de la lista: el resto de UNIDADES_DE_MEDIDA (a, hz, rpm...) sigue comparando el número solo, porque
      * giros como «de 5 a 10» no son una medida. Las comillas dobles son pulgadas.
@@ -255,6 +283,9 @@ class ArticleDescriptionAiService
 
         $this->cifras_con_unidad_en($evidencia, $cifras_con_unidad_de_la_evidencia, $cifras_sueltas_de_la_evidencia);
 
+        // ¿La evidencia declara potencia, tension o amperaje? Entonces «electrico» no es un invento.
+        $evidencia_es_electrica = (bool) preg_match(self::MAGNITUD_ELECTRICA, $evidencia);
+
         $no_respaldados = [];
 
         foreach ($sections as $section) {
@@ -297,8 +328,20 @@ class ArticleDescriptionAiService
             $texto_normalizado = $this->normalizar($texto);
 
             foreach (self::RASGOS_QUE_NO_SE_INVENTAN as $raiz) {
+                // «electrico» queda respaldado si la evidencia trae potencia, tension o amperaje (ver MAGNITUD_ELECTRICA).
+                if ($raiz === 'electric' && $evidencia_es_electrica) {
+                    continue;
+                }
+
                 if (preg_match('/\b'.$raiz.'\w*/u', $texto_normalizado, $palabra) && !preg_match('/\b'.$raiz.'\w*/u', $evidencia)) {
                     $no_respaldados[$palabra[0]] = $palabra[0];
+                }
+            }
+
+            // 3. Mecanismo, forma y funcionamiento: cada frase de la descripcion tiene que estar en la evidencia.
+            foreach (self::MECANISMOS_QUE_NO_SE_INVENTAN as $frase) {
+                if (preg_match('/\b'.$frase.'\b/u', $texto_normalizado, $encontrada) && !preg_match('/\b'.$frase.'\b/u', $evidencia)) {
+                    $no_respaldados[$encontrada[0]] = $encontrada[0];
                 }
             }
         }
@@ -533,6 +576,11 @@ class ArticleDescriptionAiService
             '     detalle se apoya en una sola fuente.',
             '   - "low": la evidencia es generica, ambigua, o describe una familia de productos mas',
             '     que este articulo puntual.',
+            '',
+            '6. No describas el mecanismo, la forma ni el funcionamiento del producto (como se',
+            '   ajusta, como se conecta, que tipo de boca, cabezal o encastre tiene, como se usa)',
+            '   si la evidencia no lo dice. Un nombre como "llave combinada" no autoriza a explicar',
+            '   como es la llave: describis lo que la evidencia afirma y nada mas.',
             '',
             'FORMATO DE SALIDA:',
             'Respondes UNICAMENTE con un objeto JSON valido, sin texto antes ni despues, sin',
