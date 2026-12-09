@@ -2995,7 +2995,7 @@ class SembrarDatosDePrueba extends Command
      *
      * Desde la semilla de datos de demo SÍ borra `movimiento_cajas` y `apertura_cajas` y deja
      * `cajas.saldo` en 0 (antes no: los controllers que usa `resetear()` reciben un
-     * `Request::create('/')` sin `compensar_caja`, así que nunca generan el movimiento de
+     * `Request::create('/', 'GET', ['compensar_caja' => 0])`, así que nunca generan el movimiento de
      * compensación, y los saldos quedaban inflados corrida tras corrida). Hacía falta igual por otro
      * motivo: con apertura diaria, dos corridas seguidas de `semilla:datos --reset` dejarían el doble
      * de aperturas colgadas de las mismas cajas.
@@ -3031,7 +3031,8 @@ class SembrarDatosDePrueba extends Command
         // Se borra TODO lo del dueño, sembrado o no: las marcas de la semilla dejan de tener sentido.
         SemillaRegistroHelper::olvidar($user_id);
 
-        $request = Request::create('/');
+        // Sin compensar caja a propósito: el reset borra después los movimientos de caja (y destroy() compensa por defecto).
+        $request = Request::create('/', 'GET', ['compensar_caja' => 0]);
         config(['app.suppress_delete_notifications' => true]);
 
         try {

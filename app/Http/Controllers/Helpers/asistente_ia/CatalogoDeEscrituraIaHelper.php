@@ -860,10 +860,10 @@ class CatalogoDeEscrituraIaHelper
             'solo_lectura'       => [],
             'claves_de_pantalla' => [],
             'ruta'               => ['name' => 'sale', 'params' => [], 'texto' => 'Ver en Ventas'],
-            'aviso_de_baja'      => 'Se anula la venta como desde la pantalla de Ventas: va a la papelera, vuelve al stock lo que descontó, se borra su movimiento de cuenta corriente (salvo que tenga nota de crédito de AFIP) y las comisiones del vendedor. La plata que entró en caja NO se compensa.',
+            'aviso_de_baja'      => 'Se anula la venta como desde la pantalla de Ventas: va a la papelera, vuelve al stock lo que descontó, se borra su movimiento de cuenta corriente (salvo que tenga nota de crédito de AFIP) y las comisiones del vendedor. La plata que la venta había ingresado en cada caja se descuenta con un movimiento «Eliminación de venta N°» (la caja tiene que estar abierta).',
             'aviso_de_alta'      => null,
             'extension'          => null,
-            'revisado'           => 'SaleController::destroy(Request, $id) → DeleteSaleHelper::eliminar_venta con candado: soft delete, regresar_stock() por el libro de movimientos, deleteCurrentAcountFromSale salvo nota de crédito AFIP, deleteSellerCommissionsFromSale, puntos revertidos. compensar_caja solo si el request lo manda en true (el genérico no lo manda). Desde el 5/10/2026 destroy() responde 422 sin tocar nada si la venta tiene algún AfipTicket (con o sin CAE) o está incluida en una consolidada con tickets (DeleteSaleHelper::motivo_por_el_que_no_se_puede_eliminar); el ejecutor lo muestra como rechazo con ese message.',
+            'revisado'           => 'SaleController::destroy(Request, $id) → DeleteSaleHelper::eliminar_venta con candado: soft delete, regresar_stock() por el libro de movimientos, deleteCurrentAcountFromSale salvo nota de crédito AFIP, deleteSellerCommissionsFromSale, puntos revertidos. destroy() compensa la caja por defecto (misión anular-venta-revierte-caja, 9/12/2026): sin `compensar_caja` en el request se compensa, así que el payload vacío del genérico saca de cada caja lo que la venta ingresó (SaleCajaReversionHelper); con una caja cerrada responde 422. Desde el 5/10/2026 destroy() responde 422 sin tocar nada si la venta tiene algún AfipTicket (con o sin CAE) o está incluida en una consolidada con tickets (DeleteSaleHelper::motivo_por_el_que_no_se_puede_eliminar); el ejecutor lo muestra como rechazo con ese message.',
         ],
     ];
 
