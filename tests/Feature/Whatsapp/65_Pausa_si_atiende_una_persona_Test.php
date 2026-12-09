@@ -45,7 +45,7 @@ class Test65_Pausa_si_atiende_una_persona_Test extends TestCase
     {
         parent::setUp();
 
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         config(['services.openai.api_key' => null]);
         config(['broadcasting.default' => 'null']);
 
@@ -74,8 +74,8 @@ class Test65_Pausa_si_atiende_una_persona_Test extends TestCase
 
         Http::fake([
             'api.openai.com/*'    => Http::response(['data' => [['embedding' => [1.0, 0.0, 0.0]]]], 200),
-            'api.anthropic.com/*' => Http::response([
-                'model'   => 'claude-de-prueba',
+            'api.deepseek.com/*' => Http::response([
+                'model'   => 'deepseek-de-prueba',
                 'content' => [['type' => 'text', 'text' => 'Sí, tenemos. ¿Cuántas querés?']],
                 'usage'   => ['input_tokens' => 100, 'output_tokens' => 20],
             ], 200),
@@ -118,7 +118,7 @@ class Test65_Pausa_si_atiende_una_persona_Test extends TestCase
      * Corre el job y dice si salió una respuesta de la IA y cuántas llamadas hubo al modelo.
      *
      * @param  WhatsappChat  $chat
-     * @return array{0: bool, 1: int}  [salió una respuesta de la IA, llamadas a Anthropic]
+     * @return array{0: bool, 1: int}  [salió una respuesta de la IA, llamadas al proveedor de IA]
      */
     protected function correr_job(WhatsappChat $chat)
     {
@@ -131,7 +131,7 @@ class Test65_Pausa_si_atiende_una_persona_Test extends TestCase
         $llamadas = 0;
 
         foreach (Http::recorded() as $par) {
-            if (strpos($par[0]->url(), 'api.anthropic.com') !== false) {
+            if (strpos($par[0]->url(), 'api.deepseek.com') !== false) {
                 $llamadas++;
             }
         }
