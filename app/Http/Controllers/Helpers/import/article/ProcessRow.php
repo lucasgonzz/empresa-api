@@ -30,6 +30,7 @@ use App\Models\Provider;
 use App\Models\SubCategory;
 use App\Models\UnidadMedida;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
@@ -2611,6 +2612,8 @@ class ProcessRow {
 
             // $cambios['variants_data'] = []; // 👈
 
+            $this->vaciar_minimo_general_si_corresponde($articulo_ya_creado, $cambios);
+
             $this->articulosParaActualizar[] = $cambios;
 
             // if (!empty($cambios) && $this->import_history_id && isset($articulo_ya_creado->id)) {
@@ -2622,6 +2625,32 @@ class ProcessRow {
         }
 
         // return $cambios;
+    }
+
+    /**
+     * Deja en blanco (NULL) el mínimo general (`articles.stock_min`) cuando get_modified_fields()
+     * lo pidió (celda vacía con la opción de blanco encendida: `$cambios['stock_min'] === null`).
+     *
+     * ActualizarBBDD arma su UPDATE en bloque descartando los valores null (así protege todas las
+     * columnas con celda vacía), por eso este NULL explícito no puede viajar por ahí: se escribe
+     * acá, una sola columna y un solo artículo, sin tocar updated_at. El diff `__diff__stock_min`
+     * queda en `$cambios` para el historial y el rollback.
+     *
+     * @param  \App\Models\Article $articulo_ya_creado  Artículo que se está actualizando.
+     * @param  array               $cambios             Cambios de la fila (salida de get_modified_fields()).
+     * @return void
+     */
+    protected function vaciar_minimo_general_si_corresponde($articulo_ya_creado, array $cambios)
+    {
+        if (!array_key_exists('stock_min', $cambios) || !is_null($cambios['stock_min'])) {
+            return;
+        }
+
+        DB::table('articles')->where('id', $articulo_ya_creado->id)->update(['stock_min' => null]);
+
+        // La copia en memoria (índice del import) queda al día para una fila repetida del mismo artículo.
+        $articulo_ya_creado->setAttribute('stock_min', null);
+        $articulo_ya_creado->syncOriginal();
     }
 
     /**
@@ -3401,6 +3430,19 @@ class ProcessRow {
             // Valor viejo normalizado
             $old = $this->normalize_value_for_comparison($existing->$key);
 
+            if (is_null($new) && $forzar_blanco && $key === 'stock_min') {
+                // Misión stock-minimo-alertas-e-import: el mínimo general vacío con la opción encendida queda
+                // en blanco (NULL), no en 0. Comparación estricta: un 0 existente también pasa a blanco.
+                if (is_null($existing->$key)) continue;
+
+                $modified[$key] = null;
+                $modified["__diff__{$key}"] = [
+                    'old' => $existing->$key,
+                    'new' => null,
+                ];
+                continue;
+            }
+
             if (is_null($new) && $forzar_blanco) {
                 // Campos numéricos pasan a 0; el resto (texto) queda en blanco (null).
                 $new = is_numeric($old) ? 0 : null;
@@ -3835,9 +3877,27 @@ class ProcessRow {
             if (!is_null($max_excel)) {
                 return true;
             }
-        }   
+
+            // Mínimo de la sucursal con celda vacía y la opción de blanco encendida: hay que vaciarlo.
+            if ($this->debe_vaciar_minimo_de_sucursal($column_min)) {
+                return true;
+            }
+        }
 
         return false;
+    }
+
+    /**
+     * Indica si el mínimo de una sucursal tiene que quedar en blanco: su columna está mapeada y
+     * tiene encendida la opción «dejar en blanco los valores cuya celda esté en blanco». El llamador
+     * ya comprobó que la celda viene vacía.
+     *
+     * @param  string $column_min  Clave de columna `min_<sucursal>` (minúsculas, espacios en `_`).
+     * @return bool
+     */
+    protected function debe_vaciar_minimo_de_sucursal($column_min)
+    {
+        return isset($this->columns[$column_min]) && $this->permite_valores_en_blanco($column_min);
     }
 
     private function obtener_stock_addresses($row, $articulo_ya_creado = null) {
@@ -3856,10 +3916,14 @@ class ProcessRow {
             $column_max = 'max_'.str_replace(' ', '_', strtolower($address->street));
             $max_excel = ImportHelper::getColumnValue($row, $column_max, $this->columns);
 
+            // Mínimo vacío con la opción de blanco encendida: se escribe NULL. Con la opción apagada se conserva.
+            $limpiar_min = is_null($min_excel) && $this->debe_vaciar_minimo_de_sucursal($column_min);
+
             if (
                 !is_null($amount_excel)
                 || !is_null($min_excel)
                 || !is_null($max_excel)
+                || $limpiar_min
             ) {
 
                 $this->log('Hay info en la columna '.$address->street);
@@ -3873,6 +3937,7 @@ class ProcessRow {
                     'address_id'    => $address->id,
                     'stock_min'     => $min_excel_parsed,
                     'stock_max'     => $max_excel_parsed,
+                    'limpiar_min'   => $limpiar_min,
                     'amount'        => null,
                 ];
 
@@ -5693,8 +5758,11 @@ class ProcessRow {
                 $diff_amount = $old_amount !== $new_amount;
             }
 
-            $diff_min = $old_min !== $new_min;
-            $diff_max = $old_max !== $new_max;
+            // Mínimo vacío: con la opción encendida se vacía (diff si tenía valor); con la apagada se conserva (sin diff).
+            $limpiar_min = !empty($sa['limpiar_min']);
+            $diff_min = ($limpiar_min || !is_null($new_min)) && $old_min !== $new_min;
+            // El máximo sólo se escribe si trae valor o si el mínimo trae valor (ver StockEnLote).
+            $diff_max = (!is_null($new_max) || !is_null($new_min)) && $old_max !== $new_max;
 
             // $this->log('');
             // $this->log('');
@@ -5735,6 +5803,7 @@ class ProcessRow {
                 'amount'     => $stock_a_agregar,
                 'stock_min'  => $new_min,
                 'stock_max'  => $new_max,
+                'limpiar_min' => $limpiar_min,
             ];
 
             // Si hay diffs, agregamos las claves separadas
