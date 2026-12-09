@@ -268,6 +268,12 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
     // (reemplaza el envío de todos los artículos dentro del JSON del reporte principal).
     Route::get('inventory-performance/articles-stock-minimo', 'InventoryPerformanceController@articles_stock_minimo');
 
+    // Edición en línea desde la solapa de stock mínimo (misión stock-minimo-alertas-e-import): apagar o
+    // prender «Avisar» y cambiar el mínimo que la alerta usa. Aditivo: una SPA vieja no la llama, y una
+    // SPA nueva contra una API vieja recibe 404 y lo muestra sin romper la pantalla.
+    Route::put('inventory-performance/articles-stock-minimo/{article}', 'InventoryPerformanceController@update_stock_minimo_alerta')
+        ->where('article', '[0-9]{1,18}');
+
     // Contadores de estado de los embeddings del catálogo (whatsapp-dashboard, misión
     // embeddings-estado-whatsapp-dashboard, 15/9/2026): sin generar, pendiente y generándose.
     // Sólo lectura, nunca encola nada.
@@ -421,6 +427,13 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
     });
 
     Route::resource('article', 'ArticleController')->except(['index'])->middleware('recursos.articulos');
+
+    // Preferencia opcional «alertar stock mínimo» de la ficha (misión stock-minimo-alertas-e-import): el
+    // middleware se suma SÓLO a article.store y article.update, después del anterior. Las rutas, sus
+    // nombres, verbos y el ArticleController quedan como estaban. Sin la clave en el request no hace nada.
+    foreach (['article.store', 'article.update'] as $nombre_de_ruta_de_ficha) {
+        Route::getRoutes()->getByName($nombre_de_ruta_de_ficha)->middleware(\App\Http\Middleware\ApplyArticleStockMinimoPreference::class);
+    }
     Route::get('article/index/from-status', 'ArticleController@index');
     Route::get('article/index/eliminados', 'ArticleController@index_deleted');
     Route::get('/article/deleted-models/{last_updated}', 'ArticleController@deletedModels');

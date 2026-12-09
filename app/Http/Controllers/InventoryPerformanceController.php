@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Exports\ArticleStockMinimoExport;
 use App\Http\Controllers\Helpers\inventoryPerformance\InventoryPerformanceHelper;
 use App\Models\Article;
+use App\Http\Controllers\Helpers\inventoryPerformance\StockMinimoAlertaHelper;
 use App\Http\Controllers\Helpers\inventoryPerformance\StockMinimoConsulta;
 use App\Models\InventoryPerformance;
 use Carbon\Carbon;
@@ -128,14 +129,24 @@ class InventoryPerformanceController extends Controller
         $consulta = new StockMinimoConsulta($request->user(), $this->userId(), $request);
         $inventory_performance = $consulta->reporte();
 
+        // per_page configurable por el frontend, con tope de 200 para evitar que alguien
+        // pida todo el listado de una sola vez desde la query string.
+        $per_page = $request->filled('per_page') ? min((int) $request->per_page, 200) : 25;
+
+        // «Ver los que no avisan»: sólo este listado lo admite. Se lee en vivo de los artículos (el
+        // reporte no los tiene), no depende de que haya un reporte, y el resumen (chips) sigue siendo
+        // el normal. El Excel y la campana no leen este parámetro.
+        if ($request->boolean('solo_apagados')) {
+
+            $consulta->solo_apagados = true;
+
+            return response()->json(['models' => $consulta->paginar_apagados($per_page), 'scope' => $consulta->metadata(), 'summary' => $consulta->resumen($inventory_performance)], 200);
+        }
+
         if (is_null($inventory_performance)) {
 
             return response()->json(['models' => [], 'scope' => $consulta->metadata(), 'summary' => $consulta->resumen(null)], 200);
         }
-
-        // per_page configurable por el frontend, con tope de 200 para evitar que alguien
-        // pida todo el listado de una sola vez desde la query string.
-        $per_page = $request->filled('per_page') ? min((int) $request->per_page, 200) : 25;
 
         // Columnas del artículo excluyendo 'embedding' (vector de 1536 floats que no
         // aporta nada acá), prefijadas con 'articles.' porque esta consulta hace join
@@ -161,5 +172,29 @@ class InventoryPerformanceController extends Controller
         $models->getCollection()->transform(function ($article) use ($consulta) { return $consulta->preparar_fila($article); });
 
         return response()->json(['models' => $models, 'scope' => $consulta->metadata(), 'summary' => $consulta->resumen($inventory_performance)], 200);
+    }
+
+    /**
+     * PUT inventory-performance/articles-stock-minimo/{article}: edición en línea desde la solapa de
+     * stock mínimo. Cambia «Avisar» (`alertar_stock_minimo`) y/o el stock mínimo que la alerta usa
+     * (`stock_min` + `address_id`: null = mínimo general, número = el de esa sucursal). Todos los datos
+     * son opcionales; ausente = no se toca. La autorización, la escritura atómica y el parche del
+     * reporte (sin recalcular el catálogo) viven en StockMinimoAlertaHelper.
+     *
+     * @param  Request     $request
+     * @param  int|string  $article  Id del artículo (ruta).
+     * @return \Illuminate\Http\JsonResponse { model, en_alerta }
+     */
+    function update_stock_minimo_alerta(Request $request, $article) {
+
+        $resultado = StockMinimoAlertaHelper::cambiar($request->user(), $this->userId(), $article, $request);
+
+        // Un acotado a su sucursal recibe la forma segura de fila (stock y mínimo de SU sucursal, sin
+        // relaciones ni depósitos de otras): nunca el fullModel con el stock global.
+        $model = $resultado['restringido']
+            ? StockMinimoAlertaHelper::fila_segura($resultado['article_id'], $resultado['address_propio'])
+            : $this->fullModel('Article', $resultado['article_id']);
+
+        return response()->json(['model' => $model, 'en_alerta' => $resultado['en_alerta']], 200);
     }
 }

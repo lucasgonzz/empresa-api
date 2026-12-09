@@ -34,6 +34,13 @@ use Illuminate\Support\Facades\Schema;
 class ActualizarBBDD {
 
     /**
+     * Columnas de `articles` a las que el UPDATE en bloque de existentes les escribe un null explícito
+     * (borrado pedido por la celda en blanco con la opción de blanco encendida). El resto de las columnas
+     * descarta los nulos: una celda vacía no pisa el valor.
+     */
+    const COLUMNAS_QUE_ACEPTAN_NULL = ['stock_min'];
+
+    /**
      * @param array       $articulos_para_crear_CACHE
      * @param array       $articulos_para_actualizar_CACHE
      * @param mixed       $user
@@ -412,15 +419,15 @@ class ActualizarBBDD {
                             /* Excluir campos internos de tracking (prefijo __): __bar_code, __diff__X, etc. */
                             || strncmp($column, '__', 2) === 0
 
-                            || is_null($value)
+                            || (is_null($value) && !in_array($column, self::COLUMNAS_QUE_ACEPTAN_NULL, true))
                             || $value === ''
                         ) continue;
 
-                        // El `continue` de arriba ya descartó los nulos, así que acá $value nunca
-                        // lo es. (El ternario que contemplaba NULL era un resto del sentinela con el
-                        // que la misión `costo-bruto-por-condicion-fiscal` intentó, y descartó,
-                        // limpiar una columna desde el import.)
-                        $quotedValue = DB::getPdo()->quote($value);
+                        // Los nulos de las demás columnas ya se descartaron arriba (una celda vacía no pisa nada).
+                        // Sólo las de COLUMNAS_QUE_ACEPTAN_NULL llegan acá con null: es un borrado explícito.
+                        // (El sentinela con el que la misión `costo-bruto-por-condicion-fiscal` intentó limpiar
+                        // una columna desde el import se descartó.)
+                        $quotedValue = is_null($value) ? 'NULL' : DB::getPdo()->quote($value);
 
                         if (!isset($casesByColumn[$column])) {
                             $casesByColumn[$column] = "`$column` = CASE `id`";
@@ -1360,7 +1367,10 @@ class ActualizarBBDD {
                 if (!empty($article_cache['stock_global'])) {
                     // $this->log('Set stock global de '.$article_model->name);
                     $this->guardar_stock_movement_global($article_model, $article_cache['stock_global']);
-                } else {
+                }
+
+                // Puede venir además del global (stock_actual con el mínimo de una sucursal a vaciar): los dos van.
+                if (!empty($article_cache['stock_addresses'])) {
                     // $this->log('Act stock por direcciones de '.$article_model->name);
                     $this->guardar_stock_movement_addresses($article_model, $article_cache['stock_addresses']);
                 }
@@ -1411,7 +1421,10 @@ class ActualizarBBDD {
                     if (!is_null($amount) && (float)$amount != 0.0) {
                         $this->guardar_stock_movement_global($article, $amount, $target_stock);
                     }
-                } else {
+                }
+
+                // Puede venir además del global (stock_actual con el mínimo de una sucursal a vaciar): los dos van.
+                if (!empty($article_cache['stock_addresses'])) {
                     $this->log('Act stock por direcciones de '.$article->name);
                     $this->guardar_stock_movement_addresses($article, $article_cache['stock_addresses']);
                 }
@@ -2532,6 +2545,12 @@ class ActualizarBBDD {
 
                 // Claves posteriores pisan las anteriores (última fila gana)
                 $by_id[$id] = array_merge($by_id[$id], $row);
+
+                // Un stock_min explícito sin diff (NULL o el valor original después de un blanco) vuelve al valor
+                // original: el diff de una fila anterior (NULL → número, o número → NULL) quedaría falso, así que se descarta.
+                if (array_key_exists('stock_min', $row) && !array_key_exists('__diff__stock_min', $row)) {
+                    unset($by_id[$id]['__diff__stock_min']);
+                }
             }
         }
 
