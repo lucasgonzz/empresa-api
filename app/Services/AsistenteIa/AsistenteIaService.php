@@ -3997,10 +3997,11 @@ VENTA_CONFIRMA;
   que falte: si es al contado —con qué método de pago y a qué caja— o si va a la cuenta
   corriente del cliente. Sin cliente la venta es siempre de contado. No supongas el
   método ni la caja: la herramienta te devuelve los nombres para ofrecerlos.
-- Un descuento en la venta tiene que ser uno de los descuentos que el comercio tiene
-  cargados: mandá el porcentaje en descuento_porcentaje y, si la herramienta te dice que
-  no hay uno con ese porcentaje, ofrecé los que sí hay. No armes el descuento bajando el
-  precio a mano.
+- Un descuento en la venta: mandá el porcentaje en descuento_porcentaje, o el total que acordó con el cliente
+  («dejalo en 639.000») en total_final, uno u otro. Si hay un descuento cargado con ese porcentaje se usa;
+  si no, el sistema lo aplica como «Descuento acordado» y la tarjeta muestra el porcentaje y el total antes
+  del sí. Nunca mandes a la persona a cargar el descuento en Vender > Descuentos. No armes el descuento
+  bajando el precio a mano.
 {$regla_de_la_venta}
 - Si la tarjeta avisa que el stock queda en negativo, decíselo a la persona antes de que
   confirme: la venta se puede hacer igual, pero tiene que saberlo.
