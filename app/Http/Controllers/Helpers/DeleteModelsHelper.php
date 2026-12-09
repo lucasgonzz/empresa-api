@@ -32,7 +32,8 @@ class DeleteModelsHelper
         // venta-facturada-no-se-borra, 5/10/2026): SaleController::destroy() la frena con 422. Sin
         // esto la masiva la devolvía en `deleted_models` y el listado la sacaba de pantalla aunque
         // seguía viva. Los otros 4xx de ese destroy() no llegan por acá: el 404 lo evita el find()
-        // de process_delete() y el 422 de cajas cerradas exige compensar_caja, que la masiva no manda.
+        // de process_delete() y el 422 de cajas cerradas (desde el 9/12/2026 destroy() compensa por defecto, así que
+        // la masiva también lo puede recibir si la venta movió una caja cerrada; el rechazo se informa como las demás).
         'sale',
         // Orden de producción cuya venta está facturada (misión orden-produccion-baja-de-venta,
         // 5/10/2026): OrderProductionController::destroy() la frena con 422 sin tocar nada. Llega
@@ -246,10 +247,10 @@ class DeleteModelsHelper
                      * aparte el borrado masivo de ventas moria con un TypeError y devolvia 500 sin
                      * borrar nada --medido el 31/8/2026 con el circuito e2e de ventas--.
                      *
-                     * El Request va VACIO a proposito: `compensar_caja` queda en false, que es lo
-                     * unico que promete el texto del confirm del listado ("Se repondran los
-                     * articulos"). El borrado de UNA venta entra por otro lado --el modal de la
-                     * venta, con el checkbox de compensar caja-- y ahi por defecto SI la compensa.
+                     * El Request va VACIO a proposito. Desde el 9/12/2026 (mision
+                     * anular-venta-revierte-caja) destroy() compensa la caja POR DEFECTO cuando el
+                     * request no trae `compensar_caja`: la venta que movio plata en una caja la
+                     * saca de ella, y si no movio nada el compensar es un no-op.
                      */
                     $respuesta = $controller->destroy(new Request(), $model->id);
                 } else {

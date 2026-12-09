@@ -3,8 +3,10 @@
 namespace App\Http\Controllers\AdminSync;
 
 use App\Http\Controllers\Controller;
+use App\Http\Controllers\Helpers\AdminSyncSettingHelper;
 use App\Http\Controllers\Helpers\asistente_ia\AsistenteCanalHelper;
 use App\Http\Controllers\Helpers\asistente_ia\TopeDeTokensHelper;
+use App\Services\ImageSearch\ImageSearchProviderFactory;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -45,6 +47,17 @@ use Illuminate\Validation\ValidationException;
  * guarda igual, porque un 500 dejaría al cliente sin su plan por algo que se arregla solo. Con la
  * migración corrida, `ia:sincronizar-precios` del admin vuelve a mandarlas.
  *
+ * 🔴 `serper_usd_por_consulta` Y `serper_api_key_comerciocity` SON LA SÉPTIMA Y LA OCTAVA, TAMBIÉN OPCIONALES (misión
+ * serper-cobro-por-negocio, 9/12/2026): cuánto vale en dólares cada consulta de Serper (se suma al gasto del mes que
+ * mide el tope del paquete) y la clave de Serper de ComercioCity que respalda a los negocios que no tienen una propia.
+ * Son de la INSTANCIA y no del dueño, así que se guardan en `admin_sync_settings` (AdminSyncSettingHelper) y no en
+ * `users`: la tienda comparte esa tabla y no ocultaría una columna con ese nombre. Mismo trato que las anteriores: un
+ * admin viejo no las manda y no se toca nada (por eso `has()`); null las borra. El precio fuera de rango es un 422
+ * (como los topes); la clave NO se valida con una regla porque un 422 por ella dejaría al cliente sin su plan: se
+ * filtra y, si no tiene forma de clave, se ignora con un warning sin el valor y queda la anterior. Y si la tabla
+ * todavía no existe (el deploy sube los archivos antes de migrar) el plan se guarda igual. La respuesta nunca trae
+ * la clave.
+ *
  * 🔴 Y NO VUELVEN A SALIR: el dueño no ve dólares ni precios (`$hidden` de User, TopeDeTokensHelper).
  *
  * Idempotente: pushear el mismo plan dos veces deja el dueño igual. Un tope 0 o null se guarda como
@@ -80,6 +93,8 @@ class PlanIaController extends Controller
             /* El máximo es el de decimal(10,2): más grande, la base rechaza el UPDATE con un 500. */
             'tope_gasto_usd_mensual'     => 'nullable|numeric|min:0|max:99999999.99',
             'precios_ia'                 => 'nullable|array',
+            /* Dólares por consulta de Serper: de 0 (no suma) a 1 (un techo que ningún precio real alcanza). */
+            'serper_usd_por_consulta'    => 'nullable|numeric|min:0|max:1',
         ]);
 
         /* Se valida antes de tocar al dueño: un 422 tiene que dejar el plan como estaba. */
@@ -118,7 +133,63 @@ class PlanIaController extends Controller
 
         $dueno->save();
 
+        /* El plan ya está guardado: lo de Serper no puede tumbarlo (ver el 🔴 del docblock). */
+        $this->guardar_ajustes_de_serper($request);
+
         return response()->json(['ok' => true], 200);
+    }
+
+    /**
+     * Guarda en `admin_sync_settings` el precio por consulta y la clave de respaldo de Serper, cada uno solo si vino.
+     *
+     * Va en try/catch: un error de base se registra SIN `$e->getMessage()` (el SQL de un QueryException trae los
+     * valores, y uno es un secreto) y el plan queda guardado igual.
+     *
+     * @param  Request  $request
+     * @return void
+     */
+    protected function guardar_ajustes_de_serper(Request $request)
+    {
+        try {
+
+            if ($request->has('serper_usd_por_consulta')) {
+
+                $precio = $request->input('serper_usd_por_consulta');
+
+                /* Mayor que cero es el precio; 0 o null es «Serper no suma»: se borra la fila. */
+                AdminSyncSettingHelper::put(
+                    AdminSyncSettingHelper::SERPER_USD_POR_CONSULTA,
+                    (! is_null($precio) && (float) $precio > 0) ? (string) (float) $precio : null
+                );
+            }
+
+            if ($request->has('serper_api_key_comerciocity')) {
+
+                $valor = $request->input('serper_api_key_comerciocity');
+
+                if (is_null($valor) || (is_string($valor) && trim($valor) === '')) {
+
+                    /* null o vacío: se quita el respaldo. */
+                    AdminSyncSettingHelper::put(AdminSyncSettingHelper::SERPER_API_KEY_COMERCIOCITY, null);
+
+                } else {
+
+                    /* Recorta y descarta lo que no tiene forma de clave (avisa sin el valor): si no sirve, la anterior sigue. */
+                    $clave = ImageSearchProviderFactory::clave_serper_del_payload(['serper_api_key' => $valor]);
+
+                    if (! is_null($clave)) {
+
+                        AdminSyncSettingHelper::put(AdminSyncSettingHelper::SERPER_API_KEY_COMERCIOCITY, $clave);
+                    }
+                }
+            }
+
+        } catch (\Throwable $e) {
+
+            Log::warning('PlanIaController: no se pudieron guardar los ajustes de Serper del plan, el plan se guardó igual.', [
+                'error' => get_class($e),
+            ]);
+        }
     }
 
     /**

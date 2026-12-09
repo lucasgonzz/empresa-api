@@ -162,6 +162,13 @@ class PdfColumnProfile extends Model
          */
         'bold_columns' => 'array',
         /**
+         * Lista de precios fija del diseño de "Lista de artículos" (misión pdf-articulos-listas-cc,
+         * 9/12/2026): id de `price_types` del dueño. NULL (o columna sin migrar todavía) = el diseño
+         * de siempre, sin lista. Solo tiene efecto con model_name 'article'; se normaliza con
+         * ArticleTablePdfPriceTypeHelper::normalize_price_type_id() y se lee con fixed_price_type().
+         */
+        'price_type_id' => 'integer',
+        /**
          * Alto de la hoja en mm. Solo lo usa el PDF con page_layout; null = 297 (A4).
          */
         'paper_height_mm' => 'integer',

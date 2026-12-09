@@ -142,7 +142,7 @@ class CatalogoDeCamposPdf
      * (`value_resolver` del catálogo de columnas, PdfColumnService::default_options()): nombre,
      * cantidad, precio y subtotal.
      *
-     * @param string $model_name 'sale' | 'budget' | 'order'
+     * @param string $model_name 'sale' | 'budget' | 'order' | 'article' (modo catálogo)
      * @return array<int, string>
      */
     public static function columnas_sugeridas($model_name)
@@ -155,7 +155,42 @@ class CatalogoDeCamposPdf
             return ['document_item_name', 'document_item_amount', 'document_item_price', 'document_item_subtotal'];
         }
 
+        /** Diseño de "Lista de artículos" en modo catálogo (misión pdf-articulos-listas-cc). */
+        if ($model_name === 'article') {
+            return ['article_first_image', 'article_name', 'article_final_price'];
+        }
+
         return [];
+    }
+
+    /**
+     * Catálogo del diseñador de PDF en MODO CATÁLOGO: un diseño de "Lista de artículos" se arma con
+     * el mismo diseñador de los remitos pero solo con la tabla de columnas (sin cajas, sin campos,
+     * sin bloques fijos ni formatos de hoja). Misión pdf-articulos-listas-cc.
+     *
+     * Tiene la misma forma que la respuesta de siempre de `page_layout_catalog`, más `es_catalogo`
+     * en true para que la SPA active el modo.
+     *
+     * @param array $limites Límites del diseñador (PdfColumnProfileController::page_layout_limits()).
+     * @return array<string, mixed>
+     */
+    public static function catalogo_de_tabla_de_articulos(array $limites)
+    {
+        return [
+            'model_name'            => 'article',
+            'es_fiscal'             => false,
+            'categorias'            => [],
+            'campos'                => [],
+            'fijos'                 => [],
+            'formatos_de_hoja'      => [],
+            'limites'               => $limites,
+            'diseno_derivado'       => null,
+            'comprobante_de_prueba' => null,
+            'es_ticket'             => false,
+            'grilla_de_tabla'       => self::GRILLA_DE_TABLA,
+            'columnas_sugeridas'    => self::columnas_sugeridas('article'),
+            'es_catalogo'           => true,
+        ];
     }
 
     /**

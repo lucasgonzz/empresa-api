@@ -475,7 +475,8 @@ class SemillaRegistroHelper
         Auth::shouldUse('web');
         DeleteModelsHelper::setup_auth_context($owner_id);
 
-        $request = Request::create('/');
+        // Sin compensar caja a propósito: el reset borra después los movimientos de caja (y destroy() compensa por defecto).
+        $request = Request::create('/', 'GET', ['compensar_caja' => 0]);
         config(['app.suppress_delete_notifications' => true]);
 
         try {

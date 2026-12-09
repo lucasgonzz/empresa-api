@@ -2,7 +2,9 @@
 
 namespace App\Http\Controllers\Helpers\asistente_ia;
 
+use App\Http\Controllers\Helpers\AdminSyncSettingHelper;
 use App\Models\AiTokenUsage;
+use App\Services\ProductFacts\SerperUsageService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -234,8 +236,13 @@ class TopeDeTokensHelper
      * agrupa `ai_token_usages` por modelo y multiplica las cuatro puntas.
      *
      * Suma TODOS los procesos, igual que tokens_del_mes() y por la misma razón (ver el docblock de la
-     * clase): el chat, las fotos, el escaneo de facturas, las importaciones. Las búsquedas de imágenes no
-     * van por tokens y no están en esta tabla.
+     * clase): el chat, las fotos, el escaneo de facturas, las importaciones.
+     *
+     * 🔴 Y DESDE LA MISIÓN serper-cobro-por-negocio (9/12/2026) TAMBIÉN LAS BÚSQUEDAS DE SERPER: las consultas
+     * cobradas del mes (SerperUsageService::consultas_cobradas()) por el precio por consulta que empujó el admin
+     * (AdminSyncSettingHelper::serper_usd_por_consulta()). Así Serper consume el mismo paquete que los tokens y el
+     * mismo tope lo corta. Sin precio guardado (un admin viejo nunca lo mandó) no se suma nada: el gasto es el de
+     * los tokens, como antes.
      *
      * La consulta va por el índice (user_id, created_at) de ai_token_usages: un dueño, un mes, y agrupa en
      * la base y no en PHP. No se cachea: un corte con un número viejo deja pasar lo que ya no debe.
@@ -275,6 +282,14 @@ class TopeDeTokensHelper
 
         foreach ($filas as $fila) {
             $gasto += self::costo_de_la_fila($fila, $precios);
+        }
+
+        /* Las búsquedas de Serper del mes, a razón del precio por consulta del admin (si lo mandó). */
+        $usd_por_consulta = AdminSyncSettingHelper::serper_usd_por_consulta();
+
+        if (! is_null($usd_por_consulta)) {
+
+            $gasto += SerperUsageService::consultas_cobradas($owner_id, Carbon::now()->startOfMonth(), Carbon::now()->endOfMonth()) * $usd_por_consulta;
         }
 
         return round($gasto, 6);
