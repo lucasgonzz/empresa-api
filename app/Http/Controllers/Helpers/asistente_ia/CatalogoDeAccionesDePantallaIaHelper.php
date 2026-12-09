@@ -303,6 +303,8 @@ class CatalogoDeAccionesDePantallaIaHelper
         '#^PUT api/article/change-provider$#'                            => 'cambia el proveedor del artículo y rearma sus descuentos: no se deshace con un clic',
         '#article-description-ai/batch-generate#'                        => 'genera descripciones con IA para muchos artículos de un saque: consume cuota y no se deshace',
         '#inventory-performance/generate#'                               => 'genera el informe de inventario de todo el catálogo: es un proceso pesado',
+        // J4 (asistente-diario-20261209): armar una promo de vinoteca descuenta del stock cada botella que trae, y en «directo» correría sola.
+        '#^POST api/promocion-vinoteca$#'                                => 'descuenta del stock de cada artículo las botellas que arma la promo',
     ];
 
     /**
@@ -896,6 +898,11 @@ class CatalogoDeAccionesDePantallaIaHelper
                     'siempre_confirma'    => !is_null($motivo_confirmacion),
                     'motivo_confirmacion' => $motivo_confirmacion,
                 ];
+                if ($accion === AltaPromocionVinotecaIaHelper::ACCION) {
+                    // J4 (asistente-diario-20261209): el alta de una promo de vinoteca tiene su cuerpo propio, el módulo y las indicaciones.
+                    $catalogo[$clave]['extension'] = AltaPromocionVinotecaIaHelper::EXTENSION;
+                    $catalogo[$clave]['indicaciones'] = 'Alta de una promo de vinoteca (un mix de botellas a un precio). Cuerpo: name, final_price (el precio de UNA promo), cantidad_de_promos (cuántas se arman ahora, default 1), articulos: [{id, unidades_por_promo}] (los ids salen de las consultas de artículos; las unidades son las de CADA promo) y, opcional, description y address_id. Al confirmar descuenta del stock de cada artículo las unidades_por_promo por la cantidad de promos (ej.: 2 Malbec por promo × 3 promos = 6 Malbec). Si falta el nombre, el precio o los artículos, preguntalos; nunca inventes ids ni cantidades.';
+                }
                 if ($accion === 'PromocionVinotecaController@update') {
                     $catalogo[$clave]['indicaciones'] = 'Edición parcial: enviá solamente los campos que el dueño pidió cambiar. cost es el costo POR PROMO (por mix), no el costo del lote ni de cada botella: no lo dividas por el stock remanente ni lo multipliques por botellas. Conservá costo, precio de venta y stock independientes. Identificá la promo por ID y nombre exactos; ante nombres parecidos pedí aclaración. No completes un formulario viejo ni cambies otras promos o costos históricos.';
                 }
@@ -1160,6 +1167,10 @@ class CatalogoDeAccionesDePantallaIaHelper
     {
         if (class_basename($clase) === 'PromocionVinotecaController' && $metodo_php === 'update') {
             return \App\Http\Controllers\Helpers\EdicionPromocionVinotecaHelper::CAMPOS;
+        }
+        // J4: el alta de una promo se escribe con el cuerpo del asistente (cantidad_de_promos y articulos), no con el del controlador.
+        if (class_basename($clase) === 'PromocionVinotecaController' && $metodo_php === 'store') {
+            return ['name', 'final_price', 'cantidad_de_promos', 'articulos', 'description', 'address_id'];
         }
         try {
 

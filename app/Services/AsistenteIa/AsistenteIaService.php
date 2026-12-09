@@ -3811,7 +3811,7 @@ VARIAS;
                  * combos» sin buscarlas.
                  */
                 if ($slug === PermisosIaHelper::EXTENCION_COMBOS && PermisosIaHelper::tiene_extencion($owner, 'vinoteca')) {
-                    $texto .= '; las promos de vinoteca, que el dueño puede llamar combos o promos, sí se consultan con consultar_datos, entidad promocion_vinoteca';
+                    $texto .= '; las promos de vinoteca, que el dueño puede llamar combos o promos, sí se consultan con consultar_datos, entidad promocion_vinoteca y sí se arman (ver la línea de promos de vinoteca)';
                 }
 
                 $apagados[] = $texto;
@@ -3831,12 +3831,23 @@ VARIAS;
             $apagados[] = \App\Http\Controllers\Helpers\asistente_ia\WhatsappDeClientesIaHelper::linea_para_el_prompt();
         }
 
-        if (! count($apagados)) {
+        /*
+         * Misión asistente-diario-20261209 (J4): Truvari pidió «armá una promoción Mix Alta Gama» y el asistente contestó que no podía:
+         * el prompt sólo decía que las promos «se consultan». Con la vinoteca prendida también se CREAN y se editan, con la acción de pantalla.
+         */
+        $linea_de_promos = '';
 
-            return '';
+        if (PermisosIaHelper::tiene_extencion($owner, 'vinoteca')) {
+
+            $linea_de_promos = "- 🔴 Promos de vinoteca (el dueño las llama promo, mix o combo): se CONSULTAN con consultar_datos (entidad promocion_vinoteca) y se CREAN o se EDITAN con proponer_accion_de_pantalla (POST api/promocion-vinoteca / PUT api/promocion-vinoteca/{promocion_vinoteca}; mirá las indicaciones de la ruta con que_acciones_de_pantalla_hay). Un pedido de «armá una promo / un mix / un combo» en una vinoteca es CREAR una promo de vinoteca: pedí lo que falte (nombre, precio, artículos con su cantidad por promo y cuántas promos armar) y proponela; al confirmar descuenta del stock las botellas que trae. Nunca contestes «no lo puedo armar».\n";
         }
 
-        return '- 🔴 Módulos que este negocio NO tiene: ' . implode('; ', $apagados) . '. Si te piden algo de '
+        if (! count($apagados)) {
+
+            return $linea_de_promos;
+        }
+
+        return $linea_de_promos . '- 🔴 Módulos que este negocio NO tiene: ' . implode('; ', $apagados) . '. Si te piden algo de '
             . "eso, decilo en la primera respuesta (se activa desde ComercioCity) y no lo ofrezcas ni lo prometas.\n";
     }
 
