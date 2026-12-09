@@ -644,7 +644,13 @@ class AvisosDeTurnosIaHelper
     const LARGO_DE_LA_CITA_AGRUPADA = 40;
 
     /** Las respuestas que dicen «no, no lo retomes» a un aviso de «¿Lo retomo?»: sólo si el mensaje es corto. */
-    const RESPUESTA_NEGATIVA = '/^\s*(?:no|nop|no,? gracias|dej[aá]lo|dej[aá]|no hace falta|no importa|ya est[aá])(?![\p{L}\p{N}])/iu';
+    const RESPUESTA_NEGATIVA = '/^\s*(?:no|nop|no,? gracias|dej[aá]lo|dej[aá]|no hace falta|no importa|ya est[aá])(?:\s*,?\s*(?:muchas\s+gracias|gracias|por\s+ahora|as[ií]|est[aá]\s+bien))?\s*[.!]*\s*$/iu';
+
+    /** Hasta cuántos caracteres puede tener un mensaje para leerse como un «sí» (u otra respuesta corta) a un aviso. */
+    const LARGO_MAXIMO_DE_UN_SI = 25;
+
+    /** Clave de caché (por uuid) de un aviso de turno colgado que el admin ya LEYÓ (GET de pendientes): desde ahí su texto no se reescribe. */
+    const CLAVE_OFRECIDO = 'asistente_ia:turno_colgado_ofrecido:';
 
     /** Hasta cuántos caracteres puede tener un mensaje para leerse como un «no» a un aviso. */
     const LARGO_MAXIMO_DE_UN_NO = 40;
@@ -671,6 +677,13 @@ class AvisosDeTurnosIaHelper
         try {
 
             $original = $pedido instanceof AiMessage ? self::aviso_al_que_responde($pedido) : null;
+            $es_respuesta = !is_null($original) && $pedido instanceof AiMessage && self::es_respuesta_corta($pedido);
+
+            // Un mensaje largo («No, cargá otro gasto de 500») es un pedido nuevo aunque venga después de un aviso.
+            if (!$es_respuesta) {
+
+                $original = null;
+            }
 
             if (!is_null($original)) {
 
@@ -690,7 +703,9 @@ class AvisosDeTurnosIaHelper
                     ->orderByDesc('id')
                     ->first();
 
-                if (!is_null($sin_enviar) && (int) $sin_enviar->ai_message_id !== (int) $assistant->id) {
+                // 🔴 Un aviso que el admin ya LEYÓ (GET de pendientes) no se reescribe: lo que ofreció y lo que después sella tiene que ser lo
+                // mismo. Lo que se cuelga desde entonces arma un aviso NUEVO (más abajo, por dejar()).
+                if (!is_null($sin_enviar) && !self::fue_ofrecido($sin_enviar) && (int) $sin_enviar->ai_message_id !== (int) $assistant->id) {
 
                     $texto = self::texto_de_turnos_colgados($conversation);
 
@@ -730,11 +745,25 @@ class AvisosDeTurnosIaHelper
      */
     public static function texto_de_turnos_colgados(AiConversation $conversation)
     {
-        // El último turno cubierto por un aviso ya enviado: lo que se colgó después es lo que falta avisar.
+        // El último turno cubierto por un aviso ya enviado o ya ofrecido al admin: lo que se colgó después es lo que falta avisar.
         $cubierto_hasta = (int) AiAvisoDelAsistente::where('ai_conversation_id', (int) $conversation->id)
             ->where('tipo', AiAvisoDelAsistente::TIPO_TURNO_SIN_TERMINAR)
             ->whereNotNull('avisado_por_whatsapp_at')
             ->max('ai_message_id');
+
+        $ofrecidos = AiAvisoDelAsistente::where('ai_conversation_id', (int) $conversation->id)
+            ->where('tipo', AiAvisoDelAsistente::TIPO_TURNO_SIN_TERMINAR)
+            ->whereNull('avisado_por_whatsapp_at')
+            ->where('texto', 'like', 'No te pude contestar%')
+            ->get();
+
+        foreach ($ofrecidos as $ofrecido) {
+
+            if (self::fue_ofrecido($ofrecido)) {
+
+                $cubierto_hasta = max($cubierto_hasta, (int) $ofrecido->ai_message_id);
+            }
+        }
 
         $colgados = AiMessage::where('ai_conversation_id', (int) $conversation->id)
             ->where('rol', 'assistant')
@@ -754,7 +783,7 @@ class AvisosDeTurnosIaHelper
                 ->orderBy('id', 'DESC')
                 ->first();
 
-            if (is_null($pedido) || !is_null(self::aviso_al_que_responde($pedido))) {
+            if (is_null($pedido) || (!is_null(self::aviso_al_que_responde($pedido)) && self::es_respuesta_corta($pedido))) {
 
                 continue;
             }
@@ -836,6 +865,36 @@ class AvisosDeTurnosIaHelper
         $texto = trim((string) $pedido->contenido);
 
         return mb_strlen($texto) <= self::LARGO_MAXIMO_DE_UN_NO && (bool) preg_match(self::RESPUESTA_NEGATIVA, $texto);
+    }
+
+    /**
+     * D9. ¿El mensaje es una respuesta CORTA a un aviso (un «no» o algo como «sí», «dale», «retomalo»)? Un mensaje que arranca con «no» y
+     * sigue con otro pedido, o uno largo, es un pedido nuevo.
+     *
+     * @param  \App\Models\AiMessage  $pedido
+     * @return bool
+     */
+    protected static function es_respuesta_corta(AiMessage $pedido)
+    {
+        if (self::es_un_no($pedido)) {
+
+            return true;
+        }
+
+        $texto = trim((string) $pedido->contenido);
+
+        return mb_strlen($texto) <= self::LARGO_MAXIMO_DE_UN_SI && !preg_match('/^\s*no(?![\p{L}\p{N}])/iu', $texto);
+    }
+
+    /**
+     * D9. ¿El admin ya leyó este aviso (GET de pendientes)? AvisosDelAsistenteHelper::pendientes() lo anota en la caché al ofrecerlo.
+     *
+     * @param  \App\Models\AiAvisoDelAsistente  $aviso
+     * @return bool
+     */
+    public static function fue_ofrecido(AiAvisoDelAsistente $aviso)
+    {
+        return (bool) \Illuminate\Support\Facades\Cache::has(self::CLAVE_OFRECIDO . (string) $aviso->uuid);
     }
 
     /**
