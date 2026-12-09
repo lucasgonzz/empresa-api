@@ -729,7 +729,8 @@ class Busqueda_multiitem_del_agente_Test extends TestCase
         $turno = $this->turno_simulado('martillo, pala y soldadora');
 
         $this->assertStringContainsString($this->constante_del_service('CATALOG_HEADER'), $turno);
-        $this->assertStringContainsString('lo consultás y le confirmás', $turno);
+        // J6 (asistente-diario-20261209, ronda 2): el encabezado ya no manda prometer: manda buscar con la marca.
+        $this->assertStringContainsString('[BUSCAR:<producto>]', $turno);
         $this->assertTraeArticuloDe('MARTILLO', $turno);
         $this->assertTraeArticuloDe('PALA', $turno);
 

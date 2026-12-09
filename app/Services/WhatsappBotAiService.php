@@ -877,7 +877,7 @@ RULE;
                 $busqueda_hecha = true;
                 $nota           = $this->search_result_note($terminos, $chat, $owner_user);
             } elseif (! $reintento_por_promesa && ! preg_match('/\[\s*C\s*O\s*N\s*S\s*U\s*L\s*T\s*A\s*:/iu', $texto)
-                && $this->promises_without_a_later($this->without_search_marks($texto))) {
+                && $this->promises_consulta($this->without_search_marks($texto))) {
                 $reintento_por_promesa = true;
                 $nota                  = self::PROMISE_RETRY_NOTE . ' Tu respuesta anterior fue: «' . mb_substr($this->without_search_marks($texto), 0, 300, 'UTF-8') . '»';
             } else {
@@ -935,7 +935,7 @@ RULE;
     }
 
     /** La nota que acompaña al reintento por una promesa de verificar (J6). */
-    private const PROMISE_RETRY_NOTE = '[Nota interna del sistema, el cliente no la ve] No existe un «después»: no podés volver a escribirle por tu cuenta ni verificar nada más tarde. Contestá AHORA con lo que ves arriba (precio y stock si está; si no está, decí que no lo encontrás cargado). Si hace falta que una persona lo confirme, decile que «Quedó anotado para confirmártelo por este chat.» y terminá con [CONSULTA:<qué hay que confirmar>]. No prometas verificar, consultar ni confirmar después.';
+    private const PROMISE_RETRY_NOTE = '[Nota interna del sistema, el cliente no la ve] No existe un «después»: no podés volver a escribirle por tu cuenta ni verificar nada más tarde. Si lo que pidió no está en el catálogo de arriba, respondé sólo con [BUSCAR:<producto>] (una línea por producto) y el sistema te vuelve a llamar con lo que encuentre. Si está, contestá AHORA con lo que ves (precio y stock). Si hace falta que una persona lo confirme, decile que «Quedó anotado para confirmártelo por este chat.» y terminá con [CONSULTA:<qué hay que confirmar>]. No prometas verificar, consultar ni confirmar después.';
 
     /**
      * J6. Los productos que el modelo pidió buscar con [BUSCAR:…] (hasta SEARCH_TERMS_LIMIT, sin repetidos ni vacíos).
@@ -2645,7 +2645,7 @@ RULE;
         // no el catálogo entero. La fórmula es la de CATALOG_EMPTY y FIXED_RULES ("lo consultás y le confirmás"),
         // que es la que detecta CONSULTA_PROMISE_PATTERN: va AL FINAL para no romper el comienzo que fija el test 28.
         .' Es una selección del catálogo, no el catálogo completo: si lo que pidió no está en la lista, no digas'
-        .' que no lo tienen; pedí un dato más o decile que lo consultás y le confirmás.';
+        .' que no lo tienen ni prometas verificarlo después: respondé sólo con [BUSCAR:<producto>] y el sistema te vuelve a llamar con lo que encuentre.';
 
     /**
      * Bloque de catálogo cuando la búsqueda no trajo nada.
@@ -2657,7 +2657,7 @@ RULE;
      */
     private const CATALOG_EMPTY = '[Nota interna del sistema, el cliente no la ve] La búsqueda en el catálogo no'
         .' trajo productos para esta consulta. Eso no quiere decir que el negocio no los tenga: no digas que no'
-        .' hay. Si pregunta por un producto, decile que lo consultás y le confirmás.';
+        .' hay ni prometas verificarlo después. Si pregunta por un producto, respondé sólo con [BUSCAR:<producto>] y el sistema te vuelve a llamar con lo que encuentre.';
 
     /**
      * Arma el bloque de texto del catálogo relevante (RAG) con nombre, precio y stock de

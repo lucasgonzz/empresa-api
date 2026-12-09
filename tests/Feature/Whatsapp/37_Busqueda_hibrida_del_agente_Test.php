@@ -764,9 +764,9 @@ class Busqueda_hibrida_del_agente_Test extends TestCase
 
     // ── CA9: instrucción al modelo ──────────────────────────────────────────────────────────────
 
-    const ENCABEZADO_NUEVO = '[Nota interna del sistema, el cliente no la ve] Resultado de buscar la consulta del cliente en el catálogo del negocio. Usá solo los productos que sirven para lo que pidió. Los que no sirven no los nombres, ni siquiera para decir que no sirven: el cliente no ve esta lista y para él no existen. No hables de la búsqueda ni de "los productos que aparecen". Es una selección del catálogo, no el catálogo completo: si lo que pidió no está en la lista, no digas que no lo tienen; pedí un dato más o decile que lo consultás y le confirmás.';
+    const ENCABEZADO_NUEVO = '[Nota interna del sistema, el cliente no la ve] Resultado de buscar la consulta del cliente en el catálogo del negocio. Usá solo los productos que sirven para lo que pidió. Los que no sirven no los nombres, ni siquiera para decir que no sirven: el cliente no ve esta lista y para él no existen. No hables de la búsqueda ni de "los productos que aparecen". Es una selección del catálogo, no el catálogo completo: si lo que pidió no está en la lista, no digas que no lo tienen ni prometas verificarlo después: respondé sólo con [BUSCAR:<producto>] y el sistema te vuelve a llamar con lo que encuentre.';
 
-    const CATALOGO_VACIO = '[Nota interna del sistema, el cliente no la ve] La búsqueda en el catálogo no trajo productos para esta consulta. Eso no quiere decir que el negocio no los tenga: no digas que no hay. Si pregunta por un producto, decile que lo consultás y le confirmás.';
+    const CATALOGO_VACIO = '[Nota interna del sistema, el cliente no la ve] La búsqueda en el catálogo no trajo productos para esta consulta. Eso no quiere decir que el negocio no los tenga: no digas que no hay ni prometas verificarlo después. Si pregunta por un producto, respondé sólo con [BUSCAR:<producto>] y el sistema te vuelve a llamar con lo que encuentre.';
 
     /**
      * @group whatsapp
