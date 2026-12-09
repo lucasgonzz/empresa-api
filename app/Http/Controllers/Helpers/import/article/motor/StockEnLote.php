@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Helpers\import\article\motor;
 
 use App\Http\Controllers\Helpers\ArticleHelper;
+use App\Http\Controllers\Helpers\InventoryLinkageAvailabilityHelper;
 use App\Http\Controllers\Helpers\UserHelper;
 use App\Http\Controllers\Stock\SetStockPorDeposito;
 use App\Http\Controllers\Stock\StockMovementController;
@@ -669,12 +670,16 @@ class StockEnLote
         if ($omitir_avisos_de_reposicion) {
             // El conteo de soporte no consume avisos de reposición y verifica el stock antes
             // de confirmar la transacción externa. Recién después sincroniza el stock aplicado.
-            DB::afterCommit(function () use ($a_sincronizar) {
+            DB::afterCommit(function () use ($a_sincronizar, $user_id, $ultimo_movimiento_de) {
                 $this->sincronizar_plataformas($a_sincronizar);
+                // Disponibilidad de las copias vinculadas (ticket #222): una pasada por lote, sin romper el import.
+                app(InventoryLinkageAvailabilityHelper::class)->propagate_for_origins_safely($user_id, array_keys($ultimo_movimiento_de));
             });
         } else {
             $this->disparar_avisos($avisos);
             $this->sincronizar_plataformas($a_sincronizar);
+            // Disponibilidad de las copias vinculadas (ticket #222): una pasada por lote, sin romper el import.
+            app(InventoryLinkageAvailabilityHelper::class)->propagate_for_origins_safely($user_id, array_keys($ultimo_movimiento_de));
         }
 
         Log::info('StockEnLote: '.$resumen['movimientos'].' movimientos de stock escritos en bloque para '.$resumen['articulos'].' artículos'
