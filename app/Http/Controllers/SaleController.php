@@ -39,6 +39,7 @@ use App\Http\Controllers\Helpers\sale\SaleArticlesEagerLoadHelper;
 use App\Http\Controllers\Helpers\caja\DeleteCajaCompensacionHelper;
 use App\Http\Controllers\Helpers\currentAcount\CuentaCorrienteLock;
 use App\Http\Controllers\Helpers\sale\DeleteSaleHelper;
+use App\Http\Controllers\Helpers\sale\SaleCajaReversionHelper;
 use App\Http\Controllers\Helpers\sale\ListadoVentasHelper;
 use App\Http\Controllers\Helpers\Devoluciones\DevolucionExcedidaException;
 use App\Http\Controllers\Helpers\Devoluciones\ValidarDevolucionHelper;
@@ -1648,24 +1649,28 @@ class SaleController extends Controller
             return response()->json(['message' => $motivo, 'error_venta_facturada' => true], 422);
         }
 
-        /** Si el cliente pidió compensar caja, se valida que todas las cajas involucradas estén abiertas antes de tocar la venta. */
-        $compensar_caja = $request->boolean('compensar_caja');
-        /** Helper reutilizable para verificación y movimientos compensatorios al borrar. */
-        $helper_caja_compensacion = new DeleteCajaCompensacionHelper();
+        /**
+         * 🔴 Compensar la caja es el DEFAULT (misión anular-venta-revierte-caja, 9/12/2026): si el request no
+         * trae `compensar_caja` (el asistente, el borrado masivo, el presupuesto, una llamada directa) se
+         * compensa. Sólo un `compensar_caja=0` explícito (el checkbox destildado de Ventas) lo saltea.
+         * Antes era opt-in y todo camino que no pasaba por la pantalla dejaba la plata en la caja.
+         */
+        $compensar_caja = $request->has('compensar_caja') ? $request->boolean('compensar_caja') : true;
+
+        // Si hay que compensar, las cajas de las que tiene que salir plata deben estar abiertas: se rechaza antes de tocar nada.
         if ($compensar_caja) {
-            $model->loadMissing('current_acount_payment_methods');
-            $cajas_cerradas = $helper_caja_compensacion->verificar_cajas_abiertas($model->current_acount_payment_methods);
+            $cajas_cerradas = SaleCajaReversionHelper::cajas_que_no_pueden_recibir($model->id);
             if (count($cajas_cerradas)) {
+                $detalle = [];
+                foreach ($cajas_cerradas as $caja_cerrada) {
+                    $nombre_caja = !is_null($caja_cerrada['caja']) ? $caja_cerrada['caja']->name : ('N° '.$caja_cerrada['caja_id']);
+                    $detalle[] = $nombre_caja.' ($ '.number_format($caja_cerrada['monto'], 2, ',', '.').')';
+                }
                 return response()->json([
-                    'message' => 'Las siguientes cajas están cerradas: '.implode(', ', $cajas_cerradas).'. Debe abrirlas para poder eliminar la venta y compensar caja.',
+                    'message' => 'No se puede anular la venta N° '.(is_null($model->num) ? $model->id : $model->num).': la plata que ingresó tiene que salir de estas cajas, que están cerradas: '.implode(', ', $detalle).'. Abrilas y volvé a anularla.',
+                    'error_caja_cerrada' => true,
                 ], 422);
             }
-        }
-
-        /** Copia en memoria de métodos de pago para compensar luego del soft delete sin depender de reconsultas. */
-        $payment_methods_para_compensacion = null;
-        if ($compensar_caja) {
-            $payment_methods_para_compensacion = $model->current_acount_payment_methods;
         }
 
         /**
@@ -1676,13 +1681,7 @@ class SaleController extends Controller
          * hacer exactamente lo mismo. Con el cuerpo duplicado, la proxima correccion entra en un
          * solo lado y los dos caminos empiezan a diferir sin que nada lo denuncie.
          */
-        DeleteSaleHelper::eliminar_venta(
-            $model,
-            $this,
-            $compensar_caja,
-            $payment_methods_para_compensacion,
-            $helper_caja_compensacion
-        );
+        DeleteSaleHelper::eliminar_venta($model, $this, $compensar_caja);
 
         return response(null);
         });

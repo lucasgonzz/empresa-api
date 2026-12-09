@@ -247,6 +247,20 @@ class MovimientoCaja extends Model
      */
     function origen_automatico() {
 
+        /*
+         * 🔴 Los compensatorios de eliminación (conceptos 7 a 10) se miran ANTES que `sale_id`: desde la
+         * misión anular-venta-revierte-caja (9/12/2026) el de una venta lleva su `sale_id` para quedar atado
+         * a ella, y sin esto pasaría a mostrarse como «venta» en vez de «compensación».
+         */
+        if (in_array((int) $this->concepto_movimiento_caja_id, [
+            self::CONCEPTO_ELIMINACION_VENTA,
+            self::CONCEPTO_ELIMINACION_GASTO,
+            self::CONCEPTO_ELIMINACION_PAGO_CLIENTE,
+            self::CONCEPTO_ELIMINACION_PAGO_PROVEEDOR,
+        ], true)) {
+            return self::ORIGEN_COMPENSACION;
+        }
+
         if (!empty($this->sale_id)) {
             return self::ORIGEN_VENTA;
         }

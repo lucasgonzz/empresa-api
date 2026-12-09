@@ -308,7 +308,8 @@ class OrderController extends Controller
              * existian. El stock sigue a la VENTA: lo devuelve `DeleteSaleHelper::eliminar_venta()`,
              * que es quien lo habia descontado.
              *
-             * La baja usa el mismo helper que `SaleController@destroy`, sin compensar caja: la
+             * La baja usa el mismo helper que `SaleController@destroy` (compensa la caja por
+             * defecto, y es un no-op acá porque la venta de un pedido no mueve caja): la
              * venta de un pedido va siempre a cuenta corriente cuando el comprador tiene cliente
              * vinculado, y cuando no lo tiene hoy no entra a ninguna caja (hueco conocido, anotado
              * en `ideas/ideas.md` el 22/8/2026).

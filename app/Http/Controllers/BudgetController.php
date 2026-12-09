@@ -999,9 +999,9 @@ class BudgetController extends Controller
 
                 Se pregunta por la regla completa y no solo por la factura (decision de Lucas,
                 21/8/2026). El motivo es que BudgetHelper::deleteSale() llama a
-                SaleController::destroy() con un Request vacio, o sea con compensar_caja en false: si
-                la venta ya movio una caja, borrarla descuadra el arqueo sin dejar movimiento
-                compensatorio. La regla de motivo_por_el_que_no_se_puede_editar() ya cubre ese caso y
+                SaleController::destroy() con un Request vacio: si la venta ya movio una caja, borrarla
+                la compensaria (desde el 9/12/2026 es el default) y regenerarla dejaria el movimiento
+                de caja duplicado en vez de actualizado. La regla de motivo_por_el_que_no_se_puede_editar() ya cubre ese caso y
                 varios mas (facturada, cerrada, mas de un metodo de pago), y esta centralizada desde
                 el 3/8/2026 justamente para no duplicarla en cada controlador.
             */

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Http\Controllers\Helpers\ArticleTablePdfPriceTypeHelper;
 use App\Http\Controllers\Helpers\UserHelper;
 use App\Models\PdfColumnOption;
 use App\Models\PdfColumnProfile;
@@ -560,7 +561,8 @@ class PdfColumnService
                 $numbers,
                 $general_helper,
                 $context['price_type_id'] ?? null,
-                $context['user'] ?? null
+                $context['user'] ?? null,
+                $context['fixed_price_type'] ?? null
             );
         }
 
@@ -1088,9 +1090,10 @@ class PdfColumnService
      * @param mixed $general_helper
      * @param string|int|null $price_type_id Lista de precios para pivot de precio final.
      * @param mixed $user Usuario autenticado (owner) para reglas de listas de precio.
+     * @param \App\Models\PriceType|null $fixed_price_type Lista fija del diseño (null = diseño sin lista).
      * @return mixed
      */
-    protected static function resolve_article_value($resolver, $article, $index, $numbers, $general_helper, $price_type_id = null, $user = null)
+    protected static function resolve_article_value($resolver, $article, $index, $numbers, $general_helper, $price_type_id = null, $user = null, $fixed_price_type = null)
     {
         switch ($resolver) {
             case 'article_id':
@@ -1105,6 +1108,17 @@ class PdfColumnService
                 }
                 return $article->name ?? '';
             case 'article_final_price':
+                /**
+                 * Diseño atado a una lista (misión pdf-articulos-listas-cc): solo el precio de esa
+                 * lista; si el artículo no lo tiene la celda queda vacía (nunca final_price ni otra
+                 * lista). Sin lista fija sigue la regla de siempre de más abajo.
+                 */
+                if ($fixed_price_type) {
+                    $fixed_price = ArticleTablePdfPriceTypeHelper::final_price_for_fixed_list($article, $user, $fixed_price_type);
+
+                    return is_null($fixed_price) ? '' : '$' . $numbers::price($fixed_price);
+                }
+
                 $final_price = self::article_final_price_for_list($article, $price_type_id, $user);
 
                 return '$' . $numbers::price($final_price);
