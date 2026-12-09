@@ -50,6 +50,14 @@ class SetArticleStock  {
             // del cero (50 ± 1) o hondo en negativo (-20 ± 1) no ejecuta ninguna consulta nueva, así un
             // negocio sin vínculos conserva la cantidad exacta de consultas por compra o venta. Un origen
             // sin control de stock (NULL) no llega acá con NULL (check_global_stock lo normaliza a 0).
+            // Segunda condición, según el "antes" en memoria ($stock_anterior, leído al entrar): cubre los
+            // carriles que PISAN el total en vez de sumarle |amount|, como el primer depósito de un
+            // artículo con stock global ("Creacion de deposito", "Actualizacion de deposito", "Importacion
+            // de excel"), donde setArticleStockFromAddresses reemplaza el stock por la suma de depósitos
+            // (global 10, depósito creado con 0 -> P = 0, A = 0 y la condición de la base no ve el cruce).
+            // Propaga si "disponible" (> 0) cambió entre el antes en memoria y el después de la base. La
+            // de la base cubre las carreras (el antes en memoria puede ser viejo); la de memoria cubre
+            // los carriles que pisan el total. Si ninguna cruza no se suma ninguna consulta.
             // Nunca rompe el movimiento: una falla queda en el log y la reintenta el reconciliador
             // (salvo un deadlock en transacción abierta).
             $stock_posterior = is_null($article->stock) ? 0 : (float) $article->stock;
@@ -57,7 +65,13 @@ class SetArticleStock  {
             // Magnitud máxima con la que el movimiento pudo cambiar el total del artículo.
             $monto_absoluto = abs((float) $stock_movement->amount);
 
-            if ($stock_posterior - $monto_absoluto <= 0 && $stock_posterior + $monto_absoluto > 0) {
+            // Cruce según la base: el intervalo [P - A, P + A] tiene valores de los dos lados.
+            $cruza_segun_la_base = $stock_posterior - $monto_absoluto <= 0 && $stock_posterior + $monto_absoluto > 0;
+
+            // Cruce según el antes en memoria: la disponibilidad cambió entre $stock_anterior y P.
+            $cruza_segun_el_antes = ($stock_anterior > 0) !== ($stock_posterior > 0);
+
+            if ($cruza_segun_la_base || $cruza_segun_el_antes) {
                 app(InventoryLinkageAvailabilityHelper::class)->propagate_from_origin_safely($article);
             }
 
