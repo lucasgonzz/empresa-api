@@ -57,10 +57,8 @@ class CheckGlobalStock {
             $article->stock = DB::table('articles')->where('id', $article->id)->value('stock');
             $article->syncOriginalAttribute('stock');
 
-            // if (!isset($request->from_excel_import) || !$request->from_excel_import) {
-            //     $ct = new InventoryLinkageHelper(null, $user_id);
-            //     $ct->check_is_agotado($article);
-            // }
+            // La disponibilidad de las copias vinculadas se propaga al final de SetArticleStock
+            // (InventoryLinkageAvailabilityHelper), no acá: no se vuelve a llamar desde este método.
 
         }
     }

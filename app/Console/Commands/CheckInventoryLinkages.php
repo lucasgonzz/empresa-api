@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Http\Controllers\CommonLaravel\Helpers\Numbers;
+use App\Http\Controllers\Helpers\InventoryLinkageAvailabilityHelper;
 use App\Http\Controllers\Helpers\InventoryLinkageHelper;
 use App\Models\Article;
 use App\Models\InventoryLinkage;
@@ -17,7 +18,7 @@ class CheckInventoryLinkages extends Command
      *
      * @var string
      */
-    protected $signature = 'check_inventory_linkages';
+    protected $signature = 'check_inventory_linkages {proveedor_user_id=2 : Id del dueño del inventario fuente (por defecto 2, como el crontab)}';
 
     /**
      * The console command description.
@@ -27,7 +28,8 @@ class CheckInventoryLinkages extends Command
     protected $description = 'Reconcilia artículos del usuario proveedor con los clientes de inventory linkages';
 
     /**
-     * ID fijo del usuario dueño/proveedor con inventory linkages (instancia Autopartes/Fenix).
+     * ID del usuario dueño/proveedor con inventory linkages (instancia Autopartes/Fenix). Arranca en 2
+     * (el valor histórico, que usa el crontab sin argumentos) y handle() lo reemplaza por el argumento.
      *
      * @var int
      */
@@ -51,6 +53,14 @@ class CheckInventoryLinkages extends Command
      */
     public function handle()
     {
+        // El argumento tiene que ser un número: si no, se avisa qué hacer en vez de buscar un usuario inexistente.
+        $argumento = $this->argument('proveedor_user_id');
+        if (!ctype_digit((string) $argumento)) {
+            $this->error('proveedor_user_id tiene que ser un número (recibí «'.$argumento.'»). Pasá el id del usuario dueño del inventario fuente o dejalo vacío para usar el 2.');
+            return 1;
+        }
+        $this->provider_user_id = (int) $argumento;
+
         // Usuario dueño del inventario fuente (proveedor de los clientes vinculados).
         $user = User::where('id', $this->provider_user_id)->first();
 
@@ -171,6 +181,31 @@ class CheckInventoryLinkages extends Command
             Log::info('------------------------------------------------------- ');
             Log::info('Linkage '.$inventory_linkage->id.': creados '.$creados_linkage.', actualizados '.$actualizados_linkage);
             $this->info('Linkage: creados '.$creados_linkage.', actualizados '.$actualizados_linkage);
+
+            // Disponibilidad de las copias (ticket #222): recupera las que quedaron agotadas porque algún
+            // escritor no propagó. Una falla acá no corta la reconciliación de las demás vinculaciones.
+            try {
+                $disponibilidad = app(InventoryLinkageAvailabilityHelper::class)->reconcile_linkage($inventory_linkage);
+                $excluidas = 0;
+                foreach ($disponibilidad['excluded'] as $ids_excluidos) {
+                    $excluidas += count($ids_excluidos);
+                }
+                $this->info('Disponibilidad: '.$disponibilidad['disponible'].' copias a disponible, '.$disponibilidad['agotado'].' a agotado, '.$excluidas.' excluidas.');
+                Log::info('Linkage '.$inventory_linkage->id.' disponibilidad: '.$disponibilidad['disponible'].' a disponible, '.$disponibilidad['agotado'].' a agotado, '.$excluidas.' excluidas');
+
+                // Respaldo reversible de lo que cambió (o el problema si no se pudo escribir y no se reparó).
+                if (!empty($disponibilidad['respaldo_error'])) {
+                    $this->error('Disponibilidad: '.$disponibilidad['respaldo_error']);
+                    Log::warning('Linkage '.$inventory_linkage->id.' disponibilidad: '.$disponibilidad['respaldo_error']);
+                } elseif (!empty($disponibilidad['respaldo'])) {
+                    $mensaje_respaldo = 'Respaldo de la disponibilidad: '.$disponibilidad['respaldo'].'. Para deshacer: php artisan vinculacion:disponibilidad-de-copias --revertir='.$disponibilidad['respaldo'].' --aplicar';
+                    $this->info($mensaje_respaldo);
+                    Log::info('Linkage '.$inventory_linkage->id.' '.$mensaje_respaldo);
+                }
+            } catch (\Throwable $e) {
+                Log::warning('check_inventory_linkages: no se pudo reconciliar la disponibilidad de la vinculación '.$inventory_linkage->id.': '.$e->getMessage());
+                $this->error('Disponibilidad: no se pudo reconciliar la vinculación '.$inventory_linkage->id.' ('.$e->getMessage().'); se reintenta en la próxima corrida.');
+            }
         }
 
         $this->info('Total creados: '.$total_creados.', actualizados: '.$total_actualizados.', eliminados: '.$total_eliminados);
