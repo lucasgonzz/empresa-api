@@ -130,6 +130,8 @@ class AltaPromocionVinotecaIaHelper
             'precio'      => $precio,
             'cantidad'    => $cantidad,
             'descripcion' => isset($cuerpo['description']) ? (string) $cuerpo['description'] : null,
+            // La pantalla manda online = 1: sin esto la promo queda NULL y no sale en la tienda. El dueño puede pedir que no salga (en_tienda: false).
+            'online'      => self::sale_en_la_tienda($cuerpo),
             'address_id'  => isset($cuerpo['address_id']) && is_numeric($cuerpo['address_id']) ? (int) $cuerpo['address_id'] : null,
             'renglones'   => $renglones,
             'avisos'      => $avisos,
@@ -165,6 +167,8 @@ class AltaPromocionVinotecaIaHelper
             'articles'    => $articles,
         ];
 
+        $cuerpo['online'] = $validado['online'] ? 1 : 0;
+
         if (!is_null($validado['descripcion'])) {
 
             $cuerpo['description'] = $validado['descripcion'];
@@ -199,6 +203,7 @@ class AltaPromocionVinotecaIaHelper
             ['etiqueta' => 'Promo', 'valor' => $validado['nombre'] . ' a ' . FormatoIaHelper::monto($validado['precio']) . ' · arma ' . $validado['cantidad']],
             ['etiqueta' => 'Trae por promo', 'valor' => implode(', ', $trae)],
             ['etiqueta' => 'Stock', 'valor' => 'descuenta ' . self::unir($descuenta)],
+            ['etiqueta' => 'Sale en la tienda', 'valor' => $validado['online'] ? 'sí' : 'no'],
         ];
 
         foreach ($validado['avisos'] as $aviso) {
@@ -207,6 +212,29 @@ class AltaPromocionVinotecaIaHelper
         }
 
         return $renglones;
+    }
+
+    /**
+     * ¿La promo sale en la tienda? Sí, salvo que el dueño haya pedido que no (`en_tienda` false, «no», 0).
+     *
+     * @param  array  $cuerpo
+     * @return bool
+     */
+    protected static function sale_en_la_tienda(array $cuerpo)
+    {
+        if (!array_key_exists('en_tienda', $cuerpo)) {
+
+            return true;
+        }
+
+        $valor = $cuerpo['en_tienda'];
+
+        if (is_string($valor)) {
+
+            return !in_array(mb_strtolower(trim($valor)), ['0', 'no', 'false', 'falso'], true);
+        }
+
+        return (bool) $valor;
     }
 
     /**
