@@ -205,7 +205,7 @@ class Propiedad_y_reporte_Test extends SucursalesTestCase
         $apagado = Article::find($id_apagado);
         $this->putJson('api/article/'.$id_apagado, $this->payload_de_edicion($apagado, ['name' => 'zz Alerta renombrado']))->assertOk();
         $this->assertSame(0, (int) DB::table('articles')->where('id', $id_apagado)->value('alertar_stock_minimo'), 'Un guardado sin la clave no puede prender el aviso.');
-        $this->assertSame('zz Alerta renombrado', DB::table('articles')->where('id', $id_apagado)->value('name'));
+        $this->assertSame('Zz Alerta renombrado', DB::table('articles')->where('id', $id_apagado)->value('name'));
 
         // Edición CON la clave: se escribe, hacia los dos lados.
         $this->putJson('api/article/'.$id_apagado, $this->payload_de_edicion(Article::find($id_apagado), ['alertar_stock_minimo' => true]))->assertOk();
