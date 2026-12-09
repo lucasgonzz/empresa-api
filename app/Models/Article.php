@@ -48,6 +48,8 @@ class Article extends Model
      */
     protected $casts = [
         'medida' => 'decimal:4',
+        // Propiedad «alertar stock mínimo»: false = el artículo no entra en las alertas de stock mínimo.
+        'alertar_stock_minimo' => 'boolean',
     ];
 
     // protected $appends = ['costo_real'];

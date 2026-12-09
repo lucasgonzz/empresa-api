@@ -20,9 +20,8 @@ class InventoryPerformanceHelper {
 	/**
 	 * Prefijo de la llave de cache que marca "hay una generación en curso" para un comercio.
 	 *
-	 * 🔴 ProcessInventoryPerformanceJob la libera en su finally() y en failed() con el string
-	 * escrito literal ('inventory_performance_generating_'): si se cambia acá hay que cambiarlo
-	 * allá también, o el candado no se suelta nunca hasta que venza el TTL.
+	 * ProcessInventoryPerformanceJob la libera en su finally() y en failed() con `liberar_generacion()`,
+	 * que usa esta misma llave y el almacén compartido de `StockMinimoAlertaHelper::almacen()`.
 	 *
 	 * @var string
 	 */
@@ -54,7 +53,19 @@ class InventoryPerformanceHelper {
 	 */
 	static function esta_generando($user_id) {
 
-		return Cache::has(self::llave_generando($user_id));
+		return StockMinimoAlertaHelper::almacen()->has(self::llave_generando($user_id));
+	}
+
+	/**
+	 * Libera el candado de generación (lo llama el job en su finally y en failed()). Mismo almacén
+	 * compartido que `encolar_generacion`, para que con cache array/null otro proceso lo vea.
+	 *
+	 * @param  int  $user_id
+	 * @return void
+	 */
+	static function liberar_generacion($user_id) {
+
+		StockMinimoAlertaHelper::almacen()->forget(self::llave_generando($user_id));
 	}
 
 	/**
@@ -80,7 +91,7 @@ class InventoryPerformanceHelper {
 	static function encolar_generacion($user_id, $auth_user_id = null) {
 
 		// El TTL es una red de seguridad por si el worker muere sin liberar el candado.
-		if (! Cache::add(self::llave_generando($user_id), true, Carbon::now()->addMinutes(self::MINUTOS_DEL_CANDADO))) {
+		if (! StockMinimoAlertaHelper::almacen()->add(self::llave_generando($user_id), true, Carbon::now()->addMinutes(self::MINUTOS_DEL_CANDADO))) {
 
 			return false;
 		}
@@ -195,7 +206,58 @@ class InventoryPerformanceHelper {
 	function crear_inventory_performance() {
 
 		if ($this->cantidad_articulos > 0) {
-			
+
+			// Publicación: el reporte, su pivot y la reaplicación de lo editado durante el recorrido se
+			// escriben en UNA transacción y bajo el candado corto de alertas (las ediciones en vivo
+			// esperan ahí), así nadie ve un reporte a medio escribir ni se pierde una edición. El
+			// recorrido del catálogo ya terminó y quedó fuera del candado.
+			StockMinimoAlertaHelper::con_candado($this->user_id, function () {
+
+				DB::transaction(function () {
+
+					$this->publicar_reporte();
+				});
+
+				// Recién con el commit hecho (y todavía con el candado) se cierra la lista de ids.
+				StockMinimoAlertaHelper::cerrar_generacion($this->user_id);
+
+			}, StockMinimoAlertaHelper::SEGUNDOS_DE_ESPERA_PUBLICACION);
+
+			// Recién ahora, con el reporte nuevo ya publicado, se borran los reportes anteriores del
+			// usuario. Si el proceso fallara antes de este punto, el cliente conserva el reporte viejo en
+			// lugar de quedarse sin nada.
+			$old_ids = InventoryPerformance::where('user_id', $this->user_id)
+							->where('id', '!=', $this->inventory_performance->id)
+							->pluck('id')
+							->all();
+
+			if (count($old_ids) > 0) {
+
+				// Se borran también las filas de pivot de esos reportes viejos para no dejar basura.
+				DB::table('article_inventory_performance')
+					->whereIn('inventory_performance_id', $old_ids)
+					->delete();
+
+				InventoryPerformance::whereIn('id', $old_ids)->delete();
+			}
+		} else {
+
+			// Sin artículos no se publica nada: la lista de ids de este recorrido no sirve más.
+			StockMinimoAlertaHelper::cerrar_generacion($this->user_id);
+		}
+
+	}
+
+	/**
+	 * Escribe el reporte y su pivot, y reaplica los artículos editados durante el recorrido. Corre
+	 * dentro de la transacción y del candado de crear_inventory_performance(). Después de la
+	 * reaplicación `$this->inventory_performance` queda con los totales consolidados, que son los
+	 * que lee el evento del job.
+	 *
+	 * @return void
+	 */
+	protected function publicar_reporte() {
+
 			$porcentaje_stockeado = $this->stockeados * 100 / $this->cantidad_articulos;
 
 			$porcentaje_con_costos = $this->articulos_con_costos * 100 / $this->cantidad_articulos;
@@ -250,25 +312,9 @@ class InventoryPerformanceHelper {
 				DB::table('article_inventory_performance')->insert($rows_con_id);
 			}
 
-			// Recién ahora, con el reporte nuevo ya creado y su pivot completa, se borran los reportes
-			// anteriores del usuario. Si el proceso fallara antes de este punto, el cliente conserva
-			// el reporte viejo en lugar de quedarse sin nada.
-			$old_ids = InventoryPerformance::where('user_id', $this->user_id)
-							->where('id', '!=', $this->inventory_performance->id)
-							->pluck('id')
-							->all();
-
-			if (count($old_ids) > 0) {
-
-				// Se borran también las filas de pivot de esos reportes viejos para no dejar basura.
-				DB::table('article_inventory_performance')
-					->whereIn('inventory_performance_id', $old_ids)
-					->delete();
-
-				InventoryPerformance::whereIn('id', $old_ids)->delete();
-			}
-		}
-
+			// Lo editado mientras el recorrido corría se reaplica con datos de hoy y los totales
+			// guardados quedan consolidados (el evento del job lee `stock_minimo` de este modelo).
+			StockMinimoAlertaHelper::consolidar_cola($this->inventory_performance, $this->user_id);
 	}
 
 
@@ -286,23 +332,47 @@ class InventoryPerformanceHelper {
 	 *   - stock, stock_min: los contadores de stockeados / sin stock / negativo / bajo mínimo y el faltante.
 	 *   - final_price: ArticlePricesHelper::resolver_precio_de_venta() (rama sin listas y fallback);
 	 *     la rama con listas lee la relación price_types, que va en el with() de abajo.
+	 *   - alertar_stock_minimo: StockMinimoAlertaHelper::filas_de_alerta() saltea a los artículos que
+	 *     el usuario apagó (misión stock-minimo-alertas-e-import).
 	 *   - user_id y name: el loop no los lee hoy. Van porque el artículo se le pasa a un resolvedor
 	 *     externo, y un Article sin dueño ni nombre es una trampa para el próximo que lo loguee.
 	 *
 	 * @var array
 	 */
-	const COLUMNAS_DEL_RECORRIDO = ['id', 'user_id', 'cost', 'stock', 'stock_min', 'presentacion', 'unidades_individuales', 'final_price', 'name'];
+	const COLUMNAS_DEL_RECORRIDO = ['id', 'user_id', 'cost', 'stock', 'stock_min', 'presentacion', 'unidades_individuales', 'final_price', 'name', 'alertar_stock_minimo'];
+
+	/**
+	 * Consulta del recorrido: artículos activos del comercio con las columnas mínimas y los depósitos
+	 * del comercio. La comparten el recorrido completo (procesar_articulos) y la sincronización de UN
+	 * artículo (StockMinimoAlertaHelper), para que los dos lean exactamente lo mismo.
+	 *
+	 * price_types va en el eager load porque el resolvedor de precios lo lee por cada
+	 * articulo con stock. Sin esto es una consulta por articulo (belongsToMany), y este
+	 * reporte recorre el catalogo entero: ProcessInventoryPerformanceJob deja escrito que
+	 * hay cuentas de 400k articulos. Medido el 11/8/2026: con listas activas y sin este
+	 * with(), 16 consultas al pivote para 16 articulos con stock. No explota, degrada en
+	 * silencio, que es peor.
+	 *
+	 * @param  int  $user_id  Id del comercio (owner).
+	 * @return \Illuminate\Database\Eloquent\Builder
+	 */
+	static function consulta_del_recorrido($user_id) {
+
+		return Article::select(self::COLUMNAS_DEL_RECORRIDO)
+			->with(['addresses' => function ($q) use ($user_id) {
+				$q->where('addresses.user_id', $user_id)->whereNull('addresses.buyer_id');
+			}, 'price_types'])
+			->where('user_id', $user_id)
+			->where('status', 'active');
+	}
 
 	function procesar_articulos() {
 
+		// Desde acá las ediciones en vivo de alertas se anotan para reaplicarlas sobre el reporte que
+		// se publique (StockMinimoAlertaHelper). Se marca ANTES del recorrido, fuera de su tiempo.
+		StockMinimoAlertaHelper::marcar_generacion($this->user_id);
+
 		/**
-		 * price_types va en el eager load porque el resolvedor de precios lo lee por cada
-		 * articulo con stock. Sin esto es una consulta por articulo (belongsToMany), y este
-		 * reporte recorre el catalogo entero: ProcessInventoryPerformanceJob deja escrito que
-		 * hay cuentas de 400k articulos. Medido el 11/8/2026: con listas activas y sin este
-		 * with(), 16 consultas al pivote para 16 articulos con stock. No explota, degrada en
-		 * silencio, que es peor.
-		 *
 		 * chunkById() y no chunk() + orderBy('created_at') (misión optimizacion-vps-fase1,
 		 * 4.0.24): chunk() pagina por OFFSET y, con un orden que no es el de la PK, MySQL vuelve
 		 * a ordenar el catálogo entero en cada lote para descartar lo ya recorrido — cuadrático.
@@ -311,12 +381,7 @@ class InventoryPerformanceHelper {
 		 * sobre la PK, lineal. El orden no le importa a este reporte: son contadores y sumas, y
 		 * dan lo mismo en cualquier orden.
 		 */
-		Article::select(self::COLUMNAS_DEL_RECORRIDO)
-			->with(['addresses' => function ($q) {
-				$q->where('addresses.user_id', $this->user_id)->whereNull('addresses.buyer_id');
-			}, 'price_types'])
-			->where('user_id', $this->user_id)
-			->where('status', 'active')
+		self::consulta_del_recorrido($this->user_id)
 			->chunkById(2000, function ($articles) {
 
 				foreach ($articles as $article) {
@@ -399,77 +464,31 @@ class InventoryPerformanceHelper {
 							$this->stock_negativo++;
 						}
 
-						// if (
-						// 	count($article->addresses) == 0
-						// 	&& !is_null($article->stock_min)
-						// 	&& !is_null($article->stock)
-						// 	&& $article->stock < $article->stock_min
-						// ) {
-						if (
-							!is_null($article->stock_min)
-							&& !is_null($article->stock)
-							&& $article->stock <= $article->stock_min
-						) {
-
-							$this->stock_minimo++;
-
-							// Se acumula sólo lo necesario para el pivot (array plano), no el modelo Eloquent
-							// completo con sus relaciones: en cuentas grandes eso es OOM latente.
-							$this->articles_stock_minimo[] = [
-								'article_id'		=> $article->id,
-								'address_id'		=> null,
-								'stock_address'		=> $article->stock,
-								'stock_min_address'	=> $article->stock_min,
-							];
-
-							// Faltante para llegar al stock mínimo (ej: min 1, stock -3 => faltante 4).
-							$faltante = $article->stock_min - $article->stock;
-
-							// Sólo se estima costo si falta reponer y el artículo tiene costo cargado
-							// (si no tiene costo, no se puede estimar: se ignora, no se asume 0).
-							if ($faltante > 0 && !is_null($article->cost)) {
-
-								$costo_unitario = $this->costo_unitario_normalizado($article);
-
-								$this->costo_reposicion_stock_minimo += $faltante * $costo_unitario;
-							}
-
-						}
-
 					}
 
-					// Un faltante global no reemplaza los de cada local (ticket #21).
-					if (
-						count($article->addresses) > 0
-					) {
+					// Alertas de stock mínimo: la regla (general con `<=`, por depósito con `>=`, y nada si el
+					// artículo apagó el aviso) vive en StockMinimoAlertaHelper, la misma que usa la edición en
+					// vivo. Apagar el aviso saca SÓLO estas filas: el resto de los contadores sigue contando
+					// al artículo, porque no son alertas.
+					foreach (StockMinimoAlertaHelper::filas_de_alerta($article) as $fila) {
 
-						foreach ($article->addresses as $address) {
+						$this->stock_minimo++;
 
-							if (
-								!is_null($address->pivot->stock_min)
-								&& $address->pivot->stock_min >= $address->pivot->amount
-							) {
+						// Se acumula sólo lo necesario para el pivot (array plano), no el modelo Eloquent
+						// completo con sus relaciones: en cuentas grandes eso es OOM latente.
+						$this->articles_stock_minimo[] = $fila;
 
-								$this->stock_minimo++;
+						// Faltante para llegar al stock mínimo (ej: min 1, stock -3 => faltante 4), con los
+						// valores de la fila (general o del depósito puntual).
+						$faltante = $fila['stock_min_address'] - $fila['stock_address'];
 
-								// Misma acumulación plana, pero apuntando al depósito puntual bajo mínimo.
-								$this->articles_stock_minimo[] = [
-									'article_id'		=> $article->id,
-									'address_id'		=> $address->id,
-									'stock_address'		=> $address->pivot->amount,
-									'stock_min_address'	=> $address->pivot->stock_min,
-								];
+						// Sólo se estima costo si falta reponer y el artículo tiene costo cargado
+						// (si no tiene costo, no se puede estimar: se ignora, no se asume 0).
+						if ($faltante > 0 && !is_null($article->cost)) {
 
-								// Faltante calculado con los valores del depósito puntual.
-								$faltante_address = $address->pivot->stock_min - $address->pivot->amount;
+							$costo_unitario = $this->costo_unitario_normalizado($article);
 
-								if ($faltante_address > 0 && !is_null($article->cost)) {
-
-									$costo_unitario = $this->costo_unitario_normalizado($article);
-
-									$this->costo_reposicion_stock_minimo += $faltante_address * $costo_unitario;
-								}
-							}
+							$this->costo_reposicion_stock_minimo += $faltante * $costo_unitario;
 						}
 					}
 
