@@ -119,6 +119,30 @@ class StockMinimoAlertaHelper
     // ==========================================================================================
 
     /**
+     * Almacén de cache del candado y de la lista de ids. Tienen que ser VISIBLES entre procesos
+     * (web, worker, comando): con el almacén predeterminado `array` o `null` (instalaciones viejas)
+     * cada proceso tendría su propio candado y su propia lista, y la serialización «edita / publica»
+     * no existiría. En ese caso se usa el almacén `file` (`storage/framework/cache/data`, local del
+     * servidor y común a web y worker; sin migraciones ni settings). Con cualquier otro almacén
+     * (file, database, redis, memcached) se respeta el predeterminado. Bajo PHPUnit se queda el
+     * `array` de los tests: aislado por proceso, sin archivos compartidos entre procesos paralelos.
+     *
+     * @return \Illuminate\Contracts\Cache\Repository
+     */
+    static function almacen()
+    {
+        if (!app()->runningUnitTests()) {
+            $driver = config('cache.stores.'.config('cache.default').'.driver');
+
+            if (in_array($driver, ['array', 'null'], true)) {
+                return Cache::store('file');
+            }
+        }
+
+        return Cache::store();
+    }
+
+    /**
      * Ejecuta la acción con el candado del comercio. Es corto: nunca envuelve el recorrido del catálogo.
      *
      * @param  int       $owner_id
@@ -128,7 +152,7 @@ class StockMinimoAlertaHelper
      */
     static function con_candado($owner_id, callable $accion, $espera = self::SEGUNDOS_DE_ESPERA_EDICION)
     {
-        $candado = Cache::lock(self::LLAVE_CANDADO.$owner_id, self::SEGUNDOS_DEL_CANDADO);
+        $candado = self::almacen()->lock(self::LLAVE_CANDADO.$owner_id, self::SEGUNDOS_DEL_CANDADO);
 
         try {
             $candado->block($espera);
@@ -154,7 +178,7 @@ class StockMinimoAlertaHelper
     static function marcar_generacion($owner_id)
     {
         self::con_candado($owner_id, function () use ($owner_id) {
-            Cache::put(self::LLAVE_COLA.$owner_id, [], Carbon::now()->addMinutes(self::MINUTOS_DE_LA_COLA));
+            self::almacen()->put(self::LLAVE_COLA.$owner_id, [],Carbon::now()->addMinutes(self::MINUTOS_DE_LA_COLA));
         }, self::SEGUNDOS_DE_ESPERA_PUBLICACION);
     }
 
@@ -168,14 +192,14 @@ class StockMinimoAlertaHelper
      */
     static function registrar_cambio($owner_id, $article_id)
     {
-        $cola = Cache::get(self::LLAVE_COLA.$owner_id);
+        $cola = self::almacen()->get(self::LLAVE_COLA.$owner_id);
 
         if (!is_array($cola)) {
             return false;
         }
 
         $cola[(int) $article_id] = true;
-        Cache::put(self::LLAVE_COLA.$owner_id, $cola, Carbon::now()->addMinutes(self::MINUTOS_DE_LA_COLA));
+        self::almacen()->put(self::LLAVE_COLA.$owner_id, $cola, Carbon::now()->addMinutes(self::MINUTOS_DE_LA_COLA));
 
         return true;
     }
@@ -188,7 +212,7 @@ class StockMinimoAlertaHelper
      */
     static function cerrar_generacion($owner_id)
     {
-        Cache::forget(self::LLAVE_COLA.$owner_id);
+        self::almacen()->forget(self::LLAVE_COLA.$owner_id);
     }
 
     /**
@@ -202,7 +226,7 @@ class StockMinimoAlertaHelper
      */
     static function consolidar_cola($reporte, $owner_id)
     {
-        $cola = Cache::get(self::LLAVE_COLA.$owner_id);
+        $cola = self::almacen()->get(self::LLAVE_COLA.$owner_id);
 
         if (!is_array($cola) || count($cola) === 0) {
             return 0;
@@ -390,7 +414,7 @@ class StockMinimoAlertaHelper
     /**
      * Cambia «Avisar» y/o el stock mínimo que la alerta usa, desde la solapa. Orden: dueño del dato
      * (404) → permiso de mínimos (403) → validación (422) → alcance de sucursal (403) → escritura
-     * atómica bajo el candado → parche del reporte. Nada se escribe antes de pasar todo lo anterior.
+     * y parche del reporte en una sola transacción bajo el candado. Nada se escribe antes de pasar todo lo anterior.
      *
      * Payload (todo opcional): `alertar_stock_minimo` (bool), `stock_min` (entero >= 0 o null; null =
      * en blanco; ausente = no se toca), `address_id` (null = mínimo general `articles.stock_min`;
@@ -448,12 +472,13 @@ class StockMinimoAlertaHelper
             }
         }
 
-        // 5. Escritura atómica y parche del reporte, serializados con su publicación.
+        // 5. Escritura y parche del reporte en UNA transacción, serializados con su publicación bajo el
+        //    candado: si el parche falla, la edición se deshace y la respuesta de error es verdad.
         $filas = null;
         self::con_candado($owner_id, function () use ($owner_id, $article, $quiere_aviso, $nuevo_aviso, $quiere_minimo, $nuevo_minimo, $address_id, &$filas) {
-            $hubo_cambio = false;
+            $filas = DB::transaction(function () use ($owner_id, $article, $quiere_aviso, $nuevo_aviso, $quiere_minimo, $nuevo_minimo, $address_id) {
+                $hubo_cambio = false;
 
-            DB::transaction(function () use ($owner_id, $article, $quiere_aviso, $nuevo_aviso, $quiere_minimo, $nuevo_minimo, $address_id, &$hubo_cambio) {
                 // Fila bloqueada: la comparación y la escritura no se pisan con otro guardado.
                 $actual = Article::where('user_id', $owner_id)->where('id', $article->id)->lockForUpdate()->firstOrFail();
                 $cambios = [];
@@ -478,11 +503,11 @@ class StockMinimoAlertaHelper
                         $hubo_cambio = true;
                     }
                 }
-            });
 
-            $filas = $hubo_cambio
-                ? self::sincronizar_sin_candado($owner_id, $article->id)
-                : self::filas_en_vivo($owner_id, $article->id);
+                return $hubo_cambio
+                    ? self::sincronizar_sin_candado($owner_id, $article->id)
+                    : self::filas_en_vivo($owner_id, $article->id);
+            });
         });
 
         // Dentro del alcance de quien pidió: el acotado no ve la fila general ni otras sucursales.

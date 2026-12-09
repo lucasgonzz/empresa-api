@@ -115,12 +115,14 @@ class ProcessInventoryPerformanceJob implements ShouldQueue
             BackgroundProcessHelper::fallar($proceso, $e->getMessage());
         } finally {
 
-            // Se libera el candado siempre, para que un futuro request pueda volver a encolar.
-            Cache::forget('inventory_performance_generating_'.$this->user_id);
-
-            // Y se cierra la lista de artículos editados durante el recorrido (si el recorrido falló
-            // quedó abierta; si se publicó, ya la cerró la publicación).
+            // Primero se cierra la lista de artículos editados durante el recorrido (si el recorrido
+            // falló quedó abierta; si se publicó, ya la cerró la publicación)...
             StockMinimoAlertaHelper::cerrar_generacion($this->user_id);
+
+            // ...y recién después se libera el candado de generación, para que un futuro request pueda
+            // volver a encolar. Al revés, otra generación podría tomar el candado y abrir su lista en
+            // el medio, y este cierre se la borraría.
+            Cache::forget('inventory_performance_generating_'.$this->user_id);
         }
     }
 
@@ -139,8 +141,9 @@ class ProcessInventoryPerformanceJob implements ShouldQueue
      */
     public function failed(\Throwable $e)
     {
-        Cache::forget('inventory_performance_generating_'.$this->user_id);
+        // Mismo orden que el finally de handle(): primero la lista, después el candado de generación.
         StockMinimoAlertaHelper::cerrar_generacion($this->user_id);
+        Cache::forget('inventory_performance_generating_'.$this->user_id);
 
         /*
          * Sólo si alguien lo pidió: el scheduler no registra nada, así que no hay fila que
