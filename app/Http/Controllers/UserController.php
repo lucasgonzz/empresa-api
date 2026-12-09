@@ -72,10 +72,20 @@ class UserController extends Controller
         $guardar_articulo_descuento_en_personalizado = is_null($model->owner_id)
             && $request->has('custom_price_payment_discount_article_id');
         if ($guardar_articulo_descuento_en_personalizado) {
-            $custom_price_payment_discount_article_id = UserHelper::articulo_para_descuento_de_pago_en_personalizado(
-                $model,
-                $request->input('custom_price_payment_discount_article_id')
-            );
+            /** @var mixed $article_id_recibido Valor que manda el formulario del perfil. */
+            $article_id_recibido = $request->input('custom_price_payment_discount_article_id');
+            // Si el id es el mismo que ya está guardado (comparado como entero) no se valida de nuevo:
+            // el artículo pudo haberse borrado (soft delete) y eso no debe bloquear el resto del perfil.
+            $id_guardado = (int) $model->custom_price_payment_discount_article_id;
+            if ($id_guardado > 0 && $article_id_recibido !== null && $article_id_recibido !== ''
+                && (int) $article_id_recibido === $id_guardado) {
+                $custom_price_payment_discount_article_id = $id_guardado;
+            } else {
+                $custom_price_payment_discount_article_id = UserHelper::articulo_para_descuento_de_pago_en_personalizado(
+                    $model,
+                    $article_id_recibido
+                );
+            }
             if ($custom_price_payment_discount_article_id === false) {
                 return response()->json([
                     'message' => 'El artículo elegido para el descuento por medio de pago no es de este negocio.',
