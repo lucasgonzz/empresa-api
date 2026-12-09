@@ -6,7 +6,6 @@ use App\Http\Controllers\Helpers\Afip\CandadoDeFacturaHelper;
 use App\Http\Controllers\Helpers\ArticleHelper;
 use App\Http\Controllers\Helpers\CurrentAcountHelper;
 use App\Http\Controllers\Helpers\SaleHelper;
-use App\Http\Controllers\Helpers\caja\DeleteCajaCompensacionHelper;
 use App\Http\Controllers\Helpers\currentAcount\CuentaCorrienteLock;
 use App\Http\Controllers\Helpers\puntos\PuntosAcumulacionHelper;
 use App\Http\Controllers\Helpers\puntos\PuntosCanjeHelper;
@@ -187,7 +186,11 @@ class DeleteSaleHelper {
 	 *    desde el 5/10/2026) y la cancelacion de un pedido solo si la factura no tiene NC. Por eso
 	 *    el salteo de la cuenta corriente cuando hay nota de credito, mas abajo, en la practica
 	 *    solo lo alcanza la cancelacion.
-	 *  - La cancelacion siempre pasa `compensar_caja = false`; `destroy()` lo lee del request.
+	 *  - `compensar_caja` es TRUE por defecto en las dos entradas (misión anular-venta-revierte-caja,
+	 *    9/12/2026): la plata que la venta metió en cada caja se saca siempre, salvo que el llamador
+	 *    pida explícitamente `false` (el checkbox destildado de Ventas). `destroy()` lo lee del request
+	 *    con ese mismo criterio; la cancelación de un pedido usa el default (una venta de pedido online
+	 *    no mueve caja, así que no compensa nada).
 	 *  - `destroy()` corre fuera de toda transaccion; la cancelacion corre adentro de la de
 	 *    `update()`, asi que la notificacion de borrado sale ANTES del commit.
 	 *
@@ -196,21 +199,19 @@ class DeleteSaleHelper {
 	 * de caja va DESPUES (usa la copia en memoria de los metodos de pago, tomada antes del delete)
 	 * y `regresar_stock()` va al final.
 	 *
-	 * Lo que NO se mudo y sigue siendo del endpoint: leer `compensar_caja` del request y verificar
-	 * que las cajas involucradas esten abiertas. Eso depende de un request y de poder responder un
-	 * 422, cosas que un helper no tiene.
+	 * Lo que NO se mudo y sigue siendo del endpoint: leer `compensar_caja` del request y responder
+	 * el 422 con el detalle de las cajas cerradas. Eso depende de un request. Igual el helper vuelve
+	 * a validar las cajas adentro del candado (carrera con un cierre de caja) y lanza el 422.
 	 *
 	 * @param  \App\Models\Sale  $model            Venta a dar de baja.
 	 * @param  mixed             $instance         Controlador que dispara, para las notificaciones.
-	 * @param  bool              $compensar_caja   Si crea los movimientos que revierten lo que la venta metio en caja.
-	 * @param  mixed             $payment_methods  Copia en memoria de los metodos de pago, tomada ANTES del delete.
-	 * @param  mixed             $helper_caja      Instancia de DeleteCajaCompensacionHelper, o null para crear una.
+	 * @param  bool              $compensar_caja   Si crea los movimientos que revierten lo que la venta metio en caja (default true).
 	 * @return bool  true si la venta se dio de baja; false si ya estaba eliminada y no se hizo nada.
 	 */
-	static function eliminar_venta($model, $instance, $compensar_caja = false, $payment_methods = null, $helper_caja = null) {
+	static function eliminar_venta($model, $instance, $compensar_caja = true) {
         // El mismo candado de emitir evita borrar la venta mientras ARCA procesa su factura.
         $ventas_fiscales = [$model->id];
-        return CandadoDeFacturaHelper::ventas($ventas_fiscales, function () use ($model, $instance, $compensar_caja, $payment_methods, $helper_caja) {
+        return CandadoDeFacturaHelper::ventas($ventas_fiscales, function () use ($model, $instance, $compensar_caja) {
 
 		/*
 			🔴 Transaccion + candado sobre la fila de la venta (auditoria de stock, 5/9/2026).
@@ -230,7 +231,7 @@ class DeleteSaleHelper {
 			`OrderController::update()`), Laravel anida con un savepoint y el lock se sostiene hasta
 			el commit de afuera.
 		*/
-		return DB::transaction(function () use ($model, $instance, $compensar_caja, $payment_methods, $helper_caja) {
+		return DB::transaction(function () use ($model, $instance, $compensar_caja) {
 
             if ($model->order_id) {
                 \App\Http\Controllers\Helpers\Order\ReservaStockWebHelper::bloquear_configuracion($model->user_id);
@@ -256,8 +257,9 @@ class DeleteSaleHelper {
 			*/
 			CuentaCorrienteLock::bloquear('client', $viva->client_id);
 
-			if ($compensar_caja && !is_null($payment_methods)) {
-				\App\Http\Controllers\Helpers\caja\MovimientoCajaHelper::validar_cajas_para_operacion($payment_methods->pluck('pivot.caja_id')->all());
+			// Las cajas de las que tiene que salir plata (según el libro de caja de la venta) deben poder recibir el egreso.
+			if ($compensar_caja) {
+				\App\Http\Controllers\Helpers\caja\MovimientoCajaHelper::validar_cajas_para_operacion(array_keys(SaleCajaReversionHelper::netos_por_caja($viva->id)));
 			}
 
             // El controller pudo haber validado antes de que terminara otra emisión.
@@ -277,7 +279,7 @@ class DeleteSaleHelper {
                 \App\Http\Controllers\Helpers\Afip\FacturaDeVentaHelper::rechazar($motivo_fiscal);
             }
 
-			Self::ejecutar_baja($viva, $instance, $compensar_caja, $payment_methods, $helper_caja);
+			Self::ejecutar_baja($viva, $instance, $compensar_caja);
 
 			return true;
 		});
@@ -291,15 +293,9 @@ class DeleteSaleHelper {
 	 * @param  \App\Models\Sale  $model
 	 * @param  mixed             $instance
 	 * @param  bool              $compensar_caja
-	 * @param  mixed             $payment_methods
-	 * @param  mixed             $helper_caja
 	 * @return void
 	 */
-	static function ejecutar_baja($model, $instance, $compensar_caja, $payment_methods, $helper_caja) {
-
-		if (is_null($helper_caja)) {
-			$helper_caja = new DeleteCajaCompensacionHelper();
-		}
+	static function ejecutar_baja($model, $instance, $compensar_caja) {
 
 		Log::info('Se quiere eliminar sale N° '.$model->num.'. id: '.$model->id.'. Por el empleado: '.Auth()->user()->name.', doc: '.Auth()->user()->doc_number);
 		if (!is_null($model->client)) {
@@ -405,14 +401,12 @@ class DeleteSaleHelper {
 
 		$model->delete();
 
-		if ($compensar_caja && ! is_null($payment_methods) && $payment_methods->count()) {
-		    $helper_caja->crear_movimientos_compensacion(
-		        $payment_methods,
-		        DeleteCajaCompensacionHelper::MODEL_TYPE_SALE,
-		        null,
-		        'Eliminación de venta N° '.$model->num,
-		        $model->id
-		    );
+		/*
+			Saca de cada caja lo que la venta había ingresado (egresos concepto 7 con `sale_id`).
+			Se calcula del libro de caja, no del pivote, y es idempotente. Ver SaleCajaReversionHelper.
+		*/
+		if ($compensar_caja) {
+		    SaleCajaReversionHelper::compensar_venta($model);
 		}
 
 		$instance->sendDeleteModelNotification('sale', $model->id);
