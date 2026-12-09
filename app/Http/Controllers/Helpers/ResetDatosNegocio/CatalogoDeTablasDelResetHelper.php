@@ -201,6 +201,10 @@ class CatalogoDeTablasDelResetHelper
         // negocio; son del mismo orden que `mantenimientos`, `installed_versions` y `version_session_transfers`.
         // Vaciarlas en un reset borraría el estado `actualizando` de una actualización en curso.
         'actualizacion_dispositivos', 'actualizaciones_del_sistema',
+        // Ajustes de la instancia que empuja el admin con el plan de IA (misión serper-cobro-por-negocio, 9/12/2026):
+        // precio por consulta de Serper y clave de respaldo de ComercioCity. No son datos del negocio: vaciarla en un
+        // reset dejaría a la instancia sin clave y sin precio hasta el próximo barrido del admin.
+        'admin_sync_settings',
         'ai_token_usages', 'cache', 'cache_locks', 'centro_recursos_pases', 'demo_eventos', 'demo_ingreso_tokens',
         'demo_tracking_config', 'errors', 'geocoder_counters', 'image_service_calls', 'installed_versions', 'local_actividad_eventos',
         'mantenimientos', 'migrations', 'oauth_states', 'password_resets', 'personal_access_tokens', 'prueba_config',
