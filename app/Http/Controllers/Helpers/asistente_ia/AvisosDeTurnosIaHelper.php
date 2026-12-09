@@ -637,6 +637,229 @@ class AvisosDeTurnosIaHelper
             . ($sin_usar > 0 ? ' ' . ($sin_usar === 1 ? 'La foto quedó guardada.' : 'Las ' . $sin_usar . ' fotos quedaron guardadas.') : '');
     }
 
+    /** Cuántos pedidos se citan como máximo en el aviso agrupado de varios turnos colgados (el resto va en «y N más»). */
+    const MAX_CITAS_DEL_AVISO_AGRUPADO = 5;
+
+    /** Cuántos caracteres de cada pedido se citan cuando el aviso agrupa varios (más corto: van varios en un mensaje). */
+    const LARGO_DE_LA_CITA_AGRUPADA = 40;
+
+    /** Las respuestas que dicen «no, no lo retomes» a un aviso de «¿Lo retomo?»: sólo si el mensaje es corto. */
+    const RESPUESTA_NEGATIVA = '/^\s*(?:no|nop|no,? gracias|dej[aá]lo|dej[aá]|no hace falta|no importa|ya est[aá])(?![\p{L}\p{N}])/iu';
+
+    /** Hasta cuántos caracteres puede tener un mensaje para leerse como un «no» a un aviso. */
+    const LARGO_MAXIMO_DE_UN_NO = 40;
+
+    /**
+     * 🔴 Misión asistente-diario-20261209 (D9). El aviso de un turno que cerró el vigía por colgado. Antes salía UNO por turno: el 03/12
+     * el worker se cayó, cinco turnos del dueño quedaron colgados y recibió cinco mensajes seguidos de «No te pude contestar…»; después
+     * contestó «No» al primero, ese «No» también se colgó y le ofrecieron retomar el «No».
+     *
+     * Ahora:
+     *  - si la conversación ya tiene un aviso de turno colgado SIN ENVIAR, este turno no deja otro: ese aviso se reescribe con
+     *    texto_de_turnos_colgados() (todos los colgados desde el último aviso enviado), así el dueño recibe un solo mensaje;
+     *  - si el pedido del turno colgado es la RESPUESTA a un aviso ya enviado: un «No» no deja aviso; otra respuesta («Sí») repite el
+     *    aviso original (cita lo que se pidió antes, no el «Sí»).
+     *
+     * Nunca lanza (lo llama el vigía; las guardas de dejar() siguen valiendo para el aviso que se crea).
+     *
+     * @param  \App\Models\AiMessage  $assistant  El mensaje del asistente que el vigía acaba de cerrar.
+     * @param  \App\Models\AiMessage|null  $pedido  El mensaje del dueño que el turno contestaba.
+     * @return \App\Models\AiAvisoDelAsistente|null
+     */
+    public static function dejar_de_turno_colgado(AiMessage $assistant, $pedido)
+    {
+        try {
+
+            $original = $pedido instanceof AiMessage ? self::aviso_al_que_responde($pedido) : null;
+
+            if (!is_null($original)) {
+
+                // Un «No» a «¿Lo retomo?» cierra el tema; cualquier otra respuesta vuelve a ofrecer lo que se había pedido.
+                return self::es_un_no($pedido) ? null : self::dejar($assistant, $original->texto);
+            }
+
+            $conversation = AiConversation::find((int) $assistant->ai_conversation_id);
+
+            if (!is_null($conversation) && self::hay_tabla() && !DespertadorDeTareasIaHelper::es_turno_desatendido($conversation, $assistant)) {
+
+                $sin_enviar = AiAvisoDelAsistente::where('ai_conversation_id', (int) $conversation->id)
+                    ->where('tipo', AiAvisoDelAsistente::TIPO_TURNO_SIN_TERMINAR)
+                    ->whereNull('avisado_por_whatsapp_at')
+                    ->where('texto', 'like', 'No te pude contestar%')
+                    ->where('created_at', '>=', Carbon::now()->subHours(self::HORAS_DEL_AVISO))
+                    ->orderByDesc('id')
+                    ->first();
+
+                if (!is_null($sin_enviar) && (int) $sin_enviar->ai_message_id !== (int) $assistant->id) {
+
+                    $texto = self::texto_de_turnos_colgados($conversation);
+
+                    if (!is_null($texto)) {
+
+                        // El aviso pasa a «cubrir» hasta este turno: lo que se cuelgue después del envío arma otro aviso.
+                        $sin_enviar->texto = $texto;
+                        $sin_enviar->ai_message_id = (int) $assistant->id;
+                        $sin_enviar->save();
+                    }
+
+                    return $sin_enviar;
+                }
+            }
+
+            return self::dejar($assistant, self::texto_de_turno_colgado($pedido));
+
+        } catch (\Throwable $e) {
+
+            Log::warning('AvisosDeTurnosIaHelper: no se pudo dejar el aviso del turno colgado', [
+                'ai_message_id' => (int) $assistant->id,
+                'error'         => $e->getMessage(),
+            ]);
+
+            return null;
+        }
+    }
+
+    /**
+     * D9. El texto del aviso de TODOS los turnos colgados de la conversación posteriores al último aviso enviado (el cierre del vigía
+     * los marcó con «turno colgado…»). Se recalcula desde la base, así que es idempotente. Con uno solo es el texto de siempre
+     * (texto_de_turno_colgado); con varios: «No te pude contestar 3 mensajes: "A", "B" y "C" (último 02/12 19:52). ¿Los retomo?».
+     * Los turnos cuyo pedido fue la respuesta a un aviso no cuentan (esos se resuelven aparte).
+     *
+     * @param  \App\Models\AiConversation  $conversation
+     * @return string|null  null si no hay ninguno.
+     */
+    public static function texto_de_turnos_colgados(AiConversation $conversation)
+    {
+        // El último turno cubierto por un aviso ya enviado: lo que se colgó después es lo que falta avisar.
+        $cubierto_hasta = (int) AiAvisoDelAsistente::where('ai_conversation_id', (int) $conversation->id)
+            ->where('tipo', AiAvisoDelAsistente::TIPO_TURNO_SIN_TERMINAR)
+            ->whereNotNull('avisado_por_whatsapp_at')
+            ->max('ai_message_id');
+
+        $colgados = AiMessage::where('ai_conversation_id', (int) $conversation->id)
+            ->where('rol', 'assistant')
+            ->where('estado', 'error')
+            ->where('error_mensaje', 'like', 'turno colgado%')
+            ->where('id', '>', $cubierto_hasta)
+            ->orderBy('id')
+            ->get();
+
+        $pedidos = [];
+
+        foreach ($colgados as $colgado) {
+
+            $pedido = AiMessage::where('ai_conversation_id', (int) $conversation->id)
+                ->where('rol', 'user')
+                ->where('id', '<', (int) $colgado->id)
+                ->orderBy('id', 'DESC')
+                ->first();
+
+            if (is_null($pedido) || !is_null(self::aviso_al_que_responde($pedido))) {
+
+                continue;
+            }
+
+            $pedidos[] = $pedido;
+        }
+
+        if (!count($pedidos)) {
+
+            return null;
+        }
+
+        if (count($pedidos) === 1) {
+
+            return self::texto_de_turno_colgado($pedidos[0]);
+        }
+
+        $citas = [];
+
+        foreach (array_slice($pedidos, 0, self::MAX_CITAS_DEL_AVISO_AGRUPADO) as $pedido) {
+
+            $cita = self::cita_del_pedido($pedido, self::LARGO_DE_LA_CITA_AGRUPADA);
+
+            $citas[] = $cita === '' ? 'una foto sin texto' : '"' . $cita . '"';
+        }
+
+        $de_mas = count($pedidos) - count($citas);
+
+        $ultimo = end($pedidos);
+
+        $lista = $de_mas > 0
+            ? implode(', ', $citas) . ' y ' . $de_mas . ' más'
+            : (count($citas) > 1 ? implode(', ', array_slice($citas, 0, -1)) . ' y ' . end($citas) : $citas[0]);
+
+        $cuando = is_null($ultimo->created_at) ? '' : ' (último ' . Carbon::parse($ultimo->created_at)->format('d/m H:i') . ')';
+
+        return 'No te pude contestar ' . count($pedidos) . ' mensajes: ' . $lista . $cuando . '. ¿Los retomo?';
+    }
+
+    /**
+     * D9. El aviso ENVIADO al que responde un mensaje del dueño: el mensaje del asistente (listo) inmediatamente anterior en la
+     * conversación tiene el texto de un aviso de turno colgado ya enviado. null si no responde a ninguno.
+     *
+     * @param  \App\Models\AiMessage  $pedido  El mensaje del dueño.
+     * @return \App\Models\AiAvisoDelAsistente|null
+     */
+    protected static function aviso_al_que_responde(AiMessage $pedido)
+    {
+        $anterior = AiMessage::where('ai_conversation_id', (int) $pedido->ai_conversation_id)
+            ->where('rol', 'assistant')
+            ->where('estado', 'listo')
+            ->where('id', '<', (int) $pedido->id)
+            ->orderBy('id', 'DESC')
+            ->first();
+
+        if (is_null($anterior) || trim((string) $anterior->contenido) === '') {
+
+            return null;
+        }
+
+        return AiAvisoDelAsistente::where('ai_conversation_id', (int) $pedido->ai_conversation_id)
+            ->where('tipo', AiAvisoDelAsistente::TIPO_TURNO_SIN_TERMINAR)
+            ->whereNotNull('avisado_por_whatsapp_at')
+            ->where('texto', 'like', 'No te pude contestar%')
+            ->where('texto', trim((string) $anterior->contenido))
+            ->orderByDesc('id')
+            ->first();
+    }
+
+    /**
+     * D9. ¿El mensaje del dueño es un «no» a «¿Lo retomo?» («No», «no gracias», «dejalo», «ya está»…)? Sólo si es corto: «No, cargá otro
+     * gasto de 500» es un pedido nuevo.
+     *
+     * @param  \App\Models\AiMessage  $pedido
+     * @return bool
+     */
+    protected static function es_un_no(AiMessage $pedido)
+    {
+        $texto = trim((string) $pedido->contenido);
+
+        return mb_strlen($texto) <= self::LARGO_MAXIMO_DE_UN_NO && (bool) preg_match(self::RESPUESTA_NEGATIVA, $texto);
+    }
+
+    /**
+     * La cita del pedido del dueño: su texto en una línea, cortado en la última palabra entera que entra; vacío si sólo eran fotos.
+     *
+     * @param  \App\Models\AiMessage  $pedido
+     * @param  int  $largo  Cuántos caracteres como máximo.
+     * @return string
+     */
+    protected static function cita_del_pedido(AiMessage $pedido, $largo)
+    {
+        $texto = trim(preg_replace('/\s+/u', ' ', (string) $pedido->contenido));
+
+        if (mb_strlen($texto) <= $largo) {
+
+            return $texto;
+        }
+
+        $corte = mb_substr($texto, 0, $largo);
+        $espacio = mb_strrpos($corte, ' ');
+
+        return rtrim(($espacio !== false && $espacio > $largo / 2) ? mb_substr($corte, 0, $espacio) : $corte, ' ,.;:') . '…';
+    }
+
     /**
      * true si la tabla de los avisos existe en esta base. Se pregunta una vez por proceso: un empresa con
      * la migración sin correr no se cae, simplemente no deja avisos.
