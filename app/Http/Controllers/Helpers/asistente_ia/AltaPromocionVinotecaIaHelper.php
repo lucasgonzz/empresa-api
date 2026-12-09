@@ -62,7 +62,7 @@ class AltaPromocionVinotecaIaHelper
 
         if (!count($articulos)) {
 
-            $faltan[] = 'los artículos que trae la promo y cuántas unidades de cada uno por promo (articulos: [{id, unidades_por_promo}])';
+            $faltan[] = 'los artículos que trae la promo y cuántas unidades de cada uno por promo (articulos, una lista de {id, unidades_por_promo})';
         }
 
         if (count($faltan)) {

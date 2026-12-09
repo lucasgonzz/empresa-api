@@ -21,7 +21,7 @@ use Illuminate\Support\Facades\DB;
  *  - `sin_cambio`: cuántos y cuáles quedaron igual (antes == después), con nombre y valor;
  *  - `distintos`: hasta MAX_DISTINTOS artículos cuyo cambio no es el de la mayoría, con nombre, antes, después y %.
  *
- * Reglas: sólo masivas del dueño (tenencia: con el id de otro dueño es «no encontré esa actualización»); sólo lectura; los
+ * Reglas: sólo masivas del dueño (tenencia, con el id de otro dueño es «no encontré esa actualización»); sólo lectura; los
  * campos de costo y margen sólo los ve quien tiene `article.cost` (y un artículo cuyo único cambio es de costo no aparece).
  *
  * PHP 7.4: sin match, nullsafe ni funciones de PHP 8.
