@@ -1050,6 +1050,79 @@ class PublicacionTest extends MercadoLibreTestCase
     }
 
     /**
+     * Caso Servian (artículo 887263): el validate devolvió 400 con DOS advertencias, la de ME1 y
+     * "envío gratis obligatorio". Es informativa (ML agrega sola el envío gratis), así que se
+     * publica igual; el aviso explica el envío gratis y NO repite el de Mercado Envíos 1.
+     */
+    public function test_el_envio_gratis_obligatorio_como_advertencia_publica_con_aviso()
+    {
+        $this->conector_ml();
+        $this->fake_ml($this->rutas_de_alta([
+            'POST items/validate' => [400, [
+                'message' => 'Validation error', 'error' => 'validation_error', 'status' => 400,
+                'cause'   => [
+                    ['code' => 'shipping.lost_me1_by_user', 'message' => 'User has not mode me1', 'type' => 'warning'],
+                    ['code' => 'item.shipping.mandatory_free_shipping', 'message' => 'Mandatory free shipping added', 'type' => 'warning'],
+                ],
+            ]],
+        ]));
+
+        $article = $this->articulo_ml($this->categoria);
+        $sync = $this->sync_pendiente($article);
+        (new ProductService($this->owner->id))->sync_article($sync);
+
+        $this->assertCount(1, $this->pedidos_ml('POST', 'items'), 'Con solo advertencias ML publica: el sistema tiene que publicar.');
+
+        $sync = $sync->fresh();
+        $this->assertSame('exitosa', $sync->status, (string) $sync->error_message);
+        $this->assertStringStartsWith('Aviso: ', (string) $sync->error_message);
+        $this->assertStringContainsString('envío gratis obligatorio', $sync->error_message);
+        $this->assertStringNotContainsString('Mercado Envíos 1', $sync->error_message, 'La advertencia de ME1 no se repite con la del envío gratis.');
+        $this->assertSame('MLA111', $article->fresh()->me_li_id);
+    }
+
+    /**
+     * Misma causa pero como error (`type: error`): sigue frenando, no se publica y el motivo es legible.
+     */
+    public function test_el_envio_gratis_obligatorio_como_error_sigue_frenando()
+    {
+        $this->conector_ml();
+        $this->fake_ml($this->rutas_de_alta([
+            'POST items/validate' => [400, [
+                'message' => 'Validation error', 'error' => 'validation_error', 'status' => 400,
+                'cause'   => [
+                    ['code' => 'shipping.lost_me1_by_user', 'message' => 'User has not mode me1', 'type' => 'warning'],
+                    ['code' => 'item.shipping.mandatory_free_shipping', 'message' => 'Mandatory free shipping added', 'type' => 'error'],
+                ],
+            ]],
+        ]));
+
+        $article = $this->articulo_ml($this->categoria);
+        $sync = $this->sync_pendiente($article);
+        (new ProductService($this->owner->id))->sync_article($sync);
+
+        $this->assertCount(0, $this->pedidos_ml('POST', 'items'), 'Con un error en el validate no se puede publicar.');
+
+        $sync = $sync->fresh();
+        $this->assertSame('error', $sync->status);
+        $this->assertStringContainsString('no se publicó nada', $sync->error_message);
+        $this->assertStringContainsString('envío gratis obligatorio', $sync->error_message);
+        $this->assertNull($article->fresh()->me_li_id);
+    }
+
+    /**
+     * La traducción de "Mandatory free shipping added" decía que la cuenta no tiene Mercado Envíos
+     * activado, y no es eso: ML agregó el envío gratis obligatorio y el costo lo paga el vendedor.
+     */
+    public function test_la_traduccion_del_envio_gratis_obligatorio_no_culpa_a_la_cuenta()
+    {
+        $texto = ErrorHandler::translate_meli_message('Mandatory free shipping added');
+
+        $this->assertStringNotContainsString('no tiene Mercado Envíos activado', $texto);
+        $this->assertStringContainsString('envío gratis obligatorio', $texto);
+    }
+
+    /**
      * Revisión del 28/10/2026, punto 2: si ML rechaza el PUT por otra cosa (una foto) y se cae al
      * "solo stock", el nombre NO se anota como rechazado: tiene que volver a mandarse.
      */
