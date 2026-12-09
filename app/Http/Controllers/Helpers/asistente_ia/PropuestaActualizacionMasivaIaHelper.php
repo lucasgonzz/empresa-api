@@ -1162,6 +1162,12 @@ class PropuestaActualizacionMasivaIaHelper
             ],
         ];
 
+        // J3 de asistente-diario-20261209: el id de la masiva que quedó en cola, para que consultar_actualizacion_masiva la encuentre.
+        if (isset($resultado['body']['masive_update_id'])) {
+
+            $resultado_de_la_tarjeta['masive_update_id'] = (int) $resultado['body']['masive_update_id'];
+        }
+
         /*
          * Los ejemplos de precio que vio la persona al proponer, repetidos (misión
          * asistente-altas-y-conversacion, D3): la masiva corre en segundo plano y el modelo tiene que

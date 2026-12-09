@@ -3615,6 +3615,7 @@ AUTO_RESUELTO;
   total calculados por el sistema. No lo sumes a mano con consultar_datos ni resumir_datos.
 - 🔴 Corregir lo que hizo una actualización masiva (o «quedó mal», «volvé al original»): antes de proponer o de
   afirmar cómo quedó, consultá consultar_historial_de_articulo de uno de los artículos alcanzados y partí de ahí.
+- 🔴 «Revisalo vos» / «fijate si quedó bien» / «¿se aplicó?» después de una actualización masiva: consultá consultar_actualizacion_masiva (sin id es la de esta conversación) y contestá con lo que trae («43 de 43 subieron 10 %», o cuáles no); si no terminó, decilo. Revisalo vos mismo: nunca mandes un Excel para que la persona compare.
 - 🔴 «Me cambió X solo» / «sin que yo lo toque»: consultá consultar_historial_de_articulo y
   decí qué cambió, cuándo y desde dónde; no le pidas a la persona el valor anterior si está ahí.
 - 🔴 Nunca digas que un proveedor, cliente, marca o categoría no existe, ni enumeres «los que hay», sin haberlo buscado por su nombre.
@@ -8158,6 +8159,32 @@ CONFIRMACION;
                     return \App\Http\Controllers\Helpers\asistente_ia\PermisosDeEmpleadosIaHelper::consultar(
                         (int) $owner_id,
                         \App\Http\Controllers\Helpers\asistente_ia\ValorizacionDeStockIaHelper::persona($conversation),
+                        $input
+                    );
+                },
+            ],
+            /*
+             * Misión asistente-diario-20261209 (J3), AL FINAL del registro por el prefijo del caché. Pesca (conv. 98): después de una
+             * masiva el dueño pidió «revisalos vos» y el asistente no tenía cómo ver si terminó ni el antes→después de TODOS los
+             * artículos (el historial es por artículo): terminó mandando un Excel. VerificacionDeMasivaIaHelper lo calcula.
+             */
+            [
+                'name' => 'consultar_actualizacion_masiva',
+                'description' => 'CÓMO QUEDÓ UNA ACTUALIZACIÓN MASIVA DE ARTÍCULOS: si terminó (pendiente, procesando, terminada, falló, revertida), a cuántos artículos alcanzó y, si terminó, por cada campo que tocó (costo, precio final, margen…) cuántos cambiaron y en qué porcentaje (variaciones), cuáles quedaron igual (sin_cambio) y cuáles cambiaron distinto del resto (distintos). Usala cuando la persona dice «revisalo vos», «fijate si quedó bien» o «¿se aplicó?» después de una masiva. Sin masiva_id, la que se confirmó en esta conversación o la última de las últimas 24 horas. 🔴 Contestá con esos números («43 de 43 subieron 10 %») o nombrá los que no; nunca mandes un Excel para que la persona compare. Si no terminó, decilo.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'masiva_id' => [
+                            'type'        => 'integer',
+                            'description' => 'Opcional: el id de la actualización masiva (lo trae el resultado de la tarjeta confirmada). Sin esto, la última.',
+                        ],
+                    ],
+                    'required' => [],
+                ],
+                'handler' => function (array $input, $owner_id, $conversation = null) {
+                    return \App\Http\Controllers\Helpers\asistente_ia\VerificacionDeMasivaIaHelper::verificar(
+                        (int) $owner_id,
+                        ($conversation instanceof AiConversation) ? $conversation : null,
                         $input
                     );
                 },
