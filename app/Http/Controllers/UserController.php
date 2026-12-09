@@ -60,6 +60,28 @@ class UserController extends Controller
     function update(Request $request, $id) {
         /** @var User|null $model Usuario autenticado (puede ser owner o empleado). */
         $model = Auth()->user();
+
+        /**
+         * Artículo elegido para el descuento del medio de pago en Personalizado (sólo dueño y sólo si el request
+         * trae la clave). Se valida ANTES de cualquier asignación o efecto: si es de otro negocio se responde 422
+         * sin guardar nada y el valor anterior queda intacto.
+         *
+         * @var int|null $custom_price_payment_discount_article_id
+         */
+        $custom_price_payment_discount_article_id = null;
+        $guardar_articulo_descuento_en_personalizado = is_null($model->owner_id)
+            && $request->has('custom_price_payment_discount_article_id');
+        if ($guardar_articulo_descuento_en_personalizado) {
+            $custom_price_payment_discount_article_id = UserHelper::articulo_para_descuento_de_pago_en_personalizado(
+                $model,
+                $request->input('custom_price_payment_discount_article_id')
+            );
+            if ($custom_price_payment_discount_article_id === false) {
+                return response()->json([
+                    'message' => 'El artículo elegido para el descuento por medio de pago no es de este negocio.',
+                ], 422);
+            }
+        }
         
         /** @var User|null $owner_user Usuario dueño (owner) al que se le aplica el flag listas_de_precio. */
         // El flag listas_de_precio vive en el usuario dueño (owner). El auth_user puede ser empleado.
@@ -126,6 +148,11 @@ class UserController extends Controller
         }
         if (is_null($model->owner_id) && $request->has('cuenta_corriente_como_medio_de_pago')) {
             $model->cuenta_corriente_como_medio_de_pago = $request->boolean('cuenta_corriente_como_medio_de_pago');
+        }
+        // Artículo cuyos precios escritos en Personalizado reciben el descuento del medio de pago (null = apagada).
+        // Ya viene validado al inicio del método; una SPA anterior que no manda la clave no lo toca.
+        if ($guardar_articulo_descuento_en_personalizado) {
+            $model->custom_price_payment_discount_article_id = $custom_price_payment_discount_article_id;
         }
         $model->discount_stock_from_recipe_after_advance_to_next_status               = $request->discount_stock_from_recipe_after_advance_to_next_status;
         $model->article_ticket_info_id          = $request->article_ticket_info_id;
