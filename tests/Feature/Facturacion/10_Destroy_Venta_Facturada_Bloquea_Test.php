@@ -1034,7 +1034,7 @@ class Destroy_Venta_Facturada_Bloquea_Test extends EmpresaTestCase
         $antes = $this->foto($venta);
 
         // 🔴 Nunca la clave real del .env.testing: este test no sale a la red.
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
 
         $dueno = $this->usuario();
 

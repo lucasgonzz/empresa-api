@@ -51,7 +51,7 @@ class Recorte_de_la_ia_Test extends TestCase
 
         Notification::fake();
         // 🔴 Sin esto el pipeline sale a la API real de Anthropic: la clave vive en el .env.testing.
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         $this->comercio = User::find(500);
         if (is_null($this->comercio)) {
             $this->markTestSkipped('La base de testing no tiene el usuario 500 sembrado.');
@@ -125,11 +125,11 @@ class Recorte_de_la_ia_Test extends TestCase
      */
     protected function correr_el_job($suggestion, array $lineas = [], $texto_crudo = null)
     {
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         $texto = is_null($texto_crudo)
             ? json_encode(['resumen' => 'Aprovechá estas ofertas.', 'lineas' => $lineas])
             : $texto_crudo;
-        Http::fake(['api.anthropic.com/*' => Http::response([
+        Http::fake(['api.deepseek.com/*' => Http::response([
             'content' => [['type' => 'text', 'text' => $texto]],
             'usage'   => ['input_tokens' => 300, 'output_tokens' => 60],
         ], 200)]);

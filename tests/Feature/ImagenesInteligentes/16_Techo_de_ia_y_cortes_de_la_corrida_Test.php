@@ -201,7 +201,7 @@ class Techo_de_ia_y_cortes_de_la_corrida_Test extends ImagenesInteligentesTestCa
             if ($caso === 'apagada') {
                 config(['services.article_image_validation.enabled' => false]);
             } else {
-                config(['services.article_image_validation.enabled' => true, 'services.anthropic.api_key' => '']);
+                config(['services.article_image_validation.enabled' => true, 'services.deepseek.api_key' => '']);
             }
 
             $articulos = [];
@@ -260,11 +260,11 @@ class Techo_de_ia_y_cortes_de_la_corrida_Test extends ImagenesInteligentesTestCa
         // Sin clave, la otra causa real.
         $otra = $this->asignacion([$this->nuevo_articulo('Tenaza rusa', $this->con_verificador('779000940002'))], ['origen' => ImageAssignmentRun::ORIGEN_CATALOGO, 'aplica_tope_diario' => false]);
 
-        config(['services.article_image_validation.enabled' => true, 'services.anthropic.api_key' => '']);
+        config(['services.article_image_validation.enabled' => true, 'services.deepseek.api_key' => '']);
 
         (new ProcessImageAssignmentRunJob($otra->id))->handle();
 
-        $this->assertStringStartsWith('Falta la clave de la IA (ANTHROPIC_API_KEY)', (string) $otra->fresh()->motivo_estado);
+        $this->assertStringStartsWith('Falta la clave de la IA (DEEPSEEK_API_KEY)', (string) $otra->fresh()->motivo_estado);
     }
 
     /**
@@ -302,7 +302,7 @@ class Techo_de_ia_y_cortes_de_la_corrida_Test extends ImagenesInteligentesTestCa
                 return Http::response(['images' => isset($serper[$consulta]) ? $serper[$consulta] : []], 200);
             }
 
-            if (strpos($url, 'api.anthropic.com') !== false) {
+            if (strpos($url, 'api.deepseek.com') !== false) {
                 throw new ConnectException('cURL error 28: Operation timed out after 25001 milliseconds with 0 bytes received', $request->toPsrRequest());
             }
 

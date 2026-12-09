@@ -32,10 +32,10 @@ use Tests\Feature\AgentesIa\OtorgaAgentesIa;
  *   funcionalidad.
  * - Que una respuesta mal formada de la IA no rompa nada ni meta basura en el resultado.
  *
- * 🔴 SEGURO DE GASTO: el setUp apaga `services.anthropic.api_key`. La clave de verdad vive
+ * 🔴 SEGURO DE GASTO: el setUp apaga `services.deepseek.api_key`. La clave de verdad vive
  * en el `.env.testing` del slot, así que un test que salga a la red gasta plata real en
  * cada corrida de la suite. Los tests que necesitan probar la llamada la prenden ELLOS y
- * registran su `Http::fake()` en el mismo paso (ver fake_de_anthropic()).
+ * registran su `Http::fake()` en el mismo paso (ver fake_de_deepseek()).
  *
  * Ojo con `Http::fake()`: acumula stubs y gana el PRIMERO que matchea. Por eso no hay un
  * `Http::fake()` catch-all en el setUp: taparía los stubs puntuales de cada test.
@@ -74,7 +74,7 @@ class Escaneo_en_segundo_plano_Test extends EmpresaTestCase
         parent::setUp();
 
         /* 🔴 Nunca la clave real del .env.testing: cada test prende la suya si la necesita. */
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
 
         Notification::fake();
 
@@ -184,13 +184,13 @@ class Escaneo_en_segundo_plano_Test extends EmpresaTestCase
      * @param  array   $usage               Bloque `usage` de la respuesta
      * @return void
      */
-    protected function fake_de_anthropic(string $texto_de_respuesta, array $usage = ['input_tokens' => 4210, 'output_tokens' => 1980])
+    protected function fake_de_deepseek(string $texto_de_respuesta, array $usage = ['input_tokens' => 4210, 'output_tokens' => 1980])
     {
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
 
         Http::fake([
-            'api.anthropic.com/*' => Http::response([
-                'model'   => 'claude-modelo-fake',
+            'api.deepseek.com/*' => Http::response([
+                'model'   => 'deepseek-modelo-fake',
                 'content' => [
                     ['type' => 'text', 'text' => $texto_de_respuesta],
                 ],
@@ -342,7 +342,7 @@ class Escaneo_en_segundo_plano_Test extends EmpresaTestCase
      */
     public function el_aviso_dice_que_termino_y_no_lleva_el_resultado()
     {
-        $this->fake_de_anthropic($this->json_de_factura());
+        $this->fake_de_deepseek($this->json_de_factura());
 
         $scan = $this->escaneo();
         $this->foto($scan, 1);
@@ -391,7 +391,7 @@ class Escaneo_en_segundo_plano_Test extends EmpresaTestCase
      */
     public function sin_auth_user_id_no_le_avisa_a_nadie()
     {
-        $this->fake_de_anthropic($this->json_de_factura());
+        $this->fake_de_deepseek($this->json_de_factura());
 
         $scan = $this->escaneo(['auth_user_id' => null]);
         $this->foto($scan, 1);
@@ -424,7 +424,7 @@ class Escaneo_en_segundo_plano_Test extends EmpresaTestCase
      */
     public function manda_las_tres_paginas_juntas_en_una_sola_llamada()
     {
-        $this->fake_de_anthropic($this->json_de_factura_que_pasa_el_control());
+        $this->fake_de_deepseek($this->json_de_factura_que_pasa_el_control());
 
         $scan = $this->escaneo();
         $this->foto($scan, 1);
@@ -440,7 +440,7 @@ class Escaneo_en_segundo_plano_Test extends EmpresaTestCase
         Http::assertSentCount(1);
 
         Http::assertSent(function ($request) {
-            if (strpos($request->url(), 'api.anthropic.com') === false) {
+            if (strpos($request->url(), 'api.deepseek.com') === false) {
                 return false;
             }
 
@@ -493,7 +493,7 @@ class Escaneo_en_segundo_plano_Test extends EmpresaTestCase
     {
         $respuesta = "Claro, acá va lo que leí de la factura:\n```json\n" . $this->json_de_factura() . "\n```";
 
-        $this->fake_de_anthropic($respuesta);
+        $this->fake_de_deepseek($respuesta);
 
         $scan = $this->escaneo();
         $this->foto($scan, 1);
@@ -526,7 +526,7 @@ class Escaneo_en_segundo_plano_Test extends EmpresaTestCase
      */
     public function una_respuesta_sin_json_deja_el_escaneo_en_error_y_avisa()
     {
-        $this->fake_de_anthropic('No pude leer la factura: la foto está muy borrosa.');
+        $this->fake_de_deepseek('No pude leer la factura: la foto está muy borrosa.');
 
         $scan = $this->escaneo();
         $this->foto($scan, 1);
@@ -579,7 +579,7 @@ class Escaneo_en_segundo_plano_Test extends EmpresaTestCase
             ],
         ];
 
-        $this->fake_de_anthropic($this->json_de_factura(['articulos' => $articulos]));
+        $this->fake_de_deepseek($this->json_de_factura(['articulos' => $articulos]));
 
         $scan = $this->escaneo();
         $this->foto($scan, 1);
@@ -634,7 +634,7 @@ class Escaneo_en_segundo_plano_Test extends EmpresaTestCase
             ],
         ];
 
-        $this->fake_de_anthropic($this->json_de_factura(['articulos' => $articulos]));
+        $this->fake_de_deepseek($this->json_de_factura(['articulos' => $articulos]));
 
         $scan = $this->escaneo();
         $this->foto($scan, 1);
@@ -722,7 +722,7 @@ class Escaneo_en_segundo_plano_Test extends EmpresaTestCase
             ],
         ];
 
-        $this->fake_de_anthropic($this->json_de_factura(['articulos' => $articulos]));
+        $this->fake_de_deepseek($this->json_de_factura(['articulos' => $articulos]));
 
         $scan = $this->escaneo();
         $this->foto($scan, 1);
@@ -776,7 +776,7 @@ class Escaneo_en_segundo_plano_Test extends EmpresaTestCase
             ['clave' => 'inventada_por_la_ia', 'etiqueta_en_factura' => 'RARO', 'confianza' => 0.8],
         ];
 
-        $this->fake_de_anthropic($this->json_de_factura(['columnas_detectadas' => $columnas]));
+        $this->fake_de_deepseek($this->json_de_factura(['columnas_detectadas' => $columnas]));
 
         $scan = $this->escaneo();
         $this->foto($scan, 1);
@@ -809,7 +809,7 @@ class Escaneo_en_segundo_plano_Test extends EmpresaTestCase
     public function avisa_cuando_el_total_impreso_no_cuadra_con_el_desglose()
     {
         /* Total impreso 124300, pero el desglose leído suma 100000 + 15000 + 2500 = 117500. */
-        $this->fake_de_anthropic($this->json_de_factura(['factura' => [
+        $this->fake_de_deepseek($this->json_de_factura(['factura' => [
             'es_factura_afip'     => true,
             'confianza'           => 0.9,
             'tipo_comprobante'    => 'A',
@@ -869,7 +869,7 @@ class Escaneo_en_segundo_plano_Test extends EmpresaTestCase
      */
     public function no_avisa_nada_cuando_el_total_cuadra_con_el_desglose()
     {
-        $this->fake_de_anthropic($this->json_de_factura(['factura' => [
+        $this->fake_de_deepseek($this->json_de_factura(['factura' => [
             'es_factura_afip'     => true,
             'confianza'           => 0.9,
             'tipo_comprobante'    => 'A',
@@ -922,7 +922,7 @@ class Escaneo_en_segundo_plano_Test extends EmpresaTestCase
      */
     public function no_avisa_cuando_la_factura_no_trae_desglose()
     {
-        $this->fake_de_anthropic($this->json_de_factura(['factura' => [
+        $this->fake_de_deepseek($this->json_de_factura(['factura' => [
             'es_factura_afip'     => true,
             'confianza'           => 0.9,
             'tipo_comprobante'    => 'C',
@@ -970,7 +970,7 @@ class Escaneo_en_segundo_plano_Test extends EmpresaTestCase
      */
     public function registra_el_consumo_de_tokens()
     {
-        $this->fake_de_anthropic($this->json_de_factura_que_pasa_el_control(), ['input_tokens' => 4210, 'output_tokens' => 1980]);
+        $this->fake_de_deepseek($this->json_de_factura_que_pasa_el_control(), ['input_tokens' => 4210, 'output_tokens' => 1980]);
 
         $scan = $this->escaneo();
         $this->foto($scan, 1);
@@ -1065,7 +1065,7 @@ class Escaneo_en_segundo_plano_Test extends EmpresaTestCase
     public function el_escaneo_listo_le_avisa_al_local_sin_revision()
     {
         $this->prender_el_local();
-        $this->fake_de_anthropic($this->json_de_factura_que_pasa_el_control());
+        $this->fake_de_deepseek($this->json_de_factura_que_pasa_el_control());
 
         $scan = $this->escaneo();
         $this->foto($scan, 1);
@@ -1090,7 +1090,7 @@ class Escaneo_en_segundo_plano_Test extends EmpresaTestCase
     public function el_escaneo_que_necesito_revision_lo_dice_en_el_evento()
     {
         $this->prender_el_local();
-        $this->fake_de_anthropic($this->json_de_factura());
+        $this->fake_de_deepseek($this->json_de_factura());
 
         $scan = $this->escaneo();
         $this->foto($scan, 1);

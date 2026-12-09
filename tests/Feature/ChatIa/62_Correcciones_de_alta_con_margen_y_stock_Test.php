@@ -73,7 +73,7 @@ class Correcciones_de_alta_con_margen_y_stock_Test extends EmpresaTestCase
         parent::setUp();
 
         // 🔴 Nunca la clave real del .env.testing: este archivo no sale a la red.
-        config(['services.anthropic.api_key' => 'clave-de-prueba-p62']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba-p62']);
 
         $this->dueno = User::where('email', TestingFerreteriaSeeder::USER_EMAIL)->first();
 

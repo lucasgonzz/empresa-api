@@ -50,11 +50,11 @@ class T163_Reintento_de_json_invalido_Test extends EmpresaTestCase
     {
         parent::setUp();
 
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
 
         config([
-            'services.escaneo_factura_compra.model'          => 'claude-haiku-5-5',
-            'services.escaneo_factura_compra.model_revision' => 'claude-sonnet-5-5',
+            'services.escaneo_factura_compra.model'          => 'deepseek-flash',
+            'services.escaneo_factura_compra.model_revision' => 'deepseek-v4-flash',
         ]);
 
         Notification::fake();
@@ -148,7 +148,7 @@ class T163_Reintento_de_json_invalido_Test extends EmpresaTestCase
         ], JSON_UNESCAPED_UNICODE);
     }
 
-    /** Respuesta de Anthropic con ese texto. */
+    /** Respuesta de DeepSeek con ese texto. */
     protected function respuesta(string $modelo, string $texto): array
     {
         return [
@@ -165,7 +165,7 @@ class T163_Reintento_de_json_invalido_Test extends EmpresaTestCase
      */
     protected function fake_en_secuencia(array $colas)
     {
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
 
         $llamadas = [];
 
@@ -213,10 +213,10 @@ class T163_Reintento_de_json_invalido_Test extends EmpresaTestCase
     public function la_revision_con_json_roto_se_reintenta_una_vez_y_el_escaneo_queda_listo()
     {
         $this->fake_en_secuencia([
-            'claude-haiku-5-5'  => [$this->respuesta('claude-haiku-5-5', '{"articulos": [ basura')],
-            'claude-sonnet-5-5' => [
-                $this->respuesta('claude-sonnet-5-5', 'No pude armar el JSON, perdón'),
-                $this->respuesta('claude-sonnet-5-5', $this->factura_buena()),
+            'deepseek-flash'  => [$this->respuesta('deepseek-flash', '{"articulos": [ basura')],
+            'deepseek-v4-flash' => [
+                $this->respuesta('deepseek-v4-flash', 'No pude armar el JSON, perdón'),
+                $this->respuesta('deepseek-v4-flash', $this->factura_buena()),
             ],
         ]);
 
@@ -224,7 +224,7 @@ class T163_Reintento_de_json_invalido_Test extends EmpresaTestCase
 
         $this->assertEquals('listo', $scan->estado, (string) $scan->error);
         $this->assertNull($scan->error);
-        $this->assertSame(['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-sonnet-5-5'], $this->modelos_llamados());
+        $this->assertSame(['deepseek-flash', 'deepseek-v4-flash', 'deepseek-v4-flash'], $this->modelos_llamados());
         $this->assertEquals(1, $scan->resultado['articulos'][0]['cantidad']);
 
         // Las tres lecturas se pagaron y quedan registradas.
@@ -240,10 +240,10 @@ class T163_Reintento_de_json_invalido_Test extends EmpresaTestCase
     public function una_revision_vacia_tambien_se_reintenta()
     {
         $this->fake_en_secuencia([
-            'claude-haiku-5-5'  => [$this->respuesta('claude-haiku-5-5', '')],
-            'claude-sonnet-5-5' => [
-                $this->respuesta('claude-sonnet-5-5', ''),
-                $this->respuesta('claude-sonnet-5-5', $this->factura_buena()),
+            'deepseek-flash'  => [$this->respuesta('deepseek-flash', '')],
+            'deepseek-v4-flash' => [
+                $this->respuesta('deepseek-v4-flash', ''),
+                $this->respuesta('deepseek-v4-flash', $this->factura_buena()),
             ],
         ]);
 
@@ -262,8 +262,8 @@ class T163_Reintento_de_json_invalido_Test extends EmpresaTestCase
     public function si_sigue_roto_el_duenio_ve_un_mensaje_claro_y_no_hay_un_cuarto_intento()
     {
         $this->fake_en_secuencia([
-            'claude-haiku-5-5'  => [$this->respuesta('claude-haiku-5-5', '{"roto": ')],
-            'claude-sonnet-5-5' => [$this->respuesta('claude-sonnet-5-5', '{"roto": ')],
+            'deepseek-flash'  => [$this->respuesta('deepseek-flash', '{"roto": ')],
+            'deepseek-v4-flash' => [$this->respuesta('deepseek-v4-flash', '{"roto": ')],
         ]);
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
@@ -283,14 +283,14 @@ class T163_Reintento_de_json_invalido_Test extends EmpresaTestCase
     public function un_error_de_la_api_en_la_revision_no_se_reintenta()
     {
         $this->fake_en_secuencia([
-            'claude-haiku-5-5'  => [$this->respuesta('claude-haiku-5-5', 'sin json')],
-            'claude-sonnet-5-5' => [500],
+            'deepseek-flash'  => [$this->respuesta('deepseek-flash', 'sin json')],
+            'deepseek-v4-flash' => [500],
         ]);
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
 
         $this->assertEquals('error', $scan->estado);
-        $this->assertSame(['claude-haiku-5-5', 'claude-sonnet-5-5'], $this->modelos_llamados());
+        $this->assertSame(['deepseek-flash', 'deepseek-v4-flash'], $this->modelos_llamados());
         $this->assertStringContainsString('El servicio de IA respondió con un error al leer la factura', (string) $scan->error);
     }
 }

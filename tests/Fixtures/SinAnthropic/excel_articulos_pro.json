@@ -1,0 +1,22 @@
+{
+  "id": "msg_fixture_pro",
+  "type": "message",
+  "role": "assistant",
+  "model": "deepseek-v4-pro",
+  "content": [
+    {
+      "type": "thinking",
+      "thinking": "Reviso los encabezados y las filas de muestra antes de armar el mapeo.",
+      "signature": "firma-de-fixture"
+    },
+    {
+      "type": "text",
+      "text": "Analizo la planilla con el formato {excel_column, system_property} que pediste. Este es el resultado:\n\n{\n  \"column_mapping\": [\n    {\n      \"excel_column\": \"Código\",\n      \"system_property\": \"codigo_de_barras\",\n      \"confidence\": 0.97,\n      \"interpretation_note\": null\n    },\n    {\n      \"excel_column\": \"Producto\",\n      \"system_property\": \"nombre\",\n      \"confidence\": 0.99,\n      \"interpretation_note\": null\n    },\n    {\n      \"excel_column\": \"Marca\",\n      \"system_property\": \"marca\",\n      \"confidence\": 0.95,\n      \"interpretation_note\": null\n    },\n    {\n      \"excel_column\": \"Costo\",\n      \"system_property\": \"costo\",\n      \"confidence\": 0.96,\n      \"interpretation_note\": null\n    },\n    {\n      \"excel_column\": \"Precio\",\n      \"system_property\": \"precio\",\n      \"confidence\": 0.96,\n      \"interpretation_note\": null\n    },\n    {\n      \"excel_column\": \"Stock\",\n      \"system_property\": \"stock_actual\",\n      \"confidence\": 0.93,\n      \"interpretation_note\": null\n    }\n  ],\n  \"provider_id\": null,\n  \"provider_confidence\": \"bajo\",\n  \"assistant_notes\": [],\n  \"encabezados_repetidos\": []\n}"
+    }
+  ],
+  "stop_reason": "end_turn",
+  "usage": {
+    "input_tokens": 1850,
+    "output_tokens": 640
+  }
+}

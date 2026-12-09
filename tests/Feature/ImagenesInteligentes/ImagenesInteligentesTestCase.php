@@ -71,7 +71,7 @@ abstract class ImagenesInteligentesTestCase extends EmpresaTestCase
 
         config([
             'services.serper.api_key'                          => 'SERPER-DE-PRUEBA',
-            'services.anthropic.api_key'                       => 'ANTHROPIC-DE-PRUEBA',
+            'services.deepseek.api_key'                       => 'ANTHROPIC-DE-PRUEBA',
             'services.article_image_validation.enabled'        => true,
             'services.article_image_validation.max_calls_batch' => 300,
             'services.imagenes_inteligentes.segundos_por_tramo' => 50,
@@ -307,7 +307,7 @@ abstract class ImagenesInteligentesTestCase extends EmpresaTestCase
                 return Http::response(['images' => isset($serper[$consulta]) ? array_values($serper[$consulta]) : []], 200);
             }
 
-            if (strpos($url, 'api.anthropic.com') !== false) {
+            if (strpos($url, 'api.deepseek.com') !== false) {
                 $test->llamadas_ia++;
 
                 if ($ia === 'caida') {

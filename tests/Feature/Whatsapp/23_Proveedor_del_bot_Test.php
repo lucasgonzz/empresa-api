@@ -9,6 +9,7 @@ use App\Models\WhatsappChat;
 use App\Models\WhatsappChatMessage;
 use App\Services\WhatsappBotAiService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
@@ -215,7 +216,7 @@ class Proveedor_del_bot_Test extends TestCase
         list($url, $headers, $body) = $this->el_request_de_chat();
 
         $this->assertEquals(self::URL_DEEPSEEK, $url);
-        $this->assertEquals(['clave-deepseek-de-prueba'], $headers['x-api-key'], 'La clave del header es la de DeepSeek.');
+        $this->assertEquals(['Bearer clave-deepseek-de-prueba'], $headers['Authorization'], 'La clave del header es la de DeepSeek.');
         $this->assertEquals(config('services.deepseek.model_agil'), $body['model'], 'Sin elección propia, el bot va a DeepSeek Flash, no al Pro del asistente.');
         $this->assertEquals('disabled', $body['thinking']['type'], 'Las respuestas del bot son cortas y baratas: el thinking va apagado.');
         $this->assertEquals(500, $body['max_tokens'], 'Con el thinking apagado el techo de salida es el de siempre.');
@@ -248,7 +249,7 @@ class Proveedor_del_bot_Test extends TestCase
         list($url, $headers, $body) = $this->el_request_de_chat();
 
         $this->assertEquals(self::URL_DEEPSEEK, $url);
-        $this->assertEquals(['clave-deepseek-de-prueba'], $headers['x-api-key']);
+        $this->assertEquals(['Bearer clave-deepseek-de-prueba'], $headers['Authorization']);
         $this->assertEquals(config('services.deepseek.model_agil'), $body['model']);
         $this->assertEquals('disabled', $body['thinking']['type']);
 
@@ -279,7 +280,7 @@ class Proveedor_del_bot_Test extends TestCase
         list($url, $headers, $body) = $this->el_request_de_chat();
 
         $this->assertEquals(self::URL_DEEPSEEK, $url, 'El asistente en Claude no arrastra al bot: el bot tiene su propio modelo.');
-        $this->assertEquals(['clave-deepseek-de-prueba'], $headers['x-api-key']);
+        $this->assertEquals(['Bearer clave-deepseek-de-prueba'], $headers['Authorization']);
         $this->assertEquals(config('services.deepseek.model_agil'), $body['model']);
         $this->assertEquals('disabled', $body['thinking']['type']);
 
@@ -304,84 +305,77 @@ class Proveedor_del_bot_Test extends TestCase
     }
 
     /**
-     * Lo que antes cubría "el dueño en Anthropic", por el camino nuevo: con el asistente en Claude Y
-     * el WhatsApp elegido en `claude_sonnet`, el bot va a Anthropic con `model_equilibrado` (el id de
-     * Sonnet del catálogo), sin clave `thinking`, y las filas dicen `anthropic`.
+     * Lo que antes cubría "el dueño en Anthropic", por el camino nuevo: con el WhatsApp guardado en la opción
+     * VIEJA `claude_sonnet` el bot corre DeepSeek Flash (la opción se normaliza al leer; misión
+     * producto-sin-anthropic, 8/12/2026): URL de DeepSeek, `model_agil`, thinking apagado, y las filas dicen
+     * `deepseek`. Nunca sale un pedido a Anthropic.
      *
      * @group whatsapp
      * @test
      */
-    public function con_el_whatsapp_elegido_en_claude_sonnet_va_a_anthropic_con_model_equilibrado()
+    public function con_el_whatsapp_guardado_en_claude_sonnet_el_bot_corre_deepseek_flash()
     {
-        $this->fakes_de_red('Por Claude.');
+        $this->fakes_de_red('Por DeepSeek.');
         $this->dueno_en('anthropic');
 
-        $this->comercio->ia_modelo_whatsapp = 'claude_sonnet';
-        $this->comercio->save();
+        DB::table('users')->where('id', $this->comercio->id)->update(['ia_modelo_whatsapp' => 'claude_sonnet']);
         $this->config = $this->config->fresh();
 
         $texto = (new WhatsappBotAiService())->generate_response($this->chat, $this->config);
 
-        $this->assertEquals('Por Claude.', $texto);
+        $this->assertEquals('Por DeepSeek.', $texto);
 
         list($url, $headers, $body) = $this->el_request_de_chat();
 
-        $this->assertEquals(self::URL_ANTHROPIC, $url);
-        $this->assertEquals(['clave-anthropic-de-prueba'], $headers['x-api-key']);
-        $this->assertEquals('claude-sonnet-test', $body['model'], 'claude_sonnet es services.anthropic.model_equilibrado.');
-        $this->assertArrayNotHasKey('thinking', $body, 'A Anthropic no se le manda ninguna clave thinking.');
+        $this->assertEquals(self::URL_DEEPSEEK, $url);
+        $this->assertEquals(['Bearer clave-deepseek-de-prueba'], $headers['Authorization']);
+        $this->assertEquals(config('services.deepseek.model_agil'), $body['model'], 'claude_sonnet es DeepSeek Flash.');
+        $this->assertEquals('disabled', $body['thinking']['type']);
         $this->assertEquals(500, $body['max_tokens']);
 
         $filas = $this->consumos('whatsapp_respuesta');
 
         $this->assertCount(1, $filas);
-        $this->assertEquals('anthropic', $filas[0]->proveedor);
-        $this->assertEquals('claude-sonnet-test', $filas[0]->modelo);
+        $this->assertEquals('deepseek', $filas[0]->proveedor);
+        $this->assertEquals(config('services.deepseek.model_agil'), $filas[0]->modelo);
 
         /* El resumen, por el mismo camino. */
         $resumen = (new WhatsappBotAiService())->generate_summary($this->chat);
 
-        $this->assertEquals('Por Claude.', $resumen);
+        $this->assertEquals('Por DeepSeek.', $resumen);
 
         $filas_resumen = $this->consumos('whatsapp_resumen');
 
         $this->assertCount(1, $filas_resumen);
-        $this->assertEquals('anthropic', $filas_resumen[0]->proveedor);
-        $this->assertEquals('claude-sonnet-test', $filas_resumen[0]->modelo);
+        $this->assertEquals('deepseek', $filas_resumen[0]->proveedor);
+        $this->assertEquals(config('services.deepseek.model_agil'), $filas_resumen[0]->modelo);
 
         Http::assertNotSent(function ($request) {
-            return strpos($request->url(), 'api.deepseek.com') !== false;
+            return strpos($request->url(), 'anthropic.com') !== false;
         });
     }
 
     /**
-     * Dueño en DeepSeek sin la clave de DeepSeek (y con la de Anthropic): el bot no se queda mudo,
-     * cae a Anthropic, y la fila lo dice.
+     * Sin la clave de DeepSeek (aunque haya una de Anthropic cargada) el bot NO cae a otro proveedor: queda sin
+     * configurar y no sale ningún pedido.
      *
      * @group whatsapp
      * @test
      */
-    public function sin_clave_de_deepseek_el_bot_cae_a_anthropic_y_el_gasto_lo_dice()
+    public function sin_clave_de_deepseek_el_bot_queda_sin_configurar_y_no_llama_a_nadie()
     {
         config(['services.deepseek.api_key' => null]);
 
-        $this->fakes_de_red('Cayó a Anthropic.');
+        $this->fakes_de_red('No tendría que llegar.');
         $this->dueno_en('deepseek');
 
-        $texto = (new WhatsappBotAiService())->generate_response($this->chat, $this->config);
+        $resultado = (new WhatsappBotAiService())->generate_response_with_photo($this->chat, $this->config);
 
-        $this->assertEquals('Cayó a Anthropic.', $texto);
+        $this->assertEquals('', $resultado['body']);
+        $this->assertEquals('sin_configurar', $resultado['motivo']);
 
-        list($url, $headers, $body) = $this->el_request_de_chat();
-
-        $this->assertEquals(self::URL_ANTHROPIC, $url);
-        $this->assertEquals(config('services.anthropic.model'), $body['model']);
-        $this->assertArrayNotHasKey('thinking', $body);
-
-        $filas = $this->consumos('whatsapp_respuesta');
-
-        $this->assertCount(1, $filas);
-        $this->assertEquals('anthropic', $filas[0]->proveedor);
+        Http::assertNothingSent();
+        $this->assertCount(0, AiTokenUsage::where('user_id', $this->comercio->id)->get());
     }
 
     /**

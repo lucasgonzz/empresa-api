@@ -37,7 +37,6 @@ class U271_Cuenta_corriente_y_repreguntas_Test extends EmpresaTestCase
         parent::setUp();
 
         config([
-            'services.anthropic.api_key' => null,
             'services.deepseek.api_key'  => 'clave-deepseek-de-prueba-u271',
             'broadcasting.default'       => 'null',
         ]);

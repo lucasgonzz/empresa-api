@@ -40,7 +40,7 @@ class Metering_Test extends TestCase
         Notification::fake();
 
         // 🔴 Nunca la clave real del .env.testing: la cola sync saldría a la red.
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
 
         $this->comercio = User::create([
             'name'     => 'Comercio chat-ia P3',
@@ -96,7 +96,7 @@ class Metering_Test extends TestCase
     public function pedir_resumen_con_user_id_graba_una_fila_con_los_tokens_del_usage()
     {
         Http::fake([
-            'api.anthropic.com/*' => Http::response([
+            'api.deepseek.com/*' => Http::response([
                 'model'   => 'claude-modelo-de-prueba',
                 'content' => [
                     ['type' => 'text', 'text' => 'Resumen de prueba del metering.'],
@@ -140,7 +140,7 @@ class Metering_Test extends TestCase
     public function pedir_resumen_sin_user_id_no_graba_nada()
     {
         Http::fake([
-            'api.anthropic.com/*' => Http::response([
+            'api.deepseek.com/*' => Http::response([
                 'content' => [
                     ['type' => 'text', 'text' => 'Resumen sin metering.'],
                 ],

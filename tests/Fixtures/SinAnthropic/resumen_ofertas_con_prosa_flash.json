@@ -1,0 +1,17 @@
+{
+  "id": "msg_fixture_u2",
+  "type": "message",
+  "role": "assistant",
+  "model": "deepseek-flash",
+  "content": [
+    {
+      "type": "text",
+      "text": "Acá va el análisis pedido:\n{\"resumen\": \"Armé 2 ofertas para clientes que dejaron de comprar martillos; 3 clientes quedaron afuera por tener ventas sin cobrar.\", \"lineas\": [{\"id\": 101, \"porcentaje\": 12, \"dias_vigencia\": 10, \"motivo\": \"Hace meses que no te lleva martillos.\"}, {\"id\": 102, \"porcentaje\": 8, \"dias_vigencia\": 10, \"motivo\": \"Compra seguido y paga al día.\"}]}\nEspero que sirva."
+    }
+  ],
+  "stop_reason": "end_turn",
+  "usage": {
+    "input_tokens": 800,
+    "output_tokens": 120
+  }
+}

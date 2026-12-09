@@ -27,7 +27,7 @@ use Tests\Feature\AgentesIa\OtorgaAgentesIa;
  *   lo que se vino a ahorrar sin que nada se rompa.
  * - Que el usuario no se entere de una primera lectura caída, y que si fallan las dos vea el error.
  *
- * 🔴 SEGURO DE GASTO: el setUp apaga `services.anthropic.api_key`, igual que el archivo 2. Cada test
+ * 🔴 SEGURO DE GASTO: el setUp apaga `services.deepseek.api_key`, igual que el archivo 2. Cada test
  * la prende en el mismo paso que registra su `Http::fake()`. Los datos son inventados.
  */
 class Lectura_con_revision_Test extends EmpresaTestCase
@@ -63,12 +63,12 @@ class Lectura_con_revision_Test extends EmpresaTestCase
         parent::setUp();
 
         /* 🔴 Nunca la clave real del .env.testing: cada test prende la suya. */
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
 
         /* Los modelos por defecto del repo, aunque el .env.testing del slot cargue otros. */
         config([
-            'services.escaneo_factura_compra.model'          => 'claude-haiku-5-5',
-            'services.escaneo_factura_compra.model_revision' => 'claude-sonnet-5-5',
+            'services.escaneo_factura_compra.model'          => 'deepseek-flash',
+            'services.escaneo_factura_compra.model_revision' => 'deepseek-v4-flash',
         ]);
 
         Notification::fake();
@@ -201,7 +201,7 @@ class Lectura_con_revision_Test extends EmpresaTestCase
     }
 
     /**
-     * Respuesta de Anthropic a una llamada, identificada con el modelo que se le pidió.
+     * Respuesta de DeepSeek a una llamada, identificada con el modelo que se le pidió.
      *
      * @param  string  $modelo
      * @param  string  $texto
@@ -227,7 +227,7 @@ class Lectura_con_revision_Test extends EmpresaTestCase
      */
     protected function fake_por_modelo(array $por_modelo)
     {
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
 
         Http::fake(function ($request) use ($por_modelo) {
             $modelo = $request->data()['model'];
@@ -289,7 +289,7 @@ class Lectura_con_revision_Test extends EmpresaTestCase
     public function una_lectura_que_cierra_hace_una_sola_llamada_con_el_modelo_economico()
     {
         $this->fake_por_modelo([
-            'claude-haiku-5-5' => $this->respuesta('claude-haiku-5-5', $this->factura_leida([
+            'deepseek-flash' => $this->respuesta('deepseek-flash', $this->factura_leida([
                 $this->renglon(12, 2450.5, 10, 26465.4),
             ])),
         ]);
@@ -297,9 +297,9 @@ class Lectura_con_revision_Test extends EmpresaTestCase
         $scan = $this->correr_el_job($this->escaneo_con_foto());
 
         $this->assertEquals('listo', $scan->estado);
-        $this->assertSame(['claude-haiku-5-5'], $this->modelos_llamados());
+        $this->assertSame(['deepseek-flash'], $this->modelos_llamados());
 
-        $this->assertSame('claude-haiku-5-5', $scan->resultado['lectura']['modelo']);
+        $this->assertSame('deepseek-flash', $scan->resultado['lectura']['modelo']);
         $this->assertFalse($scan->resultado['lectura']['revisada']);
         $this->assertNull($scan->resultado['lectura']['motivo_revision']);
     }
@@ -314,13 +314,13 @@ class Lectura_con_revision_Test extends EmpresaTestCase
     public function el_modelo_del_env_gana_en_las_dos_posiciones()
     {
         config([
-            'services.escaneo_factura_compra.model'          => 'claude-modelo-a',
-            'services.escaneo_factura_compra.model_revision' => 'claude-modelo-b',
+            'services.escaneo_factura_compra.model'          => 'deepseek-modelo-a',
+            'services.escaneo_factura_compra.model_revision' => 'deepseek-modelo-b',
         ]);
 
         $this->fake_por_modelo([
-            'claude-modelo-a' => 500,
-            'claude-modelo-b' => $this->respuesta('claude-modelo-b', $this->factura_leida([
+            'deepseek-modelo-a' => 500,
+            'deepseek-modelo-b' => $this->respuesta('deepseek-modelo-b', $this->factura_leida([
                 $this->renglon(1, 100, null, 100),
             ])),
         ]);
@@ -328,7 +328,7 @@ class Lectura_con_revision_Test extends EmpresaTestCase
         $scan = $this->correr_el_job($this->escaneo_con_foto());
 
         $this->assertEquals('listo', $scan->estado);
-        $this->assertSame(['claude-modelo-a', 'claude-modelo-b'], $this->modelos_llamados());
+        $this->assertSame(['deepseek-modelo-a', 'deepseek-modelo-b'], $this->modelos_llamados());
     }
 
     /**
@@ -342,25 +342,27 @@ class Lectura_con_revision_Test extends EmpresaTestCase
     {
         $archivo = file_get_contents(base_path('config/services.php'));
 
-        $this->assertStringContainsString("env('ESCANEO_FACTURA_MODEL', 'claude-haiku-5-5')", $archivo);
-        $this->assertStringContainsString("env('ESCANEO_FACTURA_MODEL_REVISION', 'claude-sonnet-5-5')", $archivo);
+        $this->assertStringContainsString("env('ESCANEO_FACTURA_MODEL', env('DEEPSEEK_MODEL_ESCANEO', env('DEEPSEEK_MODEL_VISION', 'deepseek-flash')))", $archivo);
+        $this->assertStringContainsString("env('ESCANEO_FACTURA_MODEL_REVISION', env('DEEPSEEK_MODEL_ESCANEO_REVISION', env('DEEPSEEK_MODEL_VISION', 'deepseek-flash')))", $archivo);
 
-        /* Si config() viene vacío, el fallback del servicio tiene que decir lo mismo. */
+        /* Si config() viene vacío, el fallback del servicio sale del bloque de DeepSeek (dos ids distintos para distinguir las lecturas). */
         config([
             'services.escaneo_factura_compra.model'          => '',
             'services.escaneo_factura_compra.model_revision' => '',
+            'services.deepseek.model_escaneo'                => 'deepseek-flash',
+            'services.deepseek.model_escaneo_revision'       => 'deepseek-v4-flash',
         ]);
 
         $this->fake_por_modelo([
-            'claude-haiku-5-5'  => 500,
-            'claude-sonnet-5-5' => $this->respuesta('claude-sonnet-5-5', $this->factura_leida([
+            'deepseek-flash'  => 500,
+            'deepseek-v4-flash' => $this->respuesta('deepseek-v4-flash', $this->factura_leida([
                 $this->renglon(1, 100, null, 100),
             ])),
         ]);
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
 
-        $this->assertSame(['claude-haiku-5-5', 'claude-sonnet-5-5'], $this->modelos_llamados());
+        $this->assertSame(['deepseek-flash', 'deepseek-v4-flash'], $this->modelos_llamados());
         $this->assertEquals('listo', $scan->estado);
     }
 
@@ -386,20 +388,20 @@ class Lectura_con_revision_Test extends EmpresaTestCase
         $bien_leida['nombre'] = 'NOMBRE DE LA REVISION';
 
         $this->fake_por_modelo([
-            'claude-haiku-5-5'  => $this->respuesta('claude-haiku-5-5', $this->factura_leida([$mal_leida])),
-            'claude-sonnet-5-5' => $this->respuesta('claude-sonnet-5-5', $this->factura_leida([$bien_leida])),
+            'deepseek-flash'  => $this->respuesta('deepseek-flash', $this->factura_leida([$mal_leida])),
+            'deepseek-v4-flash' => $this->respuesta('deepseek-v4-flash', $this->factura_leida([$bien_leida])),
         ]);
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
 
         $this->assertEquals('listo', $scan->estado);
-        $this->assertSame(['claude-haiku-5-5', 'claude-sonnet-5-5'], $this->modelos_llamados());
+        $this->assertSame(['deepseek-flash', 'deepseek-v4-flash'], $this->modelos_llamados());
 
         $this->assertEquals(57.5, $scan->resultado['articulos'][0]['descuento_porcentaje']);
         $this->assertSame('NOMBRE DE LA REVISION', $scan->resultado['articulos'][0]['nombre']);
 
-        $this->assertSame('claude-sonnet-5-5', $scan->resultado['lectura']['modelo']);
-        $this->assertSame('claude-haiku-5-5', $scan->resultado['lectura']['primer_modelo']);
+        $this->assertSame('deepseek-v4-flash', $scan->resultado['lectura']['modelo']);
+        $this->assertSame('deepseek-flash', $scan->resultado['lectura']['primer_modelo']);
         $this->assertTrue($scan->resultado['lectura']['revisada']);
         $this->assertSame('renglon_no_cierra', $scan->resultado['lectura']['motivo_revision']);
     }
@@ -415,13 +417,13 @@ class Lectura_con_revision_Test extends EmpresaTestCase
             $this->renglon(1, 50, 20, null, 'SIN-TOTAL-IMPRESO'),
         ];
         $this->fake_por_modelo([
-            'claude-haiku-5-5' => $this->respuesta('claude-haiku-5-5', $this->factura_leida($articulos)),
+            'deepseek-flash' => $this->respuesta('deepseek-flash', $this->factura_leida($articulos)),
         ]);
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
 
         $this->assertSame('listo', $scan->estado);
-        $this->assertSame(['claude-haiku-5-5'], $this->modelos_llamados());
+        $this->assertSame(['deepseek-flash'], $this->modelos_llamados());
         $this->assertSame([null, null, 20.0, 1.0, 20.0], array_map(function ($articulo) {
             return $articulo['descuento_porcentaje'] === null ? null : (float) $articulo['descuento_porcentaje'];
         }, $scan->resultado['articulos']));
@@ -436,14 +438,14 @@ class Lectura_con_revision_Test extends EmpresaTestCase
         $renglon['campos_dudosos'] = ['costo_unitario'];
         $factura = $this->factura_leida([$renglon]);
         $this->fake_por_modelo([
-            'claude-haiku-5-5'  => $this->respuesta('claude-haiku-5-5', $factura),
-            'claude-sonnet-5-5' => $this->respuesta('claude-sonnet-5-5', $factura),
+            'deepseek-flash'  => $this->respuesta('deepseek-flash', $factura),
+            'deepseek-v4-flash' => $this->respuesta('deepseek-v4-flash', $factura),
         ]);
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
 
         $this->assertSame('listo', $scan->estado);
-        $this->assertSame(['claude-haiku-5-5', 'claude-sonnet-5-5'], $this->modelos_llamados());
+        $this->assertSame(['deepseek-flash', 'deepseek-v4-flash'], $this->modelos_llamados());
         $this->assertEquals(20, $scan->resultado['articulos'][0]['descuento_porcentaje']);
         $this->assertContains('costo_unitario', $scan->resultado['articulos'][0]['campos_dudosos']);
     }
@@ -460,8 +462,8 @@ class Lectura_con_revision_Test extends EmpresaTestCase
         $bien = $this->renglon(2, 100, null, 200);
 
         $this->fake_por_modelo([
-            'claude-haiku-5-5'  => $this->respuesta('claude-haiku-5-5', $this->factura_leida([$bien, $bien, $this->renglon(1, 500, null, 300), $bien])),
-            'claude-sonnet-5-5' => $this->respuesta('claude-sonnet-5-5', $this->factura_leida([$bien])),
+            'deepseek-flash'  => $this->respuesta('deepseek-flash', $this->factura_leida([$bien, $bien, $this->renglon(1, 500, null, 300), $bien])),
+            'deepseek-v4-flash' => $this->respuesta('deepseek-v4-flash', $this->factura_leida([$bien])),
         ]);
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
@@ -484,14 +486,14 @@ class Lectura_con_revision_Test extends EmpresaTestCase
     public function no_revisa_por_redondeos($cantidad, $costo, $descuento, $total)
     {
         $this->fake_por_modelo([
-            'claude-haiku-5-5' => $this->respuesta('claude-haiku-5-5', $this->factura_leida([
+            'deepseek-flash' => $this->respuesta('deepseek-flash', $this->factura_leida([
                 $this->renglon($cantidad, $costo, $descuento, $total),
             ])),
         ]);
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
 
-        $this->assertSame(['claude-haiku-5-5'], $this->modelos_llamados());
+        $this->assertSame(['deepseek-flash'], $this->modelos_llamados());
         $this->assertFalse($scan->resultado['lectura']['revisada']);
     }
 
@@ -522,8 +524,8 @@ class Lectura_con_revision_Test extends EmpresaTestCase
     public function un_error_grande_en_un_total_chico_hace_releer()
     {
         $this->fake_por_modelo([
-            'claude-haiku-5-5'  => $this->respuesta('claude-haiku-5-5', $this->factura_leida([$this->renglon(1, 5.00, null, 3.50)])),
-            'claude-sonnet-5-5' => $this->respuesta('claude-sonnet-5-5', $this->factura_leida([$this->renglon(1, 3.50, null, 3.50)])),
+            'deepseek-flash'  => $this->respuesta('deepseek-flash', $this->factura_leida([$this->renglon(1, 5.00, null, 3.50)])),
+            'deepseek-v4-flash' => $this->respuesta('deepseek-v4-flash', $this->factura_leida([$this->renglon(1, 3.50, null, 3.50)])),
         ]);
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
@@ -542,8 +544,8 @@ class Lectura_con_revision_Test extends EmpresaTestCase
     public function revisa_apenas_se_pasa_de_la_tolerancia()
     {
         $this->fake_por_modelo([
-            'claude-haiku-5-5'  => $this->respuesta('claude-haiku-5-5', $this->factura_leida([$this->renglon(1, 100, null, 102.01)])),
-            'claude-sonnet-5-5' => $this->respuesta('claude-sonnet-5-5', $this->factura_leida([$this->renglon(1, 102.01, null, 102.01)])),
+            'deepseek-flash'  => $this->respuesta('deepseek-flash', $this->factura_leida([$this->renglon(1, 100, null, 102.01)])),
+            'deepseek-v4-flash' => $this->respuesta('deepseek-v4-flash', $this->factura_leida([$this->renglon(1, 102.01, null, 102.01)])),
         ]);
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
@@ -565,12 +567,12 @@ class Lectura_con_revision_Test extends EmpresaTestCase
     public function mas_de_la_mitad_sin_total_hace_releer()
     {
         $this->fake_por_modelo([
-            'claude-haiku-5-5'  => $this->respuesta('claude-haiku-5-5', $this->factura_leida([
+            'deepseek-flash'  => $this->respuesta('deepseek-flash', $this->factura_leida([
                 $this->renglon(1, 100, null, null),
                 $this->renglon(2, 100, null, null),
                 $this->renglon(3, 100, null, 300),
             ])),
-            'claude-sonnet-5-5' => $this->respuesta('claude-sonnet-5-5', $this->factura_leida([$this->renglon(3, 100, null, 300)])),
+            'deepseek-v4-flash' => $this->respuesta('deepseek-v4-flash', $this->factura_leida([$this->renglon(3, 100, null, 300)])),
         ]);
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
@@ -587,11 +589,11 @@ class Lectura_con_revision_Test extends EmpresaTestCase
     public function mas_de_la_mitad_sin_costo_hace_releer()
     {
         $this->fake_por_modelo([
-            'claude-haiku-5-5'  => $this->respuesta('claude-haiku-5-5', $this->factura_leida([
+            'deepseek-flash'  => $this->respuesta('deepseek-flash', $this->factura_leida([
                 $this->renglon(1, null, null, 100),
                 $this->renglon(2, null, null, 200),
             ])),
-            'claude-sonnet-5-5' => $this->respuesta('claude-sonnet-5-5', $this->factura_leida([$this->renglon(1, 100, null, 100)])),
+            'deepseek-v4-flash' => $this->respuesta('deepseek-v4-flash', $this->factura_leida([$this->renglon(1, 100, null, 100)])),
         ]);
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
@@ -609,7 +611,7 @@ class Lectura_con_revision_Test extends EmpresaTestCase
     public function justo_la_mitad_sin_datos_no_revisa()
     {
         $this->fake_por_modelo([
-            'claude-haiku-5-5' => $this->respuesta('claude-haiku-5-5', $this->factura_leida([
+            'deepseek-flash' => $this->respuesta('deepseek-flash', $this->factura_leida([
                 $this->renglon(1, 100, null, null, 'INV-001'),
                 $this->renglon(1, 100, null, 100, 'INV-002'),
             ])),
@@ -617,7 +619,7 @@ class Lectura_con_revision_Test extends EmpresaTestCase
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
 
-        $this->assertSame(['claude-haiku-5-5'], $this->modelos_llamados());
+        $this->assertSame(['deepseek-flash'], $this->modelos_llamados());
         $this->assertFalse($scan->resultado['lectura']['revisada']);
     }
 
@@ -630,13 +632,13 @@ class Lectura_con_revision_Test extends EmpresaTestCase
     public function sin_articulos_hace_releer()
     {
         $this->fake_por_modelo([
-            'claude-haiku-5-5'  => $this->respuesta('claude-haiku-5-5', $this->factura_leida([])),
-            'claude-sonnet-5-5' => $this->respuesta('claude-sonnet-5-5', $this->factura_leida([])),
+            'deepseek-flash'  => $this->respuesta('deepseek-flash', $this->factura_leida([])),
+            'deepseek-v4-flash' => $this->respuesta('deepseek-v4-flash', $this->factura_leida([])),
         ]);
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
 
-        $this->assertSame(['claude-haiku-5-5', 'claude-sonnet-5-5'], $this->modelos_llamados());
+        $this->assertSame(['deepseek-flash', 'deepseek-v4-flash'], $this->modelos_llamados());
         $this->assertSame('sin_articulos', $scan->resultado['lectura']['motivo_revision']);
 
         /* Un comprobante sin tabla no es un error: sigue siendo un resultado. */
@@ -657,8 +659,8 @@ class Lectura_con_revision_Test extends EmpresaTestCase
     public function una_suma_menor_que_el_neto_hace_releer()
     {
         $this->fake_por_modelo([
-            'claude-haiku-5-5'  => $this->respuesta('claude-haiku-5-5', $this->factura_leida([$this->renglon(1, 1000, null, 1000)], 2000)),
-            'claude-sonnet-5-5' => $this->respuesta('claude-sonnet-5-5', $this->factura_leida([$this->renglon(2, 1000, null, 2000)], 2000)),
+            'deepseek-flash'  => $this->respuesta('deepseek-flash', $this->factura_leida([$this->renglon(1, 1000, null, 1000)], 2000)),
+            'deepseek-v4-flash' => $this->respuesta('deepseek-v4-flash', $this->factura_leida([$this->renglon(2, 1000, null, 2000)], 2000)),
         ]);
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
@@ -678,8 +680,8 @@ class Lectura_con_revision_Test extends EmpresaTestCase
     public function sin_neto_un_renglon_perdido_se_ve_contra_el_total(array $cabecera)
     {
         $this->fake_por_modelo([
-            'claude-haiku-5-5'  => $this->respuesta('claude-haiku-5-5', $this->factura_leida([$this->renglon(1, 500, null, 500)], null, $cabecera)),
-            'claude-sonnet-5-5' => $this->respuesta('claude-sonnet-5-5', $this->factura_leida([$this->renglon(2, 500, null, 1000)], null, $cabecera)),
+            'deepseek-flash'  => $this->respuesta('deepseek-flash', $this->factura_leida([$this->renglon(1, 500, null, 500)], null, $cabecera)),
+            'deepseek-v4-flash' => $this->respuesta('deepseek-v4-flash', $this->factura_leida([$this->renglon(2, 500, null, 1000)], null, $cabecera)),
         ]);
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
@@ -711,12 +713,12 @@ class Lectura_con_revision_Test extends EmpresaTestCase
     public function sin_neto_con_los_renglones_completos_no_revisa(array $cabecera)
     {
         $this->fake_por_modelo([
-            'claude-haiku-5-5' => $this->respuesta('claude-haiku-5-5', $this->factura_leida([$this->renglon(2, 500, null, 1000)], null, $cabecera)),
+            'deepseek-flash' => $this->respuesta('deepseek-flash', $this->factura_leida([$this->renglon(2, 500, null, 1000)], null, $cabecera)),
         ]);
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
 
-        $this->assertSame(['claude-haiku-5-5'], $this->modelos_llamados());
+        $this->assertSame(['deepseek-flash'], $this->modelos_llamados());
         $this->assertFalse($scan->resultado['lectura']['revisada']);
     }
 
@@ -742,11 +744,11 @@ class Lectura_con_revision_Test extends EmpresaTestCase
     public function un_renglon_sin_total_se_estima_y_el_control_sigue_prendido()
     {
         $this->fake_por_modelo([
-            'claude-haiku-5-5'  => $this->respuesta('claude-haiku-5-5', $this->factura_leida([
+            'deepseek-flash'  => $this->respuesta('deepseek-flash', $this->factura_leida([
                 $this->renglon(1, 1000, null, null, 'INV-001'),
                 $this->renglon(1, 500, null, 500, 'INV-002'),
             ], 3000)),
-            'claude-sonnet-5-5' => $this->respuesta('claude-sonnet-5-5', $this->factura_leida([$this->renglon(3, 1000, null, 3000)], 3000)),
+            'deepseek-v4-flash' => $this->respuesta('deepseek-v4-flash', $this->factura_leida([$this->renglon(3, 1000, null, 3000)], 3000)),
         ]);
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
@@ -763,7 +765,7 @@ class Lectura_con_revision_Test extends EmpresaTestCase
     public function un_renglon_sin_total_bien_estimado_no_revisa()
     {
         $this->fake_por_modelo([
-            'claude-haiku-5-5' => $this->respuesta('claude-haiku-5-5', $this->factura_leida([
+            'deepseek-flash' => $this->respuesta('deepseek-flash', $this->factura_leida([
                 $this->renglon(1, 1000, null, null, 'INV-001'),
                 $this->renglon(1, 500, null, 500, 'INV-002'),
             ], 1500)),
@@ -771,7 +773,7 @@ class Lectura_con_revision_Test extends EmpresaTestCase
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
 
-        $this->assertSame(['claude-haiku-5-5'], $this->modelos_llamados());
+        $this->assertSame(['deepseek-flash'], $this->modelos_llamados());
     }
 
     /**
@@ -786,8 +788,8 @@ class Lectura_con_revision_Test extends EmpresaTestCase
         $cabecera = ['tipo_comprobante' => 'B', 'total' => 1210];
 
         $this->fake_por_modelo([
-            'claude-haiku-5-5'  => $this->respuesta('claude-haiku-5-5', $this->factura_leida([$this->renglon(1, 1100, null, 1100)], 1000, $cabecera)),
-            'claude-sonnet-5-5' => $this->respuesta('claude-sonnet-5-5', $this->factura_leida([$this->renglon(1, 1210, null, 1210)], 1000, $cabecera)),
+            'deepseek-flash'  => $this->respuesta('deepseek-flash', $this->factura_leida([$this->renglon(1, 1100, null, 1100)], 1000, $cabecera)),
+            'deepseek-v4-flash' => $this->respuesta('deepseek-v4-flash', $this->factura_leida([$this->renglon(1, 1210, null, 1210)], 1000, $cabecera)),
         ]);
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
@@ -804,7 +806,7 @@ class Lectura_con_revision_Test extends EmpresaTestCase
     public function una_factura_b_completa_no_revisa()
     {
         $this->fake_por_modelo([
-            'claude-haiku-5-5' => $this->respuesta('claude-haiku-5-5', $this->factura_leida(
+            'deepseek-flash' => $this->respuesta('deepseek-flash', $this->factura_leida(
                 [$this->renglon(1, 1210, null, 1210)],
                 1000,
                 ['tipo_comprobante' => 'B', 'total' => 1210]
@@ -813,7 +815,7 @@ class Lectura_con_revision_Test extends EmpresaTestCase
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
 
-        $this->assertSame(['claude-haiku-5-5'], $this->modelos_llamados());
+        $this->assertSame(['deepseek-flash'], $this->modelos_llamados());
     }
 
     /* ------------------------------------------------------------------ *
@@ -837,14 +839,14 @@ class Lectura_con_revision_Test extends EmpresaTestCase
         $mal['fila'] = 2;
 
         $this->fake_por_modelo([
-            'claude-haiku-5-5'  => $this->respuesta('claude-haiku-5-5', $this->factura_leida([$bien, $mal])),
-            'claude-sonnet-5-5' => $this->respuesta('claude-sonnet-5-5', $this->factura_leida([$bien, $mal])),
+            'deepseek-flash'  => $this->respuesta('deepseek-flash', $this->factura_leida([$bien, $mal])),
+            'deepseek-v4-flash' => $this->respuesta('deepseek-v4-flash', $this->factura_leida([$bien, $mal])),
         ]);
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
 
         $this->assertEquals('listo', $scan->estado);
-        $this->assertSame(['claude-haiku-5-5', 'claude-sonnet-5-5'], $this->modelos_llamados());
+        $this->assertSame(['deepseek-flash', 'deepseek-v4-flash'], $this->modelos_llamados());
         $this->assertSame('renglon_no_cierra', $scan->resultado['lectura']['sigue_sin_cerrar']);
 
         $avisos = implode(' | ', $scan->resultado['avisos']);
@@ -868,8 +870,8 @@ class Lectura_con_revision_Test extends EmpresaTestCase
     public function si_la_revision_cierra_no_hay_aviso()
     {
         $this->fake_por_modelo([
-            'claude-haiku-5-5'  => $this->respuesta('claude-haiku-5-5', $this->factura_leida([$this->renglon(10, 1000, 50, 4250)])),
-            'claude-sonnet-5-5' => $this->respuesta('claude-sonnet-5-5', $this->factura_leida([$this->renglon(10, 1000, 57.5, 4250)])),
+            'deepseek-flash'  => $this->respuesta('deepseek-flash', $this->factura_leida([$this->renglon(10, 1000, 50, 4250)])),
+            'deepseek-v4-flash' => $this->respuesta('deepseek-v4-flash', $this->factura_leida([$this->renglon(10, 1000, 57.5, 4250)])),
         ]);
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
@@ -890,8 +892,8 @@ class Lectura_con_revision_Test extends EmpresaTestCase
         $leida = $this->factura_leida([$this->renglon(1, 1000, null, 1000)], 2000);
 
         $this->fake_por_modelo([
-            'claude-haiku-5-5'  => $this->respuesta('claude-haiku-5-5', $leida),
-            'claude-sonnet-5-5' => $this->respuesta('claude-sonnet-5-5', $leida),
+            'deepseek-flash'  => $this->respuesta('deepseek-flash', $leida),
+            'deepseek-v4-flash' => $this->respuesta('deepseek-v4-flash', $leida),
         ]);
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
@@ -917,8 +919,8 @@ class Lectura_con_revision_Test extends EmpresaTestCase
         $renglon = $this->renglon(2, 100, null, 200);
 
         $this->fake_por_modelo([
-            'claude-haiku-5-5'  => $this->respuesta('claude-haiku-5-5', $this->factura_leida([$renglon, $renglon], 200)),
-            'claude-sonnet-5-5' => $this->respuesta('claude-sonnet-5-5', $this->factura_leida([$renglon], 200)),
+            'deepseek-flash'  => $this->respuesta('deepseek-flash', $this->factura_leida([$renglon, $renglon], 200)),
+            'deepseek-v4-flash' => $this->respuesta('deepseek-v4-flash', $this->factura_leida([$renglon], 200)),
         ]);
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
@@ -944,8 +946,8 @@ class Lectura_con_revision_Test extends EmpresaTestCase
         $segundo['fila'] = 4;
 
         $this->fake_por_modelo([
-            'claude-haiku-5-5'  => $this->respuesta('claude-haiku-5-5', $this->factura_leida([$primero, $segundo])),
-            'claude-sonnet-5-5' => $this->respuesta('claude-sonnet-5-5', $this->factura_leida([$primero, $segundo])),
+            'deepseek-flash'  => $this->respuesta('deepseek-flash', $this->factura_leida([$primero, $segundo])),
+            'deepseek-v4-flash' => $this->respuesta('deepseek-v4-flash', $this->factura_leida([$primero, $segundo])),
         ]);
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
@@ -970,7 +972,7 @@ class Lectura_con_revision_Test extends EmpresaTestCase
     public function mismo_codigo_con_otra_cantidad_o_costo_no_es_repetido()
     {
         $this->fake_por_modelo([
-            'claude-haiku-5-5' => $this->respuesta('claude-haiku-5-5', $this->factura_leida([
+            'deepseek-flash' => $this->respuesta('deepseek-flash', $this->factura_leida([
                 $this->renglon(2, 100, null, 200),
                 $this->renglon(3, 100, null, 300),
                 $this->renglon(2, 150, null, 300),
@@ -979,7 +981,7 @@ class Lectura_con_revision_Test extends EmpresaTestCase
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
 
-        $this->assertSame(['claude-haiku-5-5'], $this->modelos_llamados());
+        $this->assertSame(['deepseek-flash'], $this->modelos_llamados());
     }
 
     /**
@@ -994,8 +996,8 @@ class Lectura_con_revision_Test extends EmpresaTestCase
         $renglon['codigo_proveedor'] = null;
 
         $this->fake_por_modelo([
-            'claude-haiku-5-5'  => $this->respuesta('claude-haiku-5-5', $this->factura_leida([$renglon, $renglon])),
-            'claude-sonnet-5-5' => $this->respuesta('claude-sonnet-5-5', $this->factura_leida([$renglon])),
+            'deepseek-flash'  => $this->respuesta('deepseek-flash', $this->factura_leida([$renglon, $renglon])),
+            'deepseek-v4-flash' => $this->respuesta('deepseek-v4-flash', $this->factura_leida([$renglon])),
         ]);
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
@@ -1037,8 +1039,8 @@ class Lectura_con_revision_Test extends EmpresaTestCase
         $renglones = [$this->renglon(10, 100, null, 1000)];
 
         $this->fake_por_modelo([
-            'claude-haiku-5-5'  => $this->respuesta('claude-haiku-5-5', $this->factura_leida($renglones, 1000, $this->cabecera_con_percepcion(null))),
-            'claude-sonnet-5-5' => $this->respuesta('claude-sonnet-5-5', $this->factura_leida($renglones, 1000, $this->cabecera_con_percepcion(40))),
+            'deepseek-flash'  => $this->respuesta('deepseek-flash', $this->factura_leida($renglones, 1000, $this->cabecera_con_percepcion(null))),
+            'deepseek-v4-flash' => $this->respuesta('deepseek-v4-flash', $this->factura_leida($renglones, 1000, $this->cabecera_con_percepcion(40))),
         ]);
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
@@ -1061,8 +1063,8 @@ class Lectura_con_revision_Test extends EmpresaTestCase
         $leida = $this->factura_leida([$this->renglon(10, 100, null, 1000)], 1000, $this->cabecera_con_percepcion(null));
 
         $this->fake_por_modelo([
-            'claude-haiku-5-5'  => $this->respuesta('claude-haiku-5-5', $leida),
-            'claude-sonnet-5-5' => $this->respuesta('claude-sonnet-5-5', $leida),
+            'deepseek-flash'  => $this->respuesta('deepseek-flash', $leida),
+            'deepseek-v4-flash' => $this->respuesta('deepseek-v4-flash', $leida),
         ]);
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
@@ -1084,12 +1086,12 @@ class Lectura_con_revision_Test extends EmpresaTestCase
     public function un_total_que_cuadra_o_sin_desglose_no_revisa(array $cabecera)
     {
         $this->fake_por_modelo([
-            'claude-haiku-5-5' => $this->respuesta('claude-haiku-5-5', $this->factura_leida([$this->renglon(10, 100, null, 1000)], 1000, $cabecera)),
+            'deepseek-flash' => $this->respuesta('deepseek-flash', $this->factura_leida([$this->renglon(10, 100, null, 1000)], 1000, $cabecera)),
         ]);
 
         $this->correr_el_job($this->escaneo_con_foto());
 
-        $this->assertSame(['claude-haiku-5-5'], $this->modelos_llamados());
+        $this->assertSame(['deepseek-flash'], $this->modelos_llamados());
     }
 
     /**
@@ -1118,7 +1120,7 @@ class Lectura_con_revision_Test extends EmpresaTestCase
     public function el_prompt_pide_que_ninguna_linea_del_pie_quede_afuera()
     {
         $this->fake_por_modelo([
-            'claude-haiku-5-5' => $this->respuesta('claude-haiku-5-5', $this->factura_leida([$this->renglon(1, 100, null, 100)])),
+            'deepseek-flash' => $this->respuesta('deepseek-flash', $this->factura_leida([$this->renglon(1, 100, null, 100)])),
         ]);
 
         $this->correr_el_job($this->escaneo_con_foto());
@@ -1161,8 +1163,8 @@ class Lectura_con_revision_Test extends EmpresaTestCase
         Log::spy();
 
         $this->fake_por_modelo([
-            'claude-haiku-5-5'  => $this->respuesta('claude-haiku-5-5', $this->factura_leida([$this->renglon(10, 1000, 50, 4250)])),
-            'claude-sonnet-5-5' => $this->respuesta('claude-sonnet-5-5', $this->factura_leida([$this->renglon(10, 1000, 57.5, 4250)])),
+            'deepseek-flash'  => $this->respuesta('deepseek-flash', $this->factura_leida([$this->renglon(10, 1000, 50, 4250)])),
+            'deepseek-v4-flash' => $this->respuesta('deepseek-v4-flash', $this->factura_leida([$this->renglon(10, 1000, 57.5, 4250)])),
         ]);
 
         $this->correr_el_job($this->escaneo_con_foto());
@@ -1183,7 +1185,7 @@ class Lectura_con_revision_Test extends EmpresaTestCase
         Log::spy();
 
         $this->fake_por_modelo([
-            'claude-haiku-5-5' => $this->respuesta('claude-haiku-5-5', $this->factura_leida([$this->renglon(1, 100, null, 100)])),
+            'deepseek-flash' => $this->respuesta('deepseek-flash', $this->factura_leida([$this->renglon(1, 100, null, 100)])),
         ]);
 
         $this->correr_el_job($this->escaneo_con_foto());
@@ -1209,8 +1211,8 @@ class Lectura_con_revision_Test extends EmpresaTestCase
         Log::spy();
 
         $this->fake_por_modelo([
-            'claude-haiku-5-5'  => $this->respuesta('claude-haiku-5-5', $texto),
-            'claude-sonnet-5-5' => $this->respuesta('claude-sonnet-5-5', $this->factura_leida([$this->renglon(1, 100, null, 100)])),
+            'deepseek-flash'  => $this->respuesta('deepseek-flash', $texto),
+            'deepseek-v4-flash' => $this->respuesta('deepseek-v4-flash', $this->factura_leida([$this->renglon(1, 100, null, 100)])),
         ]);
 
         $this->correr_el_job($this->escaneo_con_foto());
@@ -1245,12 +1247,12 @@ class Lectura_con_revision_Test extends EmpresaTestCase
     public function una_suma_mayor_que_el_neto_por_bonificacion_de_pie_no_revisa()
     {
         $this->fake_por_modelo([
-            'claude-haiku-5-5' => $this->respuesta('claude-haiku-5-5', $this->factura_leida([$this->renglon(1, 1000, null, 1000)], 850)),
+            'deepseek-flash' => $this->respuesta('deepseek-flash', $this->factura_leida([$this->renglon(1, 1000, null, 1000)], 850)),
         ]);
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
 
-        $this->assertSame(['claude-haiku-5-5'], $this->modelos_llamados());
+        $this->assertSame(['deepseek-flash'], $this->modelos_llamados());
         $this->assertFalse($scan->resultado['lectura']['revisada']);
     }
 
@@ -1266,12 +1268,12 @@ class Lectura_con_revision_Test extends EmpresaTestCase
     public function dentro_del_uno_por_ciento_o_sin_neto_no_revisa($neto)
     {
         $this->fake_por_modelo([
-            'claude-haiku-5-5' => $this->respuesta('claude-haiku-5-5', $this->factura_leida([$this->renglon(1, 1000, null, 1000)], $neto)),
+            'deepseek-flash' => $this->respuesta('deepseek-flash', $this->factura_leida([$this->renglon(1, 1000, null, 1000)], $neto)),
         ]);
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
 
-        $this->assertSame(['claude-haiku-5-5'], $this->modelos_llamados());
+        $this->assertSame(['deepseek-flash'], $this->modelos_llamados());
         $this->assertFalse($scan->resultado['lectura']['revisada']);
     }
 
@@ -1299,8 +1301,8 @@ class Lectura_con_revision_Test extends EmpresaTestCase
     public function un_json_roto_hace_releer_y_el_usuario_no_ve_error()
     {
         $this->fake_por_modelo([
-            'claude-haiku-5-5'  => $this->respuesta('claude-haiku-5-5', '{"articulos": [{"nombre": "A\\Z"}]}'),
-            'claude-sonnet-5-5' => $this->respuesta('claude-sonnet-5-5', $this->factura_leida([$this->renglon(1, 100, null, 100)])),
+            'deepseek-flash'  => $this->respuesta('deepseek-flash', '{"articulos": [{"nombre": "A\\Z"}]}'),
+            'deepseek-v4-flash' => $this->respuesta('deepseek-v4-flash', $this->factura_leida([$this->renglon(1, 100, null, 100)])),
         ]);
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
@@ -1319,8 +1321,8 @@ class Lectura_con_revision_Test extends EmpresaTestCase
     public function un_500_de_la_primera_lectura_hace_releer_y_el_usuario_no_ve_error()
     {
         $this->fake_por_modelo([
-            'claude-haiku-5-5'  => 500,
-            'claude-sonnet-5-5' => $this->respuesta('claude-sonnet-5-5', $this->factura_leida([$this->renglon(1, 100, null, 100)])),
+            'deepseek-flash'  => 500,
+            'deepseek-v4-flash' => $this->respuesta('deepseek-v4-flash', $this->factura_leida([$this->renglon(1, 100, null, 100)])),
         ]);
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
@@ -1328,7 +1330,7 @@ class Lectura_con_revision_Test extends EmpresaTestCase
         $this->assertEquals('listo', $scan->estado);
         $this->assertNull($scan->error);
         $this->assertSame('error_de_la_api', $scan->resultado['lectura']['motivo_revision']);
-        $this->assertSame('claude-sonnet-5-5', $scan->resultado['lectura']['modelo']);
+        $this->assertSame('deepseek-v4-flash', $scan->resultado['lectura']['modelo']);
     }
 
     /**
@@ -1340,8 +1342,8 @@ class Lectura_con_revision_Test extends EmpresaTestCase
     public function una_lectura_cortada_por_max_tokens_hace_releer_aunque_el_json_decodifique()
     {
         $this->fake_por_modelo([
-            'claude-haiku-5-5'  => $this->respuesta('claude-haiku-5-5', $this->factura_leida([$this->renglon(1, 100, null, 100)]), ['stop_reason' => 'max_tokens']),
-            'claude-sonnet-5-5' => $this->respuesta('claude-sonnet-5-5', $this->factura_leida([$this->renglon(2, 100, null, 200)])),
+            'deepseek-flash'  => $this->respuesta('deepseek-flash', $this->factura_leida([$this->renglon(1, 100, null, 100)]), ['stop_reason' => 'max_tokens']),
+            'deepseek-v4-flash' => $this->respuesta('deepseek-v4-flash', $this->factura_leida([$this->renglon(2, 100, null, 200)])),
         ]);
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
@@ -1361,8 +1363,8 @@ class Lectura_con_revision_Test extends EmpresaTestCase
     public function un_rechazo_del_modelo_hace_releer()
     {
         $this->fake_por_modelo([
-            'claude-haiku-5-5'  => $this->respuesta('claude-haiku-5-5', '', ['stop_reason' => 'refusal', 'content' => []]),
-            'claude-sonnet-5-5' => $this->respuesta('claude-sonnet-5-5', $this->factura_leida([$this->renglon(1, 100, null, 100)])),
+            'deepseek-flash'  => $this->respuesta('deepseek-flash', '', ['stop_reason' => 'refusal', 'content' => []]),
+            'deepseek-v4-flash' => $this->respuesta('deepseek-v4-flash', $this->factura_leida([$this->renglon(1, 100, null, 100)])),
         ]);
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
@@ -1380,8 +1382,8 @@ class Lectura_con_revision_Test extends EmpresaTestCase
     public function si_fallan_las_dos_lecturas_el_usuario_ve_el_error_de_siempre()
     {
         $this->fake_por_modelo([
-            'claude-haiku-5-5'  => 500,
-            'claude-sonnet-5-5' => 500,
+            'deepseek-flash'  => 500,
+            'deepseek-v4-flash' => 500,
         ]);
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
@@ -1401,8 +1403,8 @@ class Lectura_con_revision_Test extends EmpresaTestCase
     public function si_la_revision_falla_no_se_muestra_la_lectura_que_no_cerraba()
     {
         $this->fake_por_modelo([
-            'claude-haiku-5-5'  => $this->respuesta('claude-haiku-5-5', $this->factura_leida([$this->renglon(10, 1000, 50, 4250)])),
-            'claude-sonnet-5-5' => 500,
+            'deepseek-flash'  => $this->respuesta('deepseek-flash', $this->factura_leida([$this->renglon(10, 1000, 50, 4250)])),
+            'deepseek-v4-flash' => 500,
         ]);
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
@@ -1426,8 +1428,8 @@ class Lectura_con_revision_Test extends EmpresaTestCase
     public function registra_los_tokens_de_las_dos_lecturas_cada_una_con_su_modelo()
     {
         $this->fake_por_modelo([
-            'claude-haiku-5-5'  => $this->respuesta('claude-haiku-5-5', $this->factura_leida([$this->renglon(10, 1000, 50, 4250)]), ['usage' => ['input_tokens' => 1000, 'output_tokens' => 400]]),
-            'claude-sonnet-5-5' => $this->respuesta('claude-sonnet-5-5', $this->factura_leida([$this->renglon(10, 1000, 57.5, 4250)]), ['usage' => ['input_tokens' => 1100, 'output_tokens' => 600]]),
+            'deepseek-flash'  => $this->respuesta('deepseek-flash', $this->factura_leida([$this->renglon(10, 1000, 50, 4250)]), ['usage' => ['input_tokens' => 1000, 'output_tokens' => 400]]),
+            'deepseek-v4-flash' => $this->respuesta('deepseek-v4-flash', $this->factura_leida([$this->renglon(10, 1000, 57.5, 4250)]), ['usage' => ['input_tokens' => 1100, 'output_tokens' => 600]]),
         ]);
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
@@ -1439,11 +1441,11 @@ class Lectura_con_revision_Test extends EmpresaTestCase
 
         $this->assertCount(2, $consumos);
 
-        $this->assertSame('claude-haiku-5-5', $consumos[0]->modelo);
+        $this->assertSame('deepseek-flash', $consumos[0]->modelo);
         $this->assertEquals(1000, $consumos[0]->input_tokens);
         $this->assertEquals(400, $consumos[0]->output_tokens);
 
-        $this->assertSame('claude-sonnet-5-5', $consumos[1]->modelo);
+        $this->assertSame('deepseek-v4-flash', $consumos[1]->modelo);
         $this->assertEquals(1100, $consumos[1]->input_tokens);
         $this->assertEquals(600, $consumos[1]->output_tokens);
 
@@ -1461,8 +1463,8 @@ class Lectura_con_revision_Test extends EmpresaTestCase
     public function registra_el_consumo_de_una_lectura_que_no_sirvio()
     {
         $this->fake_por_modelo([
-            'claude-haiku-5-5'  => $this->respuesta('claude-haiku-5-5', 'esto no es JSON'),
-            'claude-sonnet-5-5' => $this->respuesta('claude-sonnet-5-5', $this->factura_leida([$this->renglon(1, 100, null, 100)])),
+            'deepseek-flash'  => $this->respuesta('deepseek-flash', 'esto no es JSON'),
+            'deepseek-v4-flash' => $this->respuesta('deepseek-v4-flash', $this->factura_leida([$this->renglon(1, 100, null, 100)])),
         ]);
 
         $scan = $this->correr_el_job($this->escaneo_con_foto());
@@ -1480,10 +1482,10 @@ class Lectura_con_revision_Test extends EmpresaTestCase
     public function contabiliza_con_el_modelo_que_produjo_la_respuesta()
     {
         $this->fake_por_modelo([
-            'claude-haiku-5-5'  => 500,
-            'claude-sonnet-5-5' => $this->respuesta('claude-sonnet-5', $this->factura_leida([$this->renglon(1, 100, null, 100)]), [
+            'deepseek-flash'  => 500,
+            'deepseek-v4-flash' => $this->respuesta('deepseek-flash', $this->factura_leida([$this->renglon(1, 100, null, 100)]), [
                 'content' => [
-                    ['type' => 'fallback', 'from' => ['model' => 'claude-sonnet-5-5'], 'to' => ['model' => 'claude-sonnet-5']],
+                    ['type' => 'fallback', 'from' => ['model' => 'deepseek-v4-flash'], 'to' => ['model' => 'deepseek-flash']],
                     ['type' => 'text', 'text' => $this->factura_leida([$this->renglon(1, 100, null, 100)])],
                 ],
             ]),
@@ -1492,8 +1494,8 @@ class Lectura_con_revision_Test extends EmpresaTestCase
         $scan = $this->correr_el_job($this->escaneo_con_foto());
 
         $this->assertEquals('listo', $scan->estado);
-        $this->assertSame('claude-sonnet-5', $scan->resultado['lectura']['modelo']);
-        $this->assertSame('claude-sonnet-5', AiTokenUsage::where('referencia_id', $scan->id)->first()->modelo);
+        $this->assertSame('deepseek-flash', $scan->resultado['lectura']['modelo']);
+        $this->assertSame('deepseek-flash', AiTokenUsage::where('referencia_id', $scan->id)->first()->modelo);
     }
 
     /**
@@ -1506,7 +1508,7 @@ class Lectura_con_revision_Test extends EmpresaTestCase
     public function saltea_los_bloques_de_razonamiento()
     {
         $this->fake_por_modelo([
-            'claude-haiku-5-5' => $this->respuesta('claude-haiku-5-5', '', [
+            'deepseek-flash' => $this->respuesta('deepseek-flash', '', [
                 'content' => [
                     ['type' => 'thinking', 'thinking' => '', 'signature' => 'firma-de-prueba'],
                     ['type' => 'text', 'text' => $this->factura_leida([$this->renglon(1, 100, null, 100)])],
@@ -1517,7 +1519,7 @@ class Lectura_con_revision_Test extends EmpresaTestCase
         $scan = $this->correr_el_job($this->escaneo_con_foto());
 
         $this->assertEquals('listo', $scan->estado);
-        $this->assertSame(['claude-haiku-5-5'], $this->modelos_llamados());
+        $this->assertSame(['deepseek-flash'], $this->modelos_llamados());
     }
 
     /**
@@ -1530,8 +1532,8 @@ class Lectura_con_revision_Test extends EmpresaTestCase
     public function arma_cada_llamada_con_lo_que_admite_su_modelo()
     {
         $this->fake_por_modelo([
-            'claude-haiku-5-5'  => 500,
-            'claude-sonnet-5-5' => $this->respuesta('claude-sonnet-5-5', $this->factura_leida([$this->renglon(1, 100, null, 100)])),
+            'deepseek-flash'  => 500,
+            'deepseek-v4-flash' => $this->respuesta('deepseek-v4-flash', $this->factura_leida([$this->renglon(1, 100, null, 100)])),
         ]);
 
         $this->correr_el_job($this->escaneo_con_foto());
@@ -1544,18 +1546,17 @@ class Lectura_con_revision_Test extends EmpresaTestCase
             $data = $par[0]->data();
 
             $this->assertArrayNotHasKey('temperature', $data);
-            $this->assertArrayNotHasKey('thinking', $data);
             $this->assertArrayNotHasKey('tool_choice', $data);
+            $this->assertArrayNotHasKey('fallbacks', $data);
+            $this->assertFalse($par[0]->hasHeader('anthropic-beta'));
         }
 
         $haiku  = $grabadas[0][0];
         $sonnet = $grabadas[1][0];
 
-        $this->assertArrayNotHasKey('fallbacks', $haiku->data());
-        $this->assertFalse($haiku->hasHeader('anthropic-beta'));
-
-        $this->assertSame('default', $sonnet->data()['fallbacks']);
-        $this->assertTrue($sonnet->hasHeader('anthropic-beta', 'server-side-fallback-2026-07-01'));
+        /* La primera lectura va sin razonar y la revisión con el razonamiento prendido. */
+        $this->assertSame('disabled', $haiku->data()['thinking']['type']);
+        $this->assertSame('enabled', $sonnet->data()['thinking']['type']);
     }
 
     /**
@@ -1567,8 +1568,8 @@ class Lectura_con_revision_Test extends EmpresaTestCase
     public function la_revision_manda_las_mismas_imagenes_y_el_mismo_prompt()
     {
         $this->fake_por_modelo([
-            'claude-haiku-5-5'  => 500,
-            'claude-sonnet-5-5' => $this->respuesta('claude-sonnet-5-5', $this->factura_leida([$this->renglon(1, 100, null, 100)])),
+            'deepseek-flash'  => 500,
+            'deepseek-v4-flash' => $this->respuesta('deepseek-v4-flash', $this->factura_leida([$this->renglon(1, 100, null, 100)])),
         ]);
 
         $this->correr_el_job($this->escaneo_con_foto());

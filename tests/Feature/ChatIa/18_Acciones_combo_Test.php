@@ -50,7 +50,7 @@ class Acciones_combo_Test extends EmpresaTestCase
         parent::setUp();
 
         // 🔴 Nunca la clave real del .env.testing: este archivo no sale a la red (no llama a la API).
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
 
         $this->dueno = User::where('email', TestingFerreteriaSeeder::USER_EMAIL)->first();
 

@@ -26,7 +26,7 @@ class CodigosPorProveedorTest extends ComprasTestCase
         parent::setUp();
         Notification::fake();
         Queue::fake();
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         ArticleIndexCache::reset_runtime_de_tests();
         ArticleIndexCache::set_contexto_de_importacion(null, null);
         $this->proveedor_a = $this->proveedor(TestingFerreteriaSeeder::PROVIDER_OTRO);

@@ -60,7 +60,6 @@ abstract class DimensionSearchTestCase extends EmpresaTestCase
             'services.serper.api_key'                          => 'SERPER-DE-PRUEBA',
             'services.deepseek.api_key'                        => 'DEEPSEEK-DE-PRUEBA',
             'services.deepseek.base_url'                       => 'https://ia.test/anthropic',
-            'services.anthropic.api_key'                       => '',
             'services.medidas_masivas.segundos_por_tramo'      => 50,
             'services.medidas_masivas.tope_catalogo'           => 5000,
         ]);

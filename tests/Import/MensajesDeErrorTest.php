@@ -127,7 +127,7 @@ class MensajesDeErrorTest extends ImportTestCase
      */
     protected function analizar($model, $fake, $api_key = 'fake-key')
     {
-        config(['services.anthropic.api_key' => $api_key]);
+        config(['services.deepseek.api_key' => $api_key]);
 
         /*
          * 🔴 Factory nueva ANTES de cada fake, y no es prolijidad.
@@ -201,7 +201,7 @@ class MensajesDeErrorTest extends ImportTestCase
     protected function claude_falla($status, $tipo)
     {
         return [
-            'api.anthropic.com/*' => Http::response([
+            'api.deepseek.com/*' => Http::response([
                 'type'  => 'error',
                 'error' => [
                     'type'    => $tipo,
@@ -405,23 +405,26 @@ class MensajesDeErrorTest extends ImportTestCase
      * ================================================================== */
 
     /**
-     * El body crudo de Anthropic no puede llegar a la pantalla. Antes el mensaje era
+     * El body crudo del proveedor de IA no puede llegar a la pantalla. Antes el mensaje era
      * literalmente 'Error al comunicarse con Claude API (HTTP 429): {"type":"error",...}'.
+     *
+     * Misión producto-sin-anthropic (8/12/2026): con DeepSeek un 429 es «el proveedor saturado» (la regla de
+     * ProveedorIaHelper::es_error_transitorio()), así que el mensaje es el de «no disponible, esperá unos minutos».
      *
      * @return void
      */
-    public function test_el_body_crudo_de_anthropic_no_llega_a_la_pantalla()
+    public function test_el_body_crudo_del_proveedor_no_llega_a_la_pantalla()
     {
         $mensaje = $this->mensaje_al_usuario('article', $this->claude_falla(429, 'rate_limit_error'));
 
-        $this->assertSame(AiExcelAnalyzer::MENSAJE_IA_RECHAZO, $mensaje);
+        $this->assertSame(AiExcelAnalyzer::MENSAJE_IA_NO_DISPONIBLE, $mensaje);
 
         $this->assertStringNotContainsString('MARCA_INTERNA_DEL_BODY_DE_ANTHROPIC', $mensaje);
         $this->assertStringNotContainsString('429', $mensaje);
         $this->assertStringNotContainsString('rate_limit_error', $mensaje);
         $this->assertStringNotContainsString('{', $mensaje);
 
-        $this->assertMensajeLimpio($mensaje, 'HTTP 429 de Anthropic');
+        $this->assertMensajeLimpio($mensaje, 'HTTP 429 del proveedor');
     }
 
     /**
@@ -435,7 +438,7 @@ class MensajesDeErrorTest extends ImportTestCase
     {
         $mensaje = $this->mensaje_al_usuario(
             'article',
-            ['api.anthropic.com/*' => Http::response([], 200)],
+            ['api.deepseek.com/*' => Http::response([], 200)],
             ''
         );
 
@@ -579,7 +582,7 @@ class MensajesDeErrorTest extends ImportTestCase
                 'esperado' => AiExcelAnalyzer::MENSAJE_IA_NO_DISPONIBLE,
             ],
             'la API contesta algo ilegible' => [
-                'fake'     => ['api.anthropic.com/*' => Http::response(['content' => []], 200)],
+                'fake'     => ['api.deepseek.com/*' => Http::response(['content' => []], 200)],
                 'esperado' => AiExcelAnalyzer::MENSAJE_IA_RESPUESTA_ILEGIBLE,
             ],
         ];
@@ -621,9 +624,9 @@ class MensajesDeErrorTest extends ImportTestCase
      */
     public function test_el_mensaje_del_xls_viejo_sigue_llegando_entero()
     {
-        config(['services.anthropic.api_key' => 'fake-key']);
+        config(['services.deepseek.api_key' => 'fake-key']);
 
-        Http::fake(['api.anthropic.com/*' => Http::response([], 200)]);
+        Http::fake(['api.deepseek.com/*' => Http::response([], 200)]);
 
         $origen = $this->fixture('16_viejo.xls');
 

@@ -83,7 +83,7 @@ class Tokens_agente_Test extends TestCase
         parent::setUp();
 
         // 🔴 Nunca las claves reales del .env.testing: cada test setea su fake si la necesita.
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         config(['services.openai.api_key' => null]);
         // WhatsappChatUpdated es ShouldBroadcastNow: sin esto los tests pegan en Pusher de verdad.
         config(['broadcasting.default' => 'null']);
@@ -150,7 +150,7 @@ class Tokens_agente_Test extends TestCase
     /**
      * Stubs de red. El `'*'` final evita que una request sin stub salga de verdad.
      *
-     * @param array $respuesta_anthropic Body con el que responde api.anthropic.com.
+     * @param array $respuesta_anthropic Body con el que responde api.deepseek.com.
      * @param int   $status
      * @return void
      */
@@ -168,7 +168,7 @@ class Tokens_agente_Test extends TestCase
                 'data'  => [['embedding' => [1.0, 0.0, 0.0]]],
                 'usage' => ['prompt_tokens' => self::TOKENS_DEL_EMBEDDING, 'total_tokens' => self::TOKENS_DEL_EMBEDDING],
             ], 200),
-            'api.anthropic.com/*' => Http::response($respuesta_anthropic, $status),
+            'api.deepseek.com/*' => Http::response($respuesta_anthropic, $status),
             '*'                   => Http::response([], 200),
         ]);
     }
@@ -242,7 +242,7 @@ class Tokens_agente_Test extends TestCase
      */
     public function la_respuesta_automatica_graba_una_fila_con_los_tokens_del_usage()
     {
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         $this->fakes_de_red($this->respuesta_con_usage('Sí, tenemos.'));
 
         $texto = (new WhatsappBotAiService())->generate_response($this->chat, $this->config);
@@ -253,7 +253,7 @@ class Tokens_agente_Test extends TestCase
         $this->assertCount(1, $filas, 'La llamada a Anthropic deja exactamente una fila de consumo.');
 
         $fila = $filas[0];
-        $this->assertEquals('anthropic', $fila->proveedor);
+        $this->assertEquals('deepseek', $fila->proveedor);
         $this->assertEquals(321, (int) $fila->input_tokens);
         $this->assertEquals(45, (int) $fila->output_tokens);
         $this->assertEquals(10, (int) $fila->cache_creation_input_tokens);
@@ -276,7 +276,7 @@ class Tokens_agente_Test extends TestCase
      */
     public function el_resumen_graba_su_propio_proceso()
     {
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         $this->fakes_de_red($this->respuesta_con_usage('El cliente preguntó por tornillos.'));
 
         $texto = (new WhatsappBotAiService())->generate_summary($this->chat);
@@ -300,7 +300,7 @@ class Tokens_agente_Test extends TestCase
     public function el_endpoint_de_sugerencia_imputa_el_gasto_a_la_persona_que_lo_pidio()
     {
         $this->dar_extension();
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         $this->fakes_de_red($this->respuesta_con_usage('Te sugiero contestar esto.'));
 
         $this->actingAs($this->empleado, 'web');
@@ -312,7 +312,7 @@ class Tokens_agente_Test extends TestCase
 
         $filas = $this->consumos('whatsapp_sugerencia');
         $this->assertCount(1, $filas);
-        $this->assertEquals('anthropic', $filas[0]->proveedor);
+        $this->assertEquals('deepseek', $filas[0]->proveedor);
         $this->assertEquals($this->comercio->id, (int) $filas[0]->user_id, 'La cuenta es la del dueño...');
         $this->assertEquals($this->empleado->id, (int) $filas[0]->auth_user_id, '...pero el pedido fue de la persona.');
 
@@ -333,7 +333,7 @@ class Tokens_agente_Test extends TestCase
     public function el_endpoint_de_resumen_imputa_el_gasto_a_la_persona_que_lo_pidio()
     {
         $this->dar_extension();
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         $this->fakes_de_red($this->respuesta_con_usage('Resumen pedido a mano.'));
 
         $this->actingAs($this->empleado, 'web');
@@ -359,7 +359,7 @@ class Tokens_agente_Test extends TestCase
      */
     public function una_respuesta_sin_bloque_usage_graba_la_fila_en_cero_y_devuelve_el_texto()
     {
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         $this->fakes_de_red([
             'model'   => 'claude-modelo-de-prueba',
             'content' => [['type' => 'text', 'text' => 'Respuesta sin usage.']],
@@ -373,7 +373,7 @@ class Tokens_agente_Test extends TestCase
         $this->assertCount(1, $filas);
         $this->assertEquals(0, (int) $filas[0]->input_tokens);
         $this->assertEquals(0, (int) $filas[0]->output_tokens);
-        $this->assertEquals('anthropic', $filas[0]->proveedor);
+        $this->assertEquals('deepseek', $filas[0]->proveedor);
 
         /*
          * Y el cero es SOLO de Anthropic: el embedding de la misma respuesta sigue trayendo sus
@@ -398,7 +398,7 @@ class Tokens_agente_Test extends TestCase
      */
     public function una_llamada_fallida_a_anthropic_no_graba_su_fila_pero_si_la_del_embedding_ya_pagado()
     {
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         $this->fakes_de_red(['error' => ['message' => 'se cayó todo']], 500);
 
         $texto = (new WhatsappBotAiService())->generate_response($this->chat, $this->config);
@@ -435,7 +435,7 @@ class Tokens_agente_Test extends TestCase
     public function sugerir_respuesta_sin_historial_devuelve_422_con_mensaje_explicito()
     {
         $this->dar_extension();
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         // No debería llegar a pegarle a la red (el corte es antes), pero se fakea igual:
         // sin esto, un request sin stub sale a la red de verdad si el orden cambia mañana.
         $this->fakes_de_red($this->respuesta_con_usage('no debería usarse'));

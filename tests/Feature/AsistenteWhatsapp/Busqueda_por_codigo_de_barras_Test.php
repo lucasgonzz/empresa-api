@@ -73,8 +73,8 @@ class Busqueda_por_codigo_de_barras_Test extends AsistenteWhatsappTestCase
             return new ServicioDeBusquedaConDnsDePrueba(isset($parametros['owner']) ? $parametros['owner'] : null);
         });
 
-        config(['services.anthropic.api_key' => 'clave-de-mentira-para-el-fake']);
-        config(['services.anthropic.base_url' => 'https://api.anthropic.com']);
+        config(['services.deepseek.api_key' => 'clave-de-mentira-para-el-fake']);
+        config(['services.deepseek.base_url' => 'https://api.deepseek.com/anthropic']);
         config(['services.article_image_validation.enabled' => true]);
 
         /* Sin key de Google: el último recurso de la foto no corre en estos tests. */
@@ -211,7 +211,7 @@ class Busqueda_por_codigo_de_barras_Test extends AsistenteWhatsappTestCase
 
         $web = $this->payloads_con_busqueda_web();
         $this->assertCount(1, $web);
-        $this->assertSame('web_search_20250305', $web[0]['tools'][0]['type']);
+        $this->assertSame('deepseek_web_search', $web[0]['tools'][0]['type']);
         $this->assertArrayNotHasKey('user_location', $web[0]['tools'][0], 'Decisión de Lucas: busca en todo el mundo.');
         $this->assertStringContainsString('SIEMPRE EN ESPAÑOL', $web[0]['system'], 'La descripción se pide siempre en español.');
 
@@ -227,10 +227,10 @@ class Busqueda_por_codigo_de_barras_Test extends AsistenteWhatsappTestCase
     public function pause_turn_se_reenvia_y_registra_una_sola_busqueda_con_el_consumo_sumado()
     {
         $pausa = [
-            'model'       => 'claude-haiku-4-5-20251001',
+            'model'       => 'deepseek-flash',
             'stop_reason' => 'pause_turn',
             'content'     => [
-                ['type' => 'server_tool_use', 'id' => 'srvtoolu_1', 'name' => 'web_search', 'input' => ['query' => self::EAN_WEB]],
+                ['type' => 'server_tool_use', 'id' => 'srvtoolu_1', 'name' => 'deepseek_web_search', 'input' => ['query' => self::EAN_WEB]],
                 ['type' => 'web_search_tool_result', 'tool_use_id' => 'srvtoolu_1', 'content' => [
                     ['type' => 'web_search_result', 'url' => 'https://otra.example/p', 'title' => 'Cera'],
                 ]],
@@ -911,7 +911,7 @@ class Busqueda_por_codigo_de_barras_Test extends AsistenteWhatsappTestCase
                 return Http::response(['status' => 0], 200);
             }
 
-            if (strpos($url, 'api.anthropic.com') !== false) {
+            if (strpos($url, 'api.deepseek.com') !== false) {
                 $payload             = $request->data();
                 $this->a_anthropic[] = $payload;
 
@@ -1008,11 +1008,11 @@ class Busqueda_por_codigo_de_barras_Test extends AsistenteWhatsappTestCase
     protected function respuesta_web_final()
     {
         return [
-            'model'       => 'claude-haiku-4-5-20251001',
+            'model'       => 'deepseek-flash',
             'stop_reason' => 'end_turn',
             'content'     => [
                 ['type' => 'text', 'text' => 'Voy a buscar el código.'],
-                ['type' => 'server_tool_use', 'id' => 'srvtoolu_2', 'name' => 'web_search', 'input' => ['query' => self::EAN_WEB]],
+                ['type' => 'server_tool_use', 'id' => 'srvtoolu_2', 'name' => 'deepseek_web_search', 'input' => ['query' => self::EAN_WEB]],
                 ['type' => 'web_search_tool_result', 'tool_use_id' => 'srvtoolu_2', 'content' => [
                     ['type' => 'web_search_result', 'url' => 'https://tienda.example/cera-nic', 'title' => 'Cera Nic'],
                 ]],
@@ -1029,7 +1029,7 @@ class Busqueda_por_codigo_de_barras_Test extends AsistenteWhatsappTestCase
     protected function respuesta_de_texto($texto)
     {
         return [
-            'model'       => 'claude-haiku-4-5-20251001',
+            'model'       => 'deepseek-flash',
             'stop_reason' => 'end_turn',
             'content'     => [['type' => 'text', 'text' => $texto]],
             'usage'       => ['input_tokens' => 50, 'output_tokens' => 30],
@@ -1061,8 +1061,8 @@ class Busqueda_por_codigo_de_barras_Test extends AsistenteWhatsappTestCase
             AiTokenUsage::create([
                 'user_id'                     => $this->comercio->id,
                 'proceso'                     => BusquedaPorCodigoDeBarrasIaHelper::PROCESO_WEB,
-                'proveedor'                   => 'anthropic',
-                'modelo'                      => 'claude-haiku-4-5-20251001',
+                'proveedor'                   => 'deepseek',
+                'modelo'                      => 'deepseek-flash',
                 'input_tokens'                => 10,
                 'output_tokens'               => 10,
                 'cache_creation_input_tokens' => 0,

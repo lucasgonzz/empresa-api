@@ -42,7 +42,7 @@ class U236_Cuit_en_consulta_de_clientes_Test extends TestCase
     {
         parent::setUp();
 
-        config(['services.anthropic.api_key' => 'clave-de-prueba-u236']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba-u236']);
 
         $this->comercio = User::create([
             'name'         => 'Comercio clientes U236',

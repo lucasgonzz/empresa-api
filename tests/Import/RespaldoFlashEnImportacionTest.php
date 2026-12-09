@@ -44,14 +44,12 @@ class RespaldoFlashEnImportacionTest extends TestCase
         parent::setUp();
 
         config([
-            'services.anthropic.api_key'                                => 'clave-anthropic-de-prueba',
             'services.deepseek.api_key'                                 => 'clave-deepseek-de-prueba',
             'services.deepseek.model_profundo'                          => 'deepseek-pro-test',
             'services.deepseek.model_agil'                              => 'deepseek-flash-test',
             'services.deepseek.max_tokens_profundo'                     => 8000,
             'services.importacion_excel_ia.max_tokens_con_razonamiento' => 16000,
             'services.importacion_excel_ia.timeout'                     => 120,
-            'services.importacion_excel_ia.model_anthropic'             => 'claude-sonnet-legado-test',
         ]);
 
         $this->dueno = User::create([
@@ -362,12 +360,13 @@ class RespaldoFlashEnImportacionTest extends TestCase
     }
 
     /**
-     * Sin clave de DeepSeek (cae al Claude legado) nada cambia: una sola llamada.
+     * Sin clave de DeepSeek (antes caía al Claude legado) la importación queda "sin configurar": no sale
+     * ningún pedido, a ningún proveedor.
      *
      * @group import
      * @test
      */
-    public function con_anthropic_no_se_reintenta_ni_cambia_el_pedido()
+    public function sin_clave_de_deepseek_no_sale_ningun_pedido()
     {
         config(['services.deepseek.api_key' => '']);
 
@@ -376,10 +375,8 @@ class RespaldoFlashEnImportacionTest extends TestCase
                 return [['error' => ['type' => 'overloaded_error']], 529];
             });
 
-            $this->assertSame(AiExcelAnalyzer::MENSAJE_IA_NO_DISPONIBLE, $this->mensaje_de_error($par[0]), $nombre);
-            $this->assertCount(1, $this->enviados, $nombre);
-            $this->assertSame('claude-sonnet-legado-test', $this->enviados[0]['modelo'], $nombre);
-            $this->assertArrayNotHasKey('thinking', $this->enviados[0]['body'], $nombre);
+            $this->assertSame(AiExcelAnalyzer::MENSAJE_IA_SIN_CONFIGURAR, $this->mensaje_de_error($par[0]), $nombre);
+            $this->assertCount(0, $this->enviados, $nombre);
         }
     }
 

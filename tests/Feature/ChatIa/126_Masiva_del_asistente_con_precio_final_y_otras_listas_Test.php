@@ -53,7 +53,7 @@ class Masiva_del_asistente_con_precio_final_y_otras_listas_Test extends MasivaPo
 
         Notification::fake();
 
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
 
         $this->armar_comercios();
 

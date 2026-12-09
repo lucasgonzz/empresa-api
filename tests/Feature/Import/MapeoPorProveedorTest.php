@@ -162,7 +162,7 @@ class MapeoPorProveedorTest extends ImportTestCase
 
         $this->claude_fakeado = true;
 
-        config(['services.anthropic.api_key' => 'fake-key']);
+        config(['services.deepseek.api_key' => 'fake-key']);
 
         Http::fake(function ($request) {
             $respuesta_de_analisis = $this->respuesta_de_analisis_vigente;

@@ -296,7 +296,7 @@ class Resumen_de_ventas_y_mas_vendidos_Test extends TestCase
      */
     public function mostrar_imagenes_de_articulos_esta_en_el_registro_con_la_forma_del_contrato()
     {
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
 
         $service = new AsistenteIaService();
 

@@ -51,7 +51,7 @@ class Precio_fijo_al_cambiar_el_margen_Test extends EmpresaTestCase
     {
         parent::setUp();
 
-        config(['services.anthropic.api_key' => 'clave-de-prueba-e2']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba-e2']);
 
         $this->dueno = User::where('email', TestingFerreteriaSeeder::USER_EMAIL)->first();
 

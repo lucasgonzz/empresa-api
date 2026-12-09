@@ -37,11 +37,10 @@ class Resolucion_por_tarea_Test extends TestCase
         parent::setUp();
 
         config([
-            'services.anthropic.api_key'           => 'clave-anthropic-de-prueba',
-            'services.anthropic.model'             => 'claude-general-legado-test',
-            'services.anthropic.model_agil'        => 'claude-haiku-test',
-            'services.anthropic.model_equilibrado' => 'claude-sonnet-test',
-            'services.anthropic.model_profundo'    => 'claude-opus-test',
+            'services.deepseek.model'             => 'claude-general-legado-test',
+            'services.deepseek.model_agil'        => 'claude-haiku-test',
+            'services.deepseek.model' => 'claude-sonnet-test',
+            'services.deepseek.model_profundo'    => 'claude-opus-test',
             'services.deepseek.api_key'            => 'clave-deepseek-de-prueba',
             'services.deepseek.model'              => 'deepseek-general-test',
             'services.deepseek.model_agil'         => 'deepseek-flash-test',
@@ -92,15 +91,15 @@ class Resolucion_por_tarea_Test extends TestCase
     }
 
     /**
-     * Imágenes no acepta Pro (no ve); las demás tareas aceptan las cinco opciones.
+     * Imágenes no acepta Pro (no ve); las demás tareas aceptan las dos opciones de DeepSeek.
      *
      * @test
      */
     public function imagenes_no_acepta_deepseek_pro_y_lo_guardado_invalido_cae_al_default()
     {
         $this->assertNotContains('deepseek_pro', ModelosIaHelper::opciones_validas('imagenes'));
-        $this->assertCount(5, ModelosIaHelper::opciones_validas('whatsapp'));
-        $this->assertCount(5, ModelosIaHelper::opciones_validas('excel'));
+        $this->assertCount(2, ModelosIaHelper::opciones_validas('whatsapp'));
+        $this->assertCount(2, ModelosIaHelper::opciones_validas('excel'));
 
         /* Un Pro escrito a mano en la columna de imágenes no se usa: vale el default. */
         $this->dueno->ia_modelo_imagenes = 'deepseek_pro';
@@ -137,45 +136,27 @@ class Resolucion_por_tarea_Test extends TestCase
     }
 
     /**
-     * 🔴 EL FALLBACK LEGADO. Sin DEEPSEEK_API_KEY (la producción de hoy), cada tarea con DeepSeek
-     * elegido cae a Anthropic con el MISMO modelo que usaba antes de la misión, sin thinking, con
-     * `opcion_efectiva` null (no es una opción del catálogo) y `fallback` true.
+     * 🔴 SIN FALLBACK. Sin DEEPSEEK_API_KEY cada tarea queda sin configurar (misión producto-sin-anthropic, 8/12/2026): resolver()
+     * devuelve null aunque haya una clave de Anthropic cargada de antes. Antes caía a Anthropic con el modelo legado.
      *
      * @test
      */
-    public function sin_clave_de_deepseek_cada_tarea_cae_a_su_modelo_legado_de_anthropic()
+    public function sin_clave_de_deepseek_cada_tarea_queda_sin_configurar()
     {
-        config(['services.deepseek.api_key' => null]);
+        config(['services.deepseek.api_key' => null, 'services.anthropic.api_key' => 'clave-anthropic-de-prueba']);
 
-        $esperados = [
-            'whatsapp' => 'claude-general-legado-test',
-            'imagenes' => 'claude-haiku-legado-imagenes-test',
-            'excel'    => 'claude-sonnet-legado-excel-test',
-        ];
-
-        foreach ($esperados as $tarea => $modelo) {
-            $resolucion = ModelosIaHelper::resolver($this->dueno, $tarea, $tarea === 'imagenes');
-
-            $this->assertSame('anthropic', $resolucion['proveedor'], $tarea);
-            $this->assertSame($modelo, $resolucion['modelo'], $tarea . ': el modelo de ANTES, no el equivalente del catálogo.');
-            $this->assertNull($resolucion['thinking'], $tarea . ': a Anthropic no se le manda thinking.');
-            $this->assertNull($resolucion['opcion_efectiva'], $tarea);
-            $this->assertSame('deepseek_' . ($tarea === 'excel' ? 'pro' : 'flash'), $resolucion['opcion_elegida']);
-            $this->assertTrue($resolucion['fallback'], $tarea);
+        foreach (['asistente', 'whatsapp', 'imagenes', 'excel'] as $tarea) {
+            $this->assertNull(ModelosIaHelper::resolver($this->dueno, $tarea, $tarea === 'imagenes'), $tarea);
         }
-
-        $this->assertNull(ModelosIaHelper::resolver($this->dueno, 'asistente'));
     }
 
     /**
-     * Al revés: Claude elegido y la instalación sin clave de Anthropic → DeepSeek Flash (Excel, Pro).
+     * Las opciones VIEJAS (`claude_*`) guardadas se normalizan al leer: Opus a Pro y Sonnet a Flash; la fila no se toca.
      *
      * @test
      */
-    public function claude_elegido_sin_clave_de_anthropic_cae_a_deepseek_flash_salvo_excel_en_pro()
+    public function claude_guardado_se_normaliza_a_deepseek_segun_la_equivalencia()
     {
-        config(['services.anthropic.api_key' => null]);
-
         $this->dueno->ia_modelo_whatsapp = 'claude_opus';
         $this->dueno->ia_modelo_excel    = 'claude_sonnet';
         $this->dueno->save();
@@ -183,14 +164,14 @@ class Resolucion_por_tarea_Test extends TestCase
         $whatsapp = ModelosIaHelper::resolver($this->dueno->fresh(), 'whatsapp');
 
         $this->assertSame('deepseek', $whatsapp['proveedor']);
-        $this->assertSame('deepseek_flash', $whatsapp['opcion_efectiva']);
-        $this->assertSame('claude_opus', $whatsapp['opcion_elegida']);
-        $this->assertTrue($whatsapp['fallback']);
+        $this->assertSame('deepseek_pro', $whatsapp['opcion_efectiva']);
+        $this->assertSame('deepseek_pro', $whatsapp['opcion_elegida']);
+        $this->assertFalse($whatsapp['fallback']);
 
         $excel = ModelosIaHelper::resolver($this->dueno->fresh(), 'excel');
 
-        $this->assertSame('deepseek_pro', $excel['opcion_efectiva']);
-        $this->assertSame('deepseek-pro-test', $excel['modelo']);
+        $this->assertSame('deepseek_flash', $excel['opcion_efectiva']);
+        $this->assertSame('deepseek-flash-test', $excel['modelo']);
     }
 
     /**
@@ -201,7 +182,7 @@ class Resolucion_por_tarea_Test extends TestCase
      */
     public function sin_ninguna_clave_resolver_devuelve_null()
     {
-        config(['services.anthropic.api_key' => null, 'services.deepseek.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
 
         foreach (ModelosIaHelper::TAREAS as $tarea) {
             $this->assertNull(ModelosIaHelper::resolver($this->dueno, $tarea), $tarea);
@@ -255,7 +236,7 @@ class Resolucion_por_tarea_Test extends TestCase
         $resuelto = ModelosIaHelper::dueno_de($empleado->id);
 
         $this->assertSame((int) $this->dueno->id, (int) $resuelto->id);
-        $this->assertSame('claude-opus-test', ModelosIaHelper::resolver($resuelto, 'whatsapp')['modelo']);
+        $this->assertSame('deepseek-pro-test', ModelosIaHelper::resolver($resuelto, 'whatsapp')['modelo']);
 
         $this->assertSame((int) $this->dueno->id, (int) ModelosIaHelper::dueno_de($this->dueno->id)->id, 'El dueño se resuelve a sí mismo.');
         $this->assertNull(ModelosIaHelper::dueno_de(null));
@@ -285,19 +266,18 @@ class Resolucion_por_tarea_Test extends TestCase
     }
 
     /**
-     * Errores transitorios de la importación: con Anthropic la regla de siempre (429 es rechazo);
-     * con DeepSeek la de ProveedorIaHelper (429/500/503 son saturación; 402 de saldo es rechazo).
+     * Errores transitorios de la importación: la regla de DeepSeek, la de ProveedorIaHelper
+     * (429/500/503 son saturación; 402 de saldo es rechazo).
      *
      * @test
      */
-    public function la_regla_de_error_transitorio_de_la_importacion_depende_del_proveedor()
+    public function la_regla_de_error_transitorio_de_la_importacion_es_la_de_deepseek()
     {
         $respuesta = function ($status, $tipo) {
             return new Response(new \GuzzleHttp\Psr7\Response($status, [], json_encode(['error' => ['type' => $tipo, 'message' => 'x']])));
         };
 
-        $this->assertFalse(ModelosIaHelper::error_transitorio_de_importacion($respuesta(429, 'rate_limit_error'), 'anthropic'));
-        $this->assertTrue(ModelosIaHelper::error_transitorio_de_importacion($respuesta(529, 'overloaded_error'), 'anthropic'));
+        $this->assertTrue(ModelosIaHelper::error_transitorio_de_importacion($respuesta(529, 'overloaded_error'), 'deepseek'));
 
         $this->assertTrue(ModelosIaHelper::error_transitorio_de_importacion($respuesta(429, 'rate_limit_error'), 'deepseek'));
         $this->assertTrue(ModelosIaHelper::error_transitorio_de_importacion($respuesta(503, 'server_error'), 'deepseek'));

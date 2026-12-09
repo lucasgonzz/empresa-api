@@ -1,0 +1,17 @@
+{
+  "id": "msg_fixture_u3_hechos_inv",
+  "type": "message",
+  "role": "assistant",
+  "model": "deepseek-flash",
+  "content": [
+    {
+      "type": "text",
+      "text": "{\"coincide\": true, \"sections\": [{\"title\": \"Origen\", \"evidence\": \"Los viñedos están en Luján de Cuyo, Mendoza, a 980 metros sobre el nivel del mar.\", \"source_url\": \"https://bodega.test/malbec-ficticio\"}, {\"title\": \"Vista\", \"evidence\": \"Color rojo violáceo profundo con reflejos azulados intensos.\", \"source_url\": \"https://bodega.test/malbec-ficticio\"}], \"faltantes\": \"\"}"
+    }
+  ],
+  "stop_reason": "end_turn",
+  "usage": {
+    "input_tokens": 1800,
+    "output_tokens": 180
+  }
+}

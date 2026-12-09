@@ -60,7 +60,6 @@ class Tarjeta_prometida_sin_accion_Test extends TestCase
         parent::setUp();
 
         config([
-            'services.anthropic.api_key'        => 'clave-anthropic-de-prueba-p63',
             'services.deepseek.api_key'         => 'clave-deepseek-de-prueba-p63',
             'services.deepseek.model'           => 'deepseek-general-p63',
             'services.deepseek.model_agil'      => 'deepseek-flash-p63',

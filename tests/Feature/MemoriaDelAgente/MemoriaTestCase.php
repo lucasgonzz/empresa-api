@@ -34,7 +34,6 @@ abstract class MemoriaTestCase extends TestCase
         parent::setUp();
 
         config([
-            'services.anthropic.api_key' => null,
             'services.deepseek.api_key'  => 'clave-de-prueba',
         ]);
 

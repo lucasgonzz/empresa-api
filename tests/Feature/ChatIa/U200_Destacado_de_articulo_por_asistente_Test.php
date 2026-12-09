@@ -33,7 +33,7 @@ class U200_Destacado_de_articulo_por_asistente_Test extends TestCase
     {
         parent::setUp();
         $this->assertStringStartsWith('empresa_testing', DB::connection()->getDatabaseName());
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         $this->dueno = User::create(['name' => 'Destacados', 'email' => uniqid('destacados') . '@test.local', 'password' => 'sin-uso']);
         // La ruta de confirmar exige la extensión de Agentes de IA (igual que los demás tests del asistente).
         $extension = ExtencionEmpresa::where('slug', 'agentes_ia')->first() ?: ExtencionEmpresa::forceCreate(['slug' => 'agentes_ia', 'name' => 'Agentes de IA']);

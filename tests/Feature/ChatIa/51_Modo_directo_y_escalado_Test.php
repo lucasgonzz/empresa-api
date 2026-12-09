@@ -109,10 +109,9 @@ class Modo_directo_y_escalado_Test extends EmpresaTestCase
          * (config → payload) y no el default de config/services.php.
          */
         config([
-            'services.anthropic.api_key'        => 'clave-anthropic-de-prueba-p51',
-            'services.anthropic.model'          => 'claude-general-p51',
-            'services.anthropic.model_agil'     => 'claude-agil-p51',
-            'services.anthropic.model_profundo' => 'claude-profundo-p51',
+            'services.deepseek.model'          => 'claude-general-p51',
+            'services.deepseek.model_agil'     => 'claude-agil-p51',
+            'services.deepseek.model_profundo' => 'claude-profundo-p51',
             'services.deepseek.api_key'         => 'clave-deepseek-de-prueba-p51',
             'services.deepseek.model'           => 'deepseek-general-p51',
             'services.deepseek.model_agil'      => 'deepseek-flash-p51',

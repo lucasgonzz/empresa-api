@@ -43,7 +43,7 @@ class U250_Proveedores_completos_y_parecidos_Test extends TestCase
     {
         parent::setUp();
 
-        config(['services.anthropic.api_key' => null, 'services.deepseek.api_key' => 'clave-deepseek-de-prueba-u250', 'broadcasting.default' => 'null']);
+        config(['services.deepseek.api_key' => 'clave-deepseek-de-prueba-u250', 'broadcasting.default' => 'null']);
 
         $this->comercio = User::create([
             'name'         => 'Comercio proveedores U250',

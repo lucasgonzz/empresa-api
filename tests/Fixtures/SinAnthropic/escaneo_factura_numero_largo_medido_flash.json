@@ -1,0 +1,20 @@
+{
+  "id": "msg_medida_F3",
+  "type": "message",
+  "role": "assistant",
+  "model": "deepseek-flash",
+  "content": [
+    {
+      "type": "text",
+      "text": "{\"columnas_detectadas\":[{\"clave\":\"codigo_proveedor\",\"etiqueta_en_factura\":\"Código\",\"confianza\":0.97},{\"clave\":\"nombre\",\"etiqueta_en_factura\":\"Descripción\",\"confianza\":0.97},{\"clave\":\"cantidad\",\"etiqueta_en_factura\":\"Cant.\",\"confianza\":0.97},{\"clave\":\"costo_unitario\",\"etiqueta_en_factura\":\"P. Unit.\",\"confianza\":0.96},{\"clave\":\"total_linea\",\"etiqueta_en_factura\":\"Importe\",\"confianza\":0.96}],\"articulos\":[{\"fila\":1,\"pagina\":1,\"bar_code\":null,\"codigo_proveedor\":\"LA-2001\",\"nombre\":\"Látex interior blanco 20 L\",\"cantidad\":3,\"costo_unitario\":52000.00,\"descuento_porcentaje\":null,\"iva_porcentaje\":null,\"total_linea\":156000.00,\"notas\":null,\"confianza_fila\":0.97,\"campos_dudosos\":[]},{\"fila\":2,\"pagina\":1,\"bar_code\":null,\"codigo_proveedor\":\"LA-2010\",\"nombre\":\"Látex interior blanco 4 L (bonif. 5%)\",\"cantidad\":12,\"costo_unitario\":13400.00,\"descuento_porcentaje\":5,\"iva_porcentaje\":null,\"total_linea\":152760.00,\"notas\":\"Bonificación 5% indicada en la descripción\",\"confianza_fila\":0.95,\"campos_dudosos\":[]},{\"fila\":3,\"pagina\":1,\"bar_code\":null,\"codigo_proveedor\":\"RO-0105\",\"nombre\":\"Rodillo lana 22 cm\",\"cantidad\":10,\"costo_unitario\":3150.00,\"descuento_porcentaje\":null,\"iva_porcentaje\":null,\"total_linea\":31500.00,\"notas\":null,\"confianza_fila\":0.97,\"campos_dudosos\":[]},{\"fila\":4,\"pagina\":1,\"bar_code\":null,\"codigo_proveedor\":\"PI-0007\",\"nombre\":\"Pincel cerda 2 pulgadas\",\"cantidad\":20,\"costo_unitario\":1275.00,\"descuento_porcentaje\":null,\"iva_porcentaje\":null,\"total_linea\":25500.00,\"notas\":null,\"confianza_fila\":0.97,\"campos_dudosos\":[]},{\"fila\":5,\"pagina\":1,\"bar_code\":null,\"codigo_proveedor\":\"LI-0301\",\"nombre\":\"Lija al agua grano 220\",\"cantidad\":50,\"costo_unitario\":420.00,\"descuento_porcentaje\":null,\"iva_porcentaje\":null,\"total_linea\":21000.00,\"notas\":null,\"confianza_fila\":0.97,\"campos_dudosos\":[]}],\"factura\":{\"es_factura_afip\":true,\"confianza\":0.95,\"tipo_comprobante\":\"B\",\"punto_venta\":\"0003\",\"numero\":\"000001003\",\"issued_at\":\"2026-12-04\",\"emisor_cuit\":\"30703334445\",\"emisor_razon_social\":\"Pinturas del Plata SA\",\"receptor_cuit\":null,\"neto_gravado\":386760.00,\"total_iva\":81219.60,\"total\":467979.60,\"ivas\":[{\"porcentaje\":21,\"neto\":386760.00,\"importe\":81219.60}],\"percepcion_iibb\":null,\"percepcion_iva\":null,\"campos_dudosos\":[]},\"avisos\":[]}"
+    }
+  ],
+  "stop_reason": "end_turn",
+  "stop_sequence": null,
+  "usage": {
+    "input_tokens": 826,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 1408,
+    "output_tokens": 835
+  }
+}

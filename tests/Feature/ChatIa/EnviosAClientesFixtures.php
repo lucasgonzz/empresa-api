@@ -49,7 +49,7 @@ trait EnviosAClientesFixtures
     protected function armar_negocio(array $extras = [])
     {
         // 🔴 Nunca las claves reales del .env.testing, y nada de Pusher de verdad.
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         config(['services.openai.api_key' => null]);
         config(['broadcasting.default' => 'null']);
 

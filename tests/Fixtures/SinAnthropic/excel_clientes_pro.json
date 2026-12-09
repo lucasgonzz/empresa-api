@@ -1,0 +1,22 @@
+{
+  "id": "msg_fixture_pro",
+  "type": "message",
+  "role": "assistant",
+  "model": "deepseek-v4-pro",
+  "content": [
+    {
+      "type": "thinking",
+      "thinking": "Reviso los encabezados y las filas de muestra antes de armar el mapeo.",
+      "signature": "firma-de-fixture"
+    },
+    {
+      "type": "text",
+      "text": "Analizo la planilla con el formato {excel_column, system_property} que pediste. Este es el resultado:\n\n{\n  \"column_mapping\": [\n    {\n      \"excel_column\": \"Razón social\",\n      \"system_property\": \"razon_social\",\n      \"confidence\": 0.98,\n      \"interpretation_note\": null\n    },\n    {\n      \"excel_column\": \"CUIT\",\n      \"system_property\": \"cuit\",\n      \"confidence\": 0.99,\n      \"interpretation_note\": null\n    },\n    {\n      \"excel_column\": \"Teléfono\",\n      \"system_property\": \"telefono\",\n      \"confidence\": 0.97,\n      \"interpretation_note\": null\n    },\n    {\n      \"excel_column\": \"Localidad\",\n      \"system_property\": \"localidad\",\n      \"confidence\": 0.95,\n      \"interpretation_note\": null\n    },\n    {\n      \"excel_column\": \"Saldo\",\n      \"system_property\": \"saldo_actual\",\n      \"confidence\": 0.94,\n      \"interpretation_note\": null\n    }\n  ],\n  \"provider_id\": null,\n  \"provider_confidence\": \"bajo\"\n}"
+    }
+  ],
+  "stop_reason": "end_turn",
+  "usage": {
+    "input_tokens": 1850,
+    "output_tokens": 640
+  }
+}

@@ -153,80 +153,50 @@ return [
         'ca_bundle'  => env('KAPSO_CA_BUNDLE', null),
     ],
 
-    /*
-     * API Anthropic (Claude). Nació para la importación Excel asistida por IA y hoy la usan casi
-     * todos los puntos de IA del repo (desde el 30/9/2026 la importación de Excel, la verificación de
-     * imágenes y el bot de WhatsApp van por defecto a DeepSeek y caen acá solo si no hay clave de
-     * DeepSeek; ver ModelosIaHelper).
-     * Misma configuración TLS que admin-api (WAMP/Windows suele requerir ANTHROPIC_CAINFO).
-     */
-    'anthropic' => [
-        'api_key'    => env('ANTHROPIC_API_KEY'),
-        /*
-         * Base de la API. Vive acá y no en cada service (misión proveedores-ia-deepseek, 22/9/2026):
-         * desde que hay dos proveedores, la URL de `/v1/messages` la arma ProveedorIaHelper a partir
-         * de la base del proveedor elegido, y esta es la de Claude.
-         */
-        'base_url'   => env('ANTHROPIC_BASE_URL', 'https://api.anthropic.com'),
-        'model'      => env('ANTHROPIC_MODEL', 'claude-sonnet-4-20250514'),
-        /*
-         * Los tres modelos que elige la preferencia "cómo piensa" del agente (misión
-         * foto-sucursal-y-asistente-configurable del 17/9/2026, corrida a tres niveles el
-         * 21/9/2026). `model_agil` es el económico y rápido (Haiku) — el default del sistema, un
-         * negocio que nunca tocó la config cae acá. `model_equilibrado` hereda el rol que tenía
-         * `model_agil` hasta el 21/9 (cae por defecto al `ANTHROPIC_MODEL` de siempre). `model_profundo`
-         * es el modelo caro, para el que elige "piensa a fondo". El service elige entre los tres por
-         * `users.agente_pensamiento`; los ids NO se hardcodean en el service, salen de acá y se pueden
-         * mover por .env.
-         */
-        'model_agil'        => env('ANTHROPIC_MODEL_AGIL', 'claude-haiku-4-5-20251001'),
-        'model_equilibrado' => env('ANTHROPIC_MODEL_EQUILIBRADO', env('ANTHROPIC_MODEL', 'claude-sonnet-5')),
-        'model_profundo'    => env('ANTHROPIC_MODEL_PROFUNDO', 'claude-opus-5'),
-        'ca_bundle'  => env('ANTHROPIC_CAINFO'),
-        'verify_ssl' => filter_var(env('ANTHROPIC_VERIFY_SSL', true), FILTER_VALIDATE_BOOLEAN),
-    ],
-
-    // Extracción de catálogos PDF en la prueba, con la API de Anthropic.
+    // Extracción de catálogos PDF en la prueba, con DeepSeek Flash (el PDF se manda como TEXTO extraído).
     'importacion_pdf_ia' => [
-        'model' => env('IMPORTACION_PDF_IA_MODEL', 'claude-sonnet-5-5'),
+        'model' => env('IMPORTACION_PDF_IA_MODEL', env('DEEPSEEK_MODEL_AGIL', 'deepseek-flash')),
     ],
 
     /*
-     * API de DeepSeek — el segundo proveedor del asistente (misión proveedores-ia-deepseek,
-     * 22/9/2026). El DUEÑO del negocio elige entre Claude y DeepSeek (`users.agente_proveedor`) y el
-     * chat del dueño y el título de conversación siguen esa elección.
+     * API de DeepSeek — el ÚNICO proveedor de IA del producto (misión producto-sin-anthropic, 8/12/2026,
+     * pedido de Lucas: "que ningún componente de ComercioCity llame a la API de Claude/Anthropic"; antes era
+     * el segundo proveedor del asistente, misión proveedores-ia-deepseek, 22/9/2026).
      *
-     * Misión modelos-ia-por-cliente (30/9/2026): cuatro tareas tienen su modelo elegible por cliente
-     * desde el admin (ModelosIaHelper): el asistente (que se traduce a `agente_proveedor` +
-     * `agente_pensamiento`), el bot de WhatsApp (`users.ia_modelo_whatsapp`), la verificación de
-     * imágenes (`users.ia_modelo_imagenes`) y la importación de Excel (`users.ia_modelo_excel`). Por
-     * defecto van todas a DeepSeek (Flash, salvo Excel que va a Pro). Sin DEEPSEEK_API_KEY cada tarea
-     * cae a Anthropic con el modelo que usaba antes de esa misión (ver ModelosIaHelper::resolver()).
-     * El resto de los puntos de IA del repo (escaneo de facturas, descripciones, paleta, resúmenes,
-     * búsqueda por código de barras, título) siguen en Anthropic.
+     * Cuatro tareas tienen su modelo elegible por cliente desde el admin (ModelosIaHelper): el asistente (que
+     * se traduce a `agente_proveedor` + `agente_pensamiento`), el bot de WhatsApp (`users.ia_modelo_whatsapp`),
+     * la verificación de imágenes (`users.ia_modelo_imagenes`) y la importación de Excel
+     * (`users.ia_modelo_excel`). Por defecto van todas a DeepSeek (Flash, salvo Excel que va a Pro). Sin
+     * DEEPSEEK_API_KEY cada flujo queda "sin configurar" (mensaje claro): no hay otro proveedor al que caer.
      *
-     * Se le pega por su endpoint COMPATIBLE CON ANTHROPIC (`base_url` termina en `/anthropic`):
-     * acepta el mismo payload de `/v1/messages` —system, tools con input_schema, bloques tool_use /
-     * tool_result, imágenes base64— y contesta con la misma forma (content[], stop_reason, usage).
-     * Por eso no hay un traductor de formatos: lo único que cambia por proveedor es la URL, la
-     * clave, el id del modelo y el parámetro `thinking`. Todo eso lo resuelve ProveedorIaHelper.
+     * Se le pega por su endpoint COMPATIBLE con el formato de mensajes (`base_url` termina en `/anthropic`;
+     * api-docs.deepseek.com/guides/anthropic_api, leído el 8/12/2026): acepta el mismo payload de
+     * `/v1/messages` —system, tools con input_schema, bloques tool_use / tool_result, imágenes base64— y
+     * contesta con la misma forma (content[], stop_reason, usage). La clave viaja por `Authorization: Bearer`.
+     * Por eso no hay un traductor de formatos: lo único que cambia por flujo es el id del modelo y el
+     * parámetro `thinking`. Todo eso lo resuelve ProveedorIaHelper.
      *
-     * Los ids de los modelos salen de api-docs.deepseek.com (22/9/2026): `deepseek-flash` es el
-     * rápido y barato, con visión; `deepseek-v4-pro` razona a fondo y no ve imágenes. DeepSeek no
-     * tiene "equilibrado": el dueño elige entre Ágil (Flash) y Profundo (Pro). `model` es el
-     * "general", el que usan el bot de WhatsApp y el título (el análogo de ANTHROPIC_MODEL).
+     * Los ids de los modelos salen de api-docs.deepseek.com/quick_start/pricing (leída el 8/12/2026):
+     * `deepseek-flash` es el rápido y barato, con visión; `deepseek-v4-pro` razona a fondo y no ve imágenes.
+     * DeepSeek no tiene "equilibrado": el dueño elige entre Ágil (Flash) y Profundo (Pro). `model` es el
+     * "general", el que usan el bot de WhatsApp y el título.
      *
      * `model_vision` es el modelo CON visión: cuando el dueño manda una foto y está en Profundo, esa
      * llamada va con este modelo (con el thinking de Profundo igual prendido: Flash también razona).
      * Sin esto la foto viajaría a Pro, que no la ve — y DeepSeek no devuelve un error: mapea el
      * pedido y contesta sin haber mirado la imagen. Por eso el modelo se elige explícito.
      *
-     * El thinking de DeepSeek viene PRENDIDO por defecto, así que Ágil lo manda `disabled` (es el
-     * análogo de Haiku: contestar rápido) y Profundo lo manda `enabled`. Para Anthropic no se manda
-     * ninguna clave `thinking`, exactamente como hasta hoy.
+     * Los flujos de texto y de capacidades (descripciones, paletas, resúmenes, catálogo PDF, escaneo,
+     * código de barras, fichas web) leen el modelo de una clave PROPIA con default a Flash, así se mueve
+     * por .env sin deploy de código (`model_descripciones`, `model_paletas`, `model_resumenes`,
+     * `model_catalogo_pdf`, `model_escaneo`, `model_escaneo_revision`, `model_codigo_barras`,
+     * `model_fichas_web`).
+     *
+     * El thinking de DeepSeek viene PRENDIDO por defecto, así que Ágil lo manda `disabled` (contestar
+     * rápido) y Profundo lo manda `enabled`.
      *
      * `max_tokens_profundo` es el techo de salida cuando el thinking va `enabled` (Profundo): no está
-     * documentado si el endpoint compatible con Anthropic cuenta los tokens de razonamiento contra
+     * documentado si el endpoint compatible cuenta los tokens de razonamiento contra
      * `max_tokens` (en el formato OpenAI no los cuenta; en el de Anthropic sí), y con los 1500 del
      * asistente un razonamiento largo podría cortar antes de escribir una sola palabra de respuesta.
      * ProveedorIaHelper::agregar_thinking() sube el techo del payload a este valor cuando el que trae
@@ -234,8 +204,10 @@ return [
      * por el techo declarado.
      *
      * Sin `DEEPSEEK_API_KEY` en el .env de la instalación, DeepSeek no se puede elegir (el modal lo
-     * muestra como no disponible y el PUT contesta 422). El bloque TLS es el mismo de Anthropic y
-     * cae a él por defecto: es la misma máquina con el mismo cacert.pem.
+     * muestra como no disponible y el PUT contesta 422). El bloque TLS hereda los nombres de variable
+     * de siempre (`ANTHROPIC_CAINFO` / `ANTHROPIC_VERIFY_SSL`) como respaldo de `DEEPSEEK_CAINFO` /
+     * `DEEPSEEK_VERIFY_SSL`: NO son llamadas, son el cacert.pem de instalaciones WAMP/Windows viejas, y
+     * renombrarlos rompería su TLS (la guardia de código los documenta como excepción).
      */
     'deepseek' => [
         'api_key'             => env('DEEPSEEK_API_KEY'),
@@ -244,6 +216,16 @@ return [
         'model_agil'          => env('DEEPSEEK_MODEL_AGIL', 'deepseek-flash'),
         'model_profundo'      => env('DEEPSEEK_MODEL_PROFUNDO', 'deepseek-v4-pro'),
         'model_vision'        => env('DEEPSEEK_MODEL_VISION', 'deepseek-flash'),
+        // Modelos por flujo (default Flash; se mueven por .env sin deploy). Los usan las unidades de texto y de
+        // capacidades de la misión producto-sin-anthropic.
+        'model_descripciones'    => env('DEEPSEEK_MODEL_DESCRIPCIONES', env('DEEPSEEK_MODEL_AGIL', 'deepseek-flash')),
+        'model_paletas'          => env('DEEPSEEK_MODEL_PALETAS', env('DEEPSEEK_MODEL_VISION', 'deepseek-flash')),
+        'model_resumenes'        => env('DEEPSEEK_MODEL_RESUMENES', env('DEEPSEEK_MODEL_AGIL', 'deepseek-flash')),
+        'model_catalogo_pdf'     => env('DEEPSEEK_MODEL_CATALOGO_PDF', env('DEEPSEEK_MODEL_AGIL', 'deepseek-flash')),
+        'model_escaneo'          => env('DEEPSEEK_MODEL_ESCANEO', env('DEEPSEEK_MODEL_VISION', 'deepseek-flash')),
+        'model_escaneo_revision' => env('DEEPSEEK_MODEL_ESCANEO_REVISION', env('DEEPSEEK_MODEL_VISION', 'deepseek-flash')),
+        'model_codigo_barras'    => env('DEEPSEEK_MODEL_CODIGO_BARRAS', env('DEEPSEEK_MODEL_AGIL', 'deepseek-flash')),
+        'model_fichas_web'       => env('DEEPSEEK_MODEL_FICHAS_WEB', env('DEEPSEEK_MODEL_AGIL', 'deepseek-flash')),
         'thinking_agil'       => env('DEEPSEEK_THINKING_AGIL', 'disabled'),
         'thinking_profundo'   => env('DEEPSEEK_THINKING_PROFUNDO', 'enabled'),
         'max_tokens_profundo' => (int) env('DEEPSEEK_MAX_TOKENS_PROFUNDO', 8000),
@@ -269,30 +251,26 @@ return [
 
     /**
      * Validación de imagen por visión IA (grupo 201, prompt 02): antes de asignar una imagen
-     * encontrada por Google a un artículo, ArticleImageValidationService le pide a Claude que
+     * encontrada por Google a un artículo, ArticleImageValidationService le pide a la IA (DeepSeek Flash) que
      * confirme si la imagen realmente muestra el producto (y no una lista de precios, un
      * catálogo en PDF, un logo, etc). Estas claves son propias de este servicio puntual; la clave
      * de API, la URL y el TLS salen del bloque del proveedor que corresponda.
      *
      * Misión modelos-ia-por-cliente (30/9/2026): el proveedor y el modelo los elige el admin por
      * cliente (`users.ia_modelo_imagenes`, default DeepSeek Flash, el único DeepSeek con visión) y
-     * los resuelve ModelosIaHelper. `model` de acá quedó como el modelo LEGADO: es el que se usa
-     * cuando la opción elegida es de DeepSeek y la instalación no tiene DEEPSEEK_API_KEY, así la
-     * producción de hoy (sin esa clave en ningún .env) sigue exactamente igual.
+     * los resuelve ModelosIaHelper. Misión producto-sin-anthropic: se borró el modelo LEGADO de Claude;
+     * sin DEEPSEEK_API_KEY la validación queda "sin evaluar" (fail-open).
      */
     'article_image_validation' => [
         // Permite apagar la validación por completo (fail-open): en false, el servicio
         // devuelve 'evaluated' => false y 'accepted' => true sin llamar a la API.
         'enabled'          => filter_var(env('ARTICLE_IMAGE_VALIDATION_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
-        // Modelo de Claude LEGADO de la validación (el de antes del 30/9/2026): se usa cuando la
-        // tarea cae a Anthropic por falta de clave de DeepSeek (ver ModelosIaHelper::resolver()).
-        'model'            => env('ARTICLE_IMAGE_VALIDATION_MODEL', 'claude-haiku-4-5-20251001'),
         // Timeout en segundos de la request HTTP al proveedor de IA (el que corresponda).
         'timeout'          => (int) env('ARTICLE_IMAGE_VALIDATION_TIMEOUT', 25),
         // Lado mayor máximo (px) al que se redimensiona la imagen antes de mandarla a la IA,
         // para bajar el costo en tokens sin perder precisión de la validación.
         'max_side'         => (int) env('ARTICLE_IMAGE_VALIDATION_MAX_SIDE', 512),
-        // Techo de llamadas reales a Anthropic por corrida de batch (protección de costo).
+        // Techo de llamadas reales a la IA por corrida de batch (protección de costo).
         'max_calls_batch'  => (int) env('ARTICLE_IMAGE_VALIDATION_MAX_CALLS_BATCH', 300),
     ],
 
@@ -304,12 +282,8 @@ return [
      * DeepSeek Pro: es una llamada por archivo y un mapeo mal hecho ensucia un catálogo entero) y
      * los resuelve ModelosIaHelper. La clave, la URL y el TLS salen del bloque del proveedor.
      *
-     * - `model_anthropic`: el modelo LEGADO, el que usaban los tres analizadores antes de esta misión
-     *   (su constante CLAUDE_MODEL, 'claude-sonnet-4-5'). Se usa cuando la opción elegida es de
-     *   DeepSeek y la instalación no tiene DEEPSEEK_API_KEY: la producción de hoy (sin esa clave en
-     *   ningún .env) sigue llamando exactamente al mismo modelo.
      * - `timeout`: segundos de la llamada. Era 60 fijo en los tres analizadores; sube a 120 porque
-     *   DeepSeek Pro razona (thinking enabled) antes de contestar y tarda más que Sonnet sin razonar.
+     *   DeepSeek Pro razona (thinking enabled) antes de contestar y tarda más que un modelo sin razonar.
      *
      * Los techos de salida (4000 artículos / 2000 clientes y proveedores) siguen como constantes de
      * cada analizador para las llamadas sin razonamiento.
@@ -321,7 +295,6 @@ return [
      *   por token generado, no por el techo declarado.
      */
     'importacion_excel_ia' => [
-        'model_anthropic'             => env('IMPORTACION_EXCEL_IA_MODEL_ANTHROPIC', 'claude-sonnet-4-5'),
         'timeout'                     => (int) env('IMPORTACION_EXCEL_IA_TIMEOUT', 120),
         'max_tokens_con_razonamiento' => (int) env('IMPORTACION_EXCEL_IA_MAX_TOKENS_CON_RAZONAMIENTO', 16000),
     ],
@@ -329,8 +302,8 @@ return [
     /**
      * Escaneo de facturas de compra con IA (misión escaneo-factura-compra): el usuario saca
      * una foto de la factura del proveedor y el sistema extrae la tabla de artículos y los
-     * datos del comprobante. Reutiliza ANTHROPIC_API_KEY / ca_bundle / verify_ssl del bloque
-     * 'anthropic' de arriba; estas claves son propias de este flujo.
+     * datos del comprobante. Reutiliza la clave, el ca_bundle y el verify_ssl del bloque 'deepseek' de
+     * arriba; estas claves son propias de este flujo.
      */
     'escaneo_factura_compra' => [
         /*
@@ -351,18 +324,18 @@ return [
          * Se puede cambiar por .env sin tocar código (ESCANEO_FACTURA_MODEL), que es la salida
          * si algún cliente necesita otro modelo o si aparece uno mejor para leer facturas.
          */
-        'model'         => env('ESCANEO_FACTURA_MODEL', 'claude-haiku-5-5'),
+        'model'         => env('ESCANEO_FACTURA_MODEL', env('DEEPSEEK_MODEL_ESCANEO', env('DEEPSEEK_MODEL_VISION', 'deepseek-flash'))),
         /*
          * Modelo que RELEE la factura cuando la primera lectura no pasa el control, o falló. Gana
          * su lectura entera, sin mezclar campos con la anterior: en la medición no equivocó ningún
          * renglón en 20 lecturas, pero cuesta unas 15 veces más, por eso no lee todas.
          */
-        'model_revision' => env('ESCANEO_FACTURA_MODEL_REVISION', 'claude-sonnet-5-5'),
-        // Timeout en segundos de CADA request a Anthropic (una factura revisada hace dos seguidas,
+        'model_revision' => env('ESCANEO_FACTURA_MODEL_REVISION', env('DEEPSEEK_MODEL_ESCANEO_REVISION', env('DEEPSEEK_MODEL_VISION', 'deepseek-flash'))),
+        // Timeout en segundos de CADA request a la IA (una factura revisada hace dos seguidas,
         // y RunProviderOrderScanJob tiene que tolerar las dos). Varias páginas tardan.
         'timeout'       => (int) env('ESCANEO_FACTURA_TIMEOUT', 180),
-        // Lado mayor (px) al que se redimensiona cada foto. 1568 es el máximo que Anthropic
-        // procesa sin downsamplear; con 512 (el de la validación de imágenes de producto) los
+        // Lado mayor (px) al que se redimensiona cada foto. 1568 es el lado con el que se midió la
+        // lectura de facturas; con 512 (el de la validación de imágenes de producto) los
         // códigos de artículo impresos chicos quedan ilegibles.
         'max_side'      => (int) env('ESCANEO_FACTURA_MAX_SIDE', 1568),
         // Páginas por escaneo. Más de 6 imágenes en una sola llamada empieza a costar caro y
@@ -380,9 +353,8 @@ return [
      * Asistente IA — búsqueda de un producto por su código de barras (misión
      * asistente-fotos-barras-y-compras, 24/9/2026). La usa BusquedaPorCodigoDeBarrasIaHelper.
      *
-     * Va SIEMPRE con la clave de Anthropic de la plataforma (bloque 'anthropic' de arriba), aunque
-     * el dueño haya elegido DeepSeek para el chat: la búsqueda web (`web_search_20250305`) es una
-     * herramienta del servidor de Anthropic y DeepSeek no la tiene. Mismo criterio que el escaneo.
+     * Va con la clave de DeepSeek de la plataforma (bloque 'deepseek' de arriba) y su herramienta de
+     * búsqueda web del servidor (misión producto-sin-anthropic, 8/12/2026). Mismo criterio que el escaneo.
      *
      * `tope_diario_defecto` es el tope de búsquedas WEB por negocio por día cuando el admin no le
      * mandó uno (users.plan_ia_tope_busquedas_web_diarias null). Decisión de Lucas del 24/9: 30.
@@ -390,12 +362,12 @@ return [
      */
     'asistente_ia' => [
         'busqueda_codigo_barras' => [
-            // Haiku alcanza: busca, lee dos o tres páginas y arma un JSON corto.
-            'model'               => env('BUSQUEDA_CODIGO_BARRAS_MODEL', 'claude-haiku-4-5-20251001'),
+            // Flash alcanza: busca, lee dos o tres páginas y arma un JSON corto.
+            'model'               => env('BUSQUEDA_CODIGO_BARRAS_MODEL', env('DEEPSEEK_MODEL_CODIGO_BARRAS', env('DEEPSEEK_MODEL_AGIL', 'deepseek-flash'))),
             'tope_diario_defecto' => (int) env('BUSQUEDA_CODIGO_BARRAS_TOPE_DIARIO', 30),
-            // Búsquedas web por consulta (el `max_uses` de la herramienta de Anthropic).
+            // Búsquedas web por consulta (el `max_uses` de la herramienta de búsqueda web).
             'max_busquedas'       => (int) env('BUSQUEDA_CODIGO_BARRAS_MAX_BUSQUEDAS', 3),
-            // Timeout de la llamada a Anthropic con búsqueda web; medido ~7 s el 24/9/2026.
+            // Timeout de la llamada con búsqueda web; medido ~7 s el 24/9/2026.
             'timeout'             => (int) env('BUSQUEDA_CODIGO_BARRAS_TIMEOUT', 60),
         ],
     ],
@@ -403,7 +375,7 @@ return [
     /*
      * API OpenAI — embeddings vectoriales del catálogo de artículos (text-embedding-3-small).
      * El token se configura en .env como OPENAI_API_KEY.
-     * Reutiliza la configuración TLS de anthropic (verify_ssl / ca_bundle) para
+     * Reutiliza la configuración TLS de deepseek (verify_ssl / ca_bundle) para
      * mantener coherencia entre entornos Windows/WAMP y producción Linux.
      */
     'openai' => [

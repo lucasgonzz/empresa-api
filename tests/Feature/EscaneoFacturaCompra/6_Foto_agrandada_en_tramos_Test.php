@@ -61,7 +61,7 @@ class Foto_agrandada_en_tramos_Test extends EmpresaTestCase
     {
         parent::setUp();
 
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
 
         Notification::fake();
 
@@ -182,7 +182,7 @@ class Foto_agrandada_en_tramos_Test extends EmpresaTestCase
      */
     protected function fake_de_lectura_buena(array $paginas_de_los_renglones = [1])
     {
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
 
         $articulos = [];
 
@@ -199,8 +199,8 @@ class Foto_agrandada_en_tramos_Test extends EmpresaTestCase
         }
 
         Http::fake([
-            'api.anthropic.com/*' => Http::response([
-                'model'       => 'claude-modelo-fake',
+            'api.deepseek.com/*' => Http::response([
+                'model'       => 'deepseek-modelo-fake',
                 'stop_reason' => 'end_turn',
                 'content'     => [['type' => 'text', 'text' => json_encode(['articulos' => $articulos])]],
                 'usage'       => ['input_tokens' => 10, 'output_tokens' => 10],

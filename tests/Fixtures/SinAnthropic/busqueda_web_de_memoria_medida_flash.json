@@ -1,0 +1,20 @@
+{
+  "id": "msg_medida_barcode_memoria",
+  "type": "message",
+  "role": "assistant",
+  "model": "deepseek-flash",
+  "content": [
+    {
+      "type": "text",
+      "text": "{\"nombre\": \"Yerba Mate Taragüi Sin Palo 500 g\", \"marca\": \"Taragüi\", \"descripcion\": \"Yerba mate elaborada sin palo, de sabor intenso y equilibrado. Elaborada con hojas seleccionadas, es ideal para preparar mate cebado o mate cocido. Se presenta en paquete de 500 g.\", \"fuentes\": [\"https://www.taragui.com/\", \"https://www.mercadolibre.com.ar/yerba-mate-taragui-sin-palo-500-g/p/MLA\"]}"
+    }
+  ],
+  "stop_reason": "end_turn",
+  "stop_sequence": null,
+  "usage": {
+    "input_tokens": 756,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 384,
+    "output_tokens": 133
+  }
+}

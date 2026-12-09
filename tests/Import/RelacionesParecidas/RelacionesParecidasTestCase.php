@@ -59,7 +59,6 @@ abstract class RelacionesParecidasTestCase extends ImportTestCase
 
         /* Las dos claves de mentira: el fake atiende a cualquiera de los dos proveedores. */
         config([
-            'services.anthropic.api_key' => 'clave-anthropic-de-prueba',
             'services.deepseek.api_key'  => 'clave-deepseek-de-prueba',
         ]);
     }

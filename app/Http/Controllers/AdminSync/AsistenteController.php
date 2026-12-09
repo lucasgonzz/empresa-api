@@ -118,10 +118,9 @@ class AsistenteController extends Controller
             return response()->json(['disponible' => false, 'motivo' => 'ia_sin_credenciales'], 503);
         }
 
-        // El escaneo posterior de la factura usa Anthropic, incluso si responde DeepSeek.
-        if (trim((string) config('services.anthropic.api_key')) === '') {
-            return response()->json(['disponible' => false, 'motivo' => 'escaneo_factura_sin_credenciales'], 503);
-        }
+        // Misión producto-sin-anthropic (8/12/2026): el escaneo de facturas también corre con DeepSeek, así que
+        // la única clave que hace falta es la que ya se verificó arriba. El motivo
+        // `escaneo_factura_sin_credenciales` deja de emitirse (el admin trata cualquier motivo igual).
 
         // Los embeddings del agente de ventas no condicionan al asistente personal.
         return response()->json(['disponible' => true, 'user_id' => (int) $dueno->id]);

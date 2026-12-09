@@ -96,7 +96,7 @@ class Alta_con_categoria_y_precio_de_venta_Test extends EmpresaTestCase
         parent::setUp();
 
         // 🔴 Nunca la clave real del .env.testing: este archivo no sale a la red.
-        config(['services.anthropic.api_key' => 'clave-de-prueba-p72']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba-p72']);
 
         Http::fake();
 

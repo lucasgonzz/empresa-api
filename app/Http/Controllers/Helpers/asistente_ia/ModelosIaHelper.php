@@ -12,12 +12,20 @@ use Illuminate\Support\Facades\Log;
  * asistente, del bot de WhatsApp, de la verificación de imágenes y de la importación de Excel; por
  * defecto todo con DeepSeek").
  *
+ * 🔴 MISIÓN producto-sin-anthropic (8/12/2026): DeepSeek es el ÚNICO proveedor. El catálogo ofrece sólo
+ * `deepseek_flash` y `deepseek_pro`; las opciones `claude_*` que algún cliente tenga guardadas en su base se
+ * NORMALIZAN al leer (OPCIONES_LEGADAS, la misma regla con la que DeepSeek mapea los ids `claude-*`:
+ * Haiku/Sonnet → Flash, Opus → Pro) sin reescribir la fila, y un admin viejo que todavía las mande por PUT
+ * tiene su valor aceptado y guardado ya normalizado. Sin clave de DeepSeek en la instalación `resolver()`
+ * devuelve null (con un warning) y cada flujo hace lo que ya hacía "sin configurar": nunca llama a otro proveedor.
+ *
  * Es el único lugar que sabe tres cosas:
  *
- * 1. EL CATÁLOGO DE OPCIONES (OPCIONES): un id por modelo (`deepseek_flash`, `deepseek_pro`,
- *    `claude_haiku`, `claude_sonnet`, `claude_opus`) con su proveedor, si ve imágenes y la clave de
+ * 1. EL CATÁLOGO DE OPCIONES (OPCIONES): un id por modelo con su proveedor, si ve imágenes y la clave de
  *    config de donde sale el id REAL del modelo. Los ids reales nunca se hardcodean: salen de
- *    config/services.php y se mueven por .env.
+ *    config/services.php y se mueven por .env. Evidencia de las capacidades (api-docs.deepseek.com
+ *    /quick_start/pricing, leída el 8/12/2026): Flash (`deepseek-flash`) ve imágenes; Pro
+ *    (`deepseek-v4-pro`) razona y NO ve imágenes (contesta como si la foto no estuviera).
  *
  * 2. LAS TAREAS (TAREAS) y su default. El asistente no tiene columna propia: su opción se traduce a
  *    las dos columnas que ya usa el modal "Configurá tu asistente" (`agente_proveedor` +
@@ -26,25 +34,10 @@ use Illuminate\Support\Facades\Log;
  *    el default de la tarea, que vive en DEFAULTS_POR_TAREA (en código, no en la migración: moverlo
  *    es un deploy, no reescribir filas).
  *
- * 3. CON QUÉ SE LLAMA DE VERDAD (resolver()), incluido el FALLBACK SIN CLAVE, que es lo que hace que
- *    esta misión no cambie nada en producción mientras ningún .env tenga DEEPSEEK_API_KEY.
+ * 3. CON QUÉ SE LLAMA DE VERDAD (resolver()).
  *
- * 🔴 FALLBACK SIN CLAVE: SI SE CAE A ANTHROPIC, SE USA EL MODELO "LEGADO" DE LA TAREA, NO EL
- * EQUIVALENTE DEL CATÁLOGO. Hoy el default de las tareas es DeepSeek y ninguna instalación tiene su
- * clave, así que TODA la flota va a pasar por este camino hasta que se cargue. Si el fallback fuera
- * "el Claude más parecido a Flash" (Haiku), el bot de WhatsApp pasaría de `ANTHROPIC_MODEL` (Sonnet)
- * a Haiku y la importación de Excel de Sonnet 4.5 a Haiku el día del deploy, sin que nadie lo haya
- * decidido. Con el legado, el modelo que se llama es byte a byte el mismo de antes de la misión:
- *   - whatsapp → services.anthropic.model (lo que devolvía modelo_general() con Anthropic)
- *   - imagenes → services.article_image_validation.model (Haiku 4.5)
- *   - excel    → services.importacion_excel_ia.model_anthropic (la vieja constante CLAUDE_MODEL)
- *   - asistente → lo que ya hace ProveedorIaHelper (no cambia: delega en modelo_del_asistente()).
- * Si se cae al revés (eligieron Claude y la instalación solo tiene clave de DeepSeek) va
- * `deepseek_flash`, salvo excel que va `deepseek_pro`. Si ningún proveedor tiene clave, resolver()
- * devuelve null y cada llamador hace lo que ya hacía "sin configurar".
- *
- * Reusa ProveedorIaHelper (claves, cliente HTTP, URL, thinking, errores transitorios): este helper
- * decide QUÉ modelo, aquel sabe CÓMO se le habla a cada proveedor.
+ * Reusa ProveedorIaHelper (clave, cliente HTTP, URL, thinking, errores transitorios): este helper
+ * decide QUÉ modelo, aquel sabe CÓMO se le habla al proveedor.
  *
  * PHP 7.4: sin match, sin str_contains, sin argumentos nombrados, sin union types, sin ?->.
  */
@@ -68,9 +61,8 @@ class ModelosIaHelper
      *
      * 🔴 A PROPÓSITO NO ESTÁ EN `TAREAS`: esa lista es la que el admin muestra y escribe (columnas
      * `ia_modelo_*` del dueño y el contrato `admin-sync/modelos-ia`), y esta tarea no tiene columna ni
-     * pantalla en el admin. Usa el default de DEFAULTS_POR_TAREA (DeepSeek Flash, sin pensamiento) y, si el
-     * comercio no tiene clave de DeepSeek, el Claude barato (Haiku) por CONFIG_LEGADO_ANTHROPIC. Moverla
-     * a TAREAS (con su columna y su pantalla) es una misión del admin, no de esta.
+     * pantalla en el admin. Usa el default de DEFAULTS_POR_TAREA (DeepSeek Flash, sin pensamiento).
+     * Moverla a TAREAS (con su columna y su pantalla) es una misión del admin, no de esta.
      */
     const TAREA_BUSQUEDA_MEDIDAS = 'busqueda_medidas';
 
@@ -87,13 +79,10 @@ class ModelosIaHelper
 
     const DEEPSEEK_FLASH = 'deepseek_flash';
     const DEEPSEEK_PRO   = 'deepseek_pro';
-    const CLAUDE_HAIKU   = 'claude_haiku';
-    const CLAUDE_SONNET  = 'claude_sonnet';
-    const CLAUDE_OPUS    = 'claude_opus';
 
     /**
      * El catálogo. `config_modelo` es la clave de config de donde sale el id real del modelo;
-     * `profundo` dice si con DeepSeek el thinking va prendido (Pro razona, Flash no).
+     * `profundo` dice si el thinking va prendido (Pro razona, Flash no).
      *
      * 🔴 `deepseek_pro` NO VE IMÁGENES (api-docs.deepseek.com: Flash "Vision: Supported", Pro "Not
      * supported") y DeepSeek no lo denuncia: contesta como si la foto no estuviera. Por eso no vale
@@ -114,27 +103,19 @@ class ModelosIaHelper
             'vision'        => false,
             'profundo'      => true,
         ],
-        self::CLAUDE_HAIKU => [
-            'proveedor'     => ProveedorIaHelper::ANTHROPIC,
-            'nombre'        => 'Claude Haiku',
-            'config_modelo' => 'services.anthropic.model_agil',
-            'vision'        => true,
-            'profundo'      => false,
-        ],
-        self::CLAUDE_SONNET => [
-            'proveedor'     => ProveedorIaHelper::ANTHROPIC,
-            'nombre'        => 'Claude Sonnet',
-            'config_modelo' => 'services.anthropic.model_equilibrado',
-            'vision'        => true,
-            'profundo'      => false,
-        ],
-        self::CLAUDE_OPUS => [
-            'proveedor'     => ProveedorIaHelper::ANTHROPIC,
-            'nombre'        => 'Claude Opus',
-            'config_modelo' => 'services.anthropic.model_profundo',
-            'vision'        => true,
-            'profundo'      => false,
-        ],
+    ];
+
+    /**
+     * Las opciones VIEJAS que un cliente puede tener guardadas (`users.ia_modelo_*`, o que un admin viejo
+     * todavía manda por PUT) y a qué opción de DeepSeek corresponden. Es la misma regla con la que DeepSeek
+     * mapea los ids de modelo `claude-*` (api-docs.deepseek.com/guides/anthropic_api, 8/12/2026): Haiku y
+     * Sonnet → Flash, Opus → Pro. Se normaliza al LEER; la fila de la base no se reescribe. Para la tarea
+     * `imagenes` (que no acepta Pro) cualquier opción vieja es Flash.
+     */
+    const OPCIONES_LEGADAS = [
+        'claude_haiku'  => self::DEEPSEEK_FLASH,
+        'claude_sonnet' => self::DEEPSEEK_FLASH,
+        'claude_opus'   => self::DEEPSEEK_PRO,
     ];
 
     /**
@@ -165,26 +146,12 @@ class ModelosIaHelper
     const ASISTENTE_POR_OPCION = [
         self::DEEPSEEK_FLASH => [ProveedorIaHelper::DEEPSEEK, 'agil'],
         self::DEEPSEEK_PRO   => [ProveedorIaHelper::DEEPSEEK, 'profundo'],
-        self::CLAUDE_HAIKU   => [ProveedorIaHelper::ANTHROPIC, 'agil'],
-        self::CLAUDE_SONNET  => [ProveedorIaHelper::ANTHROPIC, 'equilibrado'],
-        self::CLAUDE_OPUS    => [ProveedorIaHelper::ANTHROPIC, 'profundo'],
     ];
 
     /**
-     * El modelo LEGADO de cada tarea que no es el asistente: el que usaba antes de esta misión y el
-     * que se usa cuando la tarea cae a Anthropic (ver el 🔴 del docblock de la clase).
-     */
-    const CONFIG_LEGADO_ANTHROPIC = [
-        self::TAREA_WHATSAPP => 'services.anthropic.model',
-        self::TAREA_IMAGENES => 'services.article_image_validation.model',
-        self::TAREA_EXCEL    => 'services.importacion_excel_ia.model_anthropic',
-        self::TAREA_BUSQUEDA_MEDIDAS => 'services.anthropic.model_agil',
-    ];
-
-    /**
-     * Avisos de fallback ya escritos en este proceso PHP, por "owner_id:tarea". Mismo criterio que
-     * ProveedorIaHelper::$avisados: uno por dueño y tarea, no uno por llamada (una asignación de
-     * imágenes son cientos de llamadas y repetir el warning entierra el log).
+     * Avisos de "sin clave de DeepSeek" ya escritos en este proceso PHP, por "owner_id:tarea": uno por dueño y
+     * tarea, no uno por llamada (una asignación de imágenes son cientos de llamadas y repetir el warning
+     * entierra el log).
      *
      * @var array<string, bool>
      */
@@ -235,6 +202,54 @@ class ModelosIaHelper
     }
 
     /**
+     * Lleva una opción —del catálogo o VIEJA (`claude_*`)— a la opción de DeepSeek que vale para la tarea, o
+     * null si no existe (un id desconocido sigue siendo un error). Es la normalización de OPCIONES_LEGADAS:
+     * para la tarea `imagenes`, que no acepta Pro, una opción vieja que cae en Pro pasa a Flash.
+     *
+     * @param  string  $tarea
+     * @param  mixed   $valor
+     * @return string|null
+     */
+    public static function normalizar_opcion($tarea, $valor)
+    {
+        if (! is_string($valor)) {
+            return null;
+        }
+
+        if (in_array($valor, self::opciones_validas($tarea), true)) {
+            return $valor;
+        }
+
+        if (isset(self::OPCIONES_LEGADAS[$valor])) {
+            $equivalente = self::OPCIONES_LEGADAS[$valor];
+
+            return in_array($equivalente, self::opciones_validas($tarea), true) ? $equivalente : self::DEEPSEEK_FLASH;
+        }
+
+        return null;
+    }
+
+    /**
+     * El valor CRUDO que el dueño tiene guardado para una tarea (`users.ia_modelo_*`), o null si no tiene
+     * nada o si la tarea no tiene columna. El admin lo usa para mostrar «se usaba Claude Sonnet; ahora corre
+     * DeepSeek Flash»: es la opción vieja, antes de normalizarla.
+     *
+     * @param  \App\Models\User|null  $owner
+     * @param  string  $tarea
+     * @return string|null
+     */
+    public static function opcion_guardada($owner, $tarea)
+    {
+        if (is_null($owner) || ! isset(self::COLUMNAS_POR_TAREA[(string) $tarea])) {
+            return null;
+        }
+
+        $valor = (string) $owner->{self::COLUMNAS_POR_TAREA[(string) $tarea]};
+
+        return $valor === '' ? null : $valor;
+    }
+
+    /**
      * El id REAL del modelo de una opción, leído de config. Si la clave de config viniera vacía
      * (config mal armada), cae al `services.<proveedor>.model` general: una tarea nunca queda sin
      * modelo. Mismo criterio que ProveedorIaHelper::modelo_o_general().
@@ -252,7 +267,7 @@ class ModelosIaHelper
         $modelo = (string) config($datos['config_modelo']);
 
         if ($modelo === '') {
-            $modelo = (string) config('services.' . $datos['proveedor'] . '.model');
+            $modelo = (string) config('services.deepseek.model');
         }
 
         return $modelo;
@@ -286,93 +301,57 @@ class ModelosIaHelper
             return $default;
         }
 
-        $valor = (string) $owner->{self::COLUMNAS_POR_TAREA[$tarea]};
+        /* Lo guardado vale si es del catálogo o una opción VIEJA (claude_*): se normaliza al leer, sin escribir. */
+        $normalizada = self::normalizar_opcion($tarea, (string) $owner->{self::COLUMNAS_POR_TAREA[$tarea]});
 
-        return in_array($valor, self::opciones_validas($tarea), true) ? $valor : $default;
+        return is_null($normalizada) ? $default : $normalizada;
     }
 
     /**
-     * Con qué se llama DE VERDAD para una tarea: la opción elegida si su proveedor tiene clave, y si
-     * no el fallback (ver el 🔴 del docblock de la clase).
+     * Con qué se llama DE VERDAD para una tarea: la opción elegida (normalizada) si la instalación tiene clave
+     * de DeepSeek; sin clave, null (y un warning): no hay otro proveedor al que caer.
      *
      * `$necesita_vision`: el pedido lleva al menos un bloque `image`. Si la opción efectiva no ve
      * (solo `deepseek_pro`), la llamada va con el modelo de visión de DeepSeek
-     * (ProveedorIaHelper::modelo_de_vision_de_deepseek()), igual que ya hace el asistente, con el
-     * thinking de la opción elegida (Flash también razona). Anthropic no cambia: todos sus modelos ven.
+     * (ProveedorIaHelper::modelo_de_vision_de_deepseek(), Flash), igual que ya hace el asistente, con el
+     * thinking de la opción elegida (Flash también razona).
      *
-     * Para el asistente delega en ProveedorIaHelper::modelo_del_asistente(): el chat del dueño no
-     * cambia en nada con esta misión; lo único nuevo es que el admin puede escribir su elección.
+     * Para el asistente delega en ProveedorIaHelper::modelo_del_asistente(): el chat del dueño sigue sus dos
+     * columnas; con una foto corre en el modelo de visión.
      *
      * @param  \App\Models\User|null  $owner
      * @param  string  $tarea
      * @param  bool  $necesita_vision
-     * @return array|null  {tarea, opcion_elegida, opcion_efectiva (null si es el legado de Anthropic),
-     *                     proveedor, modelo, thinking (array|null), vision (bool: el modelo que corre ve),
-     *                     fallback (bool)}; null si ningún proveedor tiene clave.
+     * @return array|null  {tarea, opcion_elegida, opcion_efectiva, proveedor, modelo, thinking (array),
+     *                     vision (bool: el modelo que corre ve), fallback (siempre false: ya no hay)};
+     *                     null si la instalación no tiene la clave de DeepSeek.
      */
     public static function resolver($owner, $tarea, $necesita_vision = false)
     {
         $tarea   = (string) $tarea;
         $elegida = self::opcion_elegida($owner, $tarea);
 
+        if (! ProveedorIaHelper::hay_credenciales(ProveedorIaHelper::DEEPSEEK)) {
+            self::avisar_sin_clave($owner, $tarea, $elegida);
+
+            return null;
+        }
+
         if ($tarea === self::TAREA_ASISTENTE) {
             return self::resolver_asistente($owner, $elegida, $necesita_vision);
         }
 
-        $proveedor_elegido = self::proveedor_de_opcion($elegida);
-
-        if (ProveedorIaHelper::hay_credenciales($proveedor_elegido)) {
-            return self::resolucion_de_opcion($tarea, $elegida, $elegida, (bool) $necesita_vision, false);
-        }
-
-        /* El otro proveedor: con dos, es "el que no es el elegido". */
-        $otro = $proveedor_elegido === ProveedorIaHelper::DEEPSEEK ? ProveedorIaHelper::ANTHROPIC : ProveedorIaHelper::DEEPSEEK;
-
-        if (! ProveedorIaHelper::hay_credenciales($otro)) {
-            return null;
-        }
-
-        self::avisar_fallback($owner, $tarea, $elegida, $otro);
-
-        if ($otro === ProveedorIaHelper::ANTHROPIC) {
-            /*
-             * 🔴 El LEGADO, no el Claude del catálogo "equivalente": así la producción de hoy (sin
-             * DEEPSEEK_API_KEY en ningún .env) llama exactamente al mismo modelo que antes de esta
-             * misión. No hay opción del catálogo que lo represente: `opcion_efectiva` va null y el
-             * admin lo muestra por el id del modelo.
-             */
-            $legado = isset(self::CONFIG_LEGADO_ANTHROPIC[$tarea]) ? (string) config(self::CONFIG_LEGADO_ANTHROPIC[$tarea]) : '';
-
-            if ($legado === '') {
-                $legado = (string) config('services.anthropic.model');
-            }
-
-            return [
-                'tarea'           => $tarea,
-                'opcion_elegida'  => $elegida,
-                'opcion_efectiva' => null,
-                'proveedor'       => ProveedorIaHelper::ANTHROPIC,
-                'modelo'          => $legado,
-                'thinking'        => null,
-                'vision'          => true,
-                'fallback'        => true,
-            ];
-        }
-
-        /* Cayó a DeepSeek: Flash, salvo Excel que es Pro (el default de esa tarea). */
-        $reemplazo = $tarea === self::TAREA_EXCEL ? self::DEEPSEEK_PRO : self::DEEPSEEK_FLASH;
-
-        return self::resolucion_de_opcion($tarea, $elegida, $reemplazo, (bool) $necesita_vision, true);
+        return self::resolucion_de_opcion($tarea, $elegida, $elegida, (bool) $necesita_vision, false);
     }
 
     /**
      * Valida y guarda en el dueño las opciones que vinieron (una tarea ausente no se toca). Todo se
      * valida ANTES de escribir nada: con un solo error no se guarda ninguna.
      *
-     * 🔴 NO EXIGE QUE EL PROVEEDOR TENGA CLAVE, a diferencia del PUT del modal del dueño: el admin
+     * 🔴 NO EXIGE QUE LA INSTALACIÓN TENGA LA CLAVE, a diferencia del PUT del modal del dueño: el admin
      * tiene que poder dejar DeepSeek elegido ANTES de cargar la clave en el .env del cliente (la
-     * herramienta de flota la carga después). Mientras tanto corre el fallback y el payload del
-     * admin lo muestra ("elegido DeepSeek Flash · corre Claude Haiku").
+     * herramienta de flota la carga después). Mientras tanto la tarea queda "sin configurar" y el payload
+     * del admin lo muestra (`efectiva: null`).
      *
      * Para el asistente escribe `agente_proveedor` + `agente_pensamiento` (ASISTENTE_POR_OPCION), las
      * mismas columnas que el PUT user/asistente-config: gana el último que escribe.
@@ -393,7 +372,8 @@ class ModelosIaHelper
             $valor   = $cambios[$tarea];
             $validas = self::opciones_validas($tarea);
 
-            if (! is_string($valor) || ! in_array($valor, $validas, true)) {
+            /* Una opción VIEJA (claude_*) de un admin sin actualizar vale: se guarda ya normalizada. */
+            if (is_null(self::normalizar_opcion($tarea, $valor))) {
                 $errores[$tarea] = [self::mensaje_de_opcion_invalida($tarea, $valor, $validas)];
             }
         }
@@ -407,7 +387,7 @@ class ModelosIaHelper
                 continue;
             }
 
-            $opcion = (string) $cambios[$tarea];
+            $opcion = (string) self::normalizar_opcion($tarea, $cambios[$tarea]);
 
             if ($tarea === self::TAREA_ASISTENTE) {
                 $owner->agente_proveedor = ProveedorIaHelper::DEEPSEEK;
@@ -431,8 +411,10 @@ class ModelosIaHelper
      * con la disponibilidad de cada opción en esta instalación, y por tarea lo elegido, lo que vale y
      * lo que corre de verdad.
      *
-     * `efectiva.opcion` es null cuando se cayó al legado de Anthropic (no es una opción del catálogo);
-     * `efectiva.modelo` siempre es el id real. `efectiva` es null si ningún proveedor tiene clave.
+     * `efectiva` es null si la instalación no tiene la clave de DeepSeek (la tarea queda "sin configurar").
+     * `opcion_guardada` (campo opcional, misión producto-sin-anthropic) es el valor CRUDO de la columna del
+     * dueño —p. ej. `claude_sonnet`— o null: el admin lo usa para decir «se usaba Claude Sonnet; ahora corre
+     * DeepSeek Flash». `opcion` ya viene normalizada.
      *
      * @param  \App\Models\User|null  $owner
      * @return array
@@ -460,9 +442,8 @@ class ModelosIaHelper
             $tareas[$tarea] = [
                 'nombre'           => self::NOMBRES_DE_TAREA[$tarea],
                 'opcion'           => self::opcion_elegida($owner, $tarea),
-                'opciones_validas' => $tarea === self::TAREA_ASISTENTE
-                    ? [self::DEEPSEEK_FLASH, self::DEEPSEEK_PRO]
-                    : self::opciones_validas($tarea),
+                'opcion_guardada'  => self::opcion_guardada($owner, $tarea),
+                'opciones_validas' => self::opciones_validas($tarea),
                 'efectiva'         => is_null($resolucion) ? null : [
                     'opcion'    => $resolucion['opcion_efectiva'],
                     'proveedor' => $resolucion['proveedor'],
@@ -679,13 +660,10 @@ class ModelosIaHelper
      * true si un error de la importación de Excel es TRANSITORIO ("el servicio no está disponible,
      * esperá unos segundos") y no un rechazo. Lo usan los tres Ai*Analyzer.
      *
-     * 🔴 CON ANTHROPIC SE MANTIENE LA REGLA DE SIEMPRE DE LOS ANALIZADORES (tipo `overloaded_error` o
-     * `api_error`, o HTTP 529), no la de ProveedorIaHelper::es_error_transitorio(), que además cuenta
-     * 429/500/502/503. La diferencia está en el 429 (`rate_limit_error`): los analizadores siempre lo
-     * contaron como "el servicio rechazó el pedido" y tests/Import/MensajesDeErrorTest lo fija así.
-     * Con DeepSeek sí va ProveedorIaHelper::es_error_transitorio(): DeepSeek saturado contesta
-     * 429/500/503 sin `overloaded_error` ni 529, y con la regla de Anthropic el usuario leería
-     * "rechazó el pedido" para algo que se arregla esperando.
+     * Es la regla de DeepSeek (ProveedorIaHelper::es_error_transitorio()): DeepSeek saturado contesta
+     * 429/500/503 sin `overloaded_error` ni 529, y el usuario tiene que leer "no disponible, esperá unos
+     * segundos" y no "rechazó el pedido". El parámetro `$proveedor` se conserva por compatibilidad con los
+     * llamadores (ya no hay otro proveedor).
      *
      * @param  \Illuminate\Http\Client\Response  $response
      * @param  string  $proveedor
@@ -693,17 +671,10 @@ class ModelosIaHelper
      */
     public static function error_transitorio_de_importacion($response, $proveedor): bool
     {
-        if ((string) $proveedor === ProveedorIaHelper::DEEPSEEK) {
-            // 408 y 504 (timeout del lado del proveedor) también son "no disponible" en la importación;
-            // se suman acá y no en es_error_transitorio(), que comparte el asistente.
-            return ProveedorIaHelper::es_error_transitorio($response)
-                || in_array((int) $response->status(), [408, 504], true);
-        }
-
-        $cuerpo = $response->json();
-        $tipo   = is_array($cuerpo) && isset($cuerpo['error']['type']) ? (string) $cuerpo['error']['type'] : '';
-
-        return in_array($tipo, ['overloaded_error', 'api_error'], true) || (int) $response->status() === 529;
+        // 408 y 504 (timeout del lado del proveedor) también son "no disponible" en la importación;
+        // se suman acá y no en es_error_transitorio(), que comparte el asistente.
+        return ProveedorIaHelper::es_error_transitorio($response)
+            || in_array((int) $response->status(), [408, 504], true);
     }
 
     /**
@@ -929,11 +900,6 @@ class ModelosIaHelper
     {
         $eleccion = ProveedorIaHelper::modelo_del_asistente($owner, (bool) $necesita_vision);
 
-        /* modelo_del_asistente() devuelve el elegido cuando ninguno tiene clave: eso es "sin configurar". */
-        if (! ProveedorIaHelper::hay_credenciales($eleccion['proveedor'])) {
-            return null;
-        }
-
         $efectiva = self::opcion_del_asistente($eleccion['proveedor'], $eleccion['pensamiento']);
 
         return [
@@ -943,7 +909,7 @@ class ModelosIaHelper
             'proveedor'       => $eleccion['proveedor'],
             'modelo'          => $eleccion['modelo'],
             'thinking'        => $eleccion['thinking'],
-            'vision'          => $eleccion['proveedor'] === ProveedorIaHelper::ANTHROPIC || $necesita_vision || self::OPCIONES[$efectiva]['vision'],
+            'vision'          => $necesita_vision || self::OPCIONES[$efectiva]['vision'],
             'fallback'        => false,
         ];
     }
@@ -976,11 +942,8 @@ class ModelosIaHelper
             $vision = true;
         }
 
-        $thinking = null;
-
-        if ($proveedor === ProveedorIaHelper::DEEPSEEK) {
-            $thinking = ProveedorIaHelper::thinking_de_deepseek((bool) $datos['profundo']);
-        }
+        /* El thinking de la opción: Pro razona (enabled), Flash no (disabled). */
+        $thinking = ProveedorIaHelper::thinking_de_deepseek((bool) $datos['profundo']);
 
         return [
             'tarea'           => (string) $tarea,
@@ -995,15 +958,15 @@ class ModelosIaHelper
     }
 
     /**
-     * Warning del fallback de clave, uno por dueño y tarea por proceso PHP.
+     * Warning de "esta instalación no tiene la clave de DeepSeek": la tarea queda sin configurar y NO hay otro
+     * proveedor al que caer. Uno por dueño y tarea por proceso PHP.
      *
      * @param  \App\Models\User|null  $owner
      * @param  string  $tarea
      * @param  string  $elegida
-     * @param  string  $reemplazo  El proveedor al que se cae.
      * @return void
      */
-    protected static function avisar_fallback($owner, $tarea, $elegida, $reemplazo)
+    protected static function avisar_sin_clave($owner, $tarea, $elegida)
     {
         $clave = (is_null($owner) ? 0 : (int) $owner->id) . ':' . $tarea;
 
@@ -1014,9 +977,8 @@ class ModelosIaHelper
         self::$avisados[$clave] = true;
 
         Log::warning(
-            'ModelosIaHelper: la tarea ' . $tarea . ' tiene elegido ' . $elegida . ' pero esta instalación no tiene '
-            . 'la clave de ' . ProveedorIaHelper::nombre_de(self::proveedor_de_opcion($elegida)) . '; cae a '
-            . ProveedorIaHelper::nombre_de($reemplazo) . '.',
+            'ModelosIaHelper: la tarea ' . $tarea . ' tiene elegido ' . $elegida . ' pero esta instalación no tiene la clave '
+            . 'de DeepSeek (DEEPSEEK_API_KEY): la tarea queda sin configurar.',
             [
                 'owner_id' => is_null($owner) ? null : $owner->id,
                 'tarea'    => $tarea,

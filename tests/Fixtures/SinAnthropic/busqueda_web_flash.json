@@ -1,0 +1,75 @@
+{
+  "_fuente": "Forma de los bloques copiada de api-docs.deepseek.com/guides/web_tools/ (leída el 08/12/2026); los datos son ficticios.",
+  "id": "msg_fixture_u3_web",
+  "type": "message",
+  "role": "assistant",
+  "model": "deepseek-flash",
+  "content": [
+    {
+      "type": "text",
+      "text": "Voy a buscar el código."
+    },
+    {
+      "type": "server_tool_use",
+      "id": "srvtoolu_u3_1",
+      "name": "deepseek_web_search",
+      "input": {
+        "action": "search",
+        "queries": [
+          "7799999000018",
+          "7799999000018 cinta métrica"
+        ]
+      },
+      "caller": {
+        "type": "direct"
+      }
+    },
+    {
+      "type": "web_search_tool_result",
+      "tool_use_id": "srvtoolu_u3_1",
+      "content": [
+        {
+          "type": "web_search_result",
+          "title": "Cinta métrica Ferrolux 5 m x 19 mm",
+          "url": "https://tienda.example/cinta-ferrolux-5m",
+          "encrypted_content": "",
+          "page_age": null,
+          "snippet": "Cinta métrica Ferrolux de 5 metros por 19 milímetros con carcasa de plástico y traba.",
+          "site_name": "tienda.example",
+          "site_icon": ""
+        },
+        {
+          "type": "web_search_result",
+          "title": "Ferrolux - cinta métrica 5 m",
+          "url": "https://otra.example/ferrolux-5m",
+          "encrypted_content": "",
+          "page_age": "2026-05-02T00:00:00Z",
+          "snippet": "Cinta métrica 5 m x 19 mm, marca Ferrolux.",
+          "site_name": "otra.example",
+          "site_icon": ""
+        }
+      ]
+    },
+    {
+      "type": "text",
+      "text": "{\"nombre\": \"Cinta Métrica Ferrolux 5 m x 19 mm\", \"marca\": \"Ferrolux\", \"descripcion\": \"Cinta métrica de 5 metros por 19 milímetros, con carcasa de plástico y traba.\", \"fuentes\": [\"https://tienda.example/cinta-ferrolux-5m\"]}",
+      "citations": [
+        {
+          "type": "web_search_result_location",
+          "url": "https://tienda.example/cinta-ferrolux-5m",
+          "title": "Cinta métrica Ferrolux 5 m x 19 mm",
+          "encrypted_index": "",
+          "cited_text": "Cinta métrica Ferrolux de 5 metros por 19 milímetros con carcasa de plástico y traba."
+        }
+      ]
+    }
+  ],
+  "stop_reason": "end_turn",
+  "usage": {
+    "input_tokens": 1450,
+    "output_tokens": 96,
+    "server_tool_use": {
+      "web_search_requests": 2
+    }
+  }
+}

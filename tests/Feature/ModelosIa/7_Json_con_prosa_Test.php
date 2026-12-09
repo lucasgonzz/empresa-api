@@ -101,7 +101,7 @@ class Json_con_prosa_Test extends ImagenesInteligentesTestCase
                     return Http::response(['images' => [$test->resultado_publico($url)]], 200);
                 }
 
-                if (strpos($destino, 'api.anthropic.com') !== false) {
+                if (strpos($destino, 'api.deepseek.com') !== false) {
                     $json = json_encode(['candidatas' => [array_merge(['indice' => 1], $test->veredicto_publico('si'))]]);
 
                     return Http::response([

@@ -37,10 +37,9 @@ class Fotos_al_modelo_y_escalado_Test extends AsistenteWhatsappTestCase
         Storage::fake('local');
 
         config([
-            'services.anthropic.api_key'        => 'clave-anthropic-de-prueba-p12',
-            'services.anthropic.model'          => 'claude-general-p12',
-            'services.anthropic.model_agil'     => 'claude-agil-p12',
-            'services.anthropic.model_profundo' => 'claude-profundo-p12',
+            'services.deepseek.model'          => 'claude-general-p12',
+            'services.deepseek.model_agil'     => 'claude-agil-p12',
+            'services.deepseek.model_profundo' => 'claude-profundo-p12',
             'services.deepseek.api_key'         => 'clave-deepseek-de-prueba-p12',
             'services.deepseek.model'           => 'deepseek-general-p12',
             'services.deepseek.model_agil'      => 'deepseek-flash-p12',

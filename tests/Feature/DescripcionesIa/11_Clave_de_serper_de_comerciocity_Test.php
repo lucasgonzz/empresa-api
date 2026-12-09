@@ -31,7 +31,7 @@ use Illuminate\Support\Facades\Http;
  *     del empleado, y un 401 de Serper no la deja ni en la respuesta ni en el log;
  *   - la tabla nueva está clasificada como de sistema en el reset de datos del negocio.
  *
- * Nada sale a la red: Google, Serper y Anthropic se simulan con `Http::fake`.
+ * Nada sale a la red: Google, Serper y DeepSeek se simulan con `Http::fake`.
  *
  * IMPORTANTE (PHP 7.4): sin construcciones de PHP 8.
  */
@@ -57,7 +57,7 @@ class Clave_de_serper_de_comerciocity_Test extends DescripcionesIaTestCase
         parent::setUp();
 
         config([
-            'services.anthropic.api_key'     => 'clave-anthropic-de-prueba-u254',
+            'services.deepseek.api_key'      => 'clave-deepseek-de-prueba-u254',
             'services.google_search.api_key' => 'clave-google-de-prueba',
             'services.serper.api_key'        => '',
         ]);
@@ -234,7 +234,7 @@ class Clave_de_serper_de_comerciocity_Test extends DescripcionesIaTestCase
 
         Http::fake([
             'google.serper.dev/*' => Http::response(['message' => 'Unauthorized. Invalid API key ' . self::RESPALDO], 401),
-            'api.anthropic.com/*' => Http::response(['content' => []], 200),
+            'api.deepseek.com/*'  => Http::response(['content' => []], 200),
             '*'                   => Http::response(['error' => 'host sin stub'], 500),
         ]);
 
@@ -287,7 +287,7 @@ class Clave_de_serper_de_comerciocity_Test extends DescripcionesIaTestCase
 
     /**
      * La red simulada: Google responde 403 (para que se note si se lo llama), Serper devuelve resultados y
-     * Anthropic una descripción válida.
+     * DeepSeek una descripción válida.
      *
      * @return void
      */
@@ -299,8 +299,8 @@ class Clave_de_serper_de_comerciocity_Test extends DescripcionesIaTestCase
                 ['title' => 'Taladro percutor 550 W', 'snippet' => 'Taladro percutor de 550 W, mandril de 13 mm.', 'link' => 'https://www.ejemplo.com.ar/taladro'],
                 ['title' => 'Taladro 550 W — ficha técnica', 'snippet' => 'Potencia 550 W, velocidad variable.', 'link' => 'https://www.otro.com.ar/taladro-550'],
             ]], 200),
-            'api.anthropic.com/*'  => Http::response([
-                'model'   => 'claude-de-prueba',
+            'api.deepseek.com/*'  => Http::response([
+                'model'   => 'deepseek-de-prueba',
                 'content' => [[
                     'type' => 'text',
                     'text' => json_encode([

@@ -53,7 +53,7 @@ class Buen_pagador_y_exclusiones_Test extends TestCase
 
         Notification::fake();
         // 🔴 Sin esto el pipeline sale a la API real de Anthropic: la clave vive en el .env.testing.
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         // El usuario 500 es el de .env.testing: el único con la config fiscal sembrada que hace que
         // la cadena de precios devuelva un precio real (sin precio no hay techo y no hay línea).
         $this->comercio = User::find(500);

@@ -15,7 +15,7 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 
-/** Contrato de lectura de fotos con Haiku y razonamiento con DeepSeek. */
+/** Contrato de lectura de fotos con DeepSeek Flash (modelo de visión) y razonamiento con DeepSeek Pro. */
 class Deepseek_pro_con_fotos_transcriptas_Test extends AsistenteWhatsappTestCase
 {
     /** Lo que "lee" el modelo con visión en los fakes. */
@@ -133,6 +133,25 @@ class Deepseek_pro_con_fotos_transcriptas_Test extends AsistenteWhatsappTestCase
     }
 
     /**
+     * Misión producto-sin-anthropic (8/12/2026): la transcripción de la foto y las vueltas del turno van AHORA al mismo
+     * host (DeepSeek). Antes las separaba el host (Anthropic para la foto, DeepSeek para el turno). La transcripción es
+     * el pedido SIN herramientas; las vueltas del turno llevan `tools`.
+     *
+     * @param  mixed  $transcripcion  Lo que contesta a la transcripción (respuesta, secuencia o closure).
+     * @param  mixed  $turno          Lo que contesta a las vueltas del turno.
+     * @return \Closure
+     */
+    protected function por_tipo_de_pedido($transcripcion, $turno)
+    {
+        return function ($request) use ($transcripcion, $turno) {
+            $cuerpo    = $request->data();
+            $respuesta = isset($cuerpo['tools']) ? $turno : $transcripcion;
+
+            return is_callable($respuesta) ? $respuesta($request) : $respuesta;
+        };
+    }
+
+    /**
      * @return array<int, array>
      */
     protected function bodies_enviados()
@@ -226,13 +245,12 @@ class Deepseek_pro_con_fotos_transcriptas_Test extends AsistenteWhatsappTestCase
     // ------------------------------------------------------------------------------------ tests
 
     /** @test */
-    public function una_configuracion_anterior_con_claude_usa_haiku_solo_para_leer_la_foto()
+    public function una_configuracion_anterior_con_claude_lee_la_foto_con_deepseek_flash()
     {
         $this->dueno_en('anthropic', 'equilibrado');
 
         Http::fake([
-            'api.anthropic.com/*' => Http::response($this->transcripcion('FOTO 1: ' . self::TRANSCRIPCION)),
-            'api.deepseek.com/*' => Http::response($this->end_turn('Es un aceite Natura.')),
+            'api.deepseek.com/*' => $this->por_tipo_de_pedido(Http::response($this->transcripcion('FOTO 1: ' . self::TRANSCRIPCION)), Http::response($this->end_turn('Es un aceite Natura.'))),
             '*' => Http::response(['error' => 'host sin stub'], 500),
         ]);
 
@@ -242,7 +260,7 @@ class Deepseek_pro_con_fotos_transcriptas_Test extends AsistenteWhatsappTestCase
 
         $bodies = $this->bodies_enviados();
         $this->assertCount(2, $bodies);
-        $this->assertSame('claude-haiku-4-5-20251001', $bodies[0]['model']);
+        $this->assertSame(ProveedorIaHelper::modelo_de_vision_de_deepseek(), $bodies[0]['model']);
         $this->assertSame(1, $this->imagenes_en($bodies[0]['messages']));
         $this->assertArrayNotHasKey('tools', $bodies[0]);
         $this->assertSame('deepseek-pro-p13', $bodies[1]['model']);
@@ -252,21 +270,20 @@ class Deepseek_pro_con_fotos_transcriptas_Test extends AsistenteWhatsappTestCase
 
     /**
      * 🔴 El caso central. DeepSeek en "ágil" con una foto propia (el turno arranca escalado):
-     * primera llamada a Haiku con la imagen; después el turno entero en Pro CON el
+     * primera llamada a Flash con la imagen; después el turno entero en Pro CON el
      * thinking prendido y sin un solo bloque `image`, con la transcripción en el texto del dueño.
      *
      * @group asistente-whatsapp
      * @test
      */
-    public function con_foto_transcribe_con_haiku_y_razona_en_pro_pensando()
+    public function con_foto_transcribe_con_flash_y_razona_en_pro_pensando()
     {
         $this->dueno_en('deepseek', 'agil');
 
         Http::fake([
-            'api.anthropic.com/*' => Http::response($this->transcripcion('FOTO 1: ' . self::TRANSCRIPCION)),
-            'api.deepseek.com/*' => Http::sequence()
+            'api.deepseek.com/*' => $this->por_tipo_de_pedido(Http::response($this->transcripcion('FOTO 1: ' . self::TRANSCRIPCION)), Http::sequence()
                 ->push($this->tool_use_pensando(), 200)
-                ->push($this->end_turn('Es un aceite Natura. ¿A qué costo lo cargo?'), 200),
+                ->push($this->end_turn('Es un aceite Natura. ¿A qué costo lo cargo?'), 200)),
             '*'                  => Http::response(['error' => 'host sin stub'], 500),
         ]);
 
@@ -281,8 +298,8 @@ class Deepseek_pro_con_fotos_transcriptas_Test extends AsistenteWhatsappTestCase
         $this->assertCount(3, $bodies, 'Una transcripción y dos vueltas del loop.');
 
         /* 1. La transcripción: el modelo que ve, sin pensar, con la foto. */
-        $this->assertSame(ProveedorIaHelper::MODELO_HAIKU_IMAGENES, $bodies[0]['model']);
-        $this->assertArrayNotHasKey('thinking', $bodies[0]);
+        $this->assertSame(ProveedorIaHelper::modelo_de_vision_de_deepseek(), $bodies[0]['model']);
+        $this->assertSame('disabled', $bodies[0]['thinking']['type']);
         $this->assertSame(1, $this->imagenes_en($bodies[0]['messages']), 'La foto viaja a la transcripción.');
         $this->assertArrayNotHasKey('tools', $bodies[0], 'La transcripción no lleva herramientas.');
         $this->assertStringContainsString('SÓLO el tipo', $bodies[0]['system'], 'El prompt prohíbe transcribir montos de una factura.');
@@ -307,8 +324,8 @@ class Deepseek_pro_con_fotos_transcriptas_Test extends AsistenteWhatsappTestCase
             ->get();
 
         $this->assertCount(1, $transcripciones);
-        $this->assertSame('anthropic', $transcripciones[0]->proveedor);
-        $this->assertSame(ProveedorIaHelper::MODELO_HAIKU_IMAGENES, $transcripciones[0]->modelo);
+        $this->assertSame('deepseek', $transcripciones[0]->proveedor);
+        $this->assertSame(ProveedorIaHelper::modelo_de_vision_de_deepseek(), $transcripciones[0]->modelo);
         $this->assertSame(900, (int) $transcripciones[0]->input_tokens);
 
         $del_chat = AiTokenUsage::where('ai_conversation_id', $conversation->id)
@@ -344,10 +361,9 @@ class Deepseek_pro_con_fotos_transcriptas_Test extends AsistenteWhatsappTestCase
         $this->dueno_en('deepseek', 'profundo');
 
         Http::fake([
-            'api.anthropic.com/*' => Http::response($this->transcripcion('FOTO 1: ' . self::TRANSCRIPCION)),
-            'api.deepseek.com/*' => Http::sequence()
+            'api.deepseek.com/*' => $this->por_tipo_de_pedido(Http::response($this->transcripcion('FOTO 1: ' . self::TRANSCRIPCION)), Http::sequence()
                 ->push($this->end_turn('Es un aceite. ¿Lo cargo?'), 200)
-                ->push($this->end_turn('Listo, lo cargo con 1500 de costo.'), 200),
+                ->push($this->end_turn('Listo, lo cargo con 1500 de costo.'), 200)),
             '*'                  => Http::response(['error' => 'host sin stub'], 500),
         ]);
 
@@ -365,7 +381,7 @@ class Deepseek_pro_con_fotos_transcriptas_Test extends AsistenteWhatsappTestCase
         $bodies = $this->bodies_enviados();
 
         $this->assertCount(3, $bodies, 'Una sola transcripción para los dos turnos.');
-        $this->assertSame(ProveedorIaHelper::MODELO_HAIKU_IMAGENES, $bodies[0]['model']);
+        $this->assertSame(ProveedorIaHelper::modelo_de_vision_de_deepseek(), $bodies[0]['model']);
 
         $segundo_turno = $bodies[2];
 
@@ -380,9 +396,9 @@ class Deepseek_pro_con_fotos_transcriptas_Test extends AsistenteWhatsappTestCase
     }
 
     /** @test */
-    public function si_haiku_rechaza_la_foto_no_se_envia_a_deepseek()
+    public function si_flash_rechaza_la_foto_no_se_envia_el_turno()
     {
-        Http::fake(['api.anthropic.com/*' => Http::response(['error' => 'fallo de prueba'], 500), '*' => Http::response([], 500)]);
+        Http::fake(['api.deepseek.com/*' => Http::response(['error' => 'fallo de prueba'], 500), '*' => Http::response([], 500)]);
 
         list($conversation, $assistant) = $this->turno_con_foto();
 
@@ -397,9 +413,9 @@ class Deepseek_pro_con_fotos_transcriptas_Test extends AsistenteWhatsappTestCase
     }
 
     /** @test */
-    public function si_haiku_corta_la_transcripcion_no_se_envia_a_deepseek()
+    public function si_flash_corta_la_transcripcion_no_se_envia_el_turno()
     {
-        Http::fake(['api.anthropic.com/*' => Http::response(array_merge($this->transcripcion('FOTO 1: Texto incompleto'), ['stop_reason' => 'max_tokens'])), '*' => Http::response([], 500)]);
+        Http::fake(['api.deepseek.com/*' => Http::response(array_merge($this->transcripcion('FOTO 1: Texto incompleto'), ['stop_reason' => 'max_tokens'])), '*' => Http::response([], 500)]);
 
         list($conversation, $assistant) = $this->turno_con_foto();
 
@@ -414,7 +430,7 @@ class Deepseek_pro_con_fotos_transcriptas_Test extends AsistenteWhatsappTestCase
     }
 
     /** @test */
-    public function un_timeout_de_haiku_no_envia_imagenes_a_deepseek()
+    public function un_timeout_de_flash_no_envia_imagenes_al_turno()
     {
         $llamadas = [];
         Http::fake(function ($request) use (&$llamadas) {
@@ -431,7 +447,7 @@ class Deepseek_pro_con_fotos_transcriptas_Test extends AsistenteWhatsappTestCase
         try {
             (new AsistenteIaService())->responder($conversation, $assistant);
         } finally {
-            $this->assertSame(['https://api.anthropic.com/v1/messages'], $llamadas);
+            $this->assertSame(['https://api.deepseek.com/anthropic/v1/messages'], $llamadas);
         }
     }
 
@@ -447,9 +463,8 @@ class Deepseek_pro_con_fotos_transcriptas_Test extends AsistenteWhatsappTestCase
         $this->dueno_en('deepseek', 'agil');
 
         Http::fake([
-            'api.anthropic.com/*' => Http::response($this->transcripcion("FOTO 1: Frente de una lata de arvejas.\n\n**FOTO 2:** Código de barras: 7 790580 123456")),
-            'api.deepseek.com/*' => Http::sequence()
-                ->push($this->end_turn('Son arvejas.'), 200),
+            'api.deepseek.com/*' => $this->por_tipo_de_pedido(Http::response($this->transcripcion("FOTO 1: Frente de una lata de arvejas.\n\n**FOTO 2:** Código de barras: 7 790580 123456")), Http::sequence()
+                ->push($this->end_turn('Son arvejas.'), 200)),
             '*'                  => Http::response(['error' => 'host sin stub'], 500),
         ]);
 
@@ -481,9 +496,8 @@ class Deepseek_pro_con_fotos_transcriptas_Test extends AsistenteWhatsappTestCase
         Http::swap(new \Tests\Fakes\HttpFactorySinSalida(app('events')));
 
         Http::fake([
-            'api.anthropic.com/*' => Http::response($this->transcripcion('FOTO 1: Frente de una lata de arvejas.')),
-            'api.deepseek.com/*' => Http::sequence()
-                ->push($this->end_turn('Son arvejas.'), 200),
+            'api.deepseek.com/*' => $this->por_tipo_de_pedido(Http::response($this->transcripcion('FOTO 1: Frente de una lata de arvejas.')), Http::sequence()
+                ->push($this->end_turn('Son arvejas.'), 200)),
             '*'                  => Http::response(['error' => 'host sin stub'], 500),
         ]);
 
@@ -605,8 +619,7 @@ class Deepseek_pro_con_fotos_transcriptas_Test extends AsistenteWhatsappTestCase
         $this->dueno_en('deepseek', 'agil');
 
         Http::fake([
-            'api.anthropic.com/*' => Http::response($this->transcripcion('FOTO 1: ' . self::TRANSCRIPCION)),
-            'api.deepseek.com/*' => Http::response($this->end_turn('De nada.')),
+            'api.deepseek.com/*' => $this->por_tipo_de_pedido(Http::response($this->transcripcion('FOTO 1: ' . self::TRANSCRIPCION)), Http::response($this->end_turn('De nada.'))),
             '*' => Http::response([], 500),
         ]);
 
@@ -622,7 +635,7 @@ class Deepseek_pro_con_fotos_transcriptas_Test extends AsistenteWhatsappTestCase
         $bodies = $this->bodies_enviados();
 
         $this->assertCount(2, $bodies);
-        $this->assertSame(ProveedorIaHelper::MODELO_HAIKU_IMAGENES, $bodies[0]['model']);
+        $this->assertSame(ProveedorIaHelper::modelo_de_vision_de_deepseek(), $bodies[0]['model']);
         $this->assertSame('deepseek-flash-p13', $bodies[1]['model']);
         $this->assertSame('disabled', $bodies[1]['thinking']['type']);
         $this->assertSame(0, $this->imagenes_en($bodies[1]['messages']));

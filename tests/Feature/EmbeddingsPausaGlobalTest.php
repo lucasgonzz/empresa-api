@@ -61,7 +61,7 @@ class EmbeddingsPausaGlobalTest extends TestCase
         parent::setUp();
 
         // Nunca las claves reales del .env.testing: ningún caso de acá sale a la red.
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         config(['broadcasting.default' => 'null']);
 
         // Por si un test anterior de este proceso quedó con la pausa prendida.

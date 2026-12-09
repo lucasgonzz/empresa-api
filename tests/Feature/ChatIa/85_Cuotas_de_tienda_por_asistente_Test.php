@@ -34,7 +34,7 @@ class Cuotas_de_tienda_por_asistente_Test extends TestCase
     {
         parent::setUp();
         $this->assertStringStartsWith('empresa_testing', DB::connection()->getDatabaseName());
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         $this->dueno = User::create(['name' => 'Cuotas tienda', 'email' => uniqid('cuotas') . '@test.local', 'password' => 'sin-uso']);
         $extension = ExtencionEmpresa::where('slug', 'agentes_ia')->first();
         if (!$extension) {

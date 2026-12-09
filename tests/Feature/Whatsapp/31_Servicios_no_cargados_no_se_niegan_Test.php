@@ -80,7 +80,7 @@ class Servicios_no_cargados_no_se_niegan_Test extends TestCase
     {
         parent::setUp();
 
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         config(['services.openai.api_key' => null]);
         // Sin DeepSeek: el bot cae a Anthropic, que es lo que stubea este archivo.
         config(['services.deepseek.api_key' => null]);
@@ -133,11 +133,11 @@ class Servicios_no_cargados_no_se_niegan_Test extends TestCase
     protected function system_generado()
     {
         $this->payload_anthropic = null;
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
 
         Http::fake([
             'api.openai.com/*'    => Http::response(['data' => [['embedding' => [1.0, 0.0, 0.0]]]], 200),
-            'api.anthropic.com/*' => function ($request) {
+            'api.deepseek.com/*' => function ($request) {
                 $this->payload_anthropic = $request->data();
 
                 return Http::response([

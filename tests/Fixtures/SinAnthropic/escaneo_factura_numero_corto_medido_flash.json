@@ -1,0 +1,20 @@
+{
+  "id": "msg_medida_F1",
+  "type": "message",
+  "role": "assistant",
+  "model": "deepseek-flash",
+  "content": [
+    {
+      "type": "text",
+      "text": "{\n  \"columnas_detectadas\": [\n    { \"clave\": \"codigo_proveedor\", \"etiqueta_en_factura\": \"Código\", \"confianza\": 0.97 },\n    { \"clave\": \"nombre\", \"etiqueta_en_factura\": \"Descripción\", \"confianza\": 0.97 },\n    { \"clave\": \"cantidad\", \"etiqueta_en_factura\": \"Cant.\", \"confianza\": 0.96 },\n    { \"clave\": \"costo_unitario\", \"etiqueta_en_factura\": \"P. Unit.\", \"confianza\": 0.96 },\n    { \"clave\": \"total_linea\", \"etiqueta_en_factura\": \"Importe\", \"confianza\": 0.96 }\n  ],\n  \"articulos\": [\n    {\n      \"fila\": 1,\n      \"pagina\": 1,\n      \"bar_code\": null,\n      \"codigo_proveedor\": \"TB-0801\",\n      \"nombre\": \"Tornillo bronceado 8x1 caja x100\",\n      \"cantidad\": 10,\n      \"costo_unitario\": 1250.00,\n      \"descuento_porcentaje\": null,\n      \"iva_porcentaje\": null,\n      \"total_linea\": 12500.00,\n      \"notas\": null,\n      \"confianza_fila\": 0.97,\n      \"campos_dudosos\": []\n    },\n    {\n      \"fila\": 2,\n      \"pagina\": 1,\n      \"bar_code\": null,\n      \"codigo_proveedor\": \"AR-2204\",\n      \"nombre\": \"Arandela plana 1/4 bolsa x50\",\n      \"cantidad\": 20,\n      \"costo_unitario\": 380.50,\n      \"descuento_porcentaje\": null,\n      \"iva_porcentaje\": null,\n      \"total_linea\": 7610.00,\n      \"notas\": null,\n      \"confianza_fila\": 0.97,\n      \"campos_dudosos\": []\n    },\n    {\n      \"fila\": 3,\n      \"pagina\": 1,\n      \"bar_code\": null,\n      \"codigo_proveedor\": \"TU-0312\",\n      \"nombre\": \"Tuerca hexagonal 3/8 caja x100\",\n      \"cantidad\": 5,\n      \"costo_unitario\": 2140.00,\n      \"descuento_porcentaje\": null,\n      \"iva_porcentaje\": null,\n      \"total_linea\": 10700.00,\n      \"notas\": null,\n      \"confianza_fila\": 0.97,\n      \"campos_dudosos\": []\n    },\n    {\n      \"fila\": 4,\n      \"pagina\": 1,\n      \"bar_code\": null,\n      \"codigo_proveedor\": \"BU-1105\",\n      \"nombre\": \"Bulón cabeza hexagonal 1/2 x 3\",\n      \"cantidad\": 40,\n      \"costo_unitario\": 265.75,\n      \"descuento_porcentaje\": null,\n      \"iva_porcentaje\": null,\n      \"total_linea\": 10630.00,\n      \"notas\": null,\n      \"confianza_fila\": 0.96,\n      \"campos_dudosos\": []\n    }\n  ],\n  \"factura\": {\n    \"es_factura_afip\": true,\n    \"confianza\": 0.95,\n    \"tipo_comprobante\": \"A\",\n    \"punto_venta\": \"0003\",\n    \"numero\": \"000101\",\n    \"issued_at\": \"2026-12-02\",\n    \"emisor_cuit\": \"30702223334\",\n    \"emisor_razon_social\": \"Bulonera Central SRL\",\n    \"receptor_cuit\": null,\n    \"neto_gravado\": 41440.00,\n    \"total_iva\": 8702.40,\n    \"total\": 50142.40,\n    \"ivas\": [ { \"porcentaje\": 21, \"neto\": 41440.00, \"importe\": 8702.40 } ],\n    \"percepcion_iibb\": null,\n    \"percepcion_iva\": null,\n    \"campos_dudosos\": [\"numero\"]\n  },\n  \"avisos\": []\n}"
+    }
+  ],
+  "stop_reason": "end_turn",
+  "stop_sequence": null,
+  "usage": {
+    "input_tokens": 2206,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 0,
+    "output_tokens": 977
+  }
+}

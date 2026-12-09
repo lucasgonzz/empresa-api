@@ -54,7 +54,6 @@ class T181_Links_de_archivos_que_no_abren_Test extends TestCase
         Storage::fake(ArchivosDelAgenteIaHelper::DISCO);
 
         config([
-            'services.anthropic.api_key'       => null,
             'services.deepseek.api_key'        => 'clave-deepseek-de-prueba-t181',
             'services.deepseek.model'          => 'deepseek-general-t181',
             'services.deepseek.model_agil'     => 'deepseek-flash-t181',

@@ -58,7 +58,7 @@ class Deposito_madre_Test extends TestCase
 
         // Sin credencial de Anthropic el job del resumen no se despacha: con la
         // cola sync y la clave real del .env.testing saldría a la API de verdad.
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
 
         // Red de seguridad de la guarda de esquema: si una corrida anterior se cortó con una
         // columna escondida, se devuelve antes de empezar.

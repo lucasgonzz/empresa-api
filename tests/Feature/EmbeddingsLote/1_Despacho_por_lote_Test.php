@@ -63,7 +63,7 @@ class Despacho_por_lote_Test extends TestCase
 
         config(['services.openai.embeddings_generacion_pausada' => false]);
         config(['services.openai.api_key' => 'clave-de-prueba']);
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         config(['broadcasting.default' => 'null']);
 
         // El corte por credencial vive en el cache: `array` para que ningún test herede el de otro.

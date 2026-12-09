@@ -47,6 +47,19 @@ class HttpFactorySinSalida extends Factory
     protected static $frenados = [];
 
     /**
+     * Los pedidos a un host de Anthropic que se frenaron desde el último `vaciar()`, como "POST https://…".
+     *
+     * 🔴 Misión producto-sin-anthropic (8/12/2026): ningún componente de ComercioCity llama a Anthropic. Un host
+     * `anthropic.com` (o `*.anthropic.com`) se frena SIEMPRE, aunque un `Http::fake()` —incluso un comodín `*`—
+     * lo atienda, y queda en esta lista PROPIA: `Tests\TestCase::assertPostConditions()` hace fallar al test que
+     * lo intentó con el mensaje «El test intentó llamar a Anthropic: …», aunque el código bajo prueba se haya
+     * tragado la excepción.
+     *
+     * @var array<int, string>
+     */
+    protected static $anthropic_frenados = [];
+
+    /**
      * @return array<int, string> Los pedidos que se frenaron desde el último `vaciar()`.
      */
     public static function frenados(): array
@@ -55,13 +68,38 @@ class HttpFactorySinSalida extends Factory
     }
 
     /**
-     * Borra la lista de pedidos frenados (`Tests\TestCase` lo hace al arrancar cada test).
+     * @return array<int, string> Los pedidos a Anthropic que se frenaron desde el último `vaciar()`.
+     */
+    public static function anthropic_frenados(): array
+    {
+        return self::$anthropic_frenados;
+    }
+
+    /**
+     * Borra las dos listas de pedidos frenados (`Tests\TestCase` lo hace al arrancar cada test).
      *
      * @return void
      */
     public static function vaciar(): void
     {
-        self::$frenados = [];
+        self::$frenados            = [];
+        self::$anthropic_frenados = [];
+    }
+
+    /**
+     * ¿La URL es de un host de Anthropic (`anthropic.com` o cualquier subdominio)? Se mira el HOST y no el texto de
+     * la URL: el endpoint compatible de DeepSeek (`https://api.deepseek.com/anthropic/v1/messages`) lleva
+     * "anthropic" en el path y es el camino NORMAL de todo el producto.
+     *
+     * @param string $url La URL del pedido.
+     *
+     * @return bool
+     */
+    public static function es_host_de_anthropic(string $url): bool
+    {
+        $host = strtolower((string) parse_url($url, PHP_URL_HOST));
+
+        return $host === 'anthropic.com' || substr($host, -14) === '.anthropic.com';
     }
 
     /**
@@ -95,6 +133,18 @@ class HttpFactorySinSalida extends Factory
         $stubs = $this->stubCallbacks;
 
         $guarda = function ($request, $opciones) use ($stubs) {
+            // Anthropic se frena SIEMPRE: antes de mirar los fakes, para que ninguno (ni un comodín) lo atienda.
+            if (self::es_host_de_anthropic((string) $request->url())) {
+                $pedido_a_anthropic = $request->method() . ' ' . $request->url();
+
+                self::$anthropic_frenados[] = $pedido_a_anthropic;
+
+                throw new PedidoHttpRealBloqueado(
+                    'Pedido a Anthropic bloqueado en un test: ' . $pedido_a_anthropic . '. ComercioCity no llama a Anthropic: '
+                    . 'la IA es DeepSeek. Un Http::fake() no puede atender este host.'
+                );
+            }
+
             $respuesta = $stubs->map->__invoke($request, $opciones)->filter()->first();
 
             if ($respuesta !== null) {

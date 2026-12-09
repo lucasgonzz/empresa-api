@@ -1,0 +1,50 @@
+{
+  "id": "msg_fixture_u3_web_nada",
+  "type": "message",
+  "role": "assistant",
+  "model": "deepseek-flash",
+  "content": [
+    {
+      "type": "server_tool_use",
+      "id": "srvtoolu_u3_2",
+      "name": "deepseek_web_search",
+      "input": {
+        "action": "search",
+        "queries": [
+          "7799999000025"
+        ]
+      },
+      "caller": {
+        "type": "direct"
+      }
+    },
+    {
+      "type": "web_search_tool_result",
+      "tool_use_id": "srvtoolu_u3_2",
+      "content": [
+        {
+          "type": "web_search_result",
+          "title": "Resultado de otro producto",
+          "url": "https://otra.example/otro",
+          "encrypted_content": "",
+          "page_age": null,
+          "snippet": "Un producto distinto que no es ese código.",
+          "site_name": "otra.example",
+          "site_icon": ""
+        }
+      ]
+    },
+    {
+      "type": "text",
+      "text": "{\"nombre\": null, \"marca\": null, \"descripcion\": null, \"fuentes\": []}"
+    }
+  ],
+  "stop_reason": "end_turn",
+  "usage": {
+    "input_tokens": 900,
+    "output_tokens": 30,
+    "server_tool_use": {
+      "web_search_requests": 1
+    }
+  }
+}

@@ -41,7 +41,7 @@ class Criterios_de_seleccion_Test extends TestCase
 
         Notification::fake();
         // Sin esto el pipeline sale a la API real de Anthropic: la clave vive en el .env.testing.
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
 
         $this->comercio = User::create([
             'name' => 'Comercio ofertas P3', 'password' => Hash::make('secret'),

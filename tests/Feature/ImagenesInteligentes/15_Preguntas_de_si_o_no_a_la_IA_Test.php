@@ -258,7 +258,7 @@ class Preguntas_de_si_o_no_a_la_IA_Test extends ImagenesInteligentesTestCase
         $datos = null;
 
         foreach (Http::recorded() as $par) {
-            if (strpos($par[0]->url(), 'api.anthropic.com') !== false) {
+            if (strpos($par[0]->url(), 'api.deepseek.com') !== false) {
                 $datos = $par[0]->data();
             }
         }

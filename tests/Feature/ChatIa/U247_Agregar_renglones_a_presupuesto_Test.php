@@ -68,7 +68,7 @@ class U247_Agregar_renglones_a_presupuesto_Test extends EmpresaTestCase
         parent::setUp();
 
         // 🔴 Nunca la clave real del .env.testing: este archivo no sale a la red.
-        config(['services.anthropic.api_key' => 'clave-de-prueba-u247']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba-u247']);
 
         $this->dueno = User::where('email', TestingFerreteriaSeeder::USER_EMAIL)->first();
 

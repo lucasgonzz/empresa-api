@@ -105,7 +105,7 @@ class Fotos_y_alternativas_del_agente_Test extends TestCase
         parent::setUp();
 
         config([
-            'services.anthropic.api_key' => null,
+            'services.deepseek.api_key' => null,
             'services.openai.api_key'    => 'clave-openai-de-prueba',
             'broadcasting.default'       => 'null',
         ]);
@@ -178,7 +178,7 @@ class Fotos_y_alternativas_del_agente_Test extends TestCase
                 'data'  => [['embedding' => [1.0, 0.0, 0.0]]],
                 'usage' => ['prompt_tokens' => 7, 'total_tokens' => 7],
             ], 200),
-            'api.anthropic.com/*' => function ($request) {
+            'api.deepseek.com/*' => function ($request) {
                 $indice = count($this->payloads_ia);
                 $this->payloads_ia[] = $request->data();
 
@@ -338,7 +338,7 @@ class Fotos_y_alternativas_del_agente_Test extends TestCase
      */
     protected function correr_job(WhatsappChat $chat)
     {
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
 
         $token = (int) WhatsappChat::find($chat->id)->ai_schedule_token;
 

@@ -68,7 +68,7 @@ class Presupuesto_y_link_de_pdf_Test extends EmpresaTestCase
         parent::setUp();
 
         // 🔴 Nunca la clave real del .env.testing: este archivo no sale a la red.
-        config(['services.anthropic.api_key' => 'clave-de-prueba-p53']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba-p53']);
 
         $this->dueno = User::where('email', TestingFerreteriaSeeder::USER_EMAIL)->first();
 

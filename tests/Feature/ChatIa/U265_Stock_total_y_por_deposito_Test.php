@@ -47,7 +47,6 @@ class U265_Stock_total_y_por_deposito_Test extends EmpresaTestCase
         parent::setUp();
 
         config([
-            'services.anthropic.api_key' => null,
             'services.deepseek.api_key'  => 'clave-deepseek-de-prueba-u265',
             'broadcasting.default'       => 'null',
         ]);

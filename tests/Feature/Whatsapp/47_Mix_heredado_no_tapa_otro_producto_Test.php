@@ -62,7 +62,6 @@ class Mix_heredado_no_tapa_otro_producto_Test extends TestCase
         parent::setUp();
 
         config([
-            'services.anthropic.api_key'       => null,
             'services.openai.api_key'          => 'clave-openai-de-prueba',
             'services.deepseek.api_key'        => 'clave-deepseek-de-prueba',
             'services.deepseek.model_agil'     => 'deepseek-flash-test',

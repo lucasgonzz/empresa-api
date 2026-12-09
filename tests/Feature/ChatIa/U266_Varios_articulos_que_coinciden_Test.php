@@ -62,7 +62,6 @@ class U266_Varios_articulos_que_coinciden_Test extends EmpresaTestCase
         parent::setUp();
 
         config([
-            'services.anthropic.api_key' => null,
             'services.deepseek.api_key'  => 'clave-deepseek-de-prueba-u266',
             'broadcasting.default'       => 'null',
         ]);

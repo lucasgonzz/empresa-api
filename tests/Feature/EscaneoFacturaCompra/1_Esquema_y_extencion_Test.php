@@ -54,7 +54,7 @@ class Esquema_y_extencion_Test extends TestCase
          * phpunit corre en sync: si algún día alguien agrega acá un test que dispara el job, sin
          * esta línea la suite sale a la API de Anthropic de verdad y gasta plata.
          */
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
     }
 
     /**

@@ -69,7 +69,6 @@ class Respuesta_completa_despues_del_reintento_Test extends TestCase
         parent::setUp();
 
         config([
-            'services.anthropic.api_key'        => 'clave-anthropic-de-prueba-p106',
             'services.deepseek.api_key'         => 'clave-deepseek-de-prueba-p106',
             'services.deepseek.model'           => 'deepseek-general-p106',
             'services.deepseek.model_agil'      => 'deepseek-flash-p106',

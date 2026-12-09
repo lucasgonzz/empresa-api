@@ -123,7 +123,7 @@ class DimensionSearchRunHelper
      * -------------------------------------------------------------------------------------- */
 
     /**
-     * ¿La instalación puede leer páginas con IA? Con clave de DeepSeek o de Anthropic alcanza.
+     * ¿La instalación puede leer páginas con IA? Necesita la clave de DeepSeek (el único proveedor de IA).
      *
      * @param  \App\Models\User|null $owner
      * @return array  ['configurada' => bool, 'motivo' => string|null]
@@ -133,7 +133,7 @@ class DimensionSearchRunHelper
         if (is_null(ModelosIaHelper::resolver($owner, ModelosIaHelper::TAREA_BUSQUEDA_MEDIDAS))) {
             return [
                 'configurada' => false,
-                'motivo'      => 'Falta la clave de la IA en el servidor de este cliente: ni la de DeepSeek (DEEPSEEK_API_KEY) ni la de Anthropic (ANTHROPIC_API_KEY); con cualquiera de las dos alcanza.',
+                'motivo'      => 'Falta la clave de la IA (DEEPSEEK_API_KEY) en el servidor de este cliente.',
             ];
         }
 

@@ -46,7 +46,6 @@ class U190_Un_solo_si_para_una_tarjeta_ya_armada_Test extends TestCase
         parent::setUp();
 
         config([
-            'services.anthropic.api_key'       => null,
             'services.deepseek.api_key'        => 'clave-deepseek-de-prueba-u190',
             'services.deepseek.model'          => 'deepseek-general-u190',
             'services.deepseek.model_agil'     => 'deepseek-flash-u190',

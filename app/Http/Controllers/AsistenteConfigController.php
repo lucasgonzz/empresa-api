@@ -70,7 +70,9 @@ class AsistenteConfigController extends Controller
         $request->validate([
             'confianza'   => 'required|in:' . implode(',', self::CONFIANZAS),
             'pensamiento' => 'required|in:' . implode(',', self::PENSAMIENTOS),
-            'proveedor'   => 'nullable|in:' . implode(',', ProveedorIaHelper::PROVEEDORES),
+            // Compatibilidad con ia-spa viejo: puede mandar `proveedor: 'anthropic'` (200, se IGNORA); DeepSeek es el
+            // único proveedor (misión producto-sin-anthropic, 8/12/2026). Un valor desconocido sigue dando 422.
+            'proveedor'   => 'nullable|in:' . implode(',', array_merge(ProveedorIaHelper::PROVEEDORES, ProveedorIaHelper::PROVEEDORES_LEGADOS)),
             'alta_bebidas' => 'sometimes|boolean',
         ]);
 
@@ -172,7 +174,7 @@ class AsistenteConfigController extends Controller
      * La config del dueño, con los defaults por si alguna columna quedó en null:
      *
      *   { confianza, pensamiento, proveedor, proveedores_disponibles: [...],
-     *     pensamientos_por_proveedor: {anthropic: [...], deepseek: [...]},
+     *     pensamientos_por_proveedor: {deepseek: [...]},
      *     modelo: {proveedor, modelo, pensamiento} }
      *
      * Los campos de proveedor se conservan para las versiones anteriores de la SPA.

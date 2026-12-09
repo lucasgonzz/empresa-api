@@ -324,9 +324,6 @@ return [
        instalaciones viejas que ya la tienen definida; si no esta, cae en APP_URL. */
     'API_URL'                                   => env('API_URL', env('APP_URL')),
 
-    /* Clave de API de Anthropic (Claude) para la importación de Excel asistida por IA. */
-    'ANTHROPIC_API_KEY'                         => env('ANTHROPIC_API_KEY'),
-
     /*
         Minutos durante los que se reutiliza el snapshot del tablero del día
         (CompanyPerformanceController::check_tiempo_ultima_creada). Pasados, la próxima entrada

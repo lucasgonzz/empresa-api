@@ -43,7 +43,7 @@ class ProductEnrichmentTest extends EmpresaTestCase
         $this->asPerson($this->owner);
         config(['app.USER_ID' => $this->owner->id, 'services.admin_api.url' => 'https://admin.test',
             'services.admin_api.inbound_key' => 'CLAVE-ADMIN-FALSA', 'services.serper.api_key' => 'CLAVE-SERPER-FALSA',
-            'services.anthropic.api_key' => 'CLAVE-IA-FALSA', 'services.anthropic.base_url' => 'https://api.anthropic.com']);
+            'services.deepseek.api_key' => 'CLAVE-IA-FALSA', 'services.deepseek.base_url' => 'https://api.deepseek.com/anthropic']);
         Queue::fake();
         app()->bind(ProductFactsResearchService::class, ResearchWithTestDns::class);
     }
@@ -82,7 +82,7 @@ class ProductEnrichmentTest extends EmpresaTestCase
 
     protected function ai($data, $stop = 'end_turn')
     {
-        return Http::response(['model' => 'claude-haiku-4-5-20251001', 'stop_reason' => $stop,
+        return Http::response(['model' => 'deepseek-flash', 'stop_reason' => $stop,
             'usage' => ['input_tokens' => 80, 'output_tokens' => 30],
             'content' => [['type' => 'text', 'text' => json_encode($data)]]]);
     }
@@ -101,7 +101,7 @@ class ProductEnrichmentTest extends EmpresaTestCase
             if ($url === 'https://fabricante.test/producto') {
                 return Http::response($page ?: '<html><h1>Galletitas Prueba 500 g</h1><p>GTIN 7791234567898</p><p>Contenido neto: 500 g</p><p>Peso bruto para envío: 550 g</p><p>Ancho del embalaje: 10 cm</p></html>', 200, ['Content-Type' => 'text/html']);
             }
-            if ($url === 'https://api.anthropic.com/v1/messages') {
+            if ($url === 'https://api.deepseek.com/anthropic/v1/messages') {
                 if (strpos($request['system'], 'Elegí') !== false) {
                     return $self->ai(['category_id' => $self->category->id, 'sub_category_id' => $self->sub->id]);
                 }

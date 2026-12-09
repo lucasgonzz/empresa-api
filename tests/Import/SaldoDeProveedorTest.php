@@ -121,13 +121,13 @@ class SaldoDeProveedorTest extends TestCase
      */
     public function test_el_prompt_que_se_le_manda_a_claude_incluye_el_saldo_actual()
     {
-        config(['services.anthropic.api_key' => 'fake-key']);
+        config(['services.deepseek.api_key' => 'fake-key']);
 
         /* Factory nueva: los stubs de Http::fake() se acumulan entre llamadas. */
         Http::swap(new \Tests\Fakes\HttpFactorySinSalida(app('events')));
 
         Http::fake([
-            'api.anthropic.com/*' => Http::response([
+            'api.deepseek.com/*' => Http::response([
                 'content' => [
                     ['text' => json_encode(['column_mapping' => []])],
                 ],

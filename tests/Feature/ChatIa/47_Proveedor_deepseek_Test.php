@@ -190,7 +190,7 @@ class Proveedor_deepseek_Test extends TestCase
         list($url, $headers, $body) = $this->el_request_enviado();
 
         $this->assertEquals(self::URL_DEEPSEEK, $url);
-        $this->assertEquals(['clave-deepseek-de-prueba'], $headers['x-api-key'], 'La clave del header es la de DeepSeek, no la de Anthropic.');
+        $this->assertEquals(['Bearer clave-deepseek-de-prueba'], $headers['Authorization'], 'La clave del header es la de DeepSeek, no la de Anthropic.');
         $this->assertEquals(config('services.deepseek.model_agil'), $body['model']);
         $this->assertEquals('disabled', $body['thinking']['type'], 'Ágil manda el thinking apagado: DeepSeek lo trae prendido por defecto.');
         $this->assertArrayNotHasKey('budget_tokens', $body['thinking'], 'Con disabled no viaja budget_tokens.');
@@ -256,7 +256,7 @@ class Proveedor_deepseek_Test extends TestCase
 
         list($url, $headers, $body) = $this->el_request_enviado();
         $this->assertSame(self::URL_DEEPSEEK, $url);
-        $this->assertSame(['clave-deepseek-de-prueba'], $headers['x-api-key']);
+        $this->assertSame(['Bearer clave-deepseek-de-prueba'], $headers['Authorization']);
         $this->assertSame(config('services.deepseek.model_profundo'), $body['model']);
         $this->assertSame('enabled', $body['thinking']['type']);
 
@@ -395,7 +395,7 @@ class Proveedor_deepseek_Test extends TestCase
         list($url, $headers, $body) = $this->el_request_enviado();
 
         $this->assertEquals(self::URL_DEEPSEEK, $url);
-        $this->assertEquals(['clave-deepseek-de-prueba'], $headers['x-api-key']);
+        $this->assertEquals(['Bearer clave-deepseek-de-prueba'], $headers['Authorization']);
         $this->assertEquals(config('services.deepseek.model'), $body['model'], 'El título usa el modelo GENERAL, no el de la variante de pensamiento.');
         $this->assertEquals('disabled', $body['thinking']['type'], 'El título es corto y barato: nunca piensa a fondo, ni con el dueño en profundo.');
         $this->assertEquals(InferirTituloConversacionIaJob::MAX_TOKENS, $body['max_tokens']);

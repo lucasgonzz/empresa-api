@@ -42,7 +42,7 @@ class Chat_y_tool_de_ofertas_Test extends TestCase
 
         Notification::fake();
         // Sin esto los tests salen a la API real de Anthropic.
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
 
         $this->comercio = User::create([
             'name'         => 'Comercio ofertas chat',

@@ -29,9 +29,10 @@ class DisponibilidadDeLaPruebaTest extends AsistenteWhatsappTestCase
         $this->getJson(self::RUTA, $this->headers())->assertStatus(503)
             ->assertExactJson(['disponible' => false, 'motivo' => 'ia_sin_credenciales']);
 
+        // Misión producto-sin-anthropic (8/12/2026): el escaneo de facturas también corre con DeepSeek, así que con su clave alcanza.
         config(['services.deepseek.api_key' => 'clave-de-prueba']);
-        $this->getJson(self::RUTA, $this->headers())->assertStatus(503)
-            ->assertExactJson(['disponible' => false, 'motivo' => 'escaneo_factura_sin_credenciales']);
+        $this->getJson(self::RUTA, $this->headers())->assertStatus(200)
+            ->assertExactJson(['disponible' => true, 'user_id' => (int) $this->comercio->id]);
     }
 
     public function test_el_dueno_puede_recibir_una_respuesta_sin_indexar_su_catalogo(): void
@@ -41,7 +42,6 @@ class DisponibilidadDeLaPruebaTest extends AsistenteWhatsappTestCase
             'app.FOR_USER' => 'prueba',
             'services.deepseek.api_key' => 'clave-de-prueba',
             'services.deepseek.base_url' => 'https://deepseek.test/anthropic',
-            'services.anthropic.api_key' => 'clave-de-escaneo-de-prueba',
             'services.openai.api_key' => '',
         ]);
         Queue::fake();

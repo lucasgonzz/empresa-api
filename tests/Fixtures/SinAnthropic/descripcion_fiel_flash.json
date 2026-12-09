@@ -1,0 +1,17 @@
+{
+  "id": "msg_fixture_u2",
+  "type": "message",
+  "role": "assistant",
+  "model": "deepseek-flash",
+  "content": [
+    {
+      "type": "text",
+      "text": "{\"found\": true, \"confidence\": \"high\", \"sections\": [{\"title\": \"Descripcion del producto\", \"content\": \"Taladro percutor con mandril de 13 mm y una potencia de 650 W, pensado para perforar y percutir.\"}, {\"title\": \"Caracteristicas\", \"content\": \"Mandril de 13 mm. Potencia de 650 W.\"}]}"
+    }
+  ],
+  "stop_reason": "end_turn",
+  "usage": {
+    "input_tokens": 800,
+    "output_tokens": 120
+  }
+}

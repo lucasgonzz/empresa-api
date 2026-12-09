@@ -1,0 +1,17 @@
+{
+  "id": "msg_fixture_flash",
+  "type": "message",
+  "role": "assistant",
+  "model": "deepseek-flash",
+  "content": [
+    {
+      "type": "text",
+      "text": "{\"es_el_producto\": true, \"tipo\": \"producto\", \"confianza\": \"high\", \"motivo\": \"Se ve el producto de frente sobre fondo liso.\"}"
+    }
+  ],
+  "stop_reason": "end_turn",
+  "usage": {
+    "input_tokens": 700,
+    "output_tokens": 40
+  }
+}

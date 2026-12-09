@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\Log;
  * comercio (misión asistente-masivas-imagenes-y-remito, 19/9/2026).
  *
  * Extiende ArticleImageValidationService para reusar lo que ya está probado: el prefiltro de
- * texto (prefilter()), el cliente HTTP hacia Anthropic con el TLS del entorno, el resize a webp
+ * texto (prefilter()), el cliente HTTP hacia la IA con el TLS del entorno, el resize a webp
  * que abarata la llamada, el contador de llamadas por corrida y la config de modelo/timeout de
  * `services.article_image_validation`. Lo que cambia es la PREGUNTA: acá no hay un artículo con
  * marca y código contra el que contrastar, hay un rubro ("Ferretería", "Bazar") y tres
@@ -32,7 +32,7 @@ use Illuminate\Support\Facades\Log;
  *
  * Misión modelos-ia-por-cliente (30/9/2026): es la misma tarea `imagenes` que el padre. El proveedor
  * y el modelo salen de ModelosIaHelper (`users.ia_modelo_imagenes`, default DeepSeek Flash; sin
- * DEEPSEEK_API_KEY, Anthropic con el Haiku de siempre) y la llamada va por post_a_la_ia() del padre.
+ * DEEPSEEK_API_KEY la candidata queda dudosa, sin otro proveedor) y la llamada va por post_a_la_ia() del padre.
  */
 class CategoriaImagenValidacionService extends ArticleImageValidationService
 {
@@ -84,7 +84,7 @@ class CategoriaImagenValidacionService extends ArticleImageValidationService
         $ia = ModelosIaHelper::resolver($this->dueno_memoizado($user_id), ModelosIaHelper::TAREA_IMAGENES, true);
 
         if (is_null($ia)) {
-            Log::info('[ValidacionImagenCategoria] Sin clave de IA (ANTHROPIC_API_KEY ni DEEPSEEK_API_KEY); la candidata queda dudosa.', [
+            Log::info('[ValidacionImagenCategoria] Sin clave de IA (DEEPSEEK_API_KEY); la candidata queda dudosa.', [
                 'categoria' => $nombre_categoria,
             ]);
 
@@ -172,7 +172,7 @@ class CategoriaImagenValidacionService extends ArticleImageValidationService
         $parsed = $this->parse_respuesta_categoria(is_array($body) ? $body : []);
 
         if ($parsed === null) {
-            Log::info('[ValidacionImagenCategoria] No se pudo parsear la respuesta de Claude; la candidata queda dudosa.', [
+            Log::info('[ValidacionImagenCategoria] No se pudo parsear la respuesta de la IA; la candidata queda dudosa.', [
                 'categoria' => $nombre_categoria,
             ]);
 
@@ -240,7 +240,7 @@ class CategoriaImagenValidacionService extends ArticleImageValidationService
      * fuera del catálogo caen al peor caso). No se reusa el del padre porque está atado a la
      * clave `es_el_producto` y a su catálogo de tipos.
      *
-     * @param  array $body  Respuesta completa de la API de Anthropic.
+     * @param  array $body  Respuesta completa de la API de mensajes de DeepSeek.
      * @return array|null { representa: bool, fondo_blanco: bool, calidad: string, confianza: string, motivo: string }
      */
     protected function parse_respuesta_categoria(array $body)

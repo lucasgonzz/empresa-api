@@ -183,7 +183,7 @@ class RespaldoDeepSeekTest extends TestCase
         $this->assertFalse(ProveedorIaHelper::tiene_respaldo(ProveedorIaHelper::DEEPSEEK, 60, $this->payload('deepseek-sin-alternativa')));
         $this->assertFalse(ProveedorIaHelper::tiene_respaldo(ProveedorIaHelper::DEEPSEEK, 60, $this->payload('deepseek-v4-pro'), false));
         $this->assertFalse(ProveedorIaHelper::tiene_respaldo(ProveedorIaHelper::DEEPSEEK, 1, $this->payload('deepseek-v4-pro')));
-        $this->assertFalse(ProveedorIaHelper::tiene_respaldo(ProveedorIaHelper::ANTHROPIC, 60, $this->payload('deepseek-v4-pro')));
+        $this->assertFalse(ProveedorIaHelper::tiene_respaldo('otro-proveedor', 60, $this->payload('deepseek-v4-pro')));
         // Un pedido que requiere visión no puede pasar de Flash a Pro.
         $con_imagen = array_replace($this->payload('deepseek-flash'), [
             'messages' => [['role' => 'user', 'content' => [['type' => 'image', 'source' => []]]]],
@@ -203,7 +203,6 @@ class RespaldoDeepSeekTest extends TestCase
     private function conversacion_del_asistente(string $modelo_agil, string $modelo_profundo, string $confianza = ConfianzaDelAgenteIaHelper::CAUTELOSO): array
     {
         config([
-            'services.anthropic.api_key'       => null,
             'services.deepseek.model'          => $modelo_agil,
             'services.deepseek.model_agil'     => $modelo_agil,
             'services.deepseek.model_profundo' => $modelo_profundo,

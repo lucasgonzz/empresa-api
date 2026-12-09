@@ -50,7 +50,7 @@ class Configuracion_de_periodicidad_Test extends TestCase
         Notification::fake();
         // Sin esto el pipeline sale a la API real de Anthropic: la clave vive en
         // el .env.testing y la cola de phpunit corre en sync.
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
     }
 
     /**

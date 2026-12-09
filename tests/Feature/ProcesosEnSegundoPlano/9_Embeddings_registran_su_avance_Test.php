@@ -78,7 +78,7 @@ class Embeddings_registran_su_avance_Test extends TestCase
 
         config(['services.openai.embeddings_generacion_pausada' => false]);
         config(['services.openai.api_key' => 'clave-de-prueba']);
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         config(['broadcasting.default' => 'null']);
         config(['cache.default' => 'array']);
         Cache::forget(EmbeddingsCredencialCorte::CLAVE);

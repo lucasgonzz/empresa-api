@@ -1,0 +1,17 @@
+{
+  "id": "msg_fixture_u2",
+  "type": "message",
+  "role": "assistant",
+  "model": "deepseek-flash",
+  "content": [
+    {
+      "type": "text",
+      "text": "{\"found\": true, \"confidence\": \"high\", \"sections\": [{\"title\": \"Descripcion del producto\", \"content\": \"Taladro percutor de 13 mm y 650 W, con velocidad de 3000 rpm y cable de 3 m.\"}]}"
+    }
+  ],
+  "stop_reason": "end_turn",
+  "usage": {
+    "input_tokens": 800,
+    "output_tokens": 120
+  }
+}

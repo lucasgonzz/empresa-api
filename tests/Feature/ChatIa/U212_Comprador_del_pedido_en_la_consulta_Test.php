@@ -47,7 +47,7 @@ class U212_Comprador_del_pedido_en_la_consulta_Test extends EmpresaTestCase
     {
         parent::setUp();
 
-        config(['services.anthropic.api_key' => 'clave-de-prueba-u212']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba-u212']);
 
         $this->dueno = User::where('email', TestingFerreteriaSeeder::USER_EMAIL)->first();
         $this->confianza_original = $this->dueno->agente_confianza;

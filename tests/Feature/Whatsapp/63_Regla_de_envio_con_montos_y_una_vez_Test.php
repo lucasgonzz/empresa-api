@@ -66,7 +66,7 @@ class Test63_Regla_de_envio_con_montos_y_una_vez_Test extends TestCase
     {
         parent::setUp();
 
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         config(['services.openai.api_key' => null]);
         config(['broadcasting.default' => 'null']);
 
@@ -95,11 +95,11 @@ class Test63_Regla_de_envio_con_montos_y_una_vez_Test extends TestCase
 
         Http::fake([
             'api.openai.com/*'    => Http::response(['data' => [['embedding' => [1.0, 0.0, 0.0]]]], 200),
-            'api.anthropic.com/*' => function ($request) {
+            'api.deepseek.com/*' => function ($request) {
                 $this->payloads[] = $request->data();
 
                 return Http::response([
-                    'model'   => 'claude-de-prueba',
+                    'model'   => 'deepseek-de-prueba',
                     'content' => [['type' => 'text', 'text' => $this->texto_de_la_ia]],
                     'usage'   => ['input_tokens' => 100, 'output_tokens' => 20],
                 ], 200);

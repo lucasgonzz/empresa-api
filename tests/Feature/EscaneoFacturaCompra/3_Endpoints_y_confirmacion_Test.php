@@ -65,8 +65,8 @@ class Endpoints_y_confirmacion_Test extends EmpresaTestCase
         Notification::fake();
         Queue::fake();
 
-        /* Red de seguridad: ningún camino de este archivo puede salir a la API real de Claude. */
-        config(['services.anthropic.api_key' => null]);
+        /* Red de seguridad: ningún camino de este archivo puede salir a la API real de IA. */
+        config(['services.deepseek.api_key' => null]);
 
         $this->carpetas_a_limpiar = [];
     }

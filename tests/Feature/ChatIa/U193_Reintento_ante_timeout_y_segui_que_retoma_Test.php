@@ -41,7 +41,6 @@ class U193_Reintento_ante_timeout_y_segui_que_retoma_Test extends TestCase
         parent::setUp();
 
         config([
-            'services.anthropic.api_key'       => null,
             'services.deepseek.api_key'        => 'clave-deepseek-de-prueba-u193',
             'services.deepseek.model'          => 'deepseek-general-u193',
             'services.deepseek.model_agil'     => 'deepseek-flash-u193',

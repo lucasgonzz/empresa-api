@@ -1,0 +1,17 @@
+{
+  "id": "msg_fixture_wsp",
+  "type": "message",
+  "role": "assistant",
+  "model": "deepseek-flash",
+  "content": [
+    {
+      "type": "text",
+      "text": "¡Hola! Sí, tenemos tornillos de 3 pulgadas. ¿Cuántos necesitás?"
+    }
+  ],
+  "stop_reason": "end_turn",
+  "usage": {
+    "input_tokens": 321,
+    "output_tokens": 45
+  }
+}

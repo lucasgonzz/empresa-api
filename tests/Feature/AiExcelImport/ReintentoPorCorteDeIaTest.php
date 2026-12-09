@@ -34,7 +34,15 @@ class ReintentoPorCorteDeIaTest extends EmpresaTestCase
     {
         parent::setUp();
 
-        config(['services.anthropic.api_key' => 'fake-key']);
+        config(['services.deepseek.api_key' => 'fake-key']);
+
+        /*
+         * Misión producto-sin-anthropic (8/12/2026): este archivo medía el reintento por corte con un modelo SIN razonamiento
+         * (el de Anthropic al que caía la importación). Ahora el default es DeepSeek Pro; con el razonamiento apagado el
+         * reintento repite el mismo modelo con el doble de techo, que es lo que estos tests fijan. El reintento de Pro CON
+         * razonamiento (cambia a Flash) lo fijan tests/Import/ReintentoPorCorteConPlazoTest y ModelosIa/4.
+         */
+        config(['services.deepseek.thinking_profundo' => 'disabled']);
     }
 
     /**
@@ -123,7 +131,7 @@ class ReintentoPorCorteDeIaTest extends EmpresaTestCase
         Http::swap(new \Tests\Fakes\HttpFactorySinSalida(app('events')));
 
         Http::fake([
-            'api.anthropic.com/*' => Http::sequence()
+            'api.deepseek.com/*' => Http::sequence()
                 ->push($this->cuerpo($texto_1, $stop_1), 200)
                 ->push($this->cuerpo($texto_2, $stop_2), 200),
         ]);

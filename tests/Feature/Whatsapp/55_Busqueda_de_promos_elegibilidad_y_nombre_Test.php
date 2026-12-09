@@ -118,7 +118,6 @@ class Busqueda_de_promos_elegibilidad_y_nombre_Test extends TestCase
         parent::setUp();
 
         config([
-            'services.anthropic.api_key'       => null,
             'services.openai.api_key'          => 'clave-openai-de-prueba',
             'services.deepseek.api_key'        => 'clave-deepseek-de-prueba',
             'services.deepseek.model_agil'     => 'deepseek-flash-test',
