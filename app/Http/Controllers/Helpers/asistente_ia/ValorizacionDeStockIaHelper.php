@@ -195,6 +195,9 @@ class ValorizacionDeStockIaHelper
 
         $respuesta['con_stock_negativo'] = (int) $totales->negativos;
 
+        // Misión asistente-diario-20261209 (J1): «sin stock» con UNA sola definición (la del Excel) y su desglose.
+        $respuesta['sin_stock'] = self::desglose_sin_stock($preparado);
+
         if ($agrupar !== 'ninguna') {
 
             $grupos = self::grupos($preparado, $agrupar);
@@ -452,6 +455,12 @@ class ValorizacionDeStockIaHelper
 
             $respuesta['filtros_legibles'] = $preparado['legibles'];
 
+            // J1: si el recorte pedido habla de stock, la respuesta lleva el mismo desglose que valorizar_stock.
+            if (in_array('sin_stock', $preparado['solo'], true) || in_array('stock_negativo', $preparado['solo'], true)) {
+
+                $respuesta['sin_stock'] = self::desglose_sin_stock($preparado);
+            }
+
             if (!$ver_costo) {
 
                 $respuesta['sin_costos'] = 'Quien lo pidió no tiene permiso para ver costos: el Excel va sin costo ni valor a costo.';
@@ -459,6 +468,65 @@ class ValorizacionDeStockIaHelper
         }
 
         return $respuesta;
+    }
+
+    /**
+     * 🔴 Misión asistente-diario-20261209 (J1). «Sin stock» tiene UNA sola definición: stock vacío (NULL) o menor o igual a
+     * cero (la del Excel de «sin stock» y la de consultar_faltantes). El caso real (San Blas, 08/12): el asistente dijo «463 en
+     * cero» (`stock = 0`) y el Excel de sin stock trajo 599; la diferencia eran los negativos y los artículos con el stock sin
+     * cargar. Acá se cuentan las tres partes y el total, sobre los artículos activos y no borrados que cumplen los filtros
+     * (SIN ningún recorte de `solo`) y con el stock del depósito si se eligió uno (sin fila en el depósito = sin stock cargado).
+     *
+     * @param  array  $preparado  Lo que devuelve preparar().
+     * @return array{en_cero: int, negativos: int, sin_stock_cargado: int, total_sin_stock: int}
+     */
+    public static function desglose_sin_stock(array $preparado)
+    {
+        $stock = self::expresion_stock($preparado);
+
+        $fila = self::con_el_stock(clone $preparado['base_filtrada'], $preparado)
+            ->selectRaw(
+                'COALESCE(SUM(CASE WHEN ' . $stock . ' = 0 THEN 1 ELSE 0 END), 0) as en_cero,'
+                . ' COALESCE(SUM(CASE WHEN ' . $stock . ' < 0 THEN 1 ELSE 0 END), 0) as negativos,'
+                . ' COALESCE(SUM(CASE WHEN ' . $stock . ' IS NULL THEN 1 ELSE 0 END), 0) as sin_stock_cargado'
+            )
+            ->first();
+
+        $en_cero = (int) $fila->en_cero;
+        $negativos = (int) $fila->negativos;
+        $sin_cargar = (int) $fila->sin_stock_cargado;
+
+        return [
+            'en_cero'           => $en_cero,
+            'negativos'         => $negativos,
+            'sin_stock_cargado' => $sin_cargar,
+            'total_sin_stock'   => $en_cero + $negativos + $sin_cargar,
+        ];
+    }
+
+    /**
+     * El desglose de sin stock para `contar_articulos_por_filtro`: el de los MISMOS filtros menos los de stock (el desglose
+     * ya abre el stock en sus tres partes). Si algún filtro no se puede armar devuelve null y el conteo sale sin desglose.
+     *
+     * @param  int  $owner_id
+     * @param  array  $filtros  Los {campo, operador, valor} que pidió el modelo.
+     * @return array|null
+     */
+    public static function desglose_para_filtros($owner_id, array $filtros)
+    {
+        // Sin los filtros sobre el stock: se desglosa justamente el stock.
+        $sin_los_de_stock = array_values(array_filter($filtros, function ($filtro) {
+            return !is_array($filtro) || !isset($filtro['campo']) || mb_strtolower(trim((string) $filtro['campo'])) !== 'stock';
+        }));
+
+        $preparado = self::preparar((int) $owner_id, null, ['filtros' => $sin_los_de_stock]);
+
+        if (isset($preparado['ok']) && $preparado['ok'] === false) {
+
+            return null;
+        }
+
+        return self::desglose_sin_stock($preparado);
     }
 
     /**
