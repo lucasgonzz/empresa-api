@@ -1367,7 +1367,10 @@ class ActualizarBBDD {
                 if (!empty($article_cache['stock_global'])) {
                     // $this->log('Set stock global de '.$article_model->name);
                     $this->guardar_stock_movement_global($article_model, $article_cache['stock_global']);
-                } else {
+                }
+
+                // Puede venir además del global (stock_actual con el mínimo de una sucursal a vaciar): los dos van.
+                if (!empty($article_cache['stock_addresses'])) {
                     // $this->log('Act stock por direcciones de '.$article_model->name);
                     $this->guardar_stock_movement_addresses($article_model, $article_cache['stock_addresses']);
                 }
@@ -1418,7 +1421,10 @@ class ActualizarBBDD {
                     if (!is_null($amount) && (float)$amount != 0.0) {
                         $this->guardar_stock_movement_global($article, $amount, $target_stock);
                     }
-                } else {
+                }
+
+                // Puede venir además del global (stock_actual con el mínimo de una sucursal a vaciar): los dos van.
+                if (!empty($article_cache['stock_addresses'])) {
                     $this->log('Act stock por direcciones de '.$article->name);
                     $this->guardar_stock_movement_addresses($article, $article_cache['stock_addresses']);
                 }
@@ -2540,9 +2546,9 @@ class ActualizarBBDD {
                 // Claves posteriores pisan las anteriores (última fila gana)
                 $by_id[$id] = array_merge($by_id[$id], $row);
 
-                // Un NULL explícito de stock_min sin diff vuelve al valor original (NULL): el diff de una fila
-                // anterior (NULL → número) quedaría falso, así que se descarta.
-                if (array_key_exists('stock_min', $row) && is_null($row['stock_min']) && !array_key_exists('__diff__stock_min', $row)) {
+                // Un stock_min explícito sin diff (NULL o el valor original después de un blanco) vuelve al valor
+                // original: el diff de una fila anterior (NULL → número, o número → NULL) quedaría falso, así que se descarta.
+                if (array_key_exists('stock_min', $row) && !array_key_exists('__diff__stock_min', $row)) {
                     unset($by_id[$id]['__diff__stock_min']);
                 }
             }

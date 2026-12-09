@@ -298,6 +298,20 @@ class StockEnLote
     }
 
     /**
+     * Indica si, de las columnas del pivot que el pedido escribe, alguna lleva un valor (no NULL). Si no, crear la
+     * fila del par (artículo, depósito) sólo dejaría un pivote vacío.
+     *
+     * @param  array $pedido        Pedido de tipo 'deposito'.
+     * @param  bool  $escribir_min  Resultado de `columnas_de_pivot_a_escribir()`.
+     * @param  bool  $escribir_max
+     * @return bool
+     */
+    protected function escribe_algun_valor_en_el_pivot(array $pedido, $escribir_min, $escribir_max)
+    {
+        return ($escribir_min && !is_null($pedido['stock_min'])) || ($escribir_max && !is_null($pedido['stock_max']));
+    }
+
+    /**
      * Cantidad de pedidos acumulados y todavía no volcados.
      *
      * @return int
@@ -600,6 +614,11 @@ class StockEnLote
                         }
                         $pivots_min_max[$article_id][$address_id] = $previo;
                     }
+
+                } else if (!$this->escribe_algun_valor_en_el_pivot($pedido, $escribir_min, $escribir_max)) {
+
+                    // Vaciar un mínimo (blanco) en un depósito que el artículo no tiene: no hay nada que vaciar y
+                    // no tiene que nacer una fila vacía (amount, mínimo y máximo en NULL).
 
                 } else {
 
@@ -1420,7 +1439,7 @@ class StockEnLote
 
             if ($article->addresses()->where('address_id', $pedido['address_id'])->exists()) {
                 $article->addresses()->updateExistingPivot($pedido['address_id'], $columnas);
-            } else {
+            } else if ($this->escribe_algun_valor_en_el_pivot($pedido, $escribir_min, $escribir_max)) {
                 $article->addresses()->attach($pedido['address_id'], $columnas);
             }
         }
