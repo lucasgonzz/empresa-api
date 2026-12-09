@@ -36,9 +36,20 @@ class SetArticleStock  {
             CheckCartAmount::check_cart_amount($stock_movement, $article);
 
             // Vinculación de inventario: si este artículo es el origen de copias de otros negocios, les
-            // transmite su DISPONIBILIDAD (nunca cantidades). Nunca rompe el movimiento: una falla queda
-            // en el log y la reintenta el reconciliador horario (salvo un deadlock en transacción abierta).
-            app(InventoryLinkageAvailabilityHelper::class)->propagate_from_origin_safely($article);
+            // transmite su DISPONIBILIDAD (nunca cantidades). Sólo se propaga cuando el movimiento CAMBIA
+            // la disponibilidad del origen (antes y después están en lados distintos de "disponible",
+            // stock > 0 vs <= 0): si no cruza, no se ejecuta ninguna consulta nueva, así un negocio sin
+            // vínculos conserva la cantidad exacta de consultas por compra o venta. Las desincronizaciones
+            // previas y las carreras sin cruce las corrigen el reconciliador horario y el comando
+            // vinculacion:disponibilidad-de-copias. Un origen sin control de stock (NULL) no llega acá con
+            // NULL (check_global_stock lo normaliza a 0) y la regla del plan lo excluye de todos modos.
+            // Nunca rompe el movimiento: una falla queda en el log y la reintenta el reconciliador
+            // (salvo un deadlock en transacción abierta).
+            $stock_posterior = is_null($article->stock) ? 0 : (float) $article->stock;
+
+            if (($stock_anterior > 0) !== ($stock_posterior > 0)) {
+                app(InventoryLinkageAvailabilityHelper::class)->propagate_from_origin_safely($article);
+            }
 
         } 
     }
