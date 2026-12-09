@@ -6,7 +6,6 @@ use App\Http\Controllers\CommonLaravel\Helpers\StringHelper;
 use App\Http\Controllers\Helpers\AfipHelper;
 use App\Http\Controllers\Helpers\Afip\AfipImportesResolver;
 use App\Http\Controllers\Helpers\Afip\AfipSolicitarCaeHelper;
-use App\Http\Controllers\Helpers\Afip\FechaFiscalDeComprobanteHelper;
 use App\Http\Controllers\Helpers\Numbers;
 use App\Http\Controllers\Pdf\Afip\LibroIvaCompraPdf;
 use App\Http\Controllers\Pdf\Afip\LibroIvaVentaPdf;
@@ -69,9 +68,7 @@ class AfipController extends Controller
 
 
 
-            // Fecha fiscal del comprobante (misión iva-posicion-fiscal-pv): la de emisión y, si falta, la de
-            // creación. Es la misma con la que se eligió el período y la que usa la Posición Fiscal.
-            $fecha = Carbon::parse(FechaFiscalDeComprobanteHelper::de($ticket))->format('Ymd');
+            $fecha = Carbon::parse($ticket->created_at)->format('Ymd');
             $tipo_comprobante = str_pad($ticket->cbte_tipo, 3, '0', STR_PAD_LEFT);
             $punto_venta = str_pad($ticket->punto_venta, 5, '0', STR_PAD_LEFT);
             $nro_cbte = str_pad($ticket->cbte_numero, 20, '0', STR_PAD_LEFT);
@@ -260,10 +257,7 @@ class AfipController extends Controller
         // Ids de las ventas del duenio, borradas incluidas. Es una subconsulta: no se ejecuta aca.
         $ventas_del_duenio = Sale::withTrashed()->where('user_id', $user_id)->select('id');
 
-        // Período por fecha fiscal (emisión o, si falta, creación): ver FechaFiscalDeComprobanteHelper.
-        $consulta = FechaFiscalDeComprobanteHelper::aplicar_rango(AfipTicket::query(), $inicioCarbon, $finCarbon);
-
-        return $consulta
+        return AfipTicket::whereBetween('created_at', [$inicioCarbon, $finCarbon])
                             ->where(function ($q) use ($ventas_del_duenio) {
                                 // Factura de una venta del duenio.
                                 $q->whereIn('sale_id', $ventas_del_duenio)
@@ -273,7 +267,6 @@ class AfipController extends Controller
                                            ->whereIn('sale_nota_credito_id', $ventas_del_duenio);
                                   });
                             })
-                            ->orderByRaw(FechaFiscalDeComprobanteHelper::expresion_sql().' ASC')
                             ->orderBy('created_at', 'ASC')
                             ->get();
     }
@@ -473,8 +466,7 @@ class AfipController extends Controller
      */
     public function comprobantes_del_libro_iva_ventas($inicioCarbon, $finCarbon) {
 
-        // Período por fecha fiscal (emisión o, si falta, creación), igual que la Posición Fiscal y los TXT.
-        $afip_tickets = FechaFiscalDeComprobanteHelper::aplicar_rango(AfipTicket::query(), $inicioCarbon, $finCarbon)
+        $afip_tickets = AfipTicket::whereBetween('created_at', [$inicioCarbon, $finCarbon])
                                     ->whereNotNull('cae')
                                     ->where(function ($q) {
                                         $q->whereHas('sale', function ($sale_q) {
@@ -488,7 +480,6 @@ class AfipController extends Controller
                                         'sale_nota_credito.client.iva_condition',
                                         'nota_credito',
                                     ])
-                                    ->orderByRaw(FechaFiscalDeComprobanteHelper::expresion_sql().' ASC')
                                     ->orderBy('created_at', 'ASC')
                                     ->get();
 
@@ -542,7 +533,7 @@ class AfipController extends Controller
             $total = (float) $importes['total'] * $sign;
 
             $comprobante = [
-                'issued_at'         => FechaFiscalDeComprobanteHelper::de($afip_ticket),
+                'issued_at'         => $afip_ticket->created_at,
                 'created_at'        => $registrada_at,
                 'num_comprobante'   => $this->build_num_comprobante_afip($afip_ticket),
                 'cliente'           => StringHelper::short($client_name, 22),
