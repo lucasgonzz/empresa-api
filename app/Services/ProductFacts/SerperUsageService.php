@@ -3,6 +3,7 @@
 namespace App\Services\ProductFacts;
 
 use App\Models\SerperUsageEvent;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
@@ -37,6 +38,53 @@ class SerperUsageService
             ]);
         } catch (\Throwable $e) {
             Log::warning('No se pudo registrar una consulta de Serper.');
+        }
+    }
+
+    /**
+     * Cuántas consultas de Serper se le cobran a un dueño en un rango (misión serper-cobro-por-negocio, 9/12/2026).
+     *
+     * Regla única de «consulta cobrada», la misma que usa el admin para mostrarla:
+     *   SUM(CASE WHEN ok = 1 THEN COALESCE(credits, 1) ELSE 0 END)
+     *   - una llamada que falló (`ok = 0`) no se cobra: Serper tampoco la cobra;
+     *   - `/resolve` (`credits = 0`) vale 0;
+     *   - una búsqueda paga vale sus créditos (una consulta puede valer 2);
+     *   - una búsqueda ok sin créditos informados vale 1: nunca es gratis.
+     *
+     * El costo NO se guarda en las filas: se calcula al leer (consultas × precio), así un cambio de precio no obliga
+     * a recalcular nada.
+     *
+     * 🔴 NUNCA LANZA: si la tabla no está migrada o la base falla, devuelve 0.0 (el tope de gasto sigue midiendo los
+     * tokens) y deja un warning.
+     *
+     * @param  int  $owner_id  El dueño (`user_id` de los eventos).
+     * @param  \Carbon\Carbon  $desde  Inicio del rango, inclusive.
+     * @param  \Carbon\Carbon  $hasta  Fin del rango, inclusive.
+     * @return float  Consultas cobradas.
+     */
+    public static function consultas_cobradas($owner_id, Carbon $desde, Carbon $hasta)
+    {
+        try {
+
+            $owner_id = (int) $owner_id;
+
+            if ($owner_id <= 0) {
+
+                return 0.0;
+            }
+
+            $total = SerperUsageEvent::where('user_id', $owner_id)
+                ->whereBetween('occurred_at', [$desde, $hasta])
+                ->selectRaw('COALESCE(SUM(CASE WHEN ok = 1 THEN COALESCE(credits, 1) ELSE 0 END), 0) as consultas')
+                ->value('consultas');
+
+            return (float) $total;
+
+        } catch (\Throwable $e) {
+
+            Log::warning('No se pudieron contar las consultas cobradas de Serper.');
+
+            return 0.0;
         }
     }
 
