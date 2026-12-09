@@ -174,24 +174,25 @@ class StockMinimoUltimaFilaTest extends ImportTestCase
     }
 
     /**
-     * updated_props del artículo en el historial de la importación, fusionados lote a lote (null si no fue actualizado).
+     * updated_props de cada entrada del historial de la importación para el artículo, en orden (el historial guarda una
+     * fila por fila repetida del Excel; el rollback lee el `old` de cada una). Lista vacía si no fue actualizado.
+     *
+     * @return array
      */
-    protected function updated_props($import, $article_id)
+    protected function filas_del_historial($import, $article_id)
     {
-        $props = null;
+        $filas = [];
 
         foreach ($import->chunks()->orderBy('chunk_number')->get() as $chunk) {
-            $actualizado = $chunk->articulos_actualizados()->where('articles.id', $article_id)->first();
-            if (is_null($actualizado)) {
-                continue;
-            }
-            $decodificado = json_decode($actualizado->pivot->updated_props, true);
-            if (is_array($decodificado)) {
-                $props = is_null($props) ? $decodificado : array_merge($props, $decodificado);
+            $props = DB::table('article_actualizados_article_import_result')
+                ->where('article_import_result_id', $chunk->id)->where('article_id', $article_id)
+                ->orderBy('id')->pluck('updated_props')->all();
+            foreach ($props as $json) {
+                $filas[] = json_decode($json, true);
             }
         }
 
-        return $props;
+        return $filas;
     }
 
     /**
@@ -258,11 +259,13 @@ class StockMinimoUltimaFilaTest extends ImportTestCase
 
         $import = $this->importar_xlsx($flujo, $ruta, ['codigo_de_barras' => 1, 'stock_minimo' => 2]);
 
-        $props = $this->updated_props($import, $this->con_minimo->id);
-        $this->assertNotNull($props, 'El artículo cambió (5 → NULL): tiene que figurar como actualizado.');
-        $this->assertArrayHasKey('__diff__stock_min', $props);
-        $this->assertEquals(5, $props['__diff__stock_min']['old']);
-        $this->assertNull($props['__diff__stock_min']['new'], 'El rollback tiene que restaurar 5 desde un diff 5 → NULL, no 5 → 7.');
+        $filas = $this->filas_del_historial($import, $this->con_minimo->id);
+        $this->assertNotEmpty($filas, 'El artículo cambió (5 → NULL): tiene que figurar como actualizado.');
+        foreach ($filas as $props) {
+            $this->assertEquals(5, $props['__diff__stock_min']['old'], 'Todas las filas del historial parten del 5 original (el rollback restaura 5).');
+        }
+        $ultima = end($filas);
+        $this->assertNull($ultima['__diff__stock_min']['new'], 'La última fila del historial describe el estado final: 5 → NULL, no 5 → 7.');
     }
 
     /**
@@ -279,8 +282,11 @@ class StockMinimoUltimaFilaTest extends ImportTestCase
         $import = $this->importar_xlsx($flujo, $ruta, ['codigo_de_barras' => 1, 'stock_minimo' => 2]);
 
         $this->assertNull($this->minimo($this->sin_minimo));
-        $props = $this->updated_props($import, $this->sin_minimo->id);
-        $this->assertTrue(is_null($props) || !array_key_exists('__diff__stock_min', $props), 'No hay cambio neto de mínimo: no puede haber diff.');
+        $filas = $this->filas_del_historial($import, $this->sin_minimo->id);
+        $this->assertNotEmpty($filas);
+        $ultima = end($filas);
+        $this->assertArrayNotHasKey('__diff__stock_min', $ultima, 'El estado final es NULL, igual al original: la última fila no puede describir un cambio de mínimo.');
+        $this->assertNull($ultima['stock_min'], 'La última fila lleva el NULL explícito que pisa el número pendiente.');
     }
 
     /**
@@ -296,8 +302,7 @@ class StockMinimoUltimaFilaTest extends ImportTestCase
         $import = $this->importar_xlsx($flujo, $ruta, ['codigo_de_barras' => 1, 'stock_minimo' => 2]);
 
         $this->assertNull($this->minimo($this->sin_minimo));
-        $props = $this->updated_props($import, $this->sin_minimo->id);
-        $this->assertNull($props, 'Sin cambio real el artículo no tiene que figurar como actualizado.');
+        $this->assertSame([], $this->filas_del_historial($import, $this->sin_minimo->id), 'Sin cambio real el artículo no tiene que figurar como actualizado.');
     }
 
     /** @return array */

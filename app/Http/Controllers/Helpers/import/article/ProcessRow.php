@@ -30,7 +30,6 @@ use App\Models\Provider;
 use App\Models\SubCategory;
 use App\Models\UnidadMedida;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
@@ -2612,8 +2611,6 @@ class ProcessRow {
 
             // $cambios['variants_data'] = []; // 👈
 
-            $this->vaciar_minimo_general_si_corresponde($articulo_ya_creado, $cambios);
-
             $this->articulosParaActualizar[] = $cambios;
 
             // if (!empty($cambios) && $this->import_history_id && isset($articulo_ya_creado->id)) {
@@ -2628,29 +2625,45 @@ class ProcessRow {
     }
 
     /**
-     * Deja en blanco (NULL) el mínimo general (`articles.stock_min`) cuando get_modified_fields()
-     * lo pidió (celda vacía con la opción de blanco encendida: `$cambios['stock_min'] === null`).
+     * Indica si una fila anterior del MISMO lote dejó un mínimo con valor pendiente de escribir para este
+     * artículo (y, si se pasa `$address_id`, para esa sucursal). Mira la última entrada encolada del artículo
+     * que trae el dato, que es la que gana al consolidar en ActualizarBBDD («última fila gana»).
      *
-     * ActualizarBBDD arma su UPDATE en bloque descartando los valores null (así protege todas las
-     * columnas con celda vacía), por eso este NULL explícito no puede viajar por ahí: se escribe
-     * acá, una sola columna y un solo artículo, sin tocar updated_at. El diff `__diff__stock_min`
-     * queda en `$cambios` para el historial y el rollback.
+     * Sirve para que un blanco sobre un mínimo que ya era NULL pise el número pendiente de la fila anterior
+     * sin inventar un cambio cuando no hay nada pendiente: contra NULL no hay diferencia, pero ese número sí
+     * se iba a escribir.
      *
-     * @param  \App\Models\Article $articulo_ya_creado  Artículo que se está actualizando.
-     * @param  array               $cambios             Cambios de la fila (salida de get_modified_fields()).
-     * @return void
+     * @param  int      $article_id
+     * @param  int|null $address_id  null = mínimo general (`articles.stock_min`).
+     * @return bool
      */
-    protected function vaciar_minimo_general_si_corresponde($articulo_ya_creado, array $cambios)
+    protected function hay_minimo_pendiente_en_el_lote($article_id, $address_id = null)
     {
-        if (!array_key_exists('stock_min', $cambios) || !is_null($cambios['stock_min'])) {
-            return;
+        $pendiente = false;
+
+        foreach ($this->articulosParaActualizar as $entrada) {
+            if (!isset($entrada['id']) || (int) $entrada['id'] !== (int) $article_id) {
+                continue;
+            }
+
+            if (is_null($address_id)) {
+                if (array_key_exists('stock_min', $entrada)) {
+                    $pendiente = !is_null($entrada['stock_min']);
+                }
+                continue;
+            }
+
+            if (!isset($entrada['stock_addresses']) || !is_array($entrada['stock_addresses'])) {
+                continue;
+            }
+            foreach ($entrada['stock_addresses'] as $sa) {
+                if (isset($sa['address_id']) && (int) $sa['address_id'] === (int) $address_id) {
+                    $pendiente = !is_null($sa['stock_min']);
+                }
+            }
         }
 
-        DB::table('articles')->where('id', $articulo_ya_creado->id)->update(['stock_min' => null]);
-
-        // La copia en memoria (índice del import) queda al día para una fila repetida del mismo artículo.
-        $articulo_ya_creado->setAttribute('stock_min', null);
-        $articulo_ya_creado->syncOriginal();
+        return $pendiente;
     }
 
     /**
@@ -3433,7 +3446,14 @@ class ProcessRow {
             if (is_null($new) && $forzar_blanco && $key === 'stock_min') {
                 // Misión stock-minimo-alertas-e-import: el mínimo general vacío con la opción encendida queda
                 // en blanco (NULL), no en 0. Comparación estricta: un 0 existente también pasa a blanco.
-                if (is_null($existing->$key)) continue;
+                if (is_null($existing->$key)) {
+                    // Ya era NULL: no hay cambio, salvo que una fila anterior del lote deje un número pendiente.
+                    // Entonces viaja un NULL explícito, sin diff, para que la última fila gane al consolidar.
+                    if (!empty($existing->id) && $this->hay_minimo_pendiente_en_el_lote($existing->id)) {
+                        $modified[$key] = null;
+                    }
+                    continue;
+                }
 
                 $modified[$key] = null;
                 $modified["__diff__{$key}"] = [
@@ -5787,8 +5807,13 @@ class ProcessRow {
             // $this->log('min: '.$diff_min);
             // $this->log('max: '.$diff_max);
 
+            // Mínimo vacío sobre uno que ya era NULL, pero una fila anterior del lote dejó un número pendiente:
+            // se emite el pedido (sin diff) para que la última fila gane. Sin nada pendiente no hay cambio.
+            $pisa_pendiente = $limpiar_min && is_null($old_min) && $article && !empty($article->id)
+                && $this->hay_minimo_pendiente_en_el_lote($article->id, $address_id);
+
             // Si no hay cambios, continuar
-            if (!$diff_amount && !$diff_min && !$diff_max) {
+            if (!$diff_amount && !$diff_min && !$diff_max && !$pisa_pendiente) {
                 continue;
             }
 
