@@ -61,6 +61,8 @@ class User extends Authenticatable
         // Opción del negocio: línea informativa del descuento por medio de pago en el ticket de venta.
         'sale_ticket_show_payment_discount' => 'boolean',
         'cuenta_corriente_como_medio_de_pago' => 'boolean',
+        // Id del artículo cuyos precios escritos en Personalizado reciben el descuento del medio de pago (null = apagada).
+        'custom_price_payment_discount_article_id' => 'integer',
         // Bloqueo administrativo del sistema y marcas de cobro de la mensualidad (misión cobranza-sincronia-y-bloqueo).
         // Las tres marcas `mensualidad_tiene_*` NO llevan cast a propósito: son nullable (null = el admin todavía no
         // decidió, se cobra por conteo vivo) y el cast `boolean` convertiría null en false. Las lee MensualidadHelper.
@@ -206,7 +208,17 @@ class User extends Authenticatable
     }
 
     function scopeWithAll($query) {
-        $query->with('afip_information.iva_condition', 'permissions', 'plan', 'addresses', 'extencions', 'addresses', 'configuration', 'online_configuration', 'owner', 'inputs_size');
+        $query->with('afip_information.iva_condition', 'permissions', 'plan', 'addresses', 'extencions', 'addresses', 'configuration', 'online_configuration', 'owner', 'inputs_size', 'custom_price_payment_discount_article');
+    }
+
+    /**
+     * Artículo elegido por el dueño para que sus precios escritos en Personalizado reciban el descuento
+     * del medio de pago (opción por negocio; null = apagada). Sirve para mostrar el nombre en el buscador.
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\BelongsTo
+     */
+    public function custom_price_payment_discount_article() {
+        return $this->belongsTo(Article::class, 'custom_price_payment_discount_article_id');
     }
 
     /**

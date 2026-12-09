@@ -12,6 +12,28 @@ use Illuminate\Support\Facades\Log;
 
 class UserHelper {
 
+    /**
+     * Valida el artículo que el dueño elige para que sus precios escritos en Personalizado reciban el
+     * descuento del medio de pago (`users.custom_price_payment_discount_article_id`).
+     *
+     * @param User $owner Dueño del negocio que guarda la opción.
+     * @param mixed $article_id Valor recibido: vacío, 0 o null apagan la opción.
+     * @return int|null|false null si se apaga, el id si el artículo es del negocio, false si es de otro negocio o no existe.
+     */
+    static function articulo_para_descuento_de_pago_en_personalizado($owner, $article_id) {
+        // Vacío, 0 o null: la opción queda apagada.
+        if ($article_id === null || $article_id === '' || (int) $article_id === 0) {
+            return null;
+        }
+
+        // El artículo debe pertenecer al negocio (articles.user_id = dueño).
+        $article = \App\Models\Article::where('id', (int) $article_id)
+                                        ->where('user_id', $owner->id)
+                                        ->first();
+
+        return $article ? (int) $article->id : false;
+    }
+
     static function user($from_owner = true) {
         if (session()->has('auth_user')) {
             return $from_owner ? session('owner') : session('auth_user');
