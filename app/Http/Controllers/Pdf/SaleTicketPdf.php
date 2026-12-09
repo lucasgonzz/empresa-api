@@ -740,15 +740,6 @@ class SaleTicketPdf extends fpdf {
 	}
 
 	/**
-	 * Los puntos que el cliente sumo con esta compra y los que tiene acumulados.
-	 *
-	 * Va DESPUES de la banda del total: es informacion para el cliente, no un renglon de la
-	 * cuenta. El texto lo decide PuntosComprobanteHelper, que es el que sabe que en una venta
-	 * de cuenta corriente todavia impaga los puntos no existen y no se pueden prometer.
-	 *
-	 * @return void
-	 */
-	/**
 	 * Línea informativa con el descuento automático por medio de pago ("Incluye descuento por pago en
 	 * Efectivo (5%): $5,00"), debajo del TOTAL. Sólo se imprime si el negocio activó la opción. No
 	 * resta nada: el descuento ya está adentro del total.
@@ -783,6 +774,15 @@ class SaleTicketPdf extends fpdf {
 		return DescuentoAutomaticoDelTicketHelper::textos($this->sale, $this->user);
 	}
 
+	/**
+	 * Los puntos que el cliente sumo con esta compra y los que tiene acumulados.
+	 *
+	 * Va DESPUES de la banda del total: es informacion para el cliente, no un renglon de la
+	 * cuenta. El texto lo decide PuntosComprobanteHelper, que es el que sabe que en una venta
+	 * de cuenta corriente todavia impaga los puntos no existen y no se pueden prometer.
+	 *
+	 * @return void
+	 */
 	function puntos_del_cliente() {
 
 		$renglones = $this->get_puntos_renglones();
