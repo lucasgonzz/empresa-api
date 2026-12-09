@@ -246,6 +246,8 @@ class ErrorHandler
             'are required for category'           => 'son obligatorios para la categoría',
             'User has not mode me1'               => 'El usuario no tiene habilitado el modo Mercado Envíos 1',
             'ME2 adoption is mandatory for the user' => 'Mercado Libre exige que la cuenta use Mercado Envíos',
+            // Envío gratis obligatorio: ML lo agrega solo y exige Mercado Envíos activo en la cuenta
+            'Mandatory free shipping added'       => 'Mercado Libre agregó envío gratis obligatorio a la publicación y tu cuenta no tiene Mercado Envíos activado: activalo desde tu cuenta de Mercado Libre para poder publicar',
             'The field family name is invalid'    => 'Mercado Libre no aceptó el nombre de la publicación',
             'Free shipping costs exceeds sale'    => 'El costo de envío gratis supera el precio de venta',
             'Validation error'                    => 'Error de validación',

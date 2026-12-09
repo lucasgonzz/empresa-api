@@ -132,6 +132,62 @@ class ExtencionEmpresaDescriptionSeeder extends Seeder
     {
         return [
             [
+                // Misión importaciones-despachos (d3): la descripción vive en el seeder standalone.
+                'slug'        => 'importaciones',
+                'modulo'      => 'Compras y proveedores',
+                'en_desuso'   => false,
+                'description' => ExtencionImportacionesSeeder::DESCRIPCION,
+            ],
+            [
+                // Misión api-datos-tableros (f2): la descripción vive en el seeder standalone.
+                'slug'        => 'api_datos',
+                'modulo'      => 'Tienda e integraciones',
+                'en_desuso'   => false,
+                'description' => ExtencionApiDatosSeeder::DESCRIPCION,
+            ],
+            [
+                // Misión centros-de-costo (d1): la descripción vive en el seeder standalone.
+                'slug'        => 'centros_de_costo',
+                'modulo'      => 'Contabilidad',
+                'en_desuso'   => false,
+                'description' => ExtencionCentrosDeCostoSeeder::DESCRIPCION,
+            ],
+            [
+                // Misión aviso-precio-compras (f1): la descripción vive en el seeder standalone.
+                'slug'        => 'aviso_precio_compras',
+                'modulo'      => 'Compras y proveedores',
+                'en_desuso'   => false,
+                'description' => ExtencionAvisoPrecioComprasSeeder::DESCRIPCION,
+            ],
+            [
+                // Misión fce-mipyme: la descripción vive en el seeder standalone.
+                'slug'        => 'fce_mipyme',
+                'modulo'      => 'Ventas y comprobantes',
+                'en_desuso'   => false,
+                'description' => ExtencionFceMipymeSeeder::DESCRIPCION,
+            ],
+            [
+                // Misión bienes-de-uso (d2): la descripción vive en el seeder standalone.
+                'slug'        => 'bienes_de_uso',
+                'modulo'      => 'Contabilidad',
+                'en_desuso'   => false,
+                'description' => ExtencionBienesDeUsoSeeder::DESCRIPCION,
+            ],
+            [
+                // Misión unidades-de-negocio (c1): la descripción vive en el seeder standalone.
+                'slug'        => 'multiempresa',
+                'modulo'      => 'General',
+                'en_desuso'   => false,
+                'description' => ExtencionMultiempresaSeeder::DESCRIPCION,
+            ],
+            [
+                // Misión remitos-entregas (a3a): la descripción vive en el seeder standalone.
+                'slug'        => 'remitos_entregas',
+                'modulo'      => 'Ventas y comprobantes',
+                'en_desuso'   => false,
+                'description' => ExtencionRemitosEntregasSeeder::DESCRIPCION,
+            ],
+            [
                 // Misión formulas-produccion-lotes (a2a): la descripción vive en el seeder standalone.
                 'slug'        => 'formulas_produccion',
                 'modulo'      => 'Produccion y depositos',

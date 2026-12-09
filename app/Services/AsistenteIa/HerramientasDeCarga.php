@@ -7,6 +7,7 @@ use App\Http\Controllers\Helpers\asistente_ia\AltaDeArticuloConFotoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\CambioDeProveedorDeCompraIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ConfianzaDelAgenteIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ConfirmacionPorTextoIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\RenglonesResueltosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ConsultasDeCargaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ContextoDeCargaIa;
 use App\Http\Controllers\Helpers\asistente_ia\EntradaDeCargaIa;
@@ -32,6 +33,7 @@ use App\Http\Controllers\Helpers\asistente_ia\PropuestaImagenesCategoriasIaHelpe
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaOfertaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaPagoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaPermisoEmpleadoIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\EdicionDePresupuestoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaPresupuestoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaPromocionWhatsappIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaRecordatoriosCobroIaHelper;
@@ -368,7 +370,7 @@ class HerramientasDeCarga
             ],
             [
                 'name'         => 'consultar_proveedores',
-                'description'  => 'Busca proveedores del negocio por nombre, con su teléfono y las cuentas corrientes que muestra la pantalla (saldo positivo = el negocio le debe). Devuelve el id que pide proponer_pago con tipo proveedor. Si hay dos parecidos, preguntá cuál.',
+                'description'  => 'Busca proveedores del negocio por nombre, con su teléfono y las cuentas corrientes que muestra la pantalla (saldo positivo = el negocio le debe). Devuelve el id que pide proponer_pago con tipo proveedor. Si hay dos parecidos, preguntá cuál. Para saber si un proveedor existe, buscalo por su nombre. Si la respuesta trae hay_mas o parecidos, la lista NO es completa: nunca digas "solo están…".',
                 'input_schema' => [
                     'type'       => 'object',
                     'properties' => [
@@ -810,7 +812,7 @@ class HerramientasDeCarga
             [
                 // Los topes salen de las constantes del helper (una sola fuente de verdad con el techo del motor), no de un número escrito acá.
                 'name'         => 'proponer_actualizacion_masiva',
-                'description'  => 'Arma la tarjeta de una actualización masiva de artículos —un cambio sobre TODOS los artículos que cumplen un filtro— para que la persona la confirme: NO aplica nada. Antes llamá a contar_articulos_por_filtro y explicale a la persona en una línea cuántos artículos alcanza y qué va a cambiar. SIEMPRE queda tarjeta, aunque la confianza esté en "resuelto": nunca se aplica sola. Cuando la persona confirma, corre en segundo plano, recalcula el precio final de cada artículo y queda en el historial de actualizaciones masivas (se puede revertir desde ahí): nunca digas que ya se aplicó. Necesita al menos un filtro (no se actualiza el catálogo entero sin filtrar) y alcanza hasta ' . number_format(PropuestaActualizacionMasivaIaHelper::TOPE, 0, ',', '.') . ' artículos. Para TODOS los artículos de un proveedor es UNA sola tarjeta con el filtro proveedor: nunca armes una edición por artículo ni varias tarjetas para el mismo filtro. Si pasa del tope, la respuesta te dice cómo dividirlo. Proveedor, categoría, subcategoría, marca, IVA y unidad de medida van por su NOMBRE (con el módulo Vinoteca también bodega y cepa: "vinculá todos los de tal bodega a tal proveedor" es filtro bodega igual <la bodega> y cambio proveedor asignar <el proveedor>). "Subí/bajá el precio X %" es precio_final (mueve el precio que se cobra: en los artículos de precio manual sube ese precio, donde el margen no mueve el precio —listas de precio, proveedor con costo de lista + IVA— sube el costo, y en el resto ajusta el margen) y va solo, en una tarjeta aparte de cualquier otro cambio. precio_manual es solo cuando la persona habla del precio cargado a mano (si ninguno de los alcanzados lo usa, subir o bajar se convierte solo en precio_final). "Poneles stock mínimo 10" es stock_minimo con setear 10 (y stock_maximo, el máximo); si el negocio reparte el stock entre sucursales, mandá también sucursal (el nombre, o "todas"), y si la respuesta pide la sucursal, preguntala. 🔴 NUNCA ofrezcas setear stock en lugar del mínimo: stock es la mercadería que hay y cambiarlo carga un ingreso o un egreso real. Si la persona dice el mínimo con una unidad ("stock mínimo 10 kilos" en artículos que se venden por kilo), aplicá 10 sin preguntar si son unidades o kilos: el mínimo está en la misma unidad en que se lleva el stock del artículo. Código de proveedor de muchos artículos (sacarles el cero de adelante, sacar o agregar un prefijo; alcanza hasta ' . number_format(PropuestaActualizacionMasivaIaHelper::TOPE_CODIGO_DE_PROVEEDOR, 0, ',', '.') . ' por vez): campo codigo_de_proveedor con un filtro por proveedor igual a uno, solo en su tarjeta; el sistema calcula cada código y te devuelve la lista en `codigos`: NUNCA recortes vos los códigos ni armes una edición por artículo para esto. "Sacale el cero de adelante" es quitar_ceros_a_la_izquierda. Si la respuesta trae "excluidos", son los que no se cambian por quedar repetidos o vacíos: contáselos. Si la respuesta trae "avisos", contáselos a la persona. Si la respuesta trae "faltan", preguntá eso (si trae opciones y una es evidente —"kilos" es "Kilo"—, usala sin preguntar); si trae "error", contá ese motivo tal cual.',
+                'description'  => 'Arma la tarjeta de una actualización masiva de artículos —un cambio sobre TODOS los artículos que cumplen un filtro— para que la persona la confirme: NO aplica nada. Antes llamá a contar_articulos_por_filtro y explicale a la persona en una línea cuántos artículos alcanza y qué va a cambiar. SIEMPRE queda tarjeta, aunque la confianza esté en "resuelto": nunca se aplica sola. Cuando la persona confirma, corre en segundo plano, recalcula el precio final de cada artículo y queda en el historial de actualizaciones masivas (se puede revertir desde ahí): nunca digas que ya se aplicó. Necesita al menos un filtro (no se actualiza el catálogo entero sin filtrar) y alcanza hasta ' . number_format(PropuestaActualizacionMasivaIaHelper::TOPE, 0, ',', '.') . ' artículos. Para TODOS los artículos de un proveedor es UNA sola tarjeta con el filtro proveedor: nunca armes una edición por artículo ni varias tarjetas para el mismo filtro. El mismo cambio para varias marcas, proveedores o rubros va en UNA tarjeta con uno_de (los nombres separados por coma), nunca una por cada uno. El sistema procesa pocas actualizaciones masivas a la vez: no propongas más de una tarjeta de masiva en el mismo mensaje; si hay que hacer otra distinta, proponela cuando la persona confirme la primera. Si pasa del tope, la respuesta te dice cómo dividirlo. Proveedor, categoría, subcategoría, marca, IVA y unidad de medida van por su NOMBRE (con el módulo Vinoteca también bodega y cepa: "vinculá todos los de tal bodega a tal proveedor" es filtro bodega igual <la bodega> y cambio proveedor asignar <el proveedor>). "Subí/bajá el precio X %" es precio_final (mueve el precio que se cobra: en los artículos de precio manual sube ese precio, donde el margen no mueve el precio —listas de precio, proveedor con costo de lista + IVA— sube el costo, y en el resto ajusta el margen) y va solo, en una tarjeta aparte de cualquier otro cambio. precio_manual es solo cuando la persona habla del precio cargado a mano (si ninguno de los alcanzados lo usa, subir o bajar se convierte solo en precio_final). "Poneles stock mínimo 10" es stock_minimo con setear 10 (y stock_maximo, el máximo); si el negocio reparte el stock entre sucursales, mandá también sucursal (el nombre, o "todas"), y si la respuesta pide la sucursal, preguntala. 🔴 NUNCA ofrezcas setear stock en lugar del mínimo: stock es la mercadería que hay y cambiarlo carga un ingreso o un egreso real. Si la persona dice el mínimo con una unidad ("stock mínimo 10 kilos" en artículos que se venden por kilo), aplicá 10 sin preguntar si son unidades o kilos: el mínimo está en la misma unidad en que se lleva el stock del artículo. Código de proveedor de muchos artículos (sacarles el cero de adelante, sacar o agregar un prefijo; alcanza hasta ' . number_format(PropuestaActualizacionMasivaIaHelper::TOPE_CODIGO_DE_PROVEEDOR, 0, ',', '.') . ' por vez): campo codigo_de_proveedor con un filtro por proveedor igual a uno, solo en su tarjeta; el sistema calcula cada código y te devuelve la lista en `codigos`: NUNCA recortes vos los códigos ni armes una edición por artículo para esto. "Sacale el cero de adelante" es quitar_ceros_a_la_izquierda. Si la respuesta trae "excluidos", son los que no se cambian por quedar repetidos o vacíos: contáselos. Si la respuesta trae "avisos", contáselos a la persona. Si la respuesta trae "faltan", preguntá eso (si trae opciones y una es evidente —"kilos" es "Kilo"—, usala sin preguntar); si trae "error", contá ese motivo tal cual.',
                 'input_schema' => [
                     'type'       => 'object',
                     'properties' => [
@@ -838,8 +840,8 @@ class HerramientasDeCarga
                                     ],
                                     'operacion' => [
                                         'type'        => 'string',
-                                        'enum'        => ['setear', 'subir_porcentaje', 'bajar_porcentaje', 'asignar', 'activar', 'desactivar', 'quitar_ceros_a_la_izquierda', 'quitar_prefijo', 'agregar_prefijo'],
-                                        'description' => 'precio_final: solo subir_porcentaje o bajar_porcentaje, con el porcentaje en valor (el precio final se calcula, no se setea). Numéricos (margen_de_ganancia, precio_manual, costo, stock, precio_promocional, margen_de_ganancia_blanco): setear un valor, o subir_porcentaje / bajar_porcentaje con el porcentaje en valor. Proveedor, categoría, subcategoría, marca, IVA y unidad de medida: asignar, con el NOMBRE en valor (el IVA por su porcentaje: "21"). Los de sí/no (en_tienda, destacado, en_oferta, precio_pausado, es_insumo, aplica_margen_del_proveedor, aplicar_iva, costo_en_dolares, disponible_tienda_nube): activar o desactivar, sin valor. stock_minimo y stock_maximo: solo setear, con un entero. bodega y cepa (solo con el módulo Vinoteca): asignar, con el NOMBRE en valor. codigo_de_proveedor: quitar_ceros_a_la_izquierda (sin valor), quitar_prefijo o agregar_prefijo (con el prefijo literal en valor).',
+                                        'enum'        => ['setear', 'subir_porcentaje', 'bajar_porcentaje', 'asignar', 'quitar', 'activar', 'desactivar', 'quitar_ceros_a_la_izquierda', 'quitar_prefijo', 'agregar_prefijo'],
+                                        'description' => 'precio_final: solo subir_porcentaje o bajar_porcentaje, con el porcentaje en valor (el precio final se calcula, no se setea). Numéricos (margen_de_ganancia, precio_manual, costo, stock, precio_promocional, margen_de_ganancia_blanco): setear un valor, o subir_porcentaje / bajar_porcentaje con el porcentaje en valor. Proveedor, categoría, subcategoría, marca, IVA y unidad de medida: asignar, con el NOMBRE en valor (el IVA por su porcentaje: "21"); el proveedor además admite quitar, sin valor, para dejar los artículos sin proveedor. precio_manual además admite quitar, sin valor, para sacarles el precio manual y que el precio vuelva a calcularse con costo y margen. Los de sí/no (en_tienda, destacado, en_oferta, precio_pausado, es_insumo, aplica_margen_del_proveedor, aplicar_iva, costo_en_dolares, disponible_tienda_nube): activar o desactivar, sin valor. stock_minimo y stock_maximo: solo setear, con un entero. bodega y cepa (solo con el módulo Vinoteca): asignar, con el NOMBRE en valor. codigo_de_proveedor: quitar_ceros_a_la_izquierda (sin valor), quitar_prefijo o agregar_prefijo (con el prefijo literal en valor).',
                                     ],
                                     'valor'     => [
                                         'type'        => ['number', 'string'],
@@ -1068,7 +1070,7 @@ class HerramientasDeCarga
             ],
             [
                 'name'         => 'proponer_edicion',
-                'description'  => 'Arma la tarjeta para CAMBIAR campos de un registro existente de una entidad de que_puedo_cargar, para que la persona la confirme (con la confianza en "directo" se cambia en el acto y te devuelve el resultado). Primero se ubica el registro por su nombre (o por el id si otra herramienta lo devolvió; las ventas y los gastos, por su número): si hay varios que encajan, la respuesta trae "faltan" con las opciones y preguntás cuál. Mandá en `cambios` SOLO lo que cambia; la tarjeta muestra cada campo como "antes → después". El margen de un artículo en un negocio con listas de precio va por lista, en margenes_por_lista, no en `cambios`; la tarjeta muestra el precio de cada lista hoy → el que queda, y si la respuesta trae "aviso" (una lista con precio fijo que pasa a calcularse, o un precio que baja), decíselo a la persona ANTES de que confirme: el sistema no guarda margen y precio fijo a la vez en la misma lista, así que para conservar un precio fijo no se le cambia el margen a esa lista. Si nada cambia, la respuesta lo dice. NUNCA se aplica sola, ni con la confianza en "resuelto". Para tareas está proponer_cambios_en_tarea; para el resto de lo que se edita desde ABM, Clientes, Proveedores, Artículos y Gastos, esta. Si la respuesta trae "faltan", preguntá eso; si trae "error", contá ese motivo tal cual. Si cambia el CUIT de un cliente o proveedor y la persona no dijo la razón social, la tarjeta avisa que la razón social y la condición de IVA quedan como estaban: preguntale la razón social de ese CUIT (no la inventes ni la consultes vos) o sugerile completarla con el botón de AFIP de la pantalla de Clientes. Lo cosmético que pide la persona (todo en mayúsculas, minúsculas, una abreviatura) se respeta tal cual: no inventes restricciones de ARCA para negarte.',
+                'description'  => 'Arma la tarjeta para CAMBIAR campos de un registro existente de una entidad de que_puedo_cargar, para que la persona la confirme (con la confianza en "directo" se cambia en el acto y te devuelve el resultado). Primero se ubica el registro por su nombre (o por el id si otra herramienta lo devolvió; las ventas y los gastos, por su número): si hay varios que encajan, la respuesta trae "faltan" con las opciones y preguntás cuál. Mandá en `cambios` SOLO lo que cambia; la tarjeta muestra cada campo como "antes → después". El margen de un artículo en un negocio con listas de precio va por lista, en margenes_por_lista, no en `cambios`; la tarjeta muestra el precio de cada lista hoy → el que queda, y si la respuesta trae "aviso" (una lista con precio fijo que pasa a calcularse, o un precio que baja), decíselo a la persona ANTES de que confirme: el sistema no guarda margen y precio fijo a la vez en la misma lista, así que para conservar un precio fijo no se le cambia el margen a esa lista. Si nada cambia, la respuesta lo dice. NUNCA se aplica sola, ni con la confianza en "resuelto". Para tareas está proponer_cambios_en_tarea; para el resto de lo que se edita desde ABM, Clientes, Proveedores, Artículos y Gastos, esta. Si la respuesta trae "faltan", preguntá eso; si trae "error", contá ese motivo tal cual. Si cambia el CUIT de un cliente o proveedor y la persona no dijo la razón social, la tarjeta avisa que la razón social y la condición de IVA quedan como estaban: preguntale la razón social de ese CUIT (no la inventes ni la consultes vos) o sugerile completarla con el botón de AFIP de la pantalla de Clientes. Lo cosmético que pide la persona (todo en mayúsculas, minúsculas, una abreviatura) se respeta tal cual: no inventes restricciones de ARCA para negarte. 🔴 En un artículo que se vende por caja (presentación, en una vinoteca) el costo es POR UNIDAD (por botella): si la persona da el costo de la caja (o venían hablando de la caja), dividilo por la presentación; si es ambiguo, preguntá en una línea. La tarjeta trae el precio que queda la caja y el aviso si el número parece el de la caja: contáselo. El margen sale de la herramienta, no lo calcules dividiendo precios.',
                 'input_schema' => [
                     'type'       => 'object',
                     'properties' => [
@@ -1188,7 +1190,11 @@ class HerramientasDeCarga
                         ],
                         'descuento_porcentaje' => [
                             'type'        => 'number',
-                            'description' => 'Descuento sobre el total, en porcentaje (0 a 100).',
+                            'description' => 'Descuento sobre el total, en porcentaje (mayor a 0 y menor a 100), con el decimal que dijo la persona. Si hay un descuento cargado con ese porcentaje se usa ese; si no, se aplica como «Descuento acordado» (necesita el permiso de aplicar descuentos). No lo uses junto con total_final.',
+                        ],
+                        'total_final'          => [
+                            'type'        => 'number',
+                            'description' => 'El TOTAL de la venta que acordó la persona con el cliente ("dejalo en 639.000", "hacele 500 mil redondo"): el sistema calcula el descuento que lleva el total a ese número y lo aplica como «Descuento acordado», sin tocar los precios. Tiene que ser mayor a 0 y menor al total de la venta; necesita el permiso de aplicar descuentos. Uno u otro: no lo mandes junto con descuento_porcentaje.',
                         ],
                         'observaciones'        => [
                             'type' => 'string',
@@ -1364,7 +1370,7 @@ class HerramientasDeCarga
             ],
             [
                 'name'         => 'proponer_presupuesto',
-                'description'  => 'Arma la tarjeta de un PRESUPUESTO por el mismo camino que el "guardar como presupuesto" de la pantalla de Vender: NO vende nada y NO descuenta stock. Cada artículo va por su nombre o código (o por su id si otra herramienta lo devolvió) con su cantidad; el precio sale de la lista de precios del cliente (o de la que pidan), salvo que la persona dicte otro. 🔴 El cliente es obligatorio: un presupuesto es para alguien, y de ahí sale la lista de precios. Un presupuesto no toca stock, ni caja, ni cuenta corriente: eso pasa recién cuando la persona lo confirma desde la pantalla de Presupuestos, y eso NO lo hacés vos. Después de crearlo podés pasar el link del PDF con consultar_link_de_pdf. 🔴 Un presupuesto ya creado NO se corrige con esta herramienta: llamarla de nuevo crea uno NUEVO con otro número y el anterior sigue existiendo; si la respuesta trae presupuesto_anterior, decíselo así a la persona (nunca "corregí el N° X") y ofrecé borrar el anterior con proponer_borrado_por_pantalla (ruta api/budget/{budget}, parametros {"numero": N}). Si la respuesta trae "faltan", preguntá eso; si trae "error", contá ese motivo tal cual.',
+                'description'  => 'Arma la tarjeta de un PRESUPUESTO por el mismo camino que el "guardar como presupuesto" de la pantalla de Vender: NO vende nada y NO descuenta stock. Cada artículo va por su nombre o código (o por su id si otra herramienta lo devolvió) con su cantidad; el precio sale de la lista de precios del cliente (o de la que pidan), salvo que la persona dicte otro. 🔴 El cliente es obligatorio: un presupuesto es para alguien, y de ahí sale la lista de precios. Un presupuesto no toca stock, ni caja, ni cuenta corriente: eso pasa recién cuando la persona lo confirma desde la pantalla de Presupuestos, y eso NO lo hacés vos. Después de crearlo podés pasar el link del PDF con consultar_link_de_pdf. 🔴 Un presupuesto ya creado NO se corrige con esta herramienta: llamarla de nuevo crea uno NUEVO con otro número y el anterior sigue existiendo; si la respuesta trae presupuesto_anterior, decíselo así a la persona (nunca "corregí el N° X") y ofrecé borrar el anterior con proponer_borrado_por_pantalla (ruta api/budget/{budget}, parametros {"numero": N}). Para cambiar la bonificación, las cantidades o las observaciones de un presupuesto sin confirmar, usá proponer_cambios_en_presupuesto en vez de crear otro. Si la respuesta trae "faltan", preguntá eso; si trae "error", contá ese motivo tal cual. Si un renglón ya lo eligió la persona por nombre o ya está en "ya_resueltos" de una respuesta anterior (también te lo muestra el historial), mandalo con su articulo_id: nunca lo vuelvas a mandar por nombre.',
                 'input_schema' => [
                     'type'       => 'object',
                     'properties' => [
@@ -1785,13 +1791,18 @@ class HerramientasDeCarga
              */
             [
                 'name'         => 'pedir_ayuda_a_soporte',
-                'description'  => 'Le deja un pedido al equipo de SOPORTE DE COMERCIOCITY (Lucas y el equipo que atiende el sistema) en el chat de soporte del negocio, el mismo de Ayuda del sistema, junto con las últimas vueltas de esta conversación. Usala solo cuando la persona te lo pide o acepta que lo hagas: "pedile a Lucas que vea esto", "avisale a soporte", "que lo revisen los de ComercioCity", o cuando algo no lo podés resolver vos (conectar el WhatsApp con los clientes, cargar la dirección de la tienda, un error del sistema, activar un módulo) y la persona te dice que sí cuando se lo ofrecés. No es escribirle a un tercero: es el canal del propio negocio con ComercioCity. El `detalle` lo redactás VOS, en una o dos oraciones: qué necesita y qué ya probaron. No deja tarjeta: sale en el acto. Tope: 3 por día por persona. Después decí en una oración que quedó pedido y que soporte le contesta por ese chat; no prometas tiempos ni que ya está resuelto. 🔴 Nunca digas que no podés hablar con Lucas o con soporte: con esta herramienta podés. Si la respuesta trae "error", contá ese motivo tal cual.',
+                'description'  => 'Le deja un pedido al equipo de SOPORTE DE COMERCIOCITY (Lucas y el equipo que atiende el sistema) en el chat de soporte del negocio, el mismo de Ayuda del sistema, junto con las últimas vueltas de esta conversación. Usala solo cuando la persona te lo pide o acepta que lo hagas: "pedile a Lucas que vea esto", "avisale a soporte", "que lo revisen los de ComercioCity", o cuando algo no lo podés resolver vos (conectar el WhatsApp con los clientes, cargar la dirección de la tienda, un error del sistema, activar un módulo) y la persona te dice que sí cuando se lo ofrecés. No es escribirle a un tercero: es el canal del propio negocio con ComercioCity. El `detalle` lo redactás VOS, en una o dos oraciones: qué necesita y qué ya probaron. No deja tarjeta: sale en el acto. Tope: 3 por día por persona. Después decí en una oración que quedó pedido y que soporte le contesta por ese chat; no prometas tiempos ni que ya está resuelto. Si la persona pide que le avisen cuando esté, mandá avisar_cuando_este_resuelto: true (también si ya dejaste el pedido en esta charla: va como pedido nuevo con ese aviso). Decí que soporte le contesta por el chat de Ayuda del sistema; nunca prometas otro canal (WhatsApp, mail). 🔴 Nunca digas que no podés hablar con Lucas o con soporte: con esta herramienta podés. Si la respuesta trae "error", contá ese motivo tal cual.',
                 'input_schema' => [
                     'type'       => 'object',
                     'properties' => [
                         'detalle' => [
                             'type'        => 'string',
                             'description' => 'Qué necesita la persona que vea soporte, redactado por vos en una o dos oraciones (hasta 2000 caracteres). Ejemplo: "Pablo quiere mandar promos por WhatsApp y el sistema dice que el negocio no tiene conectado el WhatsApp con los clientes; él cree que ya lo cargó."',
+                        ],
+                        // Misión asistente-diario-20261206 (U5, G7): al final del esquema por el prefijo del caché.
+                        'avisar_cuando_este_resuelto' => [
+                            'type'        => 'boolean',
+                            'description' => 'true si la persona pidió que le avisen cuando esté resuelto ("avisame cuando esté arreglado"): soporte lo ve en el pedido. Opcional.',
                         ],
                     ],
                     'required'   => ['detalle'],
@@ -2003,6 +2014,90 @@ class HerramientasDeCarga
             ], 'required' => ['destacado']],
         ];
 
+        /*
+         * Misión asistente-diario-20261204 (U4, problema D2), AL FINAL de la lista por la regla del prefijo del caché.
+         * Truvari pidió «sacale la bonificación al presupuesto» y no había cómo editar uno (proponer_presupuesto sólo
+         * crea): el modelo armó el PUT a mano por accion_pantalla y se rompió. EdicionDePresupuestoIaHelper arma el
+         * PUT desde el presupuesto completo y cambia sólo lo pedido.
+         */
+        $definiciones[] = [
+            'name'         => 'proponer_cambios_en_presupuesto',
+            'description'  => 'Arma la tarjeta para CAMBIAR un PRESUPUESTO que ya existe (todavía sin confirmar): sacar o poner la bonificación a todos los renglones o a algunos, cambiar la cantidad de un renglón, sacar un renglón, AGREGAR artículos o cambiar las observaciones. Va por el número del presupuesto y por el NOMBRE del renglón (o una parte): no mandes ids ni armes ningún cuerpo, el sistema lo arma desde el presupuesto guardado y cambia SOLO lo que pedís. La tarjeta muestra qué cambia en cada renglón y el TOTAL nuevo, que calcula el sistema: decile a la persona ese total, no lo calcules vos. Un presupuesto confirmado no se edita (primero hay que anularlo desde Presupuestos). El cliente, los precios, los servicios, las promociones y los combos NO se cambian por acá: eso es desde la pantalla del presupuesto. 🔴 Para AGREGAR artículos a un presupuesto que ya existe usá agregar (no armes uno nuevo ni borres el anterior): cada artículo va por su nombre o articulo_id con su cantidad, y el precio sale de la lista del presupuesto. 🔴 Para un presupuesto NUEVO usá proponer_presupuesto, y no uses accion_pantalla para editar un presupuesto. Si la respuesta trae "faltan" (renglón o artículo ambiguo), preguntá cuál; si trae "error", contá ese motivo tal cual.',
+            'input_schema' => [
+                'type'       => 'object',
+                'properties' => [
+                    'numero'             => [
+                        'type'        => 'integer',
+                        'description' => 'El número del presupuesto (el N° que ve la persona).',
+                    ],
+                    'bonificacion_todos' => [
+                        'type'        => 'number',
+                        'description' => 'Opcional: la bonificación (0 a 100 %) que pasan a tener TODOS los renglones. 0 saca la bonificación.',
+                    ],
+                    'renglones'          => [
+                        'type'        => 'array',
+                        'description' => 'Opcional: los renglones que cambian, cada uno por su nombre.',
+                        'maxItems'    => 50,
+                        'items'       => [
+                            'type'       => 'object',
+                            'properties' => [
+                                'renglon'      => [
+                                    'type'        => 'string',
+                                    'description' => 'El nombre del renglón del presupuesto, o una parte (alcanza si es única).',
+                                ],
+                                'cantidad'     => [
+                                    'type'        => 'number',
+                                    'description' => 'La cantidad nueva (mayor a 0), en unidades de venta del renglón.',
+                                ],
+                                'bonificacion' => [
+                                    'type'        => 'number',
+                                    'description' => 'La bonificación nueva de ESE renglón (0 a 100 %); gana sobre bonificacion_todos.',
+                                ],
+                                'quitar'       => [
+                                    'type'        => 'boolean',
+                                    'description' => 'true para sacar el renglón del presupuesto.',
+                                ],
+                            ],
+                            'required'   => ['renglon'],
+                        ],
+                    ],
+                    'observaciones'      => [
+                        'type'        => 'string',
+                        'description' => 'Opcional: las observaciones nuevas del presupuesto (reemplazan a las que tiene).',
+                    ],
+                    'reemplaza_a'        => self::esquema_de_reemplazo(),
+                    // Misión asistente-diario-20261205 (U9, F8): al final, por el prefijo del caché.
+                    'agregar'            => [
+                        'type'        => 'array',
+                        'description' => 'Opcional: artículos NUEVOS que se suman al presupuesto (los que todavía no son un renglón), cada uno por su nombre o articulo_id con su cantidad. El precio sale de la lista de precios del presupuesto. Para cambiar la cantidad de un renglón que ya está usá renglones.',
+                        'maxItems'    => 30,
+                        'items'       => [
+                            'type'       => 'object',
+                            'properties' => [
+                                'articulo'     => [
+                                    'type'        => 'string',
+                                    'description' => 'El nombre (o una parte) o el código del artículo a agregar.',
+                                ],
+                                'articulo_id'  => [
+                                    'type'        => 'integer',
+                                    'description' => 'El id del artículo si otra herramienta lo devolvió: gana sobre el nombre.',
+                                ],
+                                'cantidad'     => [
+                                    'type'        => 'number',
+                                    'description' => 'Cuántas unidades se agregan (mayor a 0; 1 si no la dicen).',
+                                ],
+                                'bonificacion' => [
+                                    'type'        => 'number',
+                                    'description' => 'La bonificación (0 a 100 %) de ESE renglón nuevo; gana sobre bonificacion_todos.',
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+                'required'   => ['numero'],
+            ],
+        ];
+
         if ($con_whatsapp) {
 
             foreach (self::definiciones_de_whatsapp() as $definicion) {
@@ -2154,12 +2249,41 @@ class HerramientasDeCarga
     {
         $respuesta = self::despachar($tool_name, $input, $conversation, $assistant_message);
 
+        // U6 (misión asistente-diario-20261205, F5): un presupuesto que salió con «faltan» deja guardados, en el mensaje del
+        // asistente, los renglones que sí se resolvieron: el turno siguiente los ve en el historial y los manda por id.
+        if ((string) $tool_name === 'proponer_presupuesto' && $assistant_message instanceof AiMessage) {
+            self::guardar_renglones_resueltos($respuesta, $conversation, $assistant_message);
+        }
+
         if ($assistant_message instanceof AiMessage && $assistant_message->confirma_por_texto()) {
 
             return self::con_la_nota_del_canal($respuesta);
         }
 
         return $respuesta;
+    }
+
+    /**
+     * Guarda los renglones ya resueltos de un `proponer_presupuesto` que salió con `faltan` (U6, F5).
+     *
+     * @param  array  $respuesta  ['content' => json, 'is_error' => bool] de la herramienta.
+     * @param  AiConversation  $conversation
+     * @param  AiMessage  $assistant_message
+     * @return void
+     */
+    protected static function guardar_renglones_resueltos(array $respuesta, AiConversation $conversation, AiMessage $assistant_message)
+    {
+        if (!empty($respuesta['is_error']) || !isset($respuesta['content']) || !is_string($respuesta['content'])) {
+
+            return;
+        }
+
+        $datos = json_decode($respuesta['content'], true);
+
+        if (is_array($datos) && !empty($datos['ya_resueltos']) && is_array($datos['ya_resueltos'])) {
+
+            RenglonesResueltosIaHelper::guardar((int) $conversation->user_id, $conversation, $assistant_message, $datos['ya_resueltos']);
+        }
     }
 
     /**
@@ -2547,6 +2671,18 @@ class HerramientasDeCarga
                     $conversation,
                     $assistant_message,
                     PropuestaPresupuestoIaHelper::proponer($contexto, $assistant_message, $input)
+                ));
+
+            /*
+             * Cambios en un presupuesto que ya existe (U4 de asistente-diario-20261204, D2): mismo criterio que el alta. No toca
+             * stock, ni caja, ni cuenta corriente, y la tarjeta trae el total nuevo; en «directo» se aplica en el acto.
+             */
+            case 'proponer_cambios_en_presupuesto':
+                return self::resultado(self::quizas_auto_confirmar(
+                    $contexto,
+                    $conversation,
+                    $assistant_message,
+                    EdicionDePresupuestoIaHelper::proponer($contexto, $assistant_message, $input)
                 ));
 
             // 🔴 SIN quizas_auto_confirmar(), a propósito: los permisos de un empleado SIEMPRE dejan
@@ -3016,7 +3152,7 @@ class HerramientasDeCarga
     {
         return [
             'type'        => 'array',
-            'description' => 'Los filtros que tienen que cumplir los artículos, TODOS a la vez. Por campo: proveedor, categoria, sub_categoria, marca → igual (valor = el NOMBRE), en_blanco, no_en_blanco. nombre, codigo_de_barras, codigo_de_proveedor, sku, plu, descripcion, titulo_seo → contiene, igual, en_blanco, no_en_blanco. costo, precio_final, precio_manual, margen_de_ganancia, stock, stock_minimo, precio_promocional, margen_de_ganancia_blanco, precio_final_blanco, costo_real, medida, unidades_individuales → igual, mayor, menor, en_blanco, no_en_blanco. precio_actualizado, stock_actualizado, fecha_de_alta, fecha_de_modificacion → desde, hasta (los dos inclusivos), igual, mayor, menor, en_blanco, no_en_blanco, con el valor como AAAA-MM-DD ("el precio no se actualizó desde junio" es precio_actualizado hasta 2026-06-01). en_tienda, destacado, en_oferta, precio_pausado, es_insumo, aplica_margen_del_proveedor, aplicar_iva, costo_en_dolares, disponible_tienda_nube, en_mercado_libre, omitir_en_lista_pdf → igual con valor si o no. imagen → en_blanco (sin imagen) o no_en_blanco (con imagen). Solo en contar_articulos_por_filtro: margen_en_lista (el margen de cada LISTA DE PRECIO) → igual, mayor, menor con el porcentaje, y precio_fijo_en_lista → igual si o no, los dos con lista = el nombre de la lista o "cualquiera"; con listas de precio, margen_de_ganancia (el del artículo) no arma el precio y se rechaza. Solo si el negocio tiene el módulo Vinoteca: bodega y cepa → igual (valor = el NOMBRE), en_blanco, no_en_blanco (los filtros van todos juntos: para dos bodegas, una consulta o una tarjeta por bodega). Lista vacía = sin filtro.',
+            'description' => 'Los filtros que tienen que cumplir los artículos, TODOS a la vez. Por campo: proveedor, categoria, sub_categoria, marca → igual (valor = el NOMBRE), uno_de (valor = los NOMBRES separados por coma: "Surfish, Bando, Tica"; de 2 a 20), en_blanco, no_en_blanco. nombre, codigo_de_barras, codigo_de_proveedor, sku, plu, descripcion, titulo_seo → contiene, igual, en_blanco, no_en_blanco. costo, precio_final, precio_manual, margen_de_ganancia, stock, stock_minimo, precio_promocional, margen_de_ganancia_blanco, precio_final_blanco, costo_real, medida, unidades_individuales → igual, mayor, menor, en_blanco, no_en_blanco. precio_actualizado, stock_actualizado, fecha_de_alta, fecha_de_modificacion → desde, hasta (los dos inclusivos), igual, mayor, menor, en_blanco, no_en_blanco, con el valor como AAAA-MM-DD ("el precio no se actualizó desde junio" es precio_actualizado hasta 2026-06-01). en_tienda, destacado, en_oferta, precio_pausado, es_insumo, aplica_margen_del_proveedor, aplicar_iva, costo_en_dolares, disponible_tienda_nube, en_mercado_libre, omitir_en_lista_pdf → igual con valor si o no. imagen → en_blanco (sin imagen) o no_en_blanco (con imagen). Solo en contar_articulos_por_filtro: margen_en_lista (el margen de cada LISTA DE PRECIO) → igual, mayor, menor con el porcentaje, y precio_fijo_en_lista → igual si o no, los dos con lista = el nombre de la lista o "cualquiera"; con listas de precio, margen_de_ganancia (el del artículo) no arma el precio y se rechaza. Solo si el negocio tiene el módulo Vinoteca: bodega y cepa → igual (valor = el NOMBRE), uno_de, en_blanco, no_en_blanco (los filtros van todos juntos: para varias bodegas, marcas, proveedores o rubros a la vez, uno_de con sus nombres). Lista vacía = sin filtro.',
             'items'       => [
                 'type'       => 'object',
                 'properties' => [
@@ -3026,11 +3162,11 @@ class HerramientasDeCarga
                     ],
                     'operador' => [
                         'type' => 'string',
-                        'enum' => ['igual', 'contiene', 'mayor', 'menor', 'desde', 'hasta', 'en_blanco', 'no_en_blanco'],
+                        'enum' => ['igual', 'contiene', 'mayor', 'menor', 'desde', 'hasta', 'en_blanco', 'no_en_blanco', 'uno_de'],
                     ],
                     'valor'    => [
                         'type'        => ['string', 'number'],
-                        'description' => 'El nombre, el texto, el número, la fecha AAAA-MM-DD o si/no. No va con en_blanco ni no_en_blanco.',
+                        'description' => 'El nombre, el texto, el número, la fecha AAAA-MM-DD o si/no. Con uno_de, los NOMBRES separados por coma ("Surfish, Bando, Tica"). No va con en_blanco ni no_en_blanco.',
                     ],
                     // Misión agente-mejoras-uso-real (E2): al final, por el prefijo del caché.
                     'lista'    => [

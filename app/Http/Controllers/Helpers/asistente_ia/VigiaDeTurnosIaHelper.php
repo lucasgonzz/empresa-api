@@ -143,7 +143,8 @@ class VigiaDeTurnosIaHelper
 
         if ($mensaje->es_de_whatsapp()) {
 
-            AvisosDeTurnosIaHelper::dejar($mensaje, AvisosDeTurnosIaHelper::texto_de_turno_colgado($pedido));
+            // D9 (asistente-diario-20261209): un aviso por conversación (agrupa los turnos colgados) y ninguno si el pedido fue un «No» a un aviso.
+            AvisosDeTurnosIaHelper::dejar_de_turno_colgado($mensaje, $pedido);
         }
 
         try {

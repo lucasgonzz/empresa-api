@@ -390,6 +390,34 @@ class ContabilidadRepository
     }
 
     /**
+     * Ventas netas del período agrupadas por sucursal (misión unidades-de-negocio, c1). Es EXACTAMENTE el mismo query
+     * que `ventas_brutas()` (mismos filtros, mismo neto de IVA, pesos por defecto) con un `groupBy` por sucursal, de
+     * modo que la suma de las filas es, por construcción, `ventas_brutas()` sin filtro de sucursal.
+     *
+     * @param  int $user_id
+     * @param  string $desde
+     * @param  string $hasta
+     * @param  array $filtros
+     * @return array  [address_id => total]; la clave 0 junta las ventas sin sucursal.
+     */
+    public static function ventas_brutas_por_sucursal($user_id, $desde, $hasta, $filtros = [])
+    {
+        $filas = self::query_ventas_brutas($user_id, $desde, $hasta, $filtros)
+            ->selectRaw('sales.address_id as sucursal_id, SUM('.IvaDeVentaHelper::expresion_total_neto_de_iva().') as total')
+            ->groupBy('sales.address_id')
+            ->get();
+
+        $por_sucursal = [];
+
+        foreach ($filas as $fila) {
+            $clave = is_null($fila->sucursal_id) ? 0 : (int) $fila->sucursal_id;
+            $por_sucursal[$clave] = (isset($por_sucursal[$clave]) ? $por_sucursal[$clave] : 0) + (float) $fila->total;
+        }
+
+        return $por_sucursal;
+    }
+
+    /**
      * Cuántas ventas del período tienen un comprobante AUTORIZADO cuyo `importe_iva` nunca se
      * midió, y que por lo tanto entran ENTERAS (sin netear) en `ventas_brutas()`.
      *

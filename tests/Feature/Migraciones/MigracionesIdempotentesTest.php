@@ -87,6 +87,50 @@ class MigracionesIdempotentesTest extends TestCase
             '2026_12_03_180200_add_formula_columns_to_article_recipe_route_table',
             '2026_12_03_180300_add_production_run_columns_to_production_batches_table',
             '2026_12_03_180400_create_production_batch_inputs_table',
+            // Mision remitos-entregas (a3a): todas con guardas hasColumn/hasTable.
+            '2026_12_05_200000_create_delivery_notes_table',
+            '2026_12_05_200100_create_delivery_note_items_table',
+            '2026_12_05_200200_add_uses_delivery_notes_to_sales_table',
+            // Mision aviso-precio-compras (f1): las dos con guarda hasColumn.
+            '2026_12_04_120000_add_update_cost_explicit_to_article_provider_order',
+            '2026_12_04_120100_add_umbral_aviso_precio_porcentaje_to_users_table',
+            // Mision api-datos-tableros (f2): las tablas de claves y de uso y los tres indices de rendimiento, todas con guardas.
+            '2026_12_07_100000_create_data_api_keys_table',
+            '2026_12_07_100100_create_data_api_requests_table',
+            '2026_12_07_100200_add_data_api_indexes',
+            // Mision bienes-de-uso (d2): todas con guardas hasTable/hasColumn.
+            '2026_12_07_100000_create_fixed_asset_categories_table',
+            '2026_12_07_100100_create_fixed_assets_table',
+            '2026_12_07_100200_create_fixed_asset_depreciation_runs_table',
+            '2026_12_07_100300_create_fixed_asset_depreciations_table',
+            '2026_12_07_100400_add_fixed_asset_entry_frequency_to_users_table',
+            // Mision centros-de-costo (d1): las tres con guardas hasTable/hasColumn.
+            '2026_12_07_100000_create_cost_centers_table',
+            '2026_12_07_100100_create_cost_center_allocations_table',
+            '2026_12_07_100200_add_cost_center_allocated_to_expenses_and_provider_orders',
+            // Mision importaciones-despachos (d3): las cinco con guardas hasTable/hasColumn.
+            '2026_12_08_120000_create_import_dispatches_table',
+            '2026_12_08_120100_create_import_dispatch_items_table',
+            '2026_12_08_120200_create_import_dispatch_costs_table',
+            '2026_12_08_120300_create_import_dispatch_settlements_table',
+            '2026_12_08_120400_add_import_dispatch_id_to_provider_orders_table',
+            // Ronda 2: tipo de cambio propio de cada gasto del despacho (con guarda hasColumn).
+            '2026_12_08_120500_add_exchange_rate_to_import_dispatch_costs_table',
+            // Mision produccion-desde-pedidos (a2b): las tres con guardas hasTable/hasColumn.
+            '2026_12_08_150000_add_cost_follows_formula_to_recipes_table',
+            '2026_12_08_150100_add_planning_columns_to_production_batches_table',
+            '2026_12_08_150200_create_production_batch_sales_table',
+            // Mision unidades-de-negocio (c1): la tabla nueva y la columna en tres tablas, con guardas hasTable/hasColumn.
+            '2026_12_08_120000_create_business_units_table',
+            '2026_12_08_120100_add_business_unit_id_to_addresses_cajas_and_afip_information',
+            // Mision cuentas-por-unidad (c3): la columna nullable de current_acounts, con guarda hasColumn.
+            '2026_12_10_100000_add_business_unit_id_to_current_acounts_table',
+            // Ronda 4 de cuentas-por-unidad: la fecha de activacion persistida en users, con guarda hasColumn.
+            '2026_12_10_100100_add_multiempresa_desde_to_users_table',
+            // Mision transferencias-entre-unidades (c2): columnas de transferencia en deposit_movements y las dos tablas nuevas, con guardas hasTable/hasColumn.
+            '2026_12_09_100000_add_transfer_columns_to_deposit_movements_table',
+            '2026_12_09_100100_create_deposit_movement_lines_table',
+            '2026_12_09_100200_create_deposit_movement_differences_table',
         ];
 
         $casos = [];

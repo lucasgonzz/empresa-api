@@ -875,6 +875,8 @@ class CatalogoDeEscrituraIaHelper
      * @var array<string, string>
      */
     const EXCLUIDAS = [
+        // Mision api-datos-tableros (f2): `POST api/data-api-keys`.
+        'data_api_keys'                => 'claves de acceso a datos: las crea el dueño desde Tableros externos, la IA no',
         // Del plan: tienen tool dedicada.
         'combo'                        => 'tiene su herramienta (proponer_combo); su store() delega el request entero',
         'client_offer'                 => 'tiene su herramienta (proponer_oferta)',
@@ -902,6 +904,23 @@ class CatalogoDeEscrituraIaHelper
         // Misión movimientos-deposito-auditoria (3/10/2026): el ABM de estados sumó store().
         'deposit_movement_status'      => 'estados de movimientos de depósito: se configuran desde ABM > Inventario y los fijos del sistema (En proceso, Recibido) no se tocan',
         'stock_movement'               => 'el stock se mueve por sus pantallas',
+        // Misión centros-de-costo (d1).
+        'cost_center'                  => 'centros de costo: se crean y desactivan desde la pantalla Centros de costo; borrar o cambiar uno afecta imputaciones ya hechas',
+        /*
+         * Misión remitos-entregas (3/12/2026): los remitos mueven stock (y lotes) y se emiten desde la pantalla
+         * Remitos o el modal de la venta, con la cantidad y el lote de cada renglón; que el asistente los emita o
+         * los anule desde el chat saltearía esa elección.
+         */
+        'delivery_notes'               => 'remitos: mueven stock y lotes y se emiten desde la pantalla Remitos o desde la venta, eligiendo cantidad y lote por renglón',
+        // Misión unidades-de-negocio (c1): reasignan sucursales, cajas y puntos de venta y cambian el tablero.
+        'business_units'               => 'unidades de negocio: reasignan sucursales, cajas y puntos de venta y cambian el tablero; se editan desde su pantalla',
+        // Misión bienes-de-uso (d2): generan amortizaciones y asientos.
+        'fixed_assets'                 => 'bienes de uso: generan amortizaciones y asientos; se cargan y dan de baja desde su pantalla',
+        // Misión importaciones-despachos (d3): generan una compra en dólares, mueven stock y costo al liquidar y asientan.
+        'import_dispatches'            => 'despachos de importación: generan una compra en dólares, mueven stock y costo al liquidarse y asientan; se cargan y liquidan desde Proveedores → Importaciones',
+        // Misión fce-mipyme: las filas nacen solas de cada factura autorizada y el estado lo registra el usuario
+        // mirando ARCA en su pantalla; que el asistente las cree o las cambie falsearía el seguimiento.
+        'fce_trackings'                => 'seguimiento de FCE: las filas nacen solas de cada factura autorizada y el estado lo registra el usuario mirando ARCA en su pantalla',
         // Misión demanda-sin-stock-vender: la demanda sin stock es un registro automático que nace del freno
         // de Vender y se cancela desde su aviso; el asistente la lee por el esquema de datos pero no la escribe.
         'unmet_demand'                 => 'demanda sin stock: registro automático que nace del freno de Vender y se cancela desde su aviso; que el asistente la cree o cancele falsearía la señal de compras',

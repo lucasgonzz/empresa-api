@@ -69,4 +69,40 @@ class DepositMovement extends Model
     function stock_moved_user() {
         return $this->belongsTo(User::class, 'stock_moved_user_id');
     }
+
+    /**
+     * Renglones enviados de una transferencia entre unidades (c2). Vacio en un movimiento comun.
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\HasMany
+     */
+    function lines() {
+        return $this->hasMany(DepositMovementLine::class);
+    }
+
+    /**
+     * Bitacora de diferencias de una transferencia entre unidades (c2).
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\HasMany
+     */
+    function differences() {
+        return $this->hasMany(DepositMovementDifference::class);
+    }
+
+    /**
+     * Unidad de negocio del deposito de origen al crear la transferencia.
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\BelongsTo
+     */
+    function from_business_unit() {
+        return $this->belongsTo(BusinessUnit::class, 'from_business_unit_id');
+    }
+
+    /**
+     * Unidad de negocio del deposito de destino al crear la transferencia.
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\BelongsTo
+     */
+    function to_business_unit() {
+        return $this->belongsTo(BusinessUnit::class, 'to_business_unit_id');
+    }
 }

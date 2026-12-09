@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\Helpers\asistente_ia;
 
 use App\Http\Controllers\BudgetController;
+use App\Http\Controllers\Helpers\ConsultasSistemaIaHelper;
+use App\Models\Address;
 use App\Models\AiMessage;
 use App\Models\AiMessageAction;
 use App\Models\Article;
@@ -121,6 +123,25 @@ class PropuestaPresupuestoIaHelper
          */
         $cliente = PropuestaVentaIaHelper::resolver_cliente($contexto, EntradaDeCargaIa::valor($input, 'cliente'));
 
+        /*
+         * «A nombre de <sucursal>» (misión asistente-diario-20261207, H12, San Cayetano): «Pje Carmen Frías» es una SUCURSAL, no un
+         * cliente, y el «No encontré ningún cliente…» no le explicaba nada a la persona. Si el cliente no se resolvió, el texto
+         * es la calle de UNA sucursal del dueño y el input no trae `sucursal`, se pide el cliente diciendo que se tomó como sucursal.
+         * Si hay un cliente que se llama así, resolver_cliente() lo devolvió y esto no corre.
+         */
+        // Sólo cuando NINGÚN cliente coincide: ni la ambigüedad de varios clientes ni la lista de parecidos (traen `faltan`).
+        $ningun_cliente = is_null($cliente) || (RespuestaDeCargaIa::es_negativa($cliente) && empty($cliente['faltan']));
+
+        if ($ningun_cliente) {
+
+            $a_nombre_de_una_sucursal = self::respuesta_si_es_una_sucursal($contexto, EntradaDeCargaIa::valor($input, 'cliente'), EntradaDeCargaIa::texto($input, 'sucursal'));
+
+            if (!is_null($a_nombre_de_una_sucursal)) {
+
+                return $a_nombre_de_una_sucursal;
+            }
+        }
+
         if (RespuestaDeCargaIa::es_negativa($cliente)) {
 
             return $cliente;
@@ -185,7 +206,7 @@ class PropuestaPresupuestoIaHelper
 
         if (count($faltan)) {
 
-            return RespuestaDeCargaIa::faltan($faltan, $opciones);
+            return self::con_lo_ya_resuelto(RespuestaDeCargaIa::faltan($faltan, $opciones), $contexto, $items, $lista);
         }
 
         $totales = PropuestaVentaIaHelper::totales($renglones, $descuento);
@@ -234,6 +255,119 @@ class PropuestaPresupuestoIaHelper
             . ' · ' . FormatoIaHelper::monto($totales['total']);
 
         return AccionesIaHelper::respuesta_de_propuesta($creada, $resumen, $extra);
+    }
+
+    /**
+     * Si lo que vino como «cliente» es en realidad la calle de UNA sucursal del dueño, la respuesta `faltan` que pide el cliente
+     * de verdad y deja la sucursal ya resuelta en `opciones` (el modelo vuelve a llamar con sucursal y cliente).
+     *
+     * Coincide si el texto, normalizado (sin tildes ni mayúsculas), es igual o está contenido en la calle de una sucursal, y sólo si
+     * es UNA. No elige «Consumidor Final» solo: eso lo decide el dueño. Con `sucursal` en el input no se intercepta (la persona ya
+     * dijo cuál es la sucursal y el cliente simplemente no existe).
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  mixed  $texto_del_cliente  Lo que mandó el modelo en `cliente`.
+     * @param  string  $sucursal_del_input  El `sucursal` del input, si vino.
+     * @return array|null  La respuesta `faltan`, o null si no es una sucursal.
+     */
+    protected static function respuesta_si_es_una_sucursal(ContextoDeCargaIa $contexto, $texto_del_cliente, $sucursal_del_input): ?array
+    {
+        if (trim((string) $sucursal_del_input) !== '' || !is_scalar($texto_del_cliente)) {
+
+            return null;
+        }
+
+        $buscado = ConsultasSistemaIaHelper::normalize_text(trim((string) $texto_del_cliente));
+
+        if ($buscado === '') {
+
+            return null;
+        }
+
+        $buscado_en_palabras = ' ' . trim(preg_replace('/[^\p{L}\p{N}]+/u', ' ', $buscado)) . ' ';
+
+        // Las sucursales del dueño cuya calle es igual o contiene lo que se dijo.
+        $coinciden = [];
+
+        foreach (Address::where('user_id', $contexto->owner_id)->orderBy('id')->get() as $sucursal) {
+
+            // Por palabras completas: «Carm» no coincide con «Carmen»; la calle y el texto se comparan sin signos.
+            $calle_en_palabras = ' ' . trim(preg_replace('/[^\p{L}\p{N}]+/u', ' ', ConsultasSistemaIaHelper::normalize_text((string) $sucursal->street))) . ' ';
+
+            if (mb_strpos($calle_en_palabras, $buscado_en_palabras) !== false) {
+
+                $coinciden[] = $sucursal;
+            }
+        }
+
+        if (count($coinciden) !== 1) {
+
+            return null;
+        }
+
+        $calle = (string) $coinciden[0]->street;
+
+        return RespuestaDeCargaIa::faltan(
+            ['para qué cliente es el presupuesto («' . trim((string) $texto_del_cliente) . '» es tu sucursal ' . $calle . ': la tomo como sucursal; volvé a llamar con sucursal "' . $calle . '" y el cliente, o "Consumidor Final" si es para un consumidor final)'],
+            ['sucursal' => $calle]
+        );
+    }
+
+    /**
+     * Suma a una respuesta `faltan` los renglones que SÍ se resolvieron (misión asistente-diario-20261205, U6, F5).
+     *
+     * Con `faltan` no hay tarjeta y el `tool_result` no viaja al historial: en el turno siguiente el modelo volvía a mandar
+     * los renglones por nombre y repreguntaba (o cambiaba de artículo, si el nombre coincidía exacto con otro). Cada renglón
+     * se resuelve por separado (sin repetir las consultas a quien ya falló): los que dan un único artículo van en
+     * `ya_resueltos` con el texto que mandó el modelo, el `articulo_id`, el nombre y la cantidad.
+     *
+     * @param  array  $respuesta  La respuesta `faltan` de RespuestaDeCargaIa.
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  mixed  $items  Los renglones tal como los mandó el modelo.
+     * @param  \App\Models\PriceType|null  $lista  La lista de precios ya resuelta del presupuesto.
+     * @return array  La misma respuesta con `ya_resueltos` (y su nota) si hay alguno.
+     */
+    protected static function con_lo_ya_resuelto(array $respuesta, ContextoDeCargaIa $contexto, $items, $lista): array
+    {
+        if (!is_array($items)) {
+
+            return $respuesta;
+        }
+
+        $ya_resueltos = [];
+
+        foreach (array_values($items) as $item) {
+
+            if (!is_array($item)) {
+                continue;
+            }
+
+            $sin_faltan = [];
+            $sin_opciones = [];
+
+            $unico = PropuestaVentaIaHelper::resolver_renglones($contexto, [$item], $lista, null, $sin_faltan, $sin_opciones);
+
+            if (RespuestaDeCargaIa::es_negativa($unico) || count($sin_faltan) || count($unico) !== 1) {
+                continue;
+            }
+
+            $texto = EntradaDeCargaIa::texto($item, 'articulo');
+
+            $ya_resueltos[] = [
+                'renglon'     => $texto !== '' ? $texto : (string) $unico[0]['article']->name,
+                'articulo_id' => (int) $unico[0]['article']->id,
+                'articulo'    => (string) $unico[0]['article']->name,
+                'cantidad'    => $unico[0]['cantidad'],
+            ];
+        }
+
+        if (count($ya_resueltos)) {
+
+            $respuesta['ya_resueltos'] = $ya_resueltos;
+            $respuesta['nota_ya_resueltos'] = 'Estos renglones ya están resueltos: en la próxima llamada mandá estos renglones con su articulo_id tal cual y no le vuelvas a preguntar por ellos.';
+        }
+
+        return $respuesta;
     }
 
     // -------------------------------------------------------------------------------------------

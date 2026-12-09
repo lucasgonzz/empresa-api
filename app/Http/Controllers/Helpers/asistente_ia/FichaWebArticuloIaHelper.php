@@ -6,6 +6,7 @@ use App\Models\AiConversation;
 use App\Models\AiMessage;
 use App\Models\AiMessageAction;
 use App\Models\Article;
+use App\Models\Cepa;
 use App\Models\Description;
 use App\Services\ProductFacts\ArticleWebFactsService;
 use App\Services\ProductFacts\ProductFactsException;
@@ -51,9 +52,20 @@ class FichaWebArticuloIaHelper
                 'opciones' => $articles->map(function ($a) { return ['articulo_id' => $a->id, 'nombre' => $a->name]; })->all()];
         }
         $article = $articles->first();
+        // U5 de asistente-diario-20261204 (P3): `seccion: maridaje` busca el maridaje sugerido de la CEPA; sin ella, la ficha de siempre.
+        $es_maridaje = isset($input['seccion']) && mb_strtolower(trim((string) $input['seccion'])) === 'maridaje';
+        $cepa = '';
+        if ($es_maridaje) {
+            $cepa = self::cepa_del_pedido($owner_id, $article, $input);
+            if ($cepa === '') {
+                return ['error' => 'Decime la cepa (por ejemplo Malbec) para buscar el maridaje: el artículo no tiene una cepa cargada.'];
+            }
+        }
         try {
-            $result = app()->makeWith(ArticleWebFactsService::class, ['owner' => $contexto->owner, 'person' => $contexto->persona])
-                ->investigar($article, mb_substr((string) ($input['pedido'] ?? ''), 0, 600), mb_substr((string) ($input['url'] ?? ''), 0, 2000));
+            $servicio = app()->makeWith(ArticleWebFactsService::class, ['owner' => $contexto->owner, 'person' => $contexto->persona]);
+            $result = $es_maridaje
+                ? $servicio->investigar_maridaje($article, $cepa, mb_substr((string) ($input['pedido'] ?? ''), 0, 300))
+                : $servicio->investigar($article, mb_substr((string) ($input['pedido'] ?? ''), 0, 600), mb_substr((string) ($input['url'] ?? ''), 0, 2000));
         } catch (ProductFactsException $e) {
             return ['error' => $e->getMessage()];
         } catch (\Throwable $e) {
@@ -109,10 +121,15 @@ class FichaWebArticuloIaHelper
         foreach ($ficha['sources'] as $source) {
             $renglones[] = ['etiqueta' => 'Fuente', 'valor' => $source['url']];
         }
+        // Un maridaje es una sugerencia GENERAL de la cepa, no un dato de la bodega: la tarjeta lo dice (U5, P3).
+        $aviso = 'Se agregan estas secciones sin borrar ni reemplazar ninguna descripción existente.';
+        if (!empty($ficha['maridaje']['cepa'])) {
+            $aviso = 'Sugerencia general para la cepa ' . $ficha['maridaje']['cepa'] . ', no es un dato de la bodega. ' . $aviso;
+        }
         $creada = AccionesIaHelper::crear($contexto, $mensaje, AiMessageAction::TIPO_DESCRIPCION_VERIFICADA,
             'descripcion_verificada:' . $data['article_id'], $data,
             ['titulo' => 'Agregar ficha verificada al artículo', 'renglones' => $renglones,
-                'aviso' => 'Se agregan estas secciones sin borrar ni reemplazar ninguna descripción existente.'],
+                'aviso' => $aviso],
             isset($input['reemplaza_a']) ? $input['reemplaza_a'] : null);
         return AccionesIaHelper::respuesta_de_propuesta($creada, 'Agregar ficha verificada a ' . $ficha['articulo'],
             ['sections' => $ficha['sections'], 'sources' => $ficha['sources'], 'requiere_confirmacion' => true]);
@@ -135,7 +152,8 @@ class FichaWebArticuloIaHelper
             $description = Description::where('article_id', $article->id)->where('title', $section['title'])->where('content', $content)->first();
             if (!$description) {
                 $description = Description::create(['article_id' => $article->id, 'title' => $section['title'], 'content' => $content,
-                    'ai_generated' => true, 'ai_confidence' => 'medium', 'ai_sources' => $data['ficha']['sources'], 'ai_reviewed_at' => now()]);
+                    'ai_generated' => true, 'ai_confidence' => isset($section['confidence']) ? $section['confidence'] : 'medium',
+                    'ai_sources' => $data['ficha']['sources'], 'ai_reviewed_at' => now()]);
             }
             $ids[] = (int) $description->id;
         }
@@ -145,6 +163,25 @@ class FichaWebArticuloIaHelper
         return ['texto' => 'Se agregó la ficha verificada a ' . $article->name . ', conservando sus descripciones anteriores.',
             'ruta' => ['name' => 'article', 'params' => new \stdClass(), 'texto' => 'Ver en el Listado'],
             'entidad' => 'article', 'article_id' => (int) $article->id, 'description_ids' => $ids];
+    }
+
+    /**
+     * La cepa para el maridaje: la que dijo la persona o, si no, la del artículo (`articles.cepa_id`). '' si no hay ninguna.
+     *
+     * @param  int  $owner_id
+     * @param  Article  $article
+     * @param  array  $input
+     * @return string
+     */
+    protected static function cepa_del_pedido($owner_id, Article $article, array $input): string
+    {
+        $cepa = trim(strip_tags((string) ($input['cepa'] ?? '')));
+
+        if ($cepa === '' && !empty($article->cepa_id)) {
+            $cepa = trim((string) Cepa::where('user_id', $owner_id)->where('id', (int) $article->cepa_id)->value('name'));
+        }
+
+        return mb_substr($cepa, 0, 60);
     }
 
     protected static function autorizado(ContextoDeCargaIa $contexto, $permiso): bool

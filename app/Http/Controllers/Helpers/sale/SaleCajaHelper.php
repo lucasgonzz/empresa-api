@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Helpers\sale;
 
+use App\Http\Controllers\Helpers\caja\CajaSucursalHelper;
 use App\Http\Controllers\Helpers\caja\MovimientoCajaHelper;
 use Illuminate\Support\Facades\Log;
 
@@ -24,7 +25,12 @@ class SaleCajaHelper {
 
 	static function crear_movimiento_caja($sale) {
 
-		MovimientoCajaHelper::validar_cajas_para_operacion($sale->current_acount_payment_methods->pluck('pivot.caja_id')->all());
+		$caja_ids = $sale->current_acount_payment_methods->pluck('pivot.caja_id')->all();
+
+		MovimientoCajaHelper::validar_cajas_para_operacion($caja_ids);
+
+		// Una caja con sucursales adicionales sólo cobra en su alcance (la caja cerrada ya se rechazó arriba).
+		CajaSucursalHelper::validar_cajas_para_sucursal($caja_ids, $sale->address_id);
 
         $helper = new MovimientoCajaHelper();
 

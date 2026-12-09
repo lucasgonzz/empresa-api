@@ -144,6 +144,22 @@ class ConversacionesAnterioresIaHelper
      */
     const DIAS_EN_EL_PROMPT = 30;
 
+    /**
+     * Misión asistente-diario-20261206 (U6, G8): si la conversación recién abierta tiene como mucho 2 mensajes de la persona y la
+     * anterior terminó hasta esta cantidad de minutos antes de que empiece, se trata como la misma charla y lo último que se dijo
+     * en la anterior viaja con la nueva.
+     */
+    const MINUTOS_DE_CONTINUACION = 15;
+
+    /** Cuántos mensajes de la conversación anterior inmediata viajan con la nueva. */
+    const MENSAJES_DE_CONTINUACION = 6;
+
+    /** Largo máximo (en caracteres) de cada mensaje de la continuación. */
+    const LARGO_DE_MENSAJE_DE_CONTINUACION = 400;
+
+    /** Cuántos mensajes de la persona como mucho tiene la conversación nueva para que se considere que recién empieza. */
+    const MENSAJES_PARA_CONTINUAR = 2;
+
     /** Largo del título de reemplazo (el primer mensaje de la persona) cuando la conversación no tiene título. */
     const LARGO_DEL_TITULO_DE_REEMPLAZO = 60;
 
@@ -422,7 +438,8 @@ class ConversacionesAnterioresIaHelper
             return 'Tus últimas conversaciones con esta persona, de la más reciente a la más vieja. No viajan en esta'
                 . ' conversación: si te habla de algo de una de ellas, abrila con leer_conversacion_anterior pasando el'
                 . ' número que va después de #.' . "\n"
-                . implode("\n", $lineas);
+                . implode("\n", $lineas)
+                . self::bloque_de_continuacion($actual, $es_whatsapp);
 
         } catch (\Throwable $e) {
             Log::warning('ConversacionesAnterioresIaHelper: no se pudo armar la lista de conversaciones anteriores; el turno sigue sin ella.', [
@@ -432,6 +449,94 @@ class ConversacionesAnterioresIaHelper
 
             return '';
         }
+    }
+
+    /**
+     * Lo último de la conversación anterior inmediata, para la que recién empieza (misión asistente-diario-20261206, U6, G8).
+     *
+     * 🔴 EL CASO REAL (San Cayetano, conv. 31 → 36): el dueño aclaró «el perfil C 120-50 es media unidad» y un minuto después
+     * arrancó una conversación NUEVA con la lista; el asistente no sabía lo aclarado y armó la tarjeta con 1 unidad, dos veces.
+     * Cada conversación arma sólo su historial y de las anteriores viajan apenas los títulos.
+     *
+     * Viaja sólo si la actual tiene como mucho MENSAJES_PARA_CONTINUAR mensajes de la persona y la conversación más reciente de la
+     * misma persona (misma tenencia) tuvo actividad hasta MINUTOS_DE_CONTINUACION minutos antes del primer mensaje de la actual.
+     * Le dice al modelo que lo ignore si es otro tema (en WhatsApp la charla se parte por tema a propósito).
+     *
+     * @param  \App\Models\AiConversation  $actual
+     * @param  bool  $es_whatsapp
+     * @return string  Vacío si no corresponde, o el bloque con salto de línea al principio.
+     */
+    protected static function bloque_de_continuacion(AiConversation $actual, bool $es_whatsapp = false)
+    {
+        // Una charla que ya está en marcha no necesita lo de la anterior.
+        $de_la_persona = AiMessage::where('ai_conversation_id', $actual->id)->where('rol', 'user')->count();
+
+        if ($de_la_persona > self::MENSAJES_PARA_CONTINUAR) {
+
+            return '';
+        }
+
+        $inicio = self::momento(AiMessage::where('ai_conversation_id', $actual->id)->orderBy('created_at')->orderBy('id')->value('created_at'));
+
+        if (is_null($inicio)) {
+
+            return '';
+        }
+
+        // La más reciente de la misma persona que terminó antes de que ésta empezara.
+        $anterior = self::con_mensajes(self::de_la_misma_persona($actual, $es_whatsapp))
+            ->where('ai_conversations.id', '!=', (int) $actual->id)
+            ->whereRaw(self::ACTIVIDAD . ' <= ?', [$inicio->toDateTimeString()])
+            ->orderByRaw(self::ACTIVIDAD . ' DESC')
+            ->orderBy('ai_conversations.id', 'DESC')
+            ->first();
+
+        if (is_null($anterior)) {
+
+            return '';
+        }
+
+        $termino = self::momento(self::actividad_de($anterior));
+
+        if (is_null($termino)) {
+
+            return '';
+        }
+
+        $minutos = (int) floor($termino->diffInSeconds($inicio) / 60);
+
+        if ($minutos > self::MINUTOS_DE_CONTINUACION) {
+
+            return '';
+        }
+
+        $mensajes = AiMessage::where('ai_conversation_id', $anterior->id)
+            ->where('estado', '!=', 'pendiente')
+            ->whereNotNull('contenido')
+            ->where('contenido', '!=', '')
+            ->orderBy('id', 'DESC')
+            ->limit(self::MENSAJES_DE_CONTINUACION)
+            ->get(['rol', 'contenido'])
+            ->reverse();
+
+        $lineas = [];
+
+        foreach ($mensajes as $mensaje) {
+
+            $lineas[] = ($mensaje->rol === 'user' ? 'Persona' : 'Vos') . ': '
+                . self::recortar(self::en_una_linea($mensaje->contenido), self::LARGO_DE_MENSAJE_DE_CONTINUACION);
+        }
+
+        if (!count($lineas)) {
+
+            return '';
+        }
+
+        return "\n\n" . 'La conversación #' . (int) $anterior->id . ' terminó hace ' . ($minutos === 0 ? 'menos de 1 minuto' : $minutos . ($minutos === 1 ? ' minuto' : ' minutos'))
+            . ' y puede ser la misma charla. Sus últimos mensajes:' . "\n"
+            . implode("\n", $lineas) . "\n"
+            . 'Si lo que te pide ahora sigue ese tema, usá lo que ya quedó aclarado ahí (artículo elegido, cantidades, cliente, sucursal)'
+            . ' sin volver a preguntarlo; si es otro tema, ignoralo.';
     }
 
     /**

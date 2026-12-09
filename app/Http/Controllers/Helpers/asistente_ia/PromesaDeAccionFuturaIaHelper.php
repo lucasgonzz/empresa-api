@@ -47,8 +47,21 @@ class PromesaDeAccionFuturaIaHelper
     /** La entrega para después, en la misma oración. */
     const ENTREGA_DESPUES = '/\by\s+(?:despues\s+|enseguida\s+|ahi\s+)?(?:te|le|les)\s+(?:(?:lo|la|los|las)\s+)?(?:confirmo|paso|aviso|cuento|digo|mando|escribo|respondo|contesto|muestro)\b/';
 
+    /**
+     * Las esperas nuevas de la misión asistente-diario-20261207 (H4, Pesca msj 748 y 750), con el texto normalizado (sin tildes):
+     *   - «Dejame consultarlo y te paso…», «Dejame revisar», «Dejame que lo verifique»: `dejame` + verbo de búsqueda (infinitivo
+     *     pegado a lo/la o subjuntivo). Sin esto `consultarlo` (infinitivo) no calzaba con el verbo en presente.
+     *   - «Esperá que lo verifico ahora y te digo…», «Aguardame que reviso»: `espera/aguarda (a) que` + verbo en presente, que detrás
+     *     de `que` no abría cláusula en el patrón de las búsquedas.
+     * «Dejame saber…» y «Esperá a que termine…» no tienen un verbo de búsqueda: no disparan. «Si querés, dejame consultarlo con el
+     * proveedor» lo desarma el `si` de DESARMA.
+     */
+    const ESPERA_DE_DEJAME_Y_ESPERA_QUE = 'dejame (?:que )?(?:lo |la |los |las )?(?:consultar|revisar|verificar|chequear|buscar|averiguar|fijarme|mirar)(?:lo|la|los|las)?'
+        . '|dejame (?:que )?(?:lo |la |los |las )?(?:consulte|revise|verifique|chequee|busque|averigue|fije|mire)'
+        . '|(?:espera|esperame|aguarda|aguardame) (?:a )?que (?:lo |la |los |las )?' . self::VERBO_DE_BUSQUEDA;
+
     /** Una espera o una entrega con tiempo. */
-    const ESPERA = '/\b(?:dame un (?:momento|segundo|minuto|ratito|rato)|dame unos (?:minutos|segundos)|ya vuelvo|ahora vuelvo|enseguida vuelvo|aguardame|esperame un|(?:te|le|les) (?:(?:lo|la|los|las) )?(?:confirmo|aviso|paso|mando|cuento|escribo|respondo|contesto|digo) (?:en un (?:momento|rato|ratito|segundo|minuto)|enseguida|en breve|mas tarde|despues|apenas (?:lo|la|los|las) tenga|cuando (?:lo|la|los|las) tenga|en cuanto (?:lo|la|los|las) tenga))\b|^(?:un|un segundo|un momento|un minuto)$/';
+    const ESPERA = '/\b(?:' . self::ESPERA_DE_DEJAME_Y_ESPERA_QUE . '|dame un (?:momento|segundo|minuto|ratito|rato)|dame unos (?:minutos|segundos)|ya vuelvo|ahora vuelvo|enseguida vuelvo|aguardame|esperame un|(?:te|le|les) (?:(?:lo|la|los|las) )?(?:confirmo|aviso|paso|mando|cuento|escribo|respondo|contesto|digo) (?:en un (?:momento|rato|ratito|segundo|minuto)|enseguida|en breve|mas tarde|despues|apenas (?:lo|la|los|las) tenga|cuando (?:lo|la|los|las) tenga|en cuanto (?:lo|la|los|las) tenga))\b|^(?:un|un segundo|un momento|un minuto)$/';
 
     /** Lo que desarma la promesa si va antes en la oración: un condicional, un pedido a la persona, una oferta, una negación. */
     const DESARMA = '/(?:^|\s)(?:si|cuando|apenas|en cuanto|una vez que|queres que|puedo|podria|podes|preferis|decime|pasame|mandame|confirmame|avisame|indicame|contame|escribime|pedimelo|pedime|no|nunca|sin|cualquier cosa|si necesitas)\s/';

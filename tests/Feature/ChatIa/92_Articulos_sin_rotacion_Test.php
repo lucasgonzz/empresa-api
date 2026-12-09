@@ -269,8 +269,9 @@ class Articulos_sin_rotacion_Test extends TestCase
         // asistente-diario-20261116 sumó consultar_rendimiento_de_compras AL FINAL: el mismo tramo, con -6. Y la
         // misión asistente-diario-20261117 (parte B, A2) sumó consultar_lo_que_hizo_el_asistente AL FINAL: -7.
         $this->assertSame(
-            ['consultar_articulos_sin_rotacion', 'buscar_ficha_de_articulo', 'buscar_imagen_de_bebida', 'valorizar_stock', 'exportar_articulos_excel', 'consultar_rendimiento_de_compras', 'consultar_lo_que_hizo_el_asistente'],
-            array_slice($nombres, -7), 'Las capacidades nuevas se añaden al final del prefijo del caché.');
+            // (asistente-diario-20261208: 3 herramientas nuevas al final del registro)
+            ['consultar_articulos_sin_rotacion', 'buscar_ficha_de_articulo', 'buscar_imagen_de_bebida', 'valorizar_stock', 'exportar_articulos_excel', 'consultar_rendimiento_de_compras', 'consultar_lo_que_hizo_el_asistente', 'consultar_faltantes', 'consultar_historial_de_articulo', 'consultar_movimientos_de_stock', 'exportar_ventas_excel', 'consultar_permisos_de_empleados', 'consultar_actualizacion_masiva'],
+            array_slice($nombres, -13), 'Las capacidades nuevas se añaden al final del prefijo del caché.');
         $this->assertTrue($servicio->maneja_lectura('consultar_articulos_sin_rotacion'));
         $this->assertTrue(McpHerramientasHelper::existe('consultar_articulos_sin_rotacion'));
 

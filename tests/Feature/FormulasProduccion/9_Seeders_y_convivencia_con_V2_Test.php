@@ -107,8 +107,8 @@ class Seeders_y_convivencia_con_V2_Test extends FormulasProduccionTestCase
 
         $padron = ExtencionEmpresaDescriptionSeeder::padron();
 
-        // Union de dos misiones: el padron suma formulas_produccion y contabilidad (100).
-        $this->assertCount(100, $padron, 'El padron suma formulas_produccion y contabilidad a las 98 anteriores.');
+        // Union de siete misiones: el padron suma formulas_produccion, contabilidad, remitos_entregas, fce_mipyme, aviso_precio_compras y bienes_de_uso y centros_de_costo e importaciones y multiempresa (108).
+        $this->assertCount(108, $padron, 'El padron suma formulas_produccion, contabilidad, remitos_entregas, fce_mipyme, aviso_precio_compras y bienes_de_uso y centros_de_costo e importaciones y multiempresa a las 98 anteriores.');
 
         $slugs = [];
 

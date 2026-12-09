@@ -8,6 +8,7 @@ use App\Http\Controllers\Helpers\contabilidad\asientos\generators\CashTransferEn
 use App\Http\Controllers\Helpers\contabilidad\asientos\generators\ChequeEntryGenerator;
 use App\Http\Controllers\Helpers\contabilidad\asientos\generators\CreditAccountFxEntryGenerator;
 use App\Http\Controllers\Helpers\contabilidad\asientos\generators\CurrentAcountEntryGenerator;
+use App\Http\Controllers\Helpers\contabilidad\asientos\generators\DeliveryNoteEntryGenerator;
 use App\Http\Controllers\Helpers\contabilidad\asientos\generators\ExpenseEntryGenerator;
 use App\Http\Controllers\Helpers\contabilidad\asientos\generators\ProviderOrderAfipTicketEntryGenerator;
 use App\Http\Controllers\Helpers\contabilidad\asientos\generators\ProviderOrderEntryGenerator;
@@ -43,6 +44,13 @@ class JournalEntryService
         'cheques'                     => ChequeEntryGenerator::class,
         'movimiento_cajas'            => CashMovementEntryGenerator::class,
         'movimiento_entre_cajas'      => CashTransferEntryGenerator::class,
+        'delivery_notes'              => DeliveryNoteEntryGenerator::class,
+        'fixed_asset_depreciation_runs' => \App\Http\Controllers\Helpers\contabilidad\asientos\generators\FixedAssetDepreciationEntryGenerator::class,
+        'fixed_assets'                => \App\Http\Controllers\Helpers\contabilidad\asientos\generators\FixedAssetDisposalEntryGenerator::class,
+        // Mermas de las transferencias entre unidades (mision transferencias-entre-unidades, c2): solo la merma asienta.
+        'deposit_movement_differences' => \App\Http\Controllers\Helpers\contabilidad\asientos\generators\DepositMovementDifferenceEntryGenerator::class,
+        'import_dispatches'           => \App\Http\Controllers\Helpers\contabilidad\asientos\generators\ImportDispatchEntryGenerator::class,
+        'import_dispatch_settlements' => \App\Http\Controllers\Helpers\contabilidad\asientos\generators\ImportDispatchSettlementEntryGenerator::class,
     ];
 
     /**
@@ -224,7 +232,12 @@ class JournalEntryService
             $date = $first_open;
         }
 
-        self::create_entry($owner_id, $settings, [
+        /*
+         * Cuentas por unidad (mision cuentas-por-unidad, c3): con `multiempresa` el asiento lleva la unidad de su documento.
+         * Va FUERA del hash (`EntryDraft` no se toca): no se regenera ningun asiento existente al prender la extension. Sin
+         * la extension no se agrega la clave ni se consulta nada de unidades.
+         */
+        $header = [
             'date'        => $date,
             'description' => $description,
             'source_type' => $type,
@@ -234,7 +247,18 @@ class JournalEntryService
             'status'      => 'active',
             'hash'        => $hash,
             'is_manual'   => 0,
-        ], $lines);
+        ];
+
+        if (\App\Http\Controllers\Helpers\business_units\MultiempresaGate::owner_enabled($owner_id)) {
+
+            $unidad_id = \App\Http\Controllers\Helpers\business_units\UnidadDeAsientoResolver::resolver($owner_id, $type, $id);
+
+            if (!is_null($unidad_id)) {
+                $header['business_unit_id'] = $unidad_id;
+            }
+        }
+
+        self::create_entry($owner_id, $settings, $header, $lines);
     }
 
     /**
@@ -317,13 +341,14 @@ class JournalEntryService
     }
 
     /**
-     * Revierte un asiento: crea su contraasiento (renglones invertidos) y lo marca `reversed`.
+     * Revierte un asiento: crea su contraasiento (renglones invertidos) y lo marca `reversed`. Es publico
+     * porque la reapertura de un ejercicio (b2) anula con el los asientos del cierre; no cambia su comportamiento.
      *
      * @param \App\Models\JournalEntry $entry
      * @param \App\Models\AccountingSetting $settings
      * @return void
      */
-    protected static function reverse($entry, $settings)
+    public static function reverse($entry, $settings)
     {
         $date = substr((string) $entry->date, 0, 10);
         $description = 'Contraasiento de '.$entry->description;
@@ -341,6 +366,7 @@ class JournalEntryService
                 'role'                  => $line->role,
                 'reference_type'        => $line->reference_type,
                 'reference_id'          => $line->reference_id,
+                'cost_center_id'        => $line->cost_center_id,
                 'debit'                 => (float) $line->credit,
                 'credit'                => (float) $line->debit,
                 'currency_id'           => $line->currency_id,
@@ -350,7 +376,7 @@ class JournalEntryService
             ];
         }
 
-        self::create_entry($entry->user_id, $settings, [
+        $header = [
             'date'              => $date,
             'description'       => $description,
             'source_type'       => $entry->source_type,
@@ -361,7 +387,14 @@ class JournalEntryService
             'reverses_entry_id' => $entry->id,
             'hash'              => null,
             'is_manual'         => $entry->is_manual,
-        ], $lines);
+        ];
+
+        // Cuentas por unidad (c3): el contraasiento copia la unidad del original (sin la clave si el original no tiene).
+        if (!is_null($entry->business_unit_id)) {
+            $header['business_unit_id'] = (int) $entry->business_unit_id;
+        }
+
+        self::create_entry($entry->user_id, $settings, $header, $lines);
 
         DB::table('journal_entries')->where('id', $entry->id)->update(['status' => 'reversed', 'updated_at' => date('Y-m-d H:i:s')]);
     }
@@ -417,6 +450,7 @@ class JournalEntryService
                 'role'                  => isset($line['role']) ? $line['role'] : null,
                 'reference_type'        => isset($line['reference_type']) ? $line['reference_type'] : null,
                 'reference_id'          => isset($line['reference_id']) ? $line['reference_id'] : null,
+                'cost_center_id'        => isset($line['cost_center_id']) ? $line['cost_center_id'] : null,
                 'currency_id'           => isset($line['currency_id']) ? $line['currency_id'] : null,
                 'exchange_rate'         => isset($line['exchange_rate']) ? $line['exchange_rate'] : null,
                 'currency_amount'       => isset($line['currency_amount']) ? $line['currency_amount'] : null,

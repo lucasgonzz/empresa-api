@@ -125,6 +125,32 @@ class ConceptoStockMovementSeeder extends Seeder
                 // ConceptoStockMovementBajaDeLoteSeeder.
                 'name'  => 'Baja de lote',
             ],
+            [
+                // Misión remitos-entregas (a3a): lo que sale con un remito de una venta por remitos,
+                // lo que sale como muestra (sin venta) y lo que vuelve al anular un remito
+                // (DeliveryNoteHelper). Para bases de producción existentes está
+                // ConceptoStockMovementRemitosSeeder.
+                'name'  => 'Remito',
+            ],
+            [
+                'name'  => 'Remito de muestra',
+            ],
+            [
+                'name'  => 'Anulacion de remito',
+            ],
+
+            // Transferencias entre unidades (mision transferencias-entre-unidades, c2): el envio saca del origen, la
+            // recepcion entra al destino y la devolucion vuelve lo que no se recibio al origen. Para bases de
+            // produccion existentes esta ConceptoStockMovementTransferenciasSeeder.
+            [
+                'name'  => 'Envio a otra unidad',
+            ],
+            [
+                'name'  => 'Recepcion de otra unidad',
+            ],
+            [
+                'name'  => 'Devolucion de envio a otra unidad',
+            ],
 
         ];
 

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Helpers\contabilidad\asientos\generators;
 
 use App\Http\Controllers\Helpers\contabilidad\asientos\EntryDraft;
 use App\Http\Controllers\Helpers\contabilidad\asientos\PaymentRowsResolver;
+use App\Http\Controllers\Helpers\cost_centers\CostCenterAllocationHelper;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -48,7 +49,22 @@ class ExpenseEntryGenerator
 
         $draft = new EntryDraft(PaymentRowsResolver::date_of($expense->created_at), 'Gasto N° '.$number);
 
-        if (!is_null($expense->expense_concept_id) && (int) $expense->expense_concept_id > 0) {
+        // Centros de costo (d1): la guarda es la bandera de la fila que ya se leyo; sin ella no se consulta nada.
+        $concept_type = (!is_null($expense->expense_concept_id) && (int) $expense->expense_concept_id > 0) ? 'expense_concept' : null;
+        $concept_id = is_null($concept_type) ? null : $expense->expense_concept_id;
+
+        $cost_center_parts = (isset($expense->cost_center_allocated) && (int) $expense->cost_center_allocated === 1)
+            ? CostCenterAllocationHelper::split($amount - $vat, CostCenterAllocationHelper::shares('expense', $expense->id))
+            : [];
+
+        if (count($cost_center_parts) > 0) {
+
+            // El neto del gasto se abre en una linea por centro; el IVA y los medios de pago quedan sin centro.
+            foreach ($cost_center_parts as $part) {
+                $draft->add_line('expenses', $part['amount'], 0, $concept_type, $concept_id, $part['cost_center_id']);
+            }
+
+        } elseif (!is_null($concept_type)) {
             $draft->add_line('expenses', $amount - $vat, 0, 'expense_concept', $expense->expense_concept_id);
         } else {
             $draft->add_line('expenses', $amount - $vat, 0);

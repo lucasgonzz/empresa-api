@@ -429,6 +429,14 @@ class Kernel extends ConsoleKernel
                 ->withoutOverlapping(60);
         }
 
+        // Bienes de uso (misión bienes-de-uso, d2): amortiza el 1 de cada mes a las 04:40 (dentro de la ventana
+        // nocturna, sin pisar a los comandos de 04:00 a 04:30). Costo permanente sin la extensión: CERO (ni se agenda).
+        if ($company_owner && UserHelper::hasExtencion('bienes_de_uso', $company_owner)) {
+            $schedule->command('bienes-uso:amortizar')
+                ->monthlyOn(1, '04:40')
+                ->withoutOverlapping(30);
+        }
+
         // Reporte de inventario (stock mínimo, sin stock, valuación) de cada comercio, una vez por
         // noche (misión optimizacion-vps-fase1, 4.0.24). 04:00: después del backup nocturno del VPS
         // (03:15) y con el servidor sin uso — sigue siendo el único momento en que conviene disparar

@@ -758,8 +758,10 @@ class Fotos_y_alternativas_del_agente_Test extends TestCase
             'Las fotos salen en el orden en que el modelo las marcó.'
         );
         $this->assertSame('Te paso las fotos.', $imagenes[0]->body);
+        // Misión asistente-diario-20261205 (CA15): las fotos extra ya no salen mudas, cada una guarda su pie «NOMBRE — $ precio».
         foreach ([1, 2, 3] as $i) {
-            $this->assertSame('', (string) $imagenes[$i]->body, 'Las fotos extra no llevan texto.');
+            $pie_esperado = $cajas[$i]->name . ' — $ ' . number_format((float) $cajas[$i]->final_price, 2, ',', '.');
+            $this->assertSame($pie_esperado, (string) $imagenes[$i]->body, 'Las fotos extra llevan su pie.');
         }
         foreach ($imagenes as $imagen) {
             $this->assertSame('ia', $imagen->source);
@@ -820,9 +822,18 @@ class Fotos_y_alternativas_del_agente_Test extends TestCase
             }, $imagenes),
             'Van por link y en el orden marcado.'
         );
-        $this->assertSame('Te paso las fotos.', $imagenes[0]['image']['caption']);
+        // Misión asistente-diario-20261205 (unidad U5, problema F4): ANTES sólo la primera foto llevaba caption (el texto) y
+        // las otras tres salían mudas, así que el cliente no sabía cuál era cuál ni a cuánto estaba cada una («este cuál es?»).
+        // Ahora CADA foto lleva su pie «NOMBRE — $ precio» (el precio con el formato del catálogo del agente): la primera,
+        // el texto y debajo su pie; las otras tres, su pie solo.
+        $pies = [];
+        foreach ($cajas as $caja) {
+            $pies[] = $caja->name . ' — $ ' . number_format((float) $caja->final_price, 2, ',', '.');
+        }
+        $this->assertStringStartsWith('Te paso las fotos.', $imagenes[0]['image']['caption']);
+        $this->assertStringEndsWith($pies[0], $imagenes[0]['image']['caption'], 'La primera foto termina con el pie de su caja.');
         foreach ([1, 2, 3] as $i) {
-            $this->assertEmpty(isset($imagenes[$i]['image']['caption']) ? $imagenes[$i]['image']['caption'] : '', 'Sólo la primera lleva caption.');
+            $this->assertSame($pies[$i], isset($imagenes[$i]['image']['caption']) ? $imagenes[$i]['image']['caption'] : '', 'Cada foto lleva el pie de su caja.');
         }
     }
 

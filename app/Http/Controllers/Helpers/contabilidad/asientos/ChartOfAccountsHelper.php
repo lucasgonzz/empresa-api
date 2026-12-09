@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\Helpers\contabilidad\asientos;
 
+use App\Http\Controllers\Helpers\fixed_assets\FixedAssetAccountsHelper;
+use App\Http\Controllers\Helpers\import_dispatches\ImportDispatchAccountsHelper;
 use App\Models\AccountingAccount;
 use App\Models\AccountingAccountRole;
 use App\Models\Caja;
@@ -60,6 +62,18 @@ class ChartOfAccountsHelper
         ['5.2.01',    'Gastos generales',                            'expense',   '5.2',       1, 'expenses'],
         ['5.3',       'Comisiones de vendedores',                    'expense',   '5',         1, 'sales_commissions'],
         ['5.4',       'Diferencias de redondeo',                     'expense',   '5',         1, 'rounding_difference'],
+    ];
+
+    /**
+     * Roles que el cierre de ejercicio necesita sobre cuentas que el plan ya trae (b2): [rol, codigo de la cuenta,
+     * nombre si hay que crearla]. Una cuenta del plan admite un solo rol en DEFAULT_PLAN; estos se suman aparte y
+     * `seed_if_missing` los crea la primera vez que se pide la cuenta, sin seeder para los dueños ya activados.
+     *
+     * @var array
+     */
+    const EXTRA_ROLES = [
+        ['fiscal_year_result', '3.3', 'Resultado del ejercicio'],
+        ['retained_earnings',  '3.2', 'Resultados no asignados'],
     ];
 
     /**
@@ -137,6 +151,25 @@ class ChartOfAccountsHelper
             }
         }
 
+        // Roles del cierre de ejercicio sobre cuentas del plan (si la cuenta no esta, se crea bajo Patrimonio neto).
+        foreach (self::EXTRA_ROLES as $extra) {
+
+            list($role, $code, $name) = $extra;
+
+            if (AccountingAccountRole::where('user_id', $owner_id)->where('role', $role)->whereNull('reference_type')->exists()) {
+                continue;
+            }
+
+            if (!isset($by_code[$code])) {
+                $by_code[$code] = AccountingAccount::create([
+                    'user_id' => $owner_id, 'code' => $code, 'name' => $name, 'type' => 'equity', 'parent_id' => isset($by_code['3']) ? $by_code['3'] : null,
+                    'is_postable' => 1, 'is_active' => 1, 'is_system' => 1,
+                ])->id;
+            }
+
+            AccountingAccountRole::create(['user_id' => $owner_id, 'role' => $role, 'accounting_account_id' => $by_code[$code]]);
+        }
+
         self::forget_memo();
     }
 
@@ -206,6 +239,21 @@ class ChartOfAccountsHelper
 
         $key = self::key($role, null, null);
 
+        // La cuenta de muestras (remitos, a3a) tambien nace la primera vez que hace falta: no esta en el plan base.
+        if (!isset($map[$key]) && $role === 'samples') {
+            return self::create_samples_account($owner_id);
+        }
+
+        // Las cuentas de bienes de uso (mision bienes-de-uso, d2) tambien nacen la primera vez que hacen falta.
+        if (!isset($map[$key]) && in_array($role, FixedAssetAccountsHelper::ROLES, true)) {
+            return FixedAssetAccountsHelper::create_default_account($owner_id, $role);
+        }
+
+        // Las cuentas de importaciones (mision importaciones-despachos, d3) tambien nacen la primera vez que hacen falta.
+        if (!isset($map[$key]) && in_array($role, ImportDispatchAccountsHelper::ROLES, true)) {
+            return ImportDispatchAccountsHelper::create_default_account($owner_id, $role);
+        }
+
         if (!isset($map[$key])) {
             self::seed_if_missing($owner_id);
             $map = self::roles_map($owner_id);
@@ -259,6 +307,46 @@ class ChartOfAccountsHelper
         ]);
 
         self::$roles_memo[$owner_id][self::key('exchange_difference', null, null)] = (int) $account->id;
+
+        return (int) $account->id;
+    }
+
+    /**
+     * Crea la cuenta de resultado "Muestras sin cargo" (bajo Gastos, 5.2) con su rol `samples`, en el
+     * primer remito de muestra que se asienta (mision remitos-entregas, a3a). No esta en el plan por
+     * defecto: asi los planes ya sembrados y el test del plan base no cambian, y un dueño sin muestras no
+     * tiene una cuenta de mas. Toma el primer codigo libre bajo 5.2 (5.2.02 si no hay otras subcuentas).
+     *
+     * @param int $owner_id
+     * @return int  Id de la cuenta.
+     */
+    protected static function create_samples_account($owner_id)
+    {
+        $parent = AccountingAccount::where('user_id', $owner_id)->where('code', '5.2')->first();
+
+        if (is_null($parent)) {
+            self::seed_if_missing($owner_id);
+            $parent = AccountingAccount::where('user_id', $owner_id)->where('code', '5.2')->first();
+        }
+
+        $account = AccountingAccount::create([
+            'user_id'     => $owner_id,
+            'code'        => self::next_child_code($owner_id, $parent),
+            'name'        => 'Muestras sin cargo',
+            'type'        => 'expense',
+            'parent_id'   => $parent->id,
+            'is_postable' => 1,
+            'is_active'   => 1,
+            'is_system'   => 1,
+        ]);
+
+        AccountingAccountRole::create([
+            'user_id'               => $owner_id,
+            'role'                  => 'samples',
+            'accounting_account_id' => $account->id,
+        ]);
+
+        self::$roles_memo[$owner_id][self::key('samples', null, null)] = (int) $account->id;
 
         return (int) $account->id;
     }
@@ -466,6 +554,11 @@ class ChartOfAccountsHelper
         $cajas = Caja::where('user_id', $owner_id)->pluck('name', 'id')->all();
         $concepts = ExpenseConcept::where('user_id', $owner_id)->pluck('name', 'id')->all();
 
+        // Rubros de bienes de uso: solo se consultan si alguna fila los referencia.
+        $categories = $models->contains('reference_type', FixedAssetAccountsHelper::REFERENCE_TYPE)
+            ? \App\Models\FixedAssetCategory::where('user_id', $owner_id)->pluck('name', 'id')->all()
+            : [];
+
         foreach ($models as $model) {
 
             $name = null;
@@ -474,6 +567,9 @@ class ChartOfAccountsHelper
                 $name = $cajas[$model->reference_id];
             } elseif ($model->reference_type === 'expense_concept' && isset($concepts[$model->reference_id])) {
                 $name = $concepts[$model->reference_id];
+            }
+            elseif ($model->reference_type === FixedAssetAccountsHelper::REFERENCE_TYPE && isset($categories[$model->reference_id])) {
+                $name = $categories[$model->reference_id];
             }
 
             $model->setAttribute('reference_name', $name);

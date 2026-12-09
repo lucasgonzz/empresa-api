@@ -17,6 +17,8 @@ class Recipe extends Model
         'yield_amount'          => 'float',
         'waste_percentage'      => 'float',
         'fixed_cost_percentage' => 'float',
+        'cost_follows_formula'  => 'integer',
+        'min_margin_percentage' => 'float',
     ];
 
     function scopeWithAll($query) {
