@@ -93,29 +93,35 @@ class Fce_Usa_El_Cbu_De_La_Razon_Social_Test extends EmpresaTestCase
         }
     }
 
-    /** CA1 (NC): la nota de crédito de FCE usa el mismo CBU del emisor. */
-    public function test_nota_de_credito_de_fce_manda_el_cbu_del_emisor()
+    /**
+     * La nota de crédito de FCE NO manda el CBU del emisor: ARCA la rechaza con el error 10172 (en NC/ND de FCE
+     * no se informan CBU 2101, alias 2102 ni transferencia 27). Reemplaza al antiguo test de la NC con CBU.
+     * Lo que sí manda la NC (opcional 22) se prueba en el test 22.
+     */
+    public function test_nota_de_credito_de_fce_no_manda_el_cbu_del_emisor()
     {
         $emisor = $this->emisor(['cbu' => self::CBU_PROPIO]);
         $ids = $this->ids($this->helper(AfipNotaCreditoHelper::class, $this->ticket($emisor, 201))->getOpcionales());
-        $this->assertSame(self::CBU_PROPIO, $ids['2101']);
+        $this->assertArrayNotHasKey('2101', $ids);
         $this->assertArrayNotHasKey('2102', $ids);
+        $this->assertArrayNotHasKey('27', $ids);
     }
 
     /** CA3: sin CBU cargado el helper se niega a armar opcionales: jamás devuelve el CBU fijo. */
     public function test_sin_cbu_los_helpers_no_arman_opcionales_ni_mandan_el_fijo()
     {
         $emisor = $this->emisor();
-        foreach ([AfipWsfeHelper::class, AfipNotaCreditoHelper::class] as $clase) {
-            $h = $this->helper($clase, $this->ticket($emisor, 201));
-            try {
-                $opcionales = $h->getOpcionales();
-                $this->fail('Con emisor sin CBU no tenía que devolver opcionales: '.json_encode($opcionales));
-            } catch (\Throwable $e) {
-                $this->assertStringContainsString('CBU', $e->getMessage());
-                $this->assertStringNotContainsString(self::CBU_VIEJO, $e->getMessage());
-            }
+        $h = $this->helper(AfipWsfeHelper::class, $this->ticket($emisor, 201));
+        try {
+            $opcionales = $h->getOpcionales();
+            $this->fail('Con emisor sin CBU no tenía que devolver opcionales: '.json_encode($opcionales));
+        } catch (\Throwable $e) {
+            $this->assertStringContainsString('CBU', $e->getMessage());
+            $this->assertStringNotContainsString(self::CBU_VIEJO, $e->getMessage());
         }
+        // La NC de FCE no usa CBU (ARCA 10172): no lanza excepción por falta de CBU ni lo manda (ver test 22).
+        $nc = $this->helper(AfipNotaCreditoHelper::class, $this->ticket($emisor, 201));
+        $this->assertNotContains('2101', array_map('strval', array_column($nc->getOpcionales(), 'Id')));
     }
 
     /** Las facturas comunes (no FCE) siguen sin opcionales ni vencimiento de pago. */
