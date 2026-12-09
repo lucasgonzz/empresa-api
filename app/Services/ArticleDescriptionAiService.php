@@ -54,12 +54,22 @@ class ArticleDescriptionAiService
      * «mandril» (todo taladro lo tiene y la evidencia suele decirlo) o «rosca» a secas no entran: darian descartes
      * de descripciones fieles.
      *
-     * @var array
+     * Cada entrada es `frase` + `concepto`: la frase de la descripcion sólo cuenta como inventada si el CONCEPTO (raiz
+     * normalizada, sin tildes ni plurales: `llav` cubre llave/llaves) NO aparece en la evidencia. Comparar la frase
+     * literal descartaba descripciones fieles que la evidencia dice con otras palabras («boca-estria» -> «de boca»,
+     * «3 llaves» -> «con llave», «rosca hembra» -> «a rosca»). «llave de tubo» se sigue atrapando porque la evidencia
+     * medida («llave combinada») no menciona «tubo».
+     *
+     * @var array<int, array{frase:string, concepto:string}>
      */
     const MECANISMOS_QUE_NO_SE_INVENTAN = [
-        'llave\\s+de\\s+tubo', 'llave\\s+de\\s+copa',
-        'boca\\s+(?:fija|abierta|combinada)', 'de\\s+boca',
-        'autoajustable', 'con\\s+llave', 'a\\s+rosca',
+        ['frase' => 'llave\\s+de\\s+tubo', 'concepto' => 'tubo'],
+        ['frase' => 'llave\\s+de\\s+copa', 'concepto' => 'copa'],
+        ['frase' => 'boca\\s+(?:fija|abierta|combinada)', 'concepto' => 'boca'],
+        ['frase' => 'de\\s+boca', 'concepto' => 'boca'],
+        ['frase' => 'autoajustable', 'concepto' => 'autoajust'],
+        ['frase' => 'con\\s+llave', 'concepto' => 'llav'],
+        ['frase' => 'a\\s+rosca', 'concepto' => 'rosca'],
     ];
 
     /**
@@ -338,9 +348,9 @@ class ArticleDescriptionAiService
                 }
             }
 
-            // 3. Mecanismo, forma y funcionamiento: cada frase de la descripcion tiene que estar en la evidencia.
-            foreach (self::MECANISMOS_QUE_NO_SE_INVENTAN as $frase) {
-                if (preg_match('/\b'.$frase.'\b/u', $texto_normalizado, $encontrada) && !preg_match('/\b'.$frase.'\b/u', $evidencia)) {
+            // 3. Mecanismo, forma y funcionamiento: cada frase de la descripcion tiene que tener su concepto en la evidencia.
+            foreach (self::MECANISMOS_QUE_NO_SE_INVENTAN as $mecanismo) {
+                if (preg_match('/\b'.$mecanismo['frase'].'\b/u', $texto_normalizado, $encontrada) && !preg_match('/\b'.$mecanismo['concepto'].'\w*/u', $evidencia)) {
                     $no_respaldados[$encontrada[0]] = $encontrada[0];
                 }
             }
