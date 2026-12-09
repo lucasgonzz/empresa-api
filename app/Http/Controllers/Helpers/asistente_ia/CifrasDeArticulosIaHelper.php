@@ -49,6 +49,25 @@ class CifrasDeArticulosIaHelper
      */
     const APERTURA_DE_CORRECCION = '/^\s*(?:corrijo lo que dije antes|me corrijo|correcci[oó]n|perd[oó]n,? me equivoqu[eé])\s*[.:,!;—–-]+\s*/iu';
 
+    /**
+     * Misión asistente-diario-20261209 (J2a). Las aperturas de corrección que no tienen sentido si la persona NUNCA vio un número
+     * antes: las de APERTURA_DE_CORRECCION más «El dato que te di (antes) estaba mal», «Ese/el dato anterior estaba mal» y «El
+     * número (que te di | anterior) estaba mal», sólo al comienzo y seguidas de signo de puntuación.
+     */
+    const APERTURA_DE_CORRECCION_SIN_DATO = '/^\s*(?:corrijo lo que dije antes|me corrijo|correcci[oó]n|perd[oó]n,? me equivoqu[eé]|el dato que te di(?: antes)? estaba mal|(?:ese|el) dato anterior estaba mal|el n[uú]mero (?:que te di|anterior) estaba mal)\s*[.:,!;—–-]+\s*/iu';
+
+    /**
+     * Sólo las aperturas que hablan de UN DATO anterior (sin «Me corrijo», «Corrección» ni «Perdón»): las genéricas son legítimas en
+     * un primer mensaje si el modelo corrige algo dicho antes en otro canal, y un test de guardia (U243) las deja pasar sin reintento.
+     */
+    const APERTURA_DE_DATO_ANTERIOR = '/^\s*(?:el dato que te di(?: antes)? estaba mal|(?:ese|el) dato anterior estaba mal|el n[uú]mero (?:que te di|anterior) estaba mal)\s*[.:,!;—–-]+\s*/iu';
+
+    /**
+     * «Se mantiene lo demás:» al comienzo de una oración (en cualquier lugar del texto): sin dato anterior no hay «lo demás» que se
+     * mantenga. Captura el comienzo de la oración (1) y la primera letra de lo que sigue (2) para dejarla en mayúscula.
+     */
+    const SE_MANTIENE_LO_DEMAS = '/(^|[.!?]\s+|\n)\s*se mantiene lo dem[aá]s\s*[:.,;—–-]+\s*(\S)/iu';
+
     /** Tolerancia al comparar un precio: el redondeo al peso. */
     const TOLERANCIA_DE_PRECIO = 1.0;
 
@@ -393,6 +412,48 @@ class CifrasDeArticulosIaHelper
         }
 
         return mb_strtoupper(mb_substr($sin_apertura, 0, 1)) . mb_substr($sin_apertura, 1);
+    }
+
+    /**
+     * Misión asistente-diario-20261209 (J2a). Pesca (conv. 99, msj 773) recibió en su PRIMER mensaje «El dato que te di antes estaba
+     * mal: … Se mantiene lo demás: …»: la corrección le hablaba de un número que nunca leyó. Si la persona no vio ningún número del
+     * asistente en la conversación, saca esas aperturas y deja lo que sigue; si lo vio, la corrección es legítima y el texto queda
+     * IDÉNTICO. Un texto que quedaría vacío también queda como vino.
+     *
+     * @param  string  $texto
+     * @param  bool  $la_persona_vio_un_numero  true si un mensaje anterior del asistente (listo) ya traía algún número.
+     * @param  bool  $solo_frases_de_dato  true: sólo las que hablan de «el dato/número anterior» y «se mantiene lo demás» (lo que usa el
+     *                                     servicio); false (default): también «Me corrijo», «Corrección», «Perdón, me equivoqué».
+     * @return string
+     */
+    public static function sin_correccion_sin_dato_anterior(string $texto, bool $la_persona_vio_un_numero, bool $solo_frases_de_dato = false): string
+    {
+        if ($la_persona_vio_un_numero) {
+
+            return $texto;
+        }
+
+        $resultado = $texto;
+
+        // La apertura del texto, con lo que sigue en mayúscula.
+        $sin_apertura = preg_replace($solo_frases_de_dato ? self::APERTURA_DE_DATO_ANTERIOR : self::APERTURA_DE_CORRECCION_SIN_DATO, '', $resultado, 1);
+
+        if (!is_null($sin_apertura) && $sin_apertura !== $resultado && trim($sin_apertura) !== '') {
+
+            $resultado = mb_strtoupper(mb_substr($sin_apertura, 0, 1)) . mb_substr($sin_apertura, 1);
+        }
+
+        // «Se mantiene lo demás:» en cualquier oración: se saca y lo que sigue arranca en mayúscula.
+        $sin_mantiene = preg_replace_callback(self::SE_MANTIENE_LO_DEMAS, function ($coincidencia) {
+            return $coincidencia[1] . mb_strtoupper($coincidencia[2]);
+        }, $resultado);
+
+        if (!is_null($sin_mantiene) && trim($sin_mantiene) !== '') {
+
+            $resultado = $sin_mantiene;
+        }
+
+        return $resultado;
     }
 
     // ---------------------------------------------------------------------

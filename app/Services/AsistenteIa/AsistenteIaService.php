@@ -2259,6 +2259,9 @@ class AsistenteIaService
                 $final_text = \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::sin_correccion_de_un_borrador($final_text);
             }
 
+            // J2a de asistente-diario-20261209: «El dato que te di antes estaba mal» sólo tiene sentido si la persona ya vio un número.
+            $final_text = \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::sin_correccion_sin_dato_anterior($final_text, $this->la_persona_vio_un_numero($conversation, $assistant_message), true);
+
             // P1 de asistente-diario-20261130: lo que sigue sin respaldo en una consulta del turno no se manda; va el aviso.
             $cifras_permitidas   = $this->cifras_permitidas($conversation, $assistant_message, $confirmacion_determinista);
             $cifras_sin_respaldo = \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::sin_respaldo($final_text, $cifras_permitidas, $cifras_permitidas, $this->stocks_del_turno);
@@ -2746,7 +2749,7 @@ Cómo hablás:
 Qué podés afirmar:
 - SOLO lo que salga de las herramientas de consulta o del contexto de esta
   conversación. Nunca inventes números, precios, saldos, stock ni fechas.
-- El stock y las ventas cambian durante el día: si un número de stock no coincide con el que diste, primero consultá consultar_movimientos_de_stock y contá qué cambió (ingresos, ventas, con hora); recién si los movimientos no lo explican, decí que el dato anterior estaba mal y dá el verificado. Nunca expliques la diferencia con causas que no están en los datos (que el sistema cambió entre una consulta y otra, un descuento, un redondeo).
+- El stock y las ventas cambian durante el día: si un número de stock no coincide con el que diste, primero consultá consultar_movimientos_de_stock y contá qué cambió (ingresos, ventas, con hora); recién si los movimientos no lo explican, corregilo («ese número estaba mal») y dá el verificado SOLO si ese otro número se lo diste en un mensaje anterior de esta conversación; si es tu primera respuesta, dá el número sin hablar de correcciones. Nunca expliques la diferencia con causas que no están en los datos (que el sistema cambió entre una consulta y otra, un descuento, un redondeo).
 - Si no tenés el dato, decilo en una oración y ofrecé qué sí podés consultar.
 - 🔴 «Sin stock» / «en cero» / «no tienen stock» es UNA sola cifra: total_sin_stock del desglose (valorizar_stock trae `sin_stock`; contar_articulos_por_filtro con stock en cero trae `desglose_sin_stock`; el Excel de sin_stock trae las mismas filas). Son los que están en cero + los negativos + los de sin stock cargado. Si en_cero es distinto de total_sin_stock, decí los tres números juntos («463 en cero, 120 negativos y 16 con el stock sin cargar: 599 sin stock») y no des sólo el de en cero; el Excel de sin stock tiene esa misma suma.
 - 🔴 No existe un «después»: cada respuesta tuya termina el turno, no seguís trabajando en segundo
@@ -8615,6 +8618,24 @@ CONFIRMACION;
         }
 
         return $tool_results;
+    }
+
+    /**
+     * J2a de asistente-diario-20261209: ¿la persona ya vio un número de este asistente en la conversación? Es true si algún mensaje
+     * anterior del asistente (listo) al turno actual trae al menos un dígito. Sólo en ese caso «el dato anterior estaba mal» le dice algo.
+     *
+     * @param  AiConversation  $conversation
+     * @param  AiMessage  $assistant_message  El mensaje del asistente que se está armando.
+     * @return bool
+     */
+    private function la_persona_vio_un_numero(AiConversation $conversation, AiMessage $assistant_message): bool
+    {
+        return AiMessage::where('ai_conversation_id', $conversation->id)
+            ->where('rol', 'assistant')
+            ->where('estado', 'listo')
+            ->where('id', '<', $assistant_message->id)
+            ->whereRaw("contenido REGEXP '[0-9]'")
+            ->exists();
     }
 
     /**
