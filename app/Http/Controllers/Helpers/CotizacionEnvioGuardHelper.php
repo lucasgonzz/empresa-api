@@ -395,18 +395,18 @@ class CotizacionEnvioGuardHelper
     }
 
     /**
-     * Conector que une un monto con su CONDICIÓN («$7.000 porque el pedido no supera $80.000», «sin cargo ya que supera $80.000»). Sin él
+     * Conector que une un monto con su CONDICIÓN («el envío cuesta $X porque el pedido no supera $Y», «sin cargo ya que supera $Y»). Sin él
      * la oración es un monto suelto (o una paráfrasis de la regla) y se deriva como siempre: sólo se rescata «el monto y la condición».
      */
     const PATRON_CONDICION_DEL_MONTO = '/\b(?:porque|ya\s+que|dado\s+que)\b/iu';
 
     /**
      * 🔴 J5 (asistente-diario-20261209). ¿La oración que el filtro sacaría dice un monto que está LITERALMENTE en la regla de envío del
-     * comercio? Truvari (08/12): la regla decía «el envío cuesta $7.000… desde $80.000 sin cargo» y el filtro borraba toda oración con un
+     * comercio? Caso real (08/12): la regla decía «el envío cuesta $X… desde $Y sin cargo» y el filtro borraba toda oración con un
      * importe, así que el cliente sólo recibía «lo confirma el equipo». Se rescata sólo si:
      *  - trae al menos un importe y todos se pueden leer como cifra (nada de «siete mil»);
      *  - cada cifra está, igual, en la regla (un monto que la regla no dice se sigue derivando);
-     *  - el monto viene con su condición (PATRON_CONDICION_DEL_MONTO): «El envío cuesta $7.000» a secas no dice a quién le toca;
+     *  - el monto viene con su condición (PATRON_CONDICION_DEL_MONTO): «El envío cuesta $X» a secas no dice a quién le toca;
      *  - no es un total («Total con envío…») ni una cuenta a la vista: sumar es del equipo;
      *  - si afirma gratuidad, la regla también la afirma.
      * La condición (a quién le toca ese monto) no se puede verificar por patrones: la consigna del prompt exige decirla junto al monto.
