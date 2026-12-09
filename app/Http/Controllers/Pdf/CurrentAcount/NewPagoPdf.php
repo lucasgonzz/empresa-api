@@ -4,7 +4,9 @@ namespace App\Http\Controllers\Pdf\CurrentAcount;
 
 use App\Http\Controllers\Helpers\Numbers;
 use App\Http\Controllers\CommonLaravel\Helpers\PdfHelper;
+use App\Http\Controllers\Helpers\PdfLinkHelper;
 use App\Http\Controllers\Helpers\UserHelper;
+use App\Models\User;
 use App\Http\Controllers\Helpers\currentAcount\ComprobanteImputadoHelper;
 use App\Http\Controllers\Pdf\Afip\AfipPdfHelper;
 use fpdf;
@@ -31,6 +33,17 @@ class NewPagoPdf extends fpdf {
         }
 
         $this->user = UserHelper::user();
+
+        // Descarga con token y sin sesión: el emisor es el dueño del movimiento, con los mismos
+        // fallbacks que el enlace firmado.
+        if (is_null($this->user)) {
+            $duenios = PdfLinkHelper::duenios_del_recurso('current_acount', $model->id);
+            $this->user = is_null($duenios) ? null : User::find($duenios[0]);
+
+            if (is_null($this->user)) {
+                abort(404);
+            }
+        }
 
         $localidad_cliente = null;
 
