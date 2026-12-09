@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Pdf;
 
 use App\Http\Controllers\CommonLaravel\Helpers\PdfHelper;
+use App\Http\Controllers\Helpers\ArticleTablePdfPriceTypeHelper;
 use App\Http\Controllers\Helpers\CatalogHeaderLayoutHelper;
 use App\Http\Controllers\Helpers\GeneralHelper as AppGeneralHelper;
 use App\Http\Controllers\Helpers\Numbers;
@@ -98,6 +99,17 @@ class ArticleTablePdf extends fpdf
 
         /** Usuario autenticado para reglas de listas de precio al resolver columnas. */
         $this->user = UserHelper::getFullModel();
+
+        /**
+         * Lista fija del diseño (misión pdf-articulos-listas-cc): null = diseño sin lista, el PDF
+         * sale como siempre. Con lista fija manda sobre la `?price_type_id=` de la URL y la columna
+         * de precio final imprime solo el precio de esa lista (celda vacía si el artículo no lo tiene).
+         */
+        $this->fixed_price_type = ArticleTablePdfPriceTypeHelper::fixed_price_type($pdf_column_profile, $this->user);
+
+        if (! is_null($this->fixed_price_type)) {
+            $this->price_type_id = $this->fixed_price_type->id;
+        }
 
         /** Texto de observaciones del pie de página (vacío si no se configuró). */
         $this->footer_text = $pdf_column_profile->footer_text ?: '';
@@ -238,7 +250,8 @@ class ArticleTablePdf extends fpdf
             }
 
             $rows[] = [
-                'label'          => $option->label,
+                /** Con lista fija la columna de precio final lleva el nombre de la lista ("Precio Mayorista"). */
+                'label'          => ArticleTablePdfPriceTypeHelper::column_label($option->label, $option->value_resolver, $this->fixed_price_type),
                 'value_resolver' => $option->value_resolver,
                 'order'          => isset($option->pivot->order) ? (int) $option->pivot->order : 0,
                 'width'          => isset($option->pivot->width) ? (int) $option->pivot->width : (int) $option->default_width,
@@ -1198,6 +1211,7 @@ class ArticleTablePdf extends fpdf
             'general_helper' => \App\Http\Controllers\Helpers\GeneralHelper::class,
             'price_type_id'  => $this->price_type_id,
             'user'           => $this->user,
+            'fixed_price_type' => $this->fixed_price_type,
         ]);
     }
 

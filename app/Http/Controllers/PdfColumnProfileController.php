@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\CommonLaravel\Helpers\GeneralHelper;
+use App\Http\Controllers\Helpers\ArticleTablePdfPriceTypeHelper;
 use App\Http\Controllers\Helpers\CatalogHeaderLayoutHelper;
 use App\Http\Controllers\Helpers\PdfColumnProfileHelper;
 use App\Http\Controllers\Helpers\PdfColumnProfileTicketHelper;
@@ -254,6 +255,22 @@ class PdfColumnProfileController extends Controller
             $model->save();
         }
 
+        /**
+         * Lista de precios fija del diseño de "Lista de artículos" (misión pdf-articulos-listas-cc).
+         * Solo se guarda el id de una lista del dueño y solo en un diseño de artículo; cualquier otra
+         * cosa queda en null. Se escribe aparte y SOLO si hay lista, por la misma razón que la
+         * negrita: un alta sin lista no toca la columna y no falla antes de que corra la migración.
+         */
+        $price_type_id = ArticleTablePdfPriceTypeHelper::normalize_price_type_id(
+            $request->input('price_type_id'),
+            $this->userId(),
+            $request->model_name
+        );
+        if (! is_null($price_type_id)) {
+            $model->price_type_id = $price_type_id;
+            $model->save();
+        }
+
         GeneralHelper::attachModels(
             $model,
             'pdf_column_options',
@@ -444,6 +461,7 @@ class PdfColumnProfileController extends Controller
             'header_layout',
             'catalog_header_layout',
             'bold_columns',
+            'price_type_id',
         ]);
 
         /**
@@ -498,6 +516,24 @@ class PdfColumnProfileController extends Controller
              */
             if (is_null($fillable['bold_columns']) && is_null($model->bold_columns)) {
                 unset($fillable['bold_columns']);
+            }
+        }
+
+        /**
+         * price_type_id (lista fija del diseño de artículos): solo se toca si el PUT lo menciona (un
+         * update que cambia anchos o el nombre no desata la lista). Vacío, 0, ajena o inexistente
+         * la borra. Se normaliza contra el model_name que QUEDA en el perfil.
+         */
+        if (array_key_exists('price_type_id', $fillable)) {
+            $fillable['price_type_id'] = ArticleTablePdfPriceTypeHelper::normalize_price_type_id(
+                $fillable['price_type_id'],
+                $this->userId(),
+                $new_model_name
+            );
+
+            /** Sin lista guardada y sin lista nueva no hay nada que escribir (ventana código-sin-migrar). */
+            if (is_null($fillable['price_type_id']) && is_null($model->price_type_id)) {
+                unset($fillable['price_type_id']);
             }
         }
 
@@ -634,6 +670,19 @@ class PdfColumnProfileController extends Controller
          * diseña con cajas.
          */
         $model_name = $request->query('model_name');
+
+        /**
+         * Modo catálogo (misión pdf-articulos-listas-cc): un diseño de "Lista de artículos" abre el
+         * diseñador de remitos solo con la tabla de columnas. Solo con `solo_tabla=1` y
+         * model_name 'article'; sin el parámetro, article sigue dando 422 como siempre y para el
+         * resto de los modelos el parámetro no existe.
+         */
+        if ($model_name === 'article' && $request->boolean('solo_tabla')) {
+            return response()->json(
+                CatalogoDeCamposPdf::catalogo_de_tabla_de_articulos($this->page_layout_limits()),
+                200
+            );
+        }
 
         if (! is_string($model_name) || ! CatalogoDeCamposPdf::soporta($model_name)) {
             return response()->json(['message' => 'Ese tipo de diseño no se arma con cajas.'], 422);
