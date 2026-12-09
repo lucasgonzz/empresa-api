@@ -806,7 +806,7 @@ RULE;
             // Va acá, en el único lugar que produce el texto, para cubrir al job, a «Sugerir respuesta» y al
             // simulador sin que ninguno tenga que acordarse.
             if ($this->filters_shipping_quotes($config)) {
-                $resultado = $this->derivar_cotizacion($resultado, $chat, self::human_replies_texts($history), $this->shipping_rule_text($config));
+                $resultado = $this->derivar_cotizacion($resultado, $chat, self::human_replies_texts($history), $this->shipping_rule_text($config), CotizacionEnvioGuardHelper::cifras_de((string) json_encode($messages, JSON_UNESCAPED_UNICODE)));
             }
 
             // Regla de envío del comercio (misión asistente-diario-20261128-envio): la agrega el SISTEMA, literal y
@@ -1014,12 +1014,13 @@ RULE;
      *                                          el filtro no puede sacar porque ya lo dijo el comercio.
      *
      * @param string $regla La regla de envío del comercio (J5): los montos que ella dice literalmente no se derivan.
+     * @param array<int, string> $cifras_del_chat Cifras de los precios ya dichos en este chat (catálogo y mensajes del turno).
      *
      * @return array{body: string, bar_code: string, follow_up: string, follow_up_note: string}
      */
-    private function derivar_cotizacion(array $resultado, WhatsappChat $chat, array $human_replies = [], string $regla = ''): array
+    private function derivar_cotizacion(array $resultado, WhatsappChat $chat, array $human_replies = [], string $regla = '', array $cifras_del_chat = []): array
     {
-        $revision = CotizacionEnvioGuardHelper::revisar($resultado['body'], $human_replies, $regla);
+        $revision = CotizacionEnvioGuardHelper::revisar($resultado['body'], $human_replies, $regla, $cifras_del_chat);
 
         if (! $revision['derivo']) {
             return $resultado;

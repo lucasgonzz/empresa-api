@@ -163,10 +163,12 @@ class CotizacionEnvioGuardHelper
      * @param  array<int, string>  $dichos_del_negocio  Textos de los mensajes que escribió una persona del negocio en
      *                                                  este chat (vacío = el filtro de siempre).
      * @param  string  $regla  La regla de envío que cargó el dueño ('' = ninguna).
+     * @param  array<int, string>  $cifras_del_chat  Las cifras (sin puntos ni decimales) de los precios que ya se dijeron en este chat
+     *                                               (catálogo y mensajes del turno): un precio ya dicho no es un importe inventado.
      * @return array{body: string, derivo: bool, frases: int}
      *         `frases` es la cantidad de oraciones sacadas.
      */
-    public static function revisar(string $cuerpo, array $dichos_del_negocio = [], string $regla = ''): array
+    public static function revisar(string $cuerpo, array $dichos_del_negocio = [], string $regla = '', array $cifras_del_chat = []): array
     {
         $sin_cambios = ['body' => $cuerpo, 'derivo' => false, 'frases' => 0];
 
@@ -203,7 +205,7 @@ class CotizacionEnvioGuardHelper
             $anterior = $previo;
             $previo   = $texto;
 
-            if (trim($texto) === '' || ! self::es_cotizacion($texto, $anterior) || self::lo_dijo_el_comercio($texto, $dichos_del_negocio) || self::lo_dice_la_regla($texto, $regla)) {
+            if (trim($texto) === '' || ! self::es_cotizacion($texto, $anterior) || self::lo_dijo_el_comercio($texto, $dichos_del_negocio) || self::lo_dice_la_regla($texto, $regla, $cifras_del_chat)) {
                 $conservadas[] = [$texto, $separador];
                 continue;
             }
@@ -395,29 +397,65 @@ class CotizacionEnvioGuardHelper
     }
 
     /**
-     * Conector que une un monto con su CONDICIÓN («$7.000 porque el pedido no supera $80.000», «sin cargo ya que supera $80.000»). Sin él
-     * la oración es un monto suelto (o una paráfrasis de la regla) y se deriva como siempre: sólo se rescata «el monto y la condición».
+     * Conector que une un monto de GRATUIDAD con su condición («sin cargo porque supera $80.000»). Sólo se pide para las gratuidades: las
+     * paráfrasis sin conector («Para Córdoba capital, con compras desde $80.000 el envío es sin cargo») siguen derivándose (tests 45 y 46).
      */
     const PATRON_CONDICION_DEL_MONTO = '/\b(?:porque|ya\s+que|dado\s+que)\b/iu';
 
     /**
-     * 🔴 J5 (asistente-diario-20261209). ¿La oración que el filtro sacaría dice un monto que está LITERALMENTE en la regla de envío del
-     * comercio? Truvari (08/12): la regla decía «el envío cuesta $7.000… desde $80.000 sin cargo» y el filtro borraba toda oración con un
-     * importe, así que el cliente sólo recibía «lo confirma el equipo». Se rescata sólo si:
+     * Las cifras de los importes de un texto, normalizadas (sin puntos de miles ni decimales: «$18.000,00» y «$18.000» son 18000).
+     *
+     * @param  string  $texto
+     * @return array<int, string>
+     */
+    public static function cifras_de(string $texto): array
+    {
+        if (! preg_match_all(self::PATRON_CIFRA_DEL_IMPORTE, $texto, $encontrados, PREG_SET_ORDER)) {
+            return [];
+        }
+
+        $cifras = [];
+
+        foreach ($encontrados as $encontrado) {
+
+            $numero = '';
+
+            for ($i = 1; $i <= 3; $i++) {
+                if (isset($encontrado[$i]) && $encontrado[$i] !== '') {
+                    $numero = $encontrado[$i];
+                }
+            }
+
+            // Los dos decimales de «18.000,00» no son parte de la cifra.
+            $cifra = preg_replace('/\D/', '', (string) preg_replace('/,\d{1,2}$/', '', $numero));
+
+            if ($cifra !== '') {
+                $cifras[$cifra] = $cifra;
+            }
+        }
+
+        return array_values($cifras);
+    }
+
+    /**
+     * 🔴 J5 (asistente-diario-20261209). ¿La oración que el filtro sacaría dice un monto que está en la regla de envío del comercio?
+     * Truvari (08/12): la regla decía «el envío cuesta $7.000… desde $80.000 sin cargo» y el filtro borraba toda oración con un importe,
+     * así que el cliente sólo recibía «lo confirma el equipo». Se rescata sólo si:
      *  - trae al menos un importe y todos se pueden leer como cifra (nada de «siete mil»);
-     *  - cada cifra está, igual, en la regla (un monto que la regla no dice se sigue derivando);
-     *  - el monto viene con su condición (PATRON_CONDICION_DEL_MONTO): «El envío cuesta $7.000» a secas no dice a quién le toca;
+     *  - cada cifra está en la regla, o es un precio que ya se dijo en este chat (`$cifras_del_chat`): «su pedido de $18.000»;
      *  - no es un total («Total con envío…») ni una cuenta a la vista: sumar es del equipo;
-     *  - si afirma gratuidad, la regla también la afirma.
-     * La condición (a quién le toca ese monto) no se puede verificar por patrones: la consigna del prompt exige decirla junto al monto.
+     *  - menciona la CONDICIÓN de la regla: un umbral de la regla («no superen los $80.000») o una zona que la regla nombra («Córdoba capital»).
+     *    «El envío cuesta $7.000.» a secas no dice a quién le toca y se deriva;
+     *  - si afirma gratuidad, la regla también la afirma y la oración trae su porqué (PATRON_CONDICION_DEL_MONTO).
      *
      * @param  string  $oracion  La oración del modelo.
      * @param  string  $regla  La regla de envío ('' = ninguna: no rescata nada).
+     * @param  array<int, string>  $cifras_del_chat
      * @return bool
      */
-    private static function lo_dice_la_regla(string $oracion, string $regla): bool
+    private static function lo_dice_la_regla(string $oracion, string $regla, array $cifras_del_chat = []): bool
     {
-        if (trim($regla) === '' || preg_match(self::PATRON_TOTAL, $oracion) || preg_match(self::PATRON_ARITMETICA, $oracion) || ! preg_match(self::PATRON_CONDICION_DEL_MONTO, $oracion)) {
+        if (trim($regla) === '' || preg_match(self::PATRON_TOTAL, $oracion) || preg_match(self::PATRON_ARITMETICA, $oracion)) {
             return false;
         }
 
@@ -434,21 +472,59 @@ class CotizacionEnvioGuardHelper
             return false;
         }
 
-        $cifras_de_la_regla = array_column(self::importes_con_papel($regla, false), 'cifra');
+        $permitidas = array_merge(self::cifras_de($regla), $cifras_del_chat);
 
-        foreach ($importes as $importe) {
+        foreach (self::cifras_de($oracion) as $cifra) {
 
-            if (! in_array($importe['cifra'], $cifras_de_la_regla, true)) {
+            if (! in_array($cifra, $permitidas, true)) {
                 return false;
             }
         }
 
-        // Una gratuidad sólo vale si la regla también la dice.
-        if (preg_match(self::PATRON_GRATUIDAD, $oracion) && ! preg_match(self::PATRON_GRATUIDAD, $regla)) {
-            return false;
+        // Una gratuidad sólo vale si la regla también la dice, y con su porqué.
+        if (preg_match(self::PATRON_GRATUIDAD, $oracion)) {
+
+            return (bool) preg_match(self::PATRON_GRATUIDAD, $regla) && (bool) preg_match(self::PATRON_CONDICION_DEL_MONTO, $oracion);
         }
 
-        return true;
+        return self::menciona_la_condicion_de_la_regla($oracion, $regla);
+    }
+
+    /**
+     * J5. ¿La oración nombra una condición de la regla: un umbral (un importe de la regla que ella usa como mínimo o tope) o una zona (una
+     * palabra con mayúscula, que no abre la oración, que la regla también escribe)?
+     *
+     * @param  string  $oracion
+     * @param  string  $regla
+     * @return bool
+     */
+    private static function menciona_la_condicion_de_la_regla(string $oracion, string $regla): bool
+    {
+        $umbrales = [];
+
+        foreach (self::importes_con_papel($regla, true) as $importe) {
+
+            if ($importe['papel'] === 'umbral') {
+                $umbrales[] = $importe['cifra'];
+            }
+        }
+
+        if (count(array_intersect($umbrales, self::cifras_de($oracion)))) {
+            return true;
+        }
+
+        // Zonas: palabras con mayúscula inicial que no son la primera de la oración.
+        if (preg_match_all('/(?<!^)(?<![.!?]\s)\b\p{Lu}\p{L}{2,}/u', $oracion, $zonas)) {
+
+            foreach ($zonas[0] as $zona) {
+
+                if (mb_stripos(self::sin_acentos($regla), self::sin_acentos($zona)) !== false) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
