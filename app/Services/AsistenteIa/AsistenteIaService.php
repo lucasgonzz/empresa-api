@@ -8674,6 +8674,16 @@ CONFIRMACION;
             ->where('rol', 'assistant')
             ->where('estado', 'listo')
             ->where('id', '<', $assistant_message->id)
+            // Los avisos proactivos (pedido N° de la tienda, stock 0, tareas) quedan en la conversación con el wamid con el que SALIERON, que ningún
+            // mensaje del dueño comparte; una respuesta del asistente lleva el wamid del entrante que contestó (la fila 'user' del mismo turno).
+            ->where(function ($sin_aviso) use ($conversation) {
+                $sin_aviso->whereNull('whatsapp_message_id')
+                    ->orWhere('whatsapp_message_id', '')
+                    ->orWhereIn('whatsapp_message_id', function ($del_entrante) use ($conversation) {
+                        $del_entrante->select('whatsapp_message_id')->from('ai_messages as entrantes')
+                            ->where('entrantes.ai_conversation_id', $conversation->id)->where('entrantes.rol', 'user');
+                    });
+            })
             ->whereRaw("contenido REGEXP '[0-9]'")
             ->exists();
     }

@@ -124,4 +124,27 @@ class U281_Aviso_proactivo_no_es_un_numero_visto_Test extends TestCase
         $this->assertSame(0, strpos($texto, 'El valor del stock a precio de venta es'), 'Sin número visto del asistente no hay corrección. Salió: ' . $texto);
         $this->assertFalse(strpos($texto, 'estaba mal'), 'Salió: ' . $texto);
     }
+
+    /**
+     * Contraste: una respuesta real del asistente lleva el wamid del entrante que contestó (lo comparte con la fila del dueño): sí cuenta
+     * como número visto y la corrección legítima llega.
+     *
+     * @test
+     */
+    public function test_una_respuesta_con_el_wamid_del_entrante_si_cuenta_como_numero_visto()
+    {
+        $corregido = 'Son más que los 463 que te dije antes: ese dato anterior estaba mal, el número verificado es 599.';
+
+        $this->el_modelo_contesta_siempre($corregido);
+
+        $conversation = AiConversation::create(['user_id' => $this->comercio->id, 'auth_user_id' => $this->comercio->id]);
+
+        AiMessage::create(['ai_conversation_id' => $conversation->id, 'rol' => 'user', 'contenido' => '¿Cuántos tienen stock en cero?', 'estado' => 'listo', 'canal' => AiMessage::CANAL_WHATSAPP, 'whatsapp_message_id' => 'wamid.ENTRANTE1']);
+        AiMessage::create(['ai_conversation_id' => $conversation->id, 'rol' => 'assistant', 'contenido' => 'Hay 463 artículos con stock en cero.', 'estado' => 'listo', 'canal' => AiMessage::CANAL_WHATSAPP, 'whatsapp_message_id' => 'wamid.ENTRANTE1']);
+        AiMessage::create(['ai_conversation_id' => $conversation->id, 'rol' => 'user', 'contenido' => 'El Excel trae 599, ¿cuál es?', 'estado' => 'listo', 'canal' => AiMessage::CANAL_WHATSAPP, 'whatsapp_message_id' => 'wamid.ENTRANTE2']);
+
+        $assistant = AiMessage::create(['ai_conversation_id' => $conversation->id, 'rol' => 'assistant', 'estado' => 'pendiente', 'acciones_habilitadas' => false, 'canal' => AiMessage::CANAL_WHATSAPP, 'whatsapp_message_id' => 'wamid.ENTRANTE2']);
+
+        $this->assertSame($corregido, (new AsistenteIaService())->responder($conversation, $assistant));
+    }
 }

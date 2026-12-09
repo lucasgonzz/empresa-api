@@ -79,6 +79,10 @@ class WhatsappChatHelper
         return WhatsappChatMessage::where('whatsapp_chat_id', (int) $chat->id)
             ->where('direction', 'out')
             ->whereIn('source', self::FUENTES_DE_UNA_PERSONA)
+            // Un comprobante (PDF) mandado desde el modal de Ventas queda con source `manual` y media_type `document`: no es atender el chat.
+            ->where(function ($sin_comprobante) {
+                $sin_comprobante->where('source', '!=', 'manual')->orWhereNull('media_type')->orWhere('media_type', '!=', 'document');
+            })
             ->where('created_at', '>=', now()->subMinutes(self::MINUTOS_PAUSA_POR_PERSONA))
             ->exists();
     }
