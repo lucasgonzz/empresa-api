@@ -206,7 +206,8 @@ class Guarda_de_esquema_Test extends DescuentoAutomaticoEnTicketTestCase
             $self->assertCount(1, $leida->current_acount_payment_methods);
 
             /* 2. La conservacion del reparto no escribe ni falla. */
-            $sale = $self->crear_venta_en_base(100, 97.50, null);
+            /* Total distinto del POST de abajo: con el mismo total la guarda de 5 segundos descarta el POST (200 vacío). */
+            $sale = $self->crear_venta_en_base(100, 90, null);
 
             DescuentoAutomaticoDelTicketHelper::conservar_descuentos_del_reparto($sale, [
                 $self->fila_reparto(self::METODO_EFECTIVO, 47.50, 2.5),

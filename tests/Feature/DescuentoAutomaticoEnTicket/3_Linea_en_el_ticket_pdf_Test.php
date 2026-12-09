@@ -232,6 +232,9 @@ class Linea_en_el_ticket_pdf_Test extends DescuentoAutomaticoEnTicketTestCase
      */
     public function test_alto_del_pdf()
     {
+        /* Sin logo remoto: getPdfHeight() no debe salir a internet (el entorno de test lo bloquea). */
+        \Illuminate\Support\Facades\DB::table('users')->where('id', $this->comercio()->id)->update(['image_url' => null]);
+
         $integra = $this->venta_integra();
 
         $dos = $this->crear_venta_en_base(100, 92, null);
