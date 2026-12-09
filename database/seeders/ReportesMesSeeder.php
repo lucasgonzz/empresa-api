@@ -412,7 +412,8 @@ class ReportesMesSeeder extends Seeder
         DeleteModelsHelper::setup_auth_context($user_id);
 
         // Request vacío: mismo criterio que DeleteModelsHelper en eliminaciones sin compensar caja
-        $request = Request::create('/');
+        // Sin compensar caja a propósito: el reset borra después los movimientos de caja (y destroy() compensa por defecto).
+        $request = Request::create('/', 'GET', ['compensar_caja' => 0]);
 
         // Evitar notificaciones broadcast al borrar en bloque (mismo flag que DeleteModelsHelper::process_delete)
         config(['app.suppress_delete_notifications' => true]);

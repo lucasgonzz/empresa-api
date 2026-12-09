@@ -550,7 +550,9 @@ class Cargas_genericas_de_punta_a_punta_Test extends EmpresaTestCase
         $this->assertSame('Borrar venta: Venta N° ' . $venta->num, $tarjeta->presentacion['titulo']);
         $this->assertStringContainsString('Se anula la venta', $tarjeta->presentacion['aviso']);
         $this->assertStringContainsString('vuelve al stock', $tarjeta->presentacion['aviso']);
-        $this->assertStringContainsString('NO se compensa', $tarjeta->presentacion['aviso']);
+        // Misión anular-venta-revierte-caja: anular compensa la caja por defecto, el aviso ya no dice que NO.
+        $this->assertStringNotContainsString('NO se compensa', $tarjeta->presentacion['aviso']);
+        $this->assertStringContainsString('se descuenta', $tarjeta->presentacion['aviso']);
         $this->assertSame((int) $venta->id, $tarjeta->datos['id']);
         $this->assertSame('Venta N° ' . $venta->num, $this->renglon($tarjeta->presentacion, 'venta'));
         $this->assertNotNull($this->renglon($tarjeta->presentacion, 'Total'));
