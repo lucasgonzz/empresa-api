@@ -12,6 +12,7 @@ use App\Http\Controllers\Helpers\ArticleHelper;
 use App\Http\Controllers\Helpers\PruebaHitosHelper;
 use App\Http\Controllers\Helpers\ArticleImportHelper;
 use App\Http\Controllers\Helpers\ArticleTablePdfHelper;
+use App\Http\Controllers\Helpers\ArticleTablePdfPriceTypeHelper;
 use App\Http\Controllers\Helpers\ArticleTicketDesignHelper;
 use App\Http\Controllers\Helpers\CriterioDePrecioHelper;
 use App\Http\Controllers\Helpers\DesglosePrecioHelper;
@@ -1335,10 +1336,20 @@ class ArticleController extends Controller
             abort(404, 'No hay artículos para generar el PDF');
         }
 
+        /**
+         * Lista con la que se cargan los precios: la fija del diseño si la tiene (manda sobre la
+         * URL); si no, la del pedido como siempre.
+         */
+        $effective_price_type_id = ArticleTablePdfPriceTypeHelper::effective_price_type_id(
+            $profile,
+            $request->query('price_type_id'),
+            UserHelper::getFullModel()
+        );
+
         $articles = ArticleTablePdfHelper::load_articles_in_order(
             $article_ids,
             $this->userId(),
-            $request->query('price_type_id')
+            $effective_price_type_id
         );
 
         new ArticleTablePdf($profile, $articles);
