@@ -20,6 +20,7 @@ use Illuminate\Support\Facades\Log;
  * - Ausencia de la clave (o null): no hace nada. Un cliente viejo mantiene el comportamiento anterior
  *   y el valor guardado no se pisa; en el alta queda el default de la base (prendido).
  * - Con la clave: se interpreta como booleano (JSON `true`/`false` o formulario "true"/"false"/"1"/"0").
+ *   Un entero 0/1 (valor crudo de la fila) se ignora como si faltara la clave.
  *   Un valor que no es booleano responde 422 antes de cualquier efecto.
  * - Un valor igual al guardado no escribe ni pide permiso (la SPA puede mandar siempre la clave).
  *   Cambiarlo exige poder editar mínimos a nivel comercio (`article.stock_min_max` o admin) y no estar
@@ -54,6 +55,12 @@ class ApplyArticleStockMinimoPreference
 
         // Ausencia (o null): flujo anterior intacto.
         if (!$request->has(self::CLAVE) || is_null($crudo)) {
+            return $next($request);
+        }
+
+        // Un entero 0/1 es el valor crudo de la fila (PDO) que el modelo de la SPA copia entero al enviar:
+        // no es un envío deliberado y se ignora. La SPA manda un booleano explícito.
+        if (is_int($crudo) && ($crudo === 0 || $crudo === 1)) {
             return $next($request);
         }
 
