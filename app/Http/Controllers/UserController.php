@@ -386,6 +386,16 @@ class UserController extends Controller
         }
 
         /**
+         * Opción del negocio: mostrar en el ticket de venta una línea informativa con el descuento
+         * automático por medio de pago. Vive siempre en el dueño aunque guarde un empleado; un
+         * request sin la clave no la cambia.
+         */
+        if ($owner_user && $request->has('sale_ticket_show_payment_discount')) {
+            $owner_user->sale_ticket_show_payment_discount = $request->boolean('sale_ticket_show_payment_discount');
+            $owner_user->save();
+        }
+
+        /**
          * Preferencia del comercio sobre por qué fecha se fechan las ventas en el listado y en los
          * reportes (`Sale::scopeEnRangoDeFechas`).
          *
