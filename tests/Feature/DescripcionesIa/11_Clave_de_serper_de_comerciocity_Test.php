@@ -33,8 +33,7 @@ use Illuminate\Support\Facades\Http;
  *
  * Nada sale a la red: Google, Serper y Anthropic se simulan con `Http::fake`.
  *
- * IMPORTANTE (PHP 7.4): sin match, str_contains, nullsafe (?->), argumentos nombrados, union types,
- * promoción de constructor, readonly, enum ni #[...].
+ * IMPORTANTE (PHP 7.4): sin construcciones de PHP 8.
  */
 class Clave_de_serper_de_comerciocity_Test extends DescripcionesIaTestCase
 {
@@ -215,6 +214,8 @@ class Clave_de_serper_de_comerciocity_Test extends DescripcionesIaTestCase
         $del_dueno->assertStatus(200);
         $this->assertStringNotContainsString(self::RESPALDO, $del_dueno->getContent());
 
+        // Sesión nueva: sin esto el segundo GET reutiliza al dueño que el primero dejó guardado.
+        $this->flushSession();
         $this->actuar_como($empleado);
         $del_empleado = $this->getJson('api/user');
         $del_empleado->assertStatus(200);

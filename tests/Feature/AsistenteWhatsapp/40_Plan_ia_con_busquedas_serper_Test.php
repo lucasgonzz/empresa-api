@@ -43,8 +43,7 @@ use Illuminate\Support\Str;
  * crédito, 1 ok sin créditos informados, 1 ok con 2 créditos, 3 fallidos y 1 `/resolve`: 11 consultas cobradas.
  * Quedan afuera 2 del 20/11 y 2 de otro dueño.
  *
- * IMPORTANTE (PHP 7.4): sin match, str_contains, nullsafe (?->), argumentos nombrados, union types,
- * promoción de constructor, readonly, enum ni #[...].
+ * IMPORTANTE (PHP 7.4): sin construcciones de PHP 8.
  */
 class Plan_ia_con_busquedas_serper_Test extends AsistenteWhatsappTestCase
 {
