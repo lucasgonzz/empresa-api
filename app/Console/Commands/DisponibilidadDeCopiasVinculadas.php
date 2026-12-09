@@ -287,14 +287,7 @@ class DisponibilidadDeCopiasVinculadas extends Command
                     continue;
                 }
                 $vistas[$candidata['copy_id']] = true;
-                $filas[] = [
-                    'copia_id'       => $candidata['copy_id'],
-                    'origen_id'      => $candidata['origin_id'],
-                    'vinculacion_id' => $resultado['linkage']->id,
-                    'cliente_user_id' => $candidata['client_user_id'],
-                    'stock_antes'    => $candidata['stock_before'],
-                    'stock_despues'  => $candidata['stock_after'],
-                ];
+                $filas[] = $helper->backup_rows([$candidata], $resultado['linkage']->id)[0];
                 $resultados[$indice]['para_escribir'][] = $candidata;
             }
         }
@@ -303,7 +296,7 @@ class DisponibilidadDeCopiasVinculadas extends Command
 
         if (!empty($filas)) {
             // Respaldo write-ahead: si no se puede escribir, no se toca nada.
-            $ruta = $this->escribir_respaldo($filas);
+            $ruta = $this->escribir_respaldo($filas, $helper);
             if (is_null($ruta)) {
                 return 1;
             }
@@ -337,37 +330,29 @@ class DisponibilidadDeCopiasVinculadas extends Command
      * Escribe el respaldo.json en la carpeta pedida (o la de por defecto).
      *
      * @param  array $filas Filas del respaldo.
+     * @param  \App\Http\Controllers\Helpers\InventoryLinkageAvailabilityHelper $helper Helper que escribe el archivo.
      * @return string|null Ruta del archivo escrito o null si no se pudo (ya informado).
      */
-    protected function escribir_respaldo(array $filas)
+    protected function escribir_respaldo(array $filas, InventoryLinkageAvailabilityHelper $helper)
     {
         $carpeta = (string) $this->option('salida');
         if ($carpeta === '') {
             $carpeta = storage_path('app/respaldos/disponibilidad-copias/' . date('Y-m-d_His'));
         }
 
-        $ruta = rtrim($carpeta, '/') . '/respaldo.json';
+        $escrito = $helper->write_backup_file($carpeta, $filas);
 
-        if (file_exists($ruta)) {
-            $this->error('Ya hay un respaldo en ' . $ruta . ': elegí otra carpeta con --salida para no pisarlo. No se modificó nada.');
+        if ($escrito['error'] === 'existe') {
+            $this->error('Ya hay un respaldo en ' . $escrito['ruta'] . ': elegí otra carpeta con --salida para no pisarlo. No se modificó nada.');
             return null;
         }
 
-        if (!is_dir($carpeta) && !@mkdir($carpeta, 0775, true) && !is_dir($carpeta)) {
-            $this->error('No se pudo escribir el respaldo en ' . $ruta . ': no se modificó nada.');
+        if (!is_null($escrito['error'])) {
+            $this->error('No se pudo escribir el respaldo en ' . $escrito['ruta'] . ': no se modificó nada.');
             return null;
         }
 
-        $contenido = json_encode([
-            'version' => 1,
-            'creado'  => date('c'),
-            'filas'   => $filas,
-        ], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
-
-        if ($contenido === false || @file_put_contents($ruta, $contenido) === false) {
-            $this->error('No se pudo escribir el respaldo en ' . $ruta . ': no se modificó nada.');
-            return null;
-        }
+        $ruta = $escrito['ruta'];
 
         return $ruta;
     }

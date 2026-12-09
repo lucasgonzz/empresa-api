@@ -192,6 +192,16 @@ class CheckInventoryLinkages extends Command
                 }
                 $this->info('Disponibilidad: '.$disponibilidad['disponible'].' copias a disponible, '.$disponibilidad['agotado'].' a agotado, '.$excluidas.' excluidas.');
                 Log::info('Linkage '.$inventory_linkage->id.' disponibilidad: '.$disponibilidad['disponible'].' a disponible, '.$disponibilidad['agotado'].' a agotado, '.$excluidas.' excluidas');
+
+                // Respaldo reversible de lo que cambió (o el problema si no se pudo escribir y no se reparó).
+                if (!empty($disponibilidad['respaldo_error'])) {
+                    $this->error('Disponibilidad: '.$disponibilidad['respaldo_error']);
+                    Log::warning('Linkage '.$inventory_linkage->id.' disponibilidad: '.$disponibilidad['respaldo_error']);
+                } elseif (!empty($disponibilidad['respaldo'])) {
+                    $mensaje_respaldo = 'Respaldo de la disponibilidad: '.$disponibilidad['respaldo'].'. Para deshacer: php artisan vinculacion:disponibilidad-de-copias --revertir='.$disponibilidad['respaldo'].' --aplicar';
+                    $this->info($mensaje_respaldo);
+                    Log::info('Linkage '.$inventory_linkage->id.' '.$mensaje_respaldo);
+                }
             } catch (\Throwable $e) {
                 Log::warning('check_inventory_linkages: no se pudo reconciliar la disponibilidad de la vinculación '.$inventory_linkage->id.': '.$e->getMessage());
                 $this->error('Disponibilidad: no se pudo reconciliar la vinculación '.$inventory_linkage->id.' ('.$e->getMessage().'); se reintenta en la próxima corrida.');

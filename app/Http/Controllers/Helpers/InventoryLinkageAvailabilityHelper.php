@@ -257,11 +257,13 @@ class InventoryLinkageAvailabilityHelper
      * @param  array|null                   $origin_ids        Orígenes a considerar (null = todos).
      * @param  bool                         $write             false = sólo simula.
      * @return array ['candidates' => filas, 'excluded' => [motivo => ids], 'disponible' => n,
-     *                'agotado' => n, 'en_el_medio' => n]
+     *                'agotado' => n, 'en_el_medio' => n, 'respaldo' => ruta del respaldo.json de lo que
+     *                realmente cambió (null si no cambió nada o es simulación), 'respaldo_error' => mensaje
+     *                si no se pudo escribir el respaldo y por eso no se reparó (sólo en ese caso)]
      */
     public function reconcile_linkage($inventory_linkage, $origin_ids = null, $write = true)
     {
-        $resultado = ['candidates' => [], 'excluded' => [], 'disponible' => 0, 'agotado' => 0, 'en_el_medio' => 0];
+        $resultado = ['candidates' => [], 'excluded' => [], 'disponible' => 0, 'agotado' => 0, 'en_el_medio' => 0, 'respaldo' => null];
 
         $client = $inventory_linkage->client;
 
@@ -276,10 +278,24 @@ class InventoryLinkageAvailabilityHelper
         $resultado['excluded'] = $diagnostico['excluded'];
 
         if ($write && !empty($diagnostico['candidates'])) {
+            // Respaldo write-ahead: sin respaldo reversible no se repara este vínculo.
+            $filas_respaldo = $this->backup_rows($diagnostico['candidates'], $inventory_linkage->id);
+            $carpeta = $this->unique_backup_folder($inventory_linkage->user_id);
+            $respaldo = $this->write_backup_file($carpeta, $filas_respaldo);
+
+            if (!is_null($respaldo['error'])) {
+                $resultado['respaldo_error'] = 'No se pudo escribir el respaldo en ' . $respaldo['ruta'] . ': no se reparó la disponibilidad de la vinculación '
+                    . $inventory_linkage->id . ' (no se escribe sin respaldo). Revisá que ' . $this->backup_base_dir()
+                    . ' exista y tenga permisos de escritura y espacio en disco; la próxima corrida lo reintenta.';
+
+                return $resultado;
+            }
+
             $escritura = $this->apply($diagnostico['candidates']);
             $resultado['disponible'] = $escritura['disponible'];
             $resultado['agotado'] = $escritura['agotado'];
             $resultado['en_el_medio'] = $escritura['en_el_medio'];
+            $resultado['respaldo'] = $this->trim_backup_to_changed($respaldo['ruta'], $carpeta, $filas_respaldo);
         } else {
             // Simulación: se informa lo que pasaría.
             foreach ($diagnostico['candidates'] as $fila) {
@@ -292,6 +308,159 @@ class InventoryLinkageAvailabilityHelper
         }
 
         return $resultado;
+    }
+
+    /**
+     * Carpeta base de los respaldos del reconciliador (configurable con
+     * `inventory_linkage.availability_backup_dir`, por ejemplo en los tests).
+     *
+     * @return string
+     */
+    public function backup_base_dir()
+    {
+        $configurada = config('inventory_linkage.availability_backup_dir');
+
+        return rtrim(!empty($configurada) ? $configurada : storage_path('app/vinculacion-disponibilidad/reconciliador'), '/');
+    }
+
+    /**
+     * Filas del respaldo (mismo formato que el comando vinculacion:disponibilidad-de-copias) de una lista
+     * de candidatas de una vinculación.
+     *
+     * @param  array $candidates    Filas de find_candidates().
+     * @param  int   $linkage_id    Vinculación a la que pertenecen.
+     * @return array Filas con copia_id, origen_id, vinculacion_id, cliente_user_id, stock_antes, stock_despues.
+     */
+    public function backup_rows(array $candidates, $linkage_id)
+    {
+        $filas = [];
+
+        foreach ($candidates as $candidata) {
+            $filas[] = [
+                'copia_id'        => $candidata['copy_id'],
+                'origen_id'       => $candidata['origin_id'],
+                'vinculacion_id'  => $linkage_id,
+                'cliente_user_id' => $candidata['client_user_id'],
+                'stock_antes'     => $candidata['stock_before'],
+                'stock_despues'   => $candidata['stock_after'],
+            ];
+        }
+
+        return $filas;
+    }
+
+    /**
+     * Escribe el respaldo.json (version 1) en una carpeta, sin pisar uno existente. Nunca lanza.
+     *
+     * @param  string $carpeta Carpeta destino (se crea si no existe).
+     * @param  array  $filas   Filas de backup_rows().
+     * @return array ['ruta' => ruta del archivo, 'error' => null | 'existe' | 'escritura']
+     */
+    public function write_backup_file($carpeta, array $filas)
+    {
+        $ruta = rtrim($carpeta, '/') . '/respaldo.json';
+
+        if (file_exists($ruta)) {
+            return ['ruta' => $ruta, 'error' => 'existe'];
+        }
+
+        try {
+            if (!is_dir($carpeta) && !@mkdir($carpeta, 0775, true) && !is_dir($carpeta)) {
+                return ['ruta' => $ruta, 'error' => 'escritura'];
+            }
+
+            $contenido = json_encode([
+                'version' => 1,
+                'creado'  => date('c'),
+                'filas'   => $filas,
+            ], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
+
+            if ($contenido === false || @file_put_contents($ruta, $contenido) === false) {
+                return ['ruta' => $ruta, 'error' => 'escritura'];
+            }
+        } catch (\Throwable $e) {
+            return ['ruta' => $ruta, 'error' => 'escritura'];
+        }
+
+        return ['ruta' => $ruta, 'error' => null];
+    }
+
+    /**
+     * Carpeta de respaldo de una corrida del reconciliador: <base>/<AAAAMMDD-HHMMSS>-proveedor<id>, con un
+     * sufijo -2, -3... si ya existe (dos vinculaciones del mismo proveedor en el mismo segundo).
+     *
+     * @param  int $owner_id Proveedor dueño de las vinculaciones.
+     * @return string
+     */
+    protected function unique_backup_folder($owner_id)
+    {
+        $base = $this->backup_base_dir() . '/' . date('Ymd-His') . '-proveedor' . (int) $owner_id;
+        $carpeta = $base;
+        $contador = 2;
+
+        while (file_exists($carpeta) && $contador < 1000) {
+            $carpeta = $base . '-' . $contador;
+            $contador++;
+        }
+
+        return $carpeta;
+    }
+
+    /**
+     * Después de escribir, deja en el respaldo sólo las copias que REALMENTE cambiaron (su stock actual es
+     * el de destino). Si ninguna cambió borra el archivo y su carpeta. Si no puede reescribirlo deja el
+     * respaldo completo (revertir es condicional, así que sobrar filas es inofensivo).
+     *
+     * @param  string $ruta   Ruta del respaldo.json escrito antes de reparar.
+     * @param  string $carpeta Carpeta del respaldo.
+     * @param  array  $filas  Filas escritas (todas las candidatas).
+     * @return string|null Ruta del respaldo vigente o null si no cambió nada.
+     */
+    protected function trim_backup_to_changed($ruta, $carpeta, array $filas)
+    {
+        $ids = [];
+        foreach ($filas as $fila) {
+            $ids[] = (int) $fila['copia_id'];
+        }
+
+        // Stock actual de cada candidata, leído en tandas.
+        $actuales = [];
+        foreach (array_chunk($ids, self::TANDA) as $tanda) {
+            foreach (DB::table('articles')->whereIn('id', $tanda)->pluck('stock', 'id')->all() as $id => $stock) {
+                $actuales[(int) $id] = is_null($stock) ? null : (float) $stock;
+            }
+        }
+
+        $cambiadas = [];
+        foreach ($filas as $fila) {
+            $copia_id = (int) $fila['copia_id'];
+            $destino = is_null($fila['stock_despues']) ? null : (float) $fila['stock_despues'];
+
+            if (array_key_exists($copia_id, $actuales) && $actuales[$copia_id] === $destino) {
+                $cambiadas[] = $fila;
+            }
+        }
+
+        if (empty($cambiadas)) {
+            @unlink($ruta);
+            @rmdir($carpeta);
+
+            return null;
+        }
+
+        if (count($cambiadas) < count($filas)) {
+            $contenido = json_encode([
+                'version' => 1,
+                'creado'  => date('c'),
+                'filas'   => $cambiadas,
+            ], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
+
+            if ($contenido !== false) {
+                @file_put_contents($ruta, $contenido);
+            }
+        }
+
+        return $ruta;
     }
 
     /**
