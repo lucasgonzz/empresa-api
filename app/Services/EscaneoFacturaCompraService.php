@@ -1978,6 +1978,17 @@ class EscaneoFacturaCompraService
         $punto_venta = $this->texto_o_null(isset($factura['punto_venta']) ? $factura['punto_venta'] : null);
         $numero      = $this->texto_o_null(isset($factura['numero']) ? $factura['numero'] : null);
 
+        /*
+         * 🔴 El número de comprobante de una factura AFIP tiene 8 dígitos y el punto de venta hasta 5. Medido con
+         * DeepSeek Flash (9/12/2026): 2 de 3 facturas salieron con el número mal leído («000101», «000001003» por
+         * «00001001» y «00001003») y el modelo sólo marcó una como dudosa. Un número que no tiene ese formato se
+         * anota en `campos_dudosos` para que la pantalla de revisión lo pinte; el valor leído NO se toca ni se
+         * relee (la relectura cuesta otra llamada y el número no mueve plata): se avisa y la persona lo corrige.
+         */
+        if (isset($factura['es_factura_afip']) && $factura['es_factura_afip']) {
+            $this->marcar_comprobante_dudoso($punto_venta, $numero, $campos_dudosos);
+        }
+
         /* `code` es lo que el resto del sistema usa como identificador del comprobante. */
         $code = null;
         if (!is_null($punto_venta) && !is_null($numero)) {
@@ -2023,6 +2034,29 @@ class EscaneoFacturaCompraService
         $normalizada['campos_dudosos'] = array_values(array_unique($campos_dudosos));
 
         return $normalizada;
+    }
+
+    /**
+     * Anota en `campos_dudosos` el número o el punto de venta de un comprobante AFIP cuyo formato no es el de siempre:
+     * número que no son exactamente 8 dígitos (con letras, con guion, más corto o más largo) y punto de venta que no
+     * es un entero de hasta 5 dígitos. Un campo sin leer (null) no se marca: ya se ve vacío.
+     *
+     * @param  string|null  $punto_venta      Tal como lo leyó la IA.
+     * @param  string|null  $numero           Tal como lo leyó la IA.
+     * @param  array        $campos_dudosos   Por referencia: se le suma `numero` y/o `punto_venta`.
+     * @return void
+     */
+    protected function marcar_comprobante_dudoso($punto_venta, $numero, array &$campos_dudosos): void
+    {
+        // Exactamente 8 dígitos, sin separadores ni letras.
+        if (!is_null($numero) && !preg_match('/^\d{8}$/', $numero)) {
+            $campos_dudosos[] = 'numero';
+        }
+
+        // De 1 a 5 dígitos (en la factura se imprime con 4 o 5).
+        if (!is_null($punto_venta) && !preg_match('/^\d{1,5}$/', $punto_venta)) {
+            $campos_dudosos[] = 'punto_venta';
+        }
     }
 
     /**
