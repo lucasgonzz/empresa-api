@@ -6,6 +6,7 @@ use Maatwebsite\Excel\Concerns\FromArray;
 use Maatwebsite\Excel\Concerns\WithColumnFormatting;
 use Maatwebsite\Excel\Concerns\WithColumnWidths;
 use Maatwebsite\Excel\Concerns\WithMultipleSheets;
+use Maatwebsite\Excel\Concerns\WithStrictNullComparison;
 use Maatwebsite\Excel\Concerns\WithStyles;
 use Maatwebsite\Excel\Concerns\WithTitle;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
@@ -80,8 +81,11 @@ class PosicionFiscalExport implements WithMultipleSheets
  * hoja NO declara un `WithCustomValueBinder`: Maatwebsite deja ese binder global puesto después de
  * exportar y contaminaría cualquier lectura posterior de un .xlsx en el mismo proceso. Los importes
  * tienen que llegar como número (`float`), nunca como texto, para que el contador los pueda sumar.
+ *
+ * `WithStrictNullComparison`: sin esta interfaz maatwebsite compara con `==` y trata 0 como null, así que
+ * los importes en cero quedaban como celda vacía. Con ella solo el null real deja la celda vacía.
  */
-class PosicionFiscalHojaSheet implements FromArray, WithTitle, WithStyles, WithColumnFormatting, WithColumnWidths
+class PosicionFiscalHojaSheet implements FromArray, WithTitle, WithStyles, WithColumnFormatting, WithColumnWidths, WithStrictNullComparison
 {
     /**
      * Hoja armada por el helper (ver PHPDoc de `PosicionFiscalExport`).
