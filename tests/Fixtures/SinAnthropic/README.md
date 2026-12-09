@@ -38,3 +38,19 @@ Las unidades U2 y U3 agregan acá sus propias fixtures.
   lectura con el total del renglón 2 sin el descuento (no cierra: pide relectura).
 - `hechos_web_flash.json`, `hechos_web_con_cita_inventada_flash.json`: hechos de una ficha web con cita literal y con
   una cita que NO está en la página.
+
+## Agregadas por los ajustes de calidad (9/12/2026)
+
+A diferencia de las de arriba, éstas son las respuestas CRUDAS que devolvió DeepSeek en la medición real del informe
+`trabajo/informes/20261209-producto-sin-anthropic-calidad-real.md` (entradas con datos ficticios; sin claves ni
+headers; `id` reemplazado por uno ficticio y `encrypted_content` vaciado para achicar el archivo).
+
+- `descripcion_mecanismo_inventado_flash.json`, `descripcion_mecanismo_boca_inventado_flash.json`: la llave combinada
+  Bahco 10 mm de cromo vanadio, donde el modelo inventó «llave de tubo» y «boca combinada».
+- `descripcion_electrica_con_potencia_flash.json`, `descripcion_electrica_con_potencia_2_flash.json`: el taladro TM500
+  (evidencia con «500 W» y «mandril», sin la palabra «eléctrico») descrito correctamente como «herramienta eléctrica».
+- `escaneo_factura_numero_corto_medido_flash.json`, `escaneo_factura_numero_largo_medido_flash.json`: lecturas de dos
+  facturas sintéticas con el número de comprobante mal leído (`000101`, `000001003`).
+- `busqueda_web_de_memoria_medida_flash.json`: el modelo NO buscó y contestó de memoria «Yerba Taragüi» con URLs inventadas.
+- `busqueda_web_con_token_especial_medida_flash.json`: búsqueda real de un EAN de gaseosa con dos búsquedas; una consulta
+  salió con el token `<｜end▁of▁thinking｜>` pegado.

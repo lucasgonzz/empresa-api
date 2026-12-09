@@ -1,0 +1,20 @@
+{
+  "id": "msg_medida_descrep2_A",
+  "type": "message",
+  "role": "assistant",
+  "model": "deepseek-flash",
+  "content": [
+    {
+      "type": "text",
+      "text": "{\"found\": true, \"confidence\": \"medium\", \"sections\": [{\"title\": \"Descripcion del producto\", \"content\": \"Llave combinada Bahco de 10 mm. Es una herramienta de boca combinada, fabricada en acero cromo vanadio.\"}, {\"title\": \"Caracteristicas\", \"content\": \"Medida: 10 mm. Material: acero cromo vanadio. Marca: Bahco.\"}]}"
+    }
+  ],
+  "stop_reason": "end_turn",
+  "stop_sequence": null,
+  "usage": {
+    "input_tokens": 176,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 768,
+    "output_tokens": 99
+  }
+}

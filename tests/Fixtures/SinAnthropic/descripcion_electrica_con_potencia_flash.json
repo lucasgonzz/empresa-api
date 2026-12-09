@@ -1,0 +1,20 @@
+{
+  "id": "msg_medida_desc_B",
+  "type": "message",
+  "role": "assistant",
+  "model": "deepseek-flash",
+  "content": [
+    {
+      "type": "text",
+      "text": "{\"found\": true, \"confidence\": \"high\", \"sections\": [{\"title\": \"Descripcion del producto\", \"content\": \"El Taladro percutor Black+Decker TM500 es una herramienta electrica de 500 W de potencia. Cuenta con mandril de 13 mm y velocidad variable de hasta 2800 rpm.\"}, {\"title\": \"Caracteristicas\", \"content\": \"Potencia: 500 W. Mandril: 13 mm. Velocidad variable: hasta 2800 rpm.\"}]}"
+    }
+  ],
+  "stop_reason": "end_turn",
+  "stop_sequence": null,
+  "usage": {
+    "input_tokens": 442,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 512,
+    "output_tokens": 115
+  }
+}
