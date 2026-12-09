@@ -193,6 +193,13 @@ class ValorizacionDeStockIaHelper
             $respuesta['ganancia_potencial'] = round((float) $totales->valor_a_precio_con_costo - (float) $totales->valor_a_costo, 2);
         }
 
+        $hallazgo_de_margen = false;
+
+        if ($ver_costo) {
+
+            $hallazgo_de_margen = self::agregar_hallazgo_de_margen_cero($respuesta, $totales);
+        }
+
         $respuesta['con_stock_negativo'] = (int) $totales->negativos;
 
         // Misión asistente-diario-20261209 (J1): «sin stock» con UNA sola definición (la del Excel) y su desglose.
@@ -214,7 +221,15 @@ class ValorizacionDeStockIaHelper
             $respuesta['promociones_de_vinoteca'] = $promos;
         }
 
-        $respuesta['nota'] = self::nota_de_valorizar($ver_costo, $agrupar, !is_null($promos));
+        // J2b: con listas de precio, el valor (y la ganancia) de cada una, no sólo el de la lista principal.
+        $por_lista = $preparado['con_listas'] ? self::valor_por_lista($preparado, $ver_costo, (float) $totales->valor_a_costo) : [];
+
+        if (count($por_lista)) {
+
+            $respuesta['por_lista'] = $por_lista;
+        }
+
+        $respuesta['nota'] = self::nota_de_valorizar($ver_costo, $agrupar, !is_null($promos), $hallazgo_de_margen, count($por_lista) > 0);
 
         return $respuesta;
     }
@@ -943,6 +958,7 @@ class ValorizacionDeStockIaHelper
             . ' COALESCE(SUM(CASE WHEN ' . $con_stock . ' AND ' . $tiene_costo . ' AND COALESCE(' . $precio . ', 0) <= ' . $costo . ' THEN 1 ELSE 0 END), 0) as precio_bajo,'
             . ' COALESCE(SUM(CASE WHEN ' . $con_stock . ' AND ' . $tiene_costo . ' AND ' . $costo . ' - COALESCE(' . $precio . ', 0) >= ' . self::TOLERANCIA_IGUAL_AL_COSTO . ' THEN 1 ELSE 0 END), 0) as precio_menor,'
             . ' COALESCE(SUM(CASE WHEN ' . $con_stock . ' AND ' . $tiene_costo . ' AND ABS(COALESCE(' . $precio . ', 0) - ' . $costo . ') < ' . self::TOLERANCIA_IGUAL_AL_COSTO . ' THEN 1 ELSE 0 END), 0) as precio_igual,'
+            . ' COALESCE(SUM(CASE WHEN ' . $con_stock . ' AND ' . $tiene_costo . ' THEN 1 ELSE 0 END), 0) as con_stock_y_costo,'
             . ' COALESCE(SUM(CASE WHEN ' . $stock . ' < 0 THEN 1 ELSE 0 END), 0) as negativos';
 
         // El costo aparece CUATRO veces en el SELECT (valor_a_costo, precio_bajo, precio_menor y precio_igual): un binding (el dólar) por cada una.
@@ -1399,6 +1415,104 @@ class ValorizacionDeStockIaHelper
         return $salida;
     }
 
+    /** J2b: desde qué proporción de artículos con precio igual al costo se avisa del margen 0 (la mitad). */
+    const PROPORCION_DE_MARGEN_CERO = 0.5;
+
+    /** J2b: una ganancia menor a esta proporción del valor a costo se considera «de centavos» (el 1 %). */
+    const PROPORCION_DE_GANANCIA_DE_CENTAVOS = 0.01;
+
+    /** J2b: tope de listas de precio que se valoran una por una. */
+    const TOPE_DE_LISTAS = 10;
+
+    /**
+     * 🔴 Misión asistente-diario-20261209 (J2b). Pesca (08/12) recibió «ganancia potencial de $4,53» sobre $152 millones de stock:
+     * 942 de 1.053 artículos tienen el precio base IGUAL al costo (margen 0). La cifra era cierta y engañosa. Si al menos la mitad de
+     * los artículos con stock y costo tienen el precio igual al costo, agrega `hallazgo_margen_cero` (cuántos, de cuántos y un texto
+     * para decirlo) y, si la ganancia es menos del 1 % del valor a costo, `ganancia_potencial_es_de_centavos`.
+     *
+     * @param  array  $respuesta  La respuesta de valorizar(), por referencia (con `ganancia_potencial` y `valor_a_costo`).
+     * @param  \stdClass  $totales  El agregado total.
+     * @return bool  true si agregó el hallazgo.
+     */
+    protected static function agregar_hallazgo_de_margen_cero(array &$respuesta, $totales)
+    {
+        $con_costo = (int) $totales->con_stock_y_costo;
+        $iguales = (int) $totales->precio_igual;
+
+        if ($con_costo <= 0 || $iguales < self::PROPORCION_DE_MARGEN_CERO * $con_costo) {
+
+            return false;
+        }
+
+        $respuesta['hallazgo_margen_cero'] = [
+            'articulos' => $iguales,
+            'de'        => $con_costo,
+            'texto'     => $iguales . ' de ' . $con_costo . ' artículos con stock tienen el precio igual al costo (margen 0)',
+        ];
+
+        if (abs((float) $respuesta['ganancia_potencial']) < self::PROPORCION_DE_GANANCIA_DE_CENTAVOS * (float) $respuesta['valor_a_costo']) {
+
+            $respuesta['ganancia_potencial_es_de_centavos'] = true;
+        }
+
+        return true;
+    }
+
+    /**
+     * J2b: el valor del stock a precio de CADA lista de precio del dueño (de mayor a menor `position`, hasta TOPE_DE_LISTAS) y la
+     * ganancia potencial de cada una (sólo con permiso de costo). La lista «Precio final» usa `articles.final_price`; un artículo sin
+     * precio en la lista cae a su `final_price`, como el resolvedor de precios.
+     *
+     * @param  array  $preparado
+     * @param  bool  $ver_costo
+     * @param  float  $valor_a_costo  El valor a costo total (de los que tienen costo).
+     * @return array<int, array{lista: string, valor_a_precio: float, ganancia_potencial?: float}>
+     */
+    protected static function valor_por_lista(array $preparado, $ver_costo, $valor_a_costo)
+    {
+        $listas = DB::table('price_types')
+            ->where('user_id', $preparado['owner_id'])
+            ->orderByRaw('COALESCE(position, 0) DESC')
+            ->orderByDesc('id')
+            ->limit(self::TOPE_DE_LISTAS)
+            ->get();
+
+        $stock = self::expresion_stock($preparado);
+        $tiene_costo = 'articles.cost IS NOT NULL AND articles.cost > 0';
+
+        $filas = [];
+
+        foreach ($listas as $lista) {
+
+            $es_final = self::hay_columna_precio_final() && (int) $lista->es_precio_final === 1;
+
+            $precio = $es_final
+                ? 'articles.final_price'
+                : 'COALESCE((SELECT apt_l.final_price FROM article_price_type apt_l WHERE apt_l.article_id = articles.id AND apt_l.price_type_id = ' . (int) $lista->id . ' LIMIT 1), articles.final_price)';
+
+            $fila = clone $preparado['base'];
+
+            $suma = $fila->selectRaw(
+                'COALESCE(SUM(CASE WHEN ' . $stock . ' > 0 THEN ' . $stock . ' * COALESCE(' . $precio . ', 0) ELSE 0 END), 0) as valor_a_precio,'
+                . ' COALESCE(SUM(CASE WHEN ' . $stock . ' > 0 AND ' . $tiene_costo . ' THEN ' . $stock . ' * COALESCE(' . $precio . ', 0) ELSE 0 END), 0) as valor_a_precio_con_costo'
+            )->first();
+
+            $item = [
+                'lista'          => (string) $lista->name,
+                'valor_a_precio' => round((float) $suma->valor_a_precio, 2),
+            ];
+
+            if ($ver_costo) {
+
+                $item['ganancia_potencial'] = round((float) $suma->valor_a_precio_con_costo - $valor_a_costo, 2);
+            }
+
+            $filas[] = $item;
+        }
+
+        return $filas;
+    }
+
     /**
      * La nota para el modelo.
      *
@@ -1407,7 +1521,7 @@ class ValorizacionDeStockIaHelper
      * @param  bool  $con_promos
      * @return string
      */
-    protected static function nota_de_valorizar($ver_costo, $agrupar, $con_promos)
+    protected static function nota_de_valorizar($ver_costo, $agrupar, $con_promos, $hallazgo_de_margen = false, $con_por_lista = false)
     {
         $nota = 'Cuentas hechas por el sistema sobre TODOS los artículos activos que cumplen el filtro (no es una muestra): contestá con estos números, sin recalcular. '
             . 'Solo suma el stock MAYOR A CERO; valor_a_precio es stock × precio de venta de hoy (con listas, el de la lista principal). '
@@ -1428,6 +1542,14 @@ class ValorizacionDeStockIaHelper
 
         if ($con_promos) {
             $nota .= 'promociones_de_vinoteca va APARTE de los artículos (el informe de Inventario las suma al total): si preguntan por todo el stock, sumalas y decilo. ';
+        }
+
+        if ($hallazgo_de_margen) {
+            $nota .= 'hallazgo_margen_cero: la mayoría de los artículos con stock tienen el precio igual al costo (margen 0), así que ganancia_potencial no es una ganancia real: no la presentes como ganancia, decí el hallazgo con sus números y ofrecé el Excel con solo precio_igual_al_costo. ';
+        }
+
+        if ($con_por_lista) {
+            $nota .= 'por_lista valora el stock a cada lista de precio (de la principal a la última): valor_a_precio de arriba es el de la lista principal; si la persona vende por otra lista, usá la fila de esa lista. ';
         }
 
         return trim($nota . 'Si quieren la lista artículo por artículo, ofrecé el Excel con exportar_articulos_excel (mismos filtros).');
