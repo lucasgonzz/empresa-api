@@ -54,6 +54,16 @@ class WhatsappAgentPromosHelper
     /** Bloque del modo estricto cuando ninguna promo ni combo coincide. */
     const NONE = '[Nota interna del sistema, el cliente no la ve] El cliente nombró un mix, un combo o una promo, y ninguna promo ni combo del negocio coincide con lo que pidió. No digas que no existe ni que no hay: decile que lo consultás y le confirmás. No le ofrezcas otro producto en su lugar.';
 
+    /**
+     * Regla cuando entre las promos que van al modelo hay dos o más con el MISMO nombre (J9, asistente-diario-20261209). Truvari tenía dos
+     * «Promo Mix Malbec» a $69.000 con botellas distintas y el modelo le preguntó al cliente «¿cuál quiere?» sin poder decirle en qué se
+     * diferenciaban: ahora cada línea dice qué trae.
+     */
+    const RULE_SAME_NAME = 'Hay promos con el mismo nombre: decí en una línea qué trae cada una para que elija; si traen lo mismo, ofrecé la que tiene más stock sin preguntar.';
+
+    /** Hasta cuántos caracteres de la descripción de una promo homónima se suman a su línea. */
+    const SAME_NAME_DESCRIPTION_LENGTH = 120;
+
     /** Cuántos bloques entrantes hacia atrás se miran para heredar el modo (sólo con la búsqueda estricta encendida). */
     const ON_INHERIT_INCOMING_BLOCKS = 3;
 
@@ -173,13 +183,21 @@ class WhatsappAgentPromosHelper
             return ['mode' => $mode, 'block' => $mode === 'strict' ? self::NONE : '', 'free_words' => $free_words, 'from_previous' => $from_previous, 'topic_words' => $topic_words];
         }
 
+        // J9: las promos con el mismo nombre suman lo que trae cada una (sin homónimos, las entradas quedan como siempre).
+        $found['entries'] = self::with_same_name_detail($found['entries']);
+        $same_name = ! empty(array_filter($found['entries'], function ($entry) {
+            return isset($entry['detail']);
+        }));
+
         $entries = $found['entries'];
         $total   = count($entries);
         $cut     = $found['cut'];
 
         // Búsqueda estricta de promos: bloque propio (sin stock cuando hay dudas, con regla de cantidad).
         if ($on) {
-            return ['mode' => $mode, 'block' => self::build_block_on($found, $pending, $mode), 'free_words' => $free_words, 'from_previous' => $from_previous, 'topic_words' => $topic_words];
+            $block_on = self::build_block_on($found, $pending, $mode) . ($same_name ? "\n" . self::RULE_SAME_NAME : '');
+
+            return ['mode' => $mode, 'block' => $block_on, 'free_words' => $free_words, 'from_previous' => $from_previous, 'topic_words' => $topic_words];
         }
 
         // Una línea por promo o combo.
@@ -196,6 +214,9 @@ class WhatsappAgentPromosHelper
         }
 
         $block = self::HEADER . "\n" . implode("\n", $lines) . "\n" . $rule . "\n" . self::RULE_NO_STOCK;
+        if ($same_name) {
+            $block .= "\n" . self::RULE_SAME_NAME;
+        }
         if ($cut) {
             $block .= "\n" . self::RULE_MORE;
         }
@@ -545,6 +566,7 @@ class WhatsappAgentPromosHelper
         foreach ($selected as $candidate) {
             $stock = $candidate['type'] === 'promo' ? $candidate['model']->stock : $candidate['model']->stock_disponible;
             $entries[] = [
+                'id'    => (int) $candidate['model']->id,
                 'type'  => $candidate['type'],
                 'name'  => $candidate['name'],
                 'price' => $candidate['price'],
@@ -936,6 +958,9 @@ class WhatsappAgentPromosHelper
                 if (! is_null($entry['price']) && $entry['price'] !== '') {
                     $line .= ' | Precio: $' . number_format((float) $entry['price'], 2, ',', '.');
                 }
+                if (isset($entry['detail'])) {
+                    $line .= ' | ' . $entry['detail'];
+                }
                 $lines[] = $line;
             } else {
                 $lines[] = self::format_line($entry);
@@ -988,6 +1013,70 @@ class WhatsappAgentPromosHelper
             $line .= ' | Stock: ' . (floor($stock) == $stock ? (string) (int) $stock : (string) $stock);
         }
 
+        // J9: lo que trae una promo cuyo nombre se repite entre las que van al modelo.
+        if (isset($entry['detail'])) {
+            $line .= ' | ' . $entry['detail'];
+        }
+
         return $line;
+    }
+
+    /**
+     * J9 (asistente-diario-20261209). A las promos cuyo nombre se repite entre las entradas les suma `detail`: «Trae: 2× Malbec A, 1×
+     * Cabernet B» (las unidades por promo de cada artículo; si no están cargadas, el total del artículo dividido por el stock de la
+     * promo) y su descripción cortada. Las demás entradas, y todas si ningún nombre se repite, quedan IGUALES.
+     *
+     * @param array $entries Entradas de `matching()` (type, id, name, price, stock).
+     *
+     * @return array Las mismas entradas, con `detail` en las promos homónimas.
+     */
+    protected static function with_same_name_detail(array $entries): array
+    {
+        // Cuántas promos hay por nombre normalizado (sin mayúsculas ni espacios de más).
+        $by_name = [];
+        foreach ($entries as $entry) {
+            if ($entry['type'] !== 'promo') {
+                continue;
+            }
+            $key = mb_strtolower(trim((string) preg_replace('/\s+/u', ' ', $entry['name'])), 'UTF-8');
+            $by_name[$key] = isset($by_name[$key]) ? $by_name[$key] + 1 : 1;
+        }
+
+        foreach ($entries as $index => $entry) {
+            if ($entry['type'] !== 'promo' || ! isset($entry['id'])) {
+                continue;
+            }
+            $key = mb_strtolower(trim((string) preg_replace('/\s+/u', ' ', $entry['name'])), 'UTF-8');
+            if ($by_name[$key] < 2) {
+                continue;
+            }
+
+            $promo = PromocionVinoteca::find($entry['id']);
+            if (is_null($promo)) {
+                continue;
+            }
+
+            $parts = [];
+            foreach ($promo->articles as $article) {
+                $units = $article->pivot->unidades_por_promo;
+                if (is_null($units) || (float) $units <= 0) {
+                    // Sin las unidades por promo: el total que se descontó del artículo, repartido entre las promos armadas.
+                    $units = (float) $promo->stock > 0 ? (float) $article->pivot->amount / (float) $promo->stock : (float) $article->pivot->amount;
+                }
+                $units = (float) $units;
+                $parts[] = (floor($units) == $units ? (string) (int) $units : rtrim(rtrim(number_format($units, 2, ',', ''), '0'), ',')) . '× ' . $article->name;
+            }
+
+            $detail = count($parts) ? 'Trae: ' . implode(', ', $parts) : 'Trae: sin detalle cargado';
+
+            $description = trim((string) preg_replace('/\s+/u', ' ', (string) $promo->description));
+            if ($description !== '') {
+                $detail .= ' | ' . mb_substr($description, 0, self::SAME_NAME_DESCRIPTION_LENGTH, 'UTF-8');
+            }
+
+            $entries[$index]['detail'] = $detail;
+        }
+
+        return $entries;
     }
 }

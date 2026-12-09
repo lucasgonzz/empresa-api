@@ -512,7 +512,7 @@ class U264_Movimientos_de_stock_que_cierran_Test extends EmpresaTestCase
         $prompt = (new AsistenteIaService())->build_system_prompt($conversation, $this->dueno, true, false, false);
 
         $this->assertTrue(strpos($prompt, 'consultá consultar_movimientos_de_stock') !== false, 'La regla del dato anterior manda a la herramienta nueva: falta «consultá consultar_movimientos_de_stock» en el system.');
-        $this->assertTrue(strpos($prompt, 'decí que el dato anterior estaba mal y dá el verificado') !== false, 'Se conserva la frase que fija U215.');
+        $this->assertTrue(strpos($prompt, 'SOLO si ese otro número se lo diste en un mensaje anterior de esta conversación') !== false, 'Se conserva la frase que fija U215.');
         $this->assertTrue(strpos($prompt, 'que el sistema cambió entre una consulta y otra') !== false, 'Se conserva la prohibición de inventar causas (U215).');
     }
 }

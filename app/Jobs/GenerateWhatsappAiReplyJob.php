@@ -140,6 +140,17 @@ class GenerateWhatsappAiReplyJob implements ShouldQueue
                 return;
             }
 
+            // 🔴 J7 (asistente-diario-20261209): si una persona del comercio contestó este chat en los últimos 10 minutos, el agente
+            // se calla: sin llamar al modelo y sin dejar borrador. Ferre Total (chat 120): el vendedor atendía desde el celular y el agente
+            // contestaba encima. El eco del celular sólo cancelaba el job en curso; el próximo mensaje del cliente reagendaba al agente.
+            if (WhatsappChatHelper::una_persona_atendio_hace_poco($chat)) {
+                Log::channel('daily')->debug('GenerateWhatsappAiReplyJob: omitido (una persona del comercio está atendiendo).', [
+                    'chat_id' => $this->chat_id,
+                ]);
+
+                return;
+            }
+
             // 🔴 SI YA HAY UNA PENDIENTE, EL AGENTE NO SE METE (misión sugerencia-ia-como-borrador,
             // bug encontrado por el chequeo independiente, 29/9/2026). Toda `a_confirmar` que sea
             // ANTERIOR al último entrante ya la borró `WhatsappAgentScheduler::schedule_after_inbound()`

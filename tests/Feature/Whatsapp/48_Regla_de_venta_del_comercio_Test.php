@@ -385,16 +385,24 @@ class Regla_de_venta_del_comercio_Test extends TestCase
     {
         $linea_de_envio = $this->linea_de_envio();
 
-        // Sólo la regla de envío: el prompt termina como hoy, sin rastro de la de venta.
+        // Sólo la regla de envío. Esta regla trae importes ($80.000): desde asistente-diario-20261209 (J5) el prompt cierra con la capa de
+        // montos, que va AL FINAL, después de la línea de envío.
         $this->cargar_regla_de_envio(self::REGLA_ENVIO, false);
         $solo_envio = $this->system_enviado();
-        $this->assertStringEndsWith($linea_de_envio, $solo_envio, 'Sólo envío: termina en la línea de envío (como hoy).');
+        $this->assertStringContainsString($linea_de_envio, $solo_envio, 'Sólo envío: la línea de envío sigue en el prompt.');
         $this->assertStringNotContainsString('regla de venta', $solo_envio);
 
-        // Las dos: ...envío + línea en blanco + venta.
+        // La capa de montos es lo que sigue a la línea de envío.
+        $corte = strpos($solo_envio, $linea_de_envio) + strlen($linea_de_envio);
+        $hasta_la_linea = substr($solo_envio, 0, $corte);
+        $capa = substr($solo_envio, $corte);
+        $this->assertStringStartsWith("\n\n", $capa);
+        $this->assertStringContainsString('$80.000', $capa, 'La capa de montos trae la regla.');
+
+        // Las dos: ...envío + línea en blanco + venta, y la capa de montos al final.
         $this->cargar_regla_de_venta(self::REGLA);
         $las_dos = $this->system_enviado();
-        $this->assertStringEndsWith($linea_de_envio . "\n\n" . self::LINEA_DE_VENTA, $las_dos);
-        $this->assertSame($solo_envio . "\n\n" . self::LINEA_DE_VENTA, $las_dos, 'Lo anterior no cambia: sólo se suma la línea de venta.');
+        $this->assertStringEndsWith($linea_de_envio . "\n\n" . self::LINEA_DE_VENTA . $capa, $las_dos);
+        $this->assertSame($hasta_la_linea . "\n\n" . self::LINEA_DE_VENTA . $capa, $las_dos, 'Lo anterior no cambia: sólo se suma la línea de venta antes de la capa de montos.');
     }
 }
