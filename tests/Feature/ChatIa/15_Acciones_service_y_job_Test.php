@@ -104,6 +104,8 @@ class Acciones_service_y_job_Test extends TestCase
         'consultar_movimientos_de_stock',
         'exportar_ventas_excel',
         'consultar_permisos_de_empleados',
+        // asistente-diario-20261209 (J3): verificar cómo quedó una actualización masiva, al final de las de lectura.
+        'consultar_actualizacion_masiva',
     ];
 
     /**

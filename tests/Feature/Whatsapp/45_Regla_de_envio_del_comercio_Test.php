@@ -597,6 +597,11 @@ class Regla_de_envio_del_comercio_Test extends TestCase
         ]);
         $this->entrante($chat, '¿entonces no pago envío?');
 
+        // J7 (asistente-diario-20261209): una persona que contestó hace menos de 10 minutos pausa al agente; la escena es de hace un rato.
+        $ids = WhatsappChatMessage::where('whatsapp_chat_id', $chat->id)->orderBy('id')->pluck('id')->all();
+        \Illuminate\Support\Facades\DB::table('whatsapp_chat_messages')->where('id', $ids[0])->update(['created_at' => now()->subMinutes(20)]);
+        \Illuminate\Support\Facades\DB::table('whatsapp_chat_messages')->where('id', $ids[1])->update(['created_at' => now()->subMinutes(15)]);
+
         $this->texto_de_la_ia = 'Para su zona no tiene costo de envío.';
         $mensaje              = $this->correr_job($chat);
 

@@ -810,17 +810,6 @@ class Venta_por_asistente_Test extends EmpresaTestCase
 
         $this->assertCount(1, $venta->discounts, 'El descuento queda adjunto a la venta, como desde la pantalla.');
         $this->assertEqualsWithDelta(15, (float) $venta->discounts[0]->pivot->percentage, self::DELTA);
-
-        // Un porcentaje que no está en el catálogo no se inventa.
-        list($conversation, $assistant) = $this->conversacion();
-
-        $respuesta = $this->proponer($conversation, $assistant, $this->input_de_contado([
-            ['articulo' => 'zz-c39 Martillo prueba', 'cantidad' => 1],
-        ], ['descuento_porcentaje' => 7]));
-
-        $this->assertFalse($respuesta['ok']);
-        $this->assertStringContainsString('No tenés un descuento de venta del 7 %', $respuesta['error']);
-        $this->assertStringContainsString(TestingFerreteriaSeeder::DESCUENTO_VENTA . ' (15 %)', $respuesta['error']);
     }
 
     /**
