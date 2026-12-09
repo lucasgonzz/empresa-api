@@ -130,6 +130,31 @@ class StockMinimoConsulta
     }
 
     /**
+     * Mismo resumen, pero de las filas de UN artículo en el reporte (where por article_id e
+     * inventory_performance_id sobre el pivot: no escanea el resto del reporte). Con
+     * `$solo_con_aviso` false incluye las filas aunque la bandera «Avisar» ya haya cambiado, para
+     * poder restar lo que el artículo aportaba al total guardado.
+     *
+     * @param  \App\Models\InventoryPerformance  $reporte
+     * @param  int  $owner_id
+     * @param  int  $article_id
+     * @param  bool  $solo_con_aviso
+     * @return array
+     */
+    public static function resumen_del_articulo($reporte, $owner_id, $article_id, $solo_con_aviso)
+    {
+        $query = $reporte->articles_stock_minimo()
+            ->where('article_inventory_performance.article_id', $article_id)
+            ->where('articles.user_id', $owner_id);
+
+        if ($solo_con_aviso) {
+            $query->where('articles.alertar_stock_minimo', true);
+        }
+
+        return self::resumen_de_query($query);
+    }
+
+    /**
      * SQL agregado sobre las alertas de una consulta ya acotada, sin hidratar el catálogo.
      *
      * @param  \Illuminate\Database\Eloquent\Relations\BelongsToMany  $query

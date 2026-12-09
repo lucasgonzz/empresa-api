@@ -20,9 +20,8 @@ class InventoryPerformanceHelper {
 	/**
 	 * Prefijo de la llave de cache que marca "hay una generación en curso" para un comercio.
 	 *
-	 * 🔴 ProcessInventoryPerformanceJob la libera en su finally() y en failed() con el string
-	 * escrito literal ('inventory_performance_generating_'): si se cambia acá hay que cambiarlo
-	 * allá también, o el candado no se suelta nunca hasta que venza el TTL.
+	 * ProcessInventoryPerformanceJob la libera en su finally() y en failed() con `liberar_generacion()`,
+	 * que usa esta misma llave y el almacén compartido de `StockMinimoAlertaHelper::almacen()`.
 	 *
 	 * @var string
 	 */
@@ -54,7 +53,19 @@ class InventoryPerformanceHelper {
 	 */
 	static function esta_generando($user_id) {
 
-		return Cache::has(self::llave_generando($user_id));
+		return StockMinimoAlertaHelper::almacen()->has(self::llave_generando($user_id));
+	}
+
+	/**
+	 * Libera el candado de generación (lo llama el job en su finally y en failed()). Mismo almacén
+	 * compartido que `encolar_generacion`, para que con cache array/null otro proceso lo vea.
+	 *
+	 * @param  int  $user_id
+	 * @return void
+	 */
+	static function liberar_generacion($user_id) {
+
+		StockMinimoAlertaHelper::almacen()->forget(self::llave_generando($user_id));
 	}
 
 	/**
@@ -80,7 +91,7 @@ class InventoryPerformanceHelper {
 	static function encolar_generacion($user_id, $auth_user_id = null) {
 
 		// El TTL es una red de seguridad por si el worker muere sin liberar el candado.
-		if (! Cache::add(self::llave_generando($user_id), true, Carbon::now()->addMinutes(self::MINUTOS_DEL_CANDADO))) {
+		if (! StockMinimoAlertaHelper::almacen()->add(self::llave_generando($user_id), true, Carbon::now()->addMinutes(self::MINUTOS_DEL_CANDADO))) {
 
 			return false;
 		}

@@ -12,7 +12,6 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
 class ProcessInventoryPerformanceJob implements ShouldQueue
@@ -122,7 +121,7 @@ class ProcessInventoryPerformanceJob implements ShouldQueue
             // ...y recién después se libera el candado de generación, para que un futuro request pueda
             // volver a encolar. Al revés, otra generación podría tomar el candado y abrir su lista en
             // el medio, y este cierre se la borraría.
-            Cache::forget('inventory_performance_generating_'.$this->user_id);
+            InventoryPerformanceHelper::liberar_generacion($this->user_id);
         }
     }
 
@@ -143,7 +142,7 @@ class ProcessInventoryPerformanceJob implements ShouldQueue
     {
         // Mismo orden que el finally de handle(): primero la lista, después el candado de generación.
         StockMinimoAlertaHelper::cerrar_generacion($this->user_id);
-        Cache::forget('inventory_performance_generating_'.$this->user_id);
+        InventoryPerformanceHelper::liberar_generacion($this->user_id);
 
         /*
          * Sólo si alguien lo pidió: el scheduler no registra nada, así que no hay fila que

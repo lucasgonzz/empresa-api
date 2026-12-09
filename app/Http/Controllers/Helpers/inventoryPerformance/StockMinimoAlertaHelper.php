@@ -301,6 +301,26 @@ class StockMinimoAlertaHelper
     }
 
     /**
+     * Ajusta `stock_minimo` y `costo_reposicion_stock_minimo` guardados sumando lo que el artículo
+     * aporta ahora y restando lo que aportaba antes (misma fórmula de costo del resumen). Nunca
+     * baja de cero.
+     *
+     * @param  \App\Models\InventoryPerformance  $reporte
+     * @param  array  $despues
+     * @param  array  $antes
+     * @return void
+     */
+    static function ajustar_totales($reporte, array $despues, array $antes)
+    {
+        $reporte->stock_minimo = max(0, (int) $reporte->stock_minimo + $despues['stock_minimo'] - $antes['stock_minimo']);
+        $reporte->costo_reposicion_stock_minimo = max(0, (float) $reporte->costo_reposicion_stock_minimo
+            + $despues['costo_reposicion_stock_minimo'] - $antes['costo_reposicion_stock_minimo']);
+        if ($reporte->isDirty()) {
+            $reporte->save();
+        }
+    }
+
+    /**
      * Sincroniza un artículo con el último reporte completo del comercio (sin recalcular el
      * catálogo) y lo anota para el reporte en curso si lo hay. SIN candado: lo llama quien ya lo tiene.
      *
@@ -314,8 +334,12 @@ class StockMinimoAlertaHelper
         $reporte = StockMinimoConsulta::ultimo_reporte($owner_id);
 
         if (!is_null($reporte)) {
+            // Totales guardados por diferencia del artículo (dos consultas acotadas al pivot de ese
+            // artículo); el recuento completo queda sólo en la publicación (`consolidar_cola`).
+            $antes = StockMinimoConsulta::resumen_del_articulo($reporte, $owner_id, $article_id, false);
             self::reemplazar_filas($reporte->id, $article_id, $filas);
-            self::actualizar_totales($reporte, $owner_id);
+            $despues = StockMinimoConsulta::resumen_del_articulo($reporte, $owner_id, $article_id, true);
+            self::ajustar_totales($reporte, $despues, $antes);
         }
 
         self::registrar_cambio($owner_id, $article_id);
