@@ -10,8 +10,8 @@ use Illuminate\Support\Facades\DB;
  * Archivo 1 — CA1: la opcion por negocio `users.sale_ticket_show_payment_discount`.
  *
  * Apagada por defecto en todo usuario (existente y nuevo), la prende el DUEÑO desde Configuracion
- * -> "Configuracion del ticket de venta", un empleado que guarda el formulario la escribe en el
- * DUEÑO (no en su propia fila), un request que no trae la clave no la toca, y el cambio queda en el
+ * -> "Configuracion del ticket de venta", un empleado NUNCA la cambia (corregido por hallazgo de revision:
+ * antes se le permitia escribirla en el DUEÑO y apagaba la opcion sin querer), un request que no trae la clave no la toca, y el cambio queda en el
  * registro de cambios del perfil con la etiqueta "Mostrar en el ticket el descuento por medio de pago".
  *
  * Antes de implementar, estos tests tienen que fallar por la columna inexistente
@@ -98,30 +98,67 @@ class Configuracion_por_negocio_Test extends DescuentoAutomaticoEnTicketTestCase
     }
 
     /**
-     * CA1 — un empleado administrador que guarda el formulario con la opcion en true la escribe en
-     * el DUEÑO y no en su propia fila (que nadie lee).
+     * Crea un empleado administrador del comercio del fixture y lo deja logueado.
      *
-     * @test
+     * @return \App\Models\User
      */
-    public function test_el_empleado_la_guarda_en_el_dueno()
+    protected function empleado_logueado()
     {
-        $dueno = $this->comercio();
-
         $empleado = User::create([
             'name'         => 'zz Empleado del descuento automatico',
             'email'        => 'zz-empleado-descuento-automatico@example.test',
             'password'     => bcrypt('secreto-de-prueba'),
-            'owner_id'     => $dueno->id,
+            'owner_id'     => $this->comercio()->id,
             'admin_access' => 1,
         ]);
 
         $this->actingAs($empleado, 'web');
 
+        return $empleado;
+    }
+
+    /**
+     * CA1 (corregido por hallazgo de revision) — un empleado que guarda SU formulario (el modelo
+     * entero, con la opcion en false porque su columna propia vale 0) NO apaga la opcion prendida
+     * del dueño.
+     *
+     * @test
+     */
+    public function test_el_empleado_que_guarda_con_false_no_apaga_la_del_dueno()
+    {
+        $dueno = $this->comercio();
+
+        $this->opcion(true);
+
+        $empleado = $this->empleado_logueado();
+
+        $this->putJson('api/user/'.$empleado->id, $this->payload_formulario($empleado, [
+            'sale_ticket_show_payment_discount' => false,
+        ]))->assertStatus(200);
+
+        $this->assertSame(1, $this->valor_de_la_opcion($dueno->id), 'La opcion del dueño sigue prendida.');
+        $this->assertSame(0, $this->valor_de_la_opcion($empleado->id), 'La fila del empleado no se toca.');
+    }
+
+    /**
+     * CA1 (corregido por hallazgo de revision) — un empleado nunca cambia la opcion del negocio,
+     * tampoco para prenderla: la opcion es del dueño.
+     *
+     * @test
+     */
+    public function test_el_empleado_que_manda_true_tampoco_la_cambia()
+    {
+        $dueno = $this->comercio();
+
+        $this->opcion(false);
+
+        $empleado = $this->empleado_logueado();
+
         $this->putJson('api/user/'.$empleado->id, $this->payload_formulario($empleado, [
             'sale_ticket_show_payment_discount' => 1,
         ]))->assertStatus(200);
 
-        $this->assertSame(1, $this->valor_de_la_opcion($dueno->id), 'La opcion se guarda en el dueño.');
+        $this->assertSame(0, $this->valor_de_la_opcion($dueno->id), 'La opcion del dueño no cambia.');
         $this->assertSame(0, $this->valor_de_la_opcion($empleado->id), 'La fila del empleado no se toca.');
     }
 
