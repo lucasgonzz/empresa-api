@@ -401,10 +401,19 @@ class BusquedaPorCodigoDeBarrasService
      * `pause_turn`: se conserva el reenvío (hasta dos veces) por si DeepSeek corta un turno largo; tratar ese corte
      * como respuesta final daría «no lo encontré» con el producto a medio buscar.
      *
+     * 🔴 Un modelo que NO busca (medido el 9/12/2026: en 1 de 3 corridas Flash contestó de memoria, con URLs
+     * inventadas) pero trae un nombre se reintenta UNA sola vez, con el razonamiento prendido y pidiéndole que busque
+     * (la doc de DeepSeek recomienda la búsqueda profunda con razonamiento). Si el reintento tampoco busca, se descarta
+     * como siempre, con `motivo_descarte = sin_busqueda`; nunca hay un tercer pedido ni uno a otro proveedor.
+     *
+     * Los tokens especiales del modelo (`<｜end▁of▁thinking｜>`) que a veces quedan pegados a una consulta se cortan
+     * antes de loguear o devolver nada (sanear_tokens_especiales()).
+     *
      * @param  string  $ean
      * @return array|null  null si no se pudo consultar (sin clave, sin red, error de la API, herramienta rechazada o
      *                     respuesta vacía; ver motivo_de_falla()).
-     *                     ['nombre','marca','descripcion','fuentes','resultados','usage','modelo','busquedas']
+     *                     ['nombre','marca','descripcion','fuentes','resultados','usage','modelo','busquedas',
+     *                      'consultas' (saneadas), 'motivo_descarte' (null, o 'sin_busqueda')]
      */
     public function buscar_en_la_web($ean)
     {
@@ -426,33 +435,7 @@ class BusquedaPorCodigoDeBarrasService
                          'Buscá qué producto es (como máximo ' . $max_busquedas . ' búsquedas) y respondé con el JSON pedido.',
         ]];
 
-        $cuerpos = [];
-
-        for ($intento = 0; $intento <= self::MAX_REENVIOS_PAUSE_TURN; $intento++) {
-
-            $body = $this->llamar_a_deepseek([
-                'max_tokens' => 1500,
-                'system'     => $this->prompt_de_busqueda_web(),
-                'messages'   => $mensajes,
-                'tools'      => $this->herramientas_de_busqueda_web(),
-            ], $timeout > 0 ? $timeout : 60);
-
-            if (is_null($body)) {
-                break;
-            }
-
-            $cuerpos[] = $body;
-
-            if ((string) ($body['stop_reason'] ?? '') !== 'pause_turn') {
-                break;
-            }
-
-            /* Se le devuelve lo que llevaba como turno del assistant, y la API retoma desde ahí. */
-            $mensajes[] = [
-                'role'    => 'assistant',
-                'content' => isset($body['content']) && is_array($body['content']) ? $body['content'] : [],
-            ];
-        }
+        $cuerpos = $this->pedir_busqueda_web($mensajes, $timeout, null);
 
         if (empty($cuerpos)) {
             return null;
@@ -474,10 +457,58 @@ class BusquedaPorCodigoDeBarrasService
             return null;
         }
 
-        /* Un nombre sin una sola búsqueda ni resultado que lo respalde no es una ficha: vuelve sin datos. */
-        $json = ($busquedas === 0 && empty($resultados)) ? null : $this->ultimo_json($texto);
+        $motivo_descarte = null;
 
-        $nombre = is_null($json) ? '' : $this->texto($json, ['nombre']);
+        /*
+         * 🔴 Contestó con un nombre sin hacer UNA búsqueda (medido: de memoria y con URLs inventadas). Un solo
+         * reintento, con el razonamiento prendido y pidiéndole expresamente que busque. Lo que dijo la primera vez no
+         * se usa: o el reintento busca y vale lo que encontró, o se descarta. El gasto de los dos pedidos se suma.
+         */
+        if ($busquedas === 0 && empty($resultados) && $this->nombre_del_texto($texto) !== '') {
+            Log::info('BusquedaPorCodigoDeBarras: el modelo contestó sin buscar; se reintenta una vez con razonamiento.');
+
+            $mensajes_reintento = [[
+                'role'    => 'user',
+                'content' => $mensajes[0]['content'] . "\n\n" .
+                             'IMPORTANTE: tenés que usar la herramienta de búsqueda web antes de responder. No contestes de memoria: ' .
+                             'si no encontrás una fuente que confirme el código, devolvé "nombre": null.',
+            ]];
+
+            $cuerpos_del_reintento = $this->pedir_busqueda_web($mensajes_reintento, $timeout, $this->razonamiento_del_reintento());
+
+            /* Se pagaron los dos pedidos: el consumo que se informa los suma. */
+            $cuerpos_pagados = array_merge($cuerpos, $cuerpos_del_reintento);
+
+            /* El reintento que falló no cambia nada: se descarta como si no hubiera habido nombre. */
+            $this->motivo_de_falla = null;
+
+            $resultados = $this->urls_de_los_resultados($cuerpos_del_reintento);
+            $busquedas  = $this->busquedas_hechas($cuerpos_del_reintento);
+            $texto      = trim($this->texto_de_la_respuesta($cuerpos_del_reintento));
+            $cuerpos    = empty($cuerpos_del_reintento) ? $cuerpos : $cuerpos_del_reintento;
+
+            $reintento_sin_buscar = empty($cuerpos_del_reintento)
+                || $texto === ''
+                || ($busquedas === 0 && empty($resultados))
+                || (empty($resultados) && $this->el_buscador_fallo($cuerpos_del_reintento));
+
+            if ($reintento_sin_buscar) {
+                $motivo_descarte = 'sin_busqueda';
+                $busquedas       = 0;
+                $resultados      = [];
+
+                Log::info('BusquedaPorCodigoDeBarras: el reintento tampoco buscó; se descarta el nombre.');
+            }
+        } else {
+            $cuerpos_pagados = $cuerpos;
+        }
+
+        /* Un nombre sin una sola búsqueda ni resultado que lo respalde no es una ficha: vuelve sin datos. */
+        $json = (is_null($motivo_descarte) && ! ($busquedas === 0 && empty($resultados))) ? $this->ultimo_json($texto) : null;
+
+        $nombre = is_null($json) ? '' : $this->sanear_tokens_especiales($this->texto($json, ['nombre']));
+        $marca  = is_null($json) ? '' : $this->sanear_tokens_especiales($this->texto($json, ['marca']));
+        $descr  = is_null($json) ? '' : $this->sanear_tokens_especiales($this->texto($json, ['descripcion']));
 
         $fuentes = [];
 
@@ -489,16 +520,151 @@ class BusquedaPorCodigoDeBarrasService
             }
         }
 
+        $consultas = $this->consultas_de($cuerpos);
+
+        Log::info('BusquedaPorCodigoDeBarras: búsqueda web terminada.', [
+            'busquedas' => $busquedas,
+            'consultas' => $consultas,
+            'descarte'  => $motivo_descarte,
+        ]);
+
         return [
-            'nombre'      => $nombre !== '' ? $nombre : null,
-            'marca'       => is_null($json) || $this->texto($json, ['marca']) === '' ? null : $this->texto($json, ['marca']),
-            'descripcion' => is_null($json) || $this->texto($json, ['descripcion']) === '' ? null : $this->texto($json, ['descripcion']),
-            'fuentes'     => array_values(array_unique($fuentes)),
-            'resultados'  => $resultados,
-            'usage'       => $this->usage_sumado($cuerpos),
-            'modelo'      => $this->modelo_de($cuerpos[count($cuerpos) - 1]),
-            'busquedas'   => $busquedas,
+            'nombre'          => $nombre !== '' ? $nombre : null,
+            'marca'           => $marca !== '' ? $marca : null,
+            'descripcion'     => $descr !== '' ? $descr : null,
+            'fuentes'         => array_values(array_unique($fuentes)),
+            'resultados'      => $resultados,
+            'usage'           => $this->usage_sumado($cuerpos_pagados),
+            'modelo'          => $this->modelo_de($cuerpos[count($cuerpos) - 1]),
+            'busquedas'       => $busquedas,
+            'consultas'       => $consultas,
+            'motivo_descarte' => $motivo_descarte,
         ];
+    }
+
+    /**
+     * Hace el pedido de búsqueda web (con el reenvío por `pause_turn`) y devuelve los cuerpos de las respuestas.
+     *
+     * @param  array       $mensajes  Los mensajes del pedido (el reenvío les suma el turno del assistant).
+     * @param  int         $timeout   Segundos pedidos por llamada.
+     * @param  array|null  $thinking  `thinking` del pedido; null = el de siempre (Flash sin razonar).
+     * @return array<int, array>  Vacío si no hubo respuesta (ver motivo_de_falla()).
+     */
+    protected function pedir_busqueda_web(array $mensajes, $timeout, $thinking)
+    {
+        $cuerpos = [];
+
+        for ($intento = 0; $intento <= self::MAX_REENVIOS_PAUSE_TURN; $intento++) {
+
+            $payload = [
+                'max_tokens' => is_null($thinking) ? 1500 : ((int) ($thinking['budget_tokens'] ?? 4000)) + 2000,
+                'system'     => $this->prompt_de_busqueda_web(),
+                'messages'   => $mensajes,
+                'tools'      => $this->herramientas_de_busqueda_web(),
+            ];
+
+            if (! is_null($thinking)) {
+                $payload['thinking'] = $thinking;
+            }
+
+            $body = $this->llamar_a_deepseek($payload, $timeout > 0 ? $timeout : 60);
+
+            if (is_null($body)) {
+                break;
+            }
+
+            $cuerpos[] = $body;
+
+            if ((string) ($body['stop_reason'] ?? '') !== 'pause_turn') {
+                break;
+            }
+
+            /* Se le devuelve lo que llevaba como turno del assistant, y la API retoma desde ahí. */
+            $mensajes[] = [
+                'role'    => 'assistant',
+                'content' => isset($body['content']) && is_array($body['content']) ? $body['content'] : [],
+            ];
+        }
+
+        return $cuerpos;
+    }
+
+    /**
+     * El razonamiento del reintento: el «profundo» de DeepSeek (con su presupuesto de tokens). Si la configuración lo
+     * dejó apagado se prende igual: reintentar sin razonar sería repetir el mismo pedido.
+     *
+     * @return array{type:string, budget_tokens:int}
+     */
+    protected function razonamiento_del_reintento()
+    {
+        $thinking = ProveedorIaHelper::thinking_de_deepseek(true);
+
+        if (($thinking['type'] ?? '') !== 'enabled' || empty($thinking['budget_tokens'])) {
+            return ['type' => 'enabled', 'budget_tokens' => 4000];
+        }
+
+        return $thinking;
+    }
+
+    /**
+     * El `nombre` (no vacío) del último JSON de un texto, o '' si no hay JSON o el nombre es null.
+     *
+     * @param  string  $texto
+     * @return string
+     */
+    protected function nombre_del_texto($texto)
+    {
+        $json = $this->ultimo_json($texto);
+
+        return is_null($json) ? '' : $this->sanear_tokens_especiales($this->texto($json, ['nombre']));
+    }
+
+    /**
+     * Corta un texto en el primer token especial del modelo (`<｜end▁of▁thinking｜>`, `<｜begin▁of▁sentence｜>`...):
+     * lo que sigue es basura del modelo (medido: una consulta salió con el token y un JSON pegados). Un texto sin
+     * token no se toca.
+     *
+     * @param  string  $texto
+     * @return string
+     */
+    protected function sanear_tokens_especiales($texto)
+    {
+        $texto    = (string) $texto;
+        $posicion = strpos($texto, '<｜');
+
+        if ($posicion !== false) {
+            $texto = substr($texto, 0, $posicion);
+        }
+
+        return trim($texto);
+    }
+
+    /**
+     * Las consultas que el modelo mandó al buscador, sin repetir y sin tokens especiales (para los logs y la
+     * depuración; se leen de `server_tool_use.input.queries`).
+     *
+     * @param  array<int, array>  $cuerpos
+     * @return array<int, string>
+     */
+    protected function consultas_de(array $cuerpos)
+    {
+        $consultas = [];
+
+        foreach ($cuerpos as $cuerpo) {
+            foreach ((isset($cuerpo['content']) && is_array($cuerpo['content']) ? $cuerpo['content'] : []) as $bloque) {
+                if (! is_array($bloque) || ($bloque['type'] ?? '') !== 'server_tool_use' || ! isset($bloque['input']['queries']) || ! is_array($bloque['input']['queries'])) {
+                    continue;
+                }
+
+                foreach ($bloque['input']['queries'] as $consulta) {
+                    if (is_string($consulta) && $this->sanear_tokens_especiales($consulta) !== '') {
+                        $consultas[] = $this->sanear_tokens_especiales($consulta);
+                    }
+                }
+            }
+        }
+
+        return array_values(array_unique($consultas));
     }
 
     /**
