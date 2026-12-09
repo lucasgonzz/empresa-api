@@ -413,6 +413,14 @@ SUMMARY;
     private const CONSULTA_PROMISE_PATTERN = '/\b(consulto|consultar(?:l[oae])?|consultamos|averiguo|averiguar(?:l[oae])?|averiguamos|verifico|verificar(?:l[oae])?|chequeo|chequear(?:l[oae])?)\b[^.!?\n]{0,40}?\by\s+te\s+(confirmo|confirmamos|aviso|avisamos|respondo)\b/iu';
 
     /**
+     * J6 (asistente-diario-20261209). La misma promesa dicha de otra forma, que el patrón de arriba no reconocía: «permítame verificarlo y
+     * en la brevedad LE confirmo» (Truvari msj 461, Ferre Total msj 518), con «le/les» en vez de «te» y con «en la brevedad / en breve /
+     * luego» antes del verbo. La promesa clásica («lo consulto y te confirmo») es la frase que las reglas fijas le piden al modelo y su
+     * mecanismo es la marca [CONSULTA]; ésta, en cambio, nunca dejaba el chat marcado.
+     */
+    private const CONSULTA_PROMISE_EXTENDED_PATTERN = '/\b(consulto|consultar(?:l[oae])?|consultamos|averiguo|averiguar(?:l[oae])?|averiguamos|verifico|verificar(?:l[oae])?|chequeo|chequear(?:l[oae])?)\b[^.!?\n]{0,40}?\by\s+(?:(?:en\s+la\s+brevedad|a\s+la\s+brevedad|en\s+breve|luego|despu[eé]s|enseguida)\s+)?(?:te|le|les)\s+(confirmo|confirmamos|aviso|avisamos|respondo|respondemos)\b/iu';
+
+    /**
      * Una oración que ofrece en vez de prometer («si querés, lo consulto y te confirmo»): no es una promesa
      * hasta que el cliente acepta, así que la red de seguridad la ignora.
      *
@@ -427,6 +435,28 @@ SUMMARY;
      * @var int
      */
     private const FOLLOW_UP_NOTE_LIMIT = 200;
+
+    /**
+     * J6 (asistente-diario-20261209): la consigna de buscar ANTES de prometer. El agente no tiene herramientas: no existe un «después»
+     * en el que verifique algo. En Truvari (msj 461) y Ferre Total (msj 518) contestó «permítame verificarlo y en la brevedad le
+     * confirmo…» sobre un producto que no estaba en el catálogo del turno. Con la marca el sistema busca y lo vuelve a llamar con el
+     * resultado. Va en la parte fija del prompt, junto a las marcas de seguimiento: una capa al final movería el cierre del prompt de
+     * todos los negocios.
+     */
+    private const SEARCH_BEFORE_PROMISING_RULE = 'Si el cliente pide un producto que no está en el catálogo de abajo, no prometas verificarlo ni confirmarlo después (no existe un «después»): respondé sólo con una línea [BUSCAR:<producto>] por cada producto que pidió (hasta 3) y el sistema te vuelve a llamar con lo que encuentre. Es una marca interna: se saca del mensaje, no la menciones.';
+
+    /** La marca [BUSCAR:<producto>] con la tolerancia de las otras marcas (letras separadas, markdown, cierre faltante). Grupo 1 = lo que se busca. */
+    private const SEARCH_MARKER_PATTERN = '/\s*[*_`]*\[\s*B\s*U\s*S\s*C\s*A\s*R\s*:([^\[\]\n]*)\]*[*_`]*/iu';
+
+    /** Cuántos productos se buscan como máximo por turno y cuántos artículos se le muestran al modelo por cada uno. */
+    private const SEARCH_TERMS_LIMIT = 3;
+    private const SEARCH_RESULTS_PER_TERM = 4;
+
+    /** Tope de llamadas al modelo por turno: la inicial, la que lleva el resultado de la búsqueda y un reintento por promesa. */
+    private const MODEL_CALLS_LIMIT = 3;
+
+    /** Lo que se agrega al texto cuando, tras el reintento, sigue prometiendo y el texto no dice que el equipo lo toma. */
+    private const ANOTADO_PHRASE = 'Quedó anotado para confirmártelo por este chat.';
 
     /**
      * Nota de seguimiento cuando el filtro de cotizaciones saca un envío o un total (misión
@@ -735,6 +765,11 @@ RULE;
             ]);
 
             $texto_del_modelo = $this->extract_text($body);
+
+            // J6 (asistente-diario-20261209): [BUSCAR:…] → buscar y volver a llamar; promesa de verificar → un reintento. Hasta 3 llamadas.
+            $reintento_por_promesa = false;
+            $texto_del_modelo = $this->completar_busquedas_y_promesas($texto_del_modelo, $messages, $system_prompt, $eleccion, $model, $chat, $proceso, $auth_user_id, $owner_user, $reintento_por_promesa);
+
             // Regla de venta (misión agente-regla-de-venta): con regla cargada el sistema saca del texto la marca
             // [CONSULTA:regla de venta] ANTES de las marcas de seguimiento (así no deriva); sin regla, el texto es el de siempre.
             $venta = $this->sales_rule_text($config) !== ''
@@ -745,6 +780,12 @@ RULE;
             // ¿El modelo escribió la marca de consulta de cotizar envío? Se mira en el texto crudo porque
             // `split_markers` descarta la consulta cuando también hay un [PEDIDO:…] (el pedido gana).
             $modelo_marco_envio = (bool) preg_match('/\[\s*C\s*O\s*N\s*S\s*U\s*L\s*T\s*A\s*:[^\]]*cotizar\s+env[ií]o/iu', $texto_del_modelo);
+
+            // J6: tras el reintento el texto sigue prometiendo: el chat ya queda en consulta (red de seguridad de split_markers) y el texto lo dice.
+            if ($reintento_por_promesa && $resultado['follow_up'] === WhatsappChat::FOLLOW_UP_CONSULTA && $this->promises_without_a_later($resultado['body'])
+                && mb_strpos($resultado['body'], self::ANOTADO_PHRASE) === false) {
+                $resultado['body'] = rtrim($resultado['body']) . "\n\n" . self::ANOTADO_PHRASE;
+            }
 
             // Defensa barata: si el modelo repite el rótulo del historial en su texto, el cliente no lo tiene que ver.
             if (strpos($resultado['body'], self::HUMAN_REPLY_LABEL) !== false) {
@@ -798,6 +839,166 @@ RULE;
             ]);
             return $this->empty_response('excepcion');
         }
+    }
+
+    /**
+     * 🔴 J6 (asistente-diario-20261209). Buscar ANTES de prometer. El agente es una llamada al modelo sin herramientas: «permítame
+     * verificarlo y le confirmo» no tiene un «después» en el que verificar nada. Sobre la primera respuesta del modelo:
+     *  1. si trae `[BUSCAR:<producto>]` (hasta 3), se busca cada término con la misma búsqueda híbrida del turno y se vuelve a llamar
+     *     con un bloque «Resultado de la búsqueda» (UNA sola ronda de búsqueda: si la segunda vuelve a pedir [BUSCAR], no hay otra);
+     *  2. si promete consultar o confirmar más tarde sin marcar una consulta (`promises_consulta`), UN reintento con una nota que le
+     *     dice que conteste ahora o deje la consulta marcada.
+     * Tope MODEL_CALLS_LIMIT llamadas por turno. Las marcas [BUSCAR…] se sacan siempre del texto que vuelve. Si una llamada falla, se
+     * sigue con el texto que ya había.
+     *
+     * @param string $texto Texto de la primera respuesta del modelo.
+     * @param array<int, array> $messages El payload de mensajes del turno (el último es del cliente).
+     * @param string $system_prompt
+     * @param array $eleccion Proveedor, modelo y thinking elegidos para el turno.
+     * @param string $model Modelo de la primera llamada (por si el proveedor lo reemplaza).
+     * @param WhatsappChat $chat
+     * @param string $proceso Nombre con el que se imputa el gasto de tokens.
+     * @param int|null $auth_user_id
+     * @param \App\Models\User|null $owner_user
+     * @param bool $reintento_por_promesa Salida: true si hubo el reintento por promesa.
+     *
+     * @return string El texto final del modelo, sin marcas [BUSCAR].
+     */
+    private function completar_busquedas_y_promesas(string $texto, array $messages, string $system_prompt, array $eleccion, string $model, WhatsappChat $chat, $proceso, $auth_user_id, $owner_user, &$reintento_por_promesa): string
+    {
+        $llamadas          = 1;
+        $busqueda_hecha    = false;
+        $mensajes_actuales = $messages;
+
+        while ($llamadas < self::MODEL_CALLS_LIMIT) {
+            $terminos = $this->search_terms_of($texto);
+
+            if (count($terminos) && ! $busqueda_hecha) {
+                $busqueda_hecha = true;
+                $nota           = $this->search_result_note($terminos, $chat, $owner_user);
+            } elseif (! $reintento_por_promesa && ! preg_match('/\[\s*C\s*O\s*N\s*S\s*U\s*L\s*T\s*A\s*:/iu', $texto)
+                && $this->promises_without_a_later($this->without_search_marks($texto))) {
+                $reintento_por_promesa = true;
+                $nota                  = self::PROMISE_RETRY_NOTE . ' Tu respuesta anterior fue: «' . mb_substr($this->without_search_marks($texto), 0, 300, 'UTF-8') . '»';
+            } else {
+                break;
+            }
+
+            // La nota va al final del último turno del cliente (el payload tiene que seguir terminando en un turno del cliente).
+            $ultimo = count($mensajes_actuales) - 1;
+
+            if ($ultimo < 0 || $mensajes_actuales[$ultimo]['role'] !== 'user') {
+                $mensajes_actuales[] = ['role' => 'user', 'content' => $nota];
+            } else {
+                $mensajes_actuales[$ultimo]['content'] = $this->merge_turn_contents($mensajes_actuales[$ultimo]['content'], $nota, "\n\n");
+            }
+
+            [$response, $model] = ProveedorIaHelper::pedir_mensaje($eleccion['proveedor'], self::TIMEOUT_SEGUNDOS, ProveedorIaHelper::agregar_thinking([
+                'model'      => $model,
+                'max_tokens' => 500,
+                'system'     => $system_prompt,
+                'messages'   => $mensajes_actuales,
+            ], $eleccion['thinking']));
+
+            $llamadas++;
+
+            if ($response->failed()) {
+                Log::channel('daily')->warning('WhatsappBotAiService: falló la llamada de seguimiento (búsqueda o promesa); se sigue con la respuesta anterior.', [
+                    'chat_id' => $chat->id,
+                    'status'  => $response->status(),
+                ]);
+                break;
+            }
+
+            $cuerpo = $response->json();
+
+            AiTokenUsageHelper::registrar([
+                'user_id'       => (int) $chat->user_id,
+                'proceso'       => $proceso,
+                'body'          => is_array($cuerpo) ? $cuerpo : [],
+                'proveedor'     => $eleccion['proveedor'],
+                'modelo'        => $model,
+                'auth_user_id'  => $auth_user_id,
+                'referencia_id' => $chat->exists ? (int) $chat->id : null,
+            ]);
+
+            $nuevo = $this->extract_text($cuerpo);
+
+            if ($nuevo === '') {
+                break;
+            }
+
+            $texto = $nuevo;
+        }
+
+        return $this->without_search_marks($texto);
+    }
+
+    /** La nota que acompaña al reintento por una promesa de verificar (J6). */
+    private const PROMISE_RETRY_NOTE = '[Nota interna del sistema, el cliente no la ve] No existe un «después»: no podés volver a escribirle por tu cuenta ni verificar nada más tarde. Contestá AHORA con lo que ves arriba (precio y stock si está; si no está, decí que no lo encontrás cargado). Si hace falta que una persona lo confirme, decile que «Quedó anotado para confirmártelo por este chat.» y terminá con [CONSULTA:<qué hay que confirmar>]. No prometas verificar, consultar ni confirmar después.';
+
+    /**
+     * J6. Los productos que el modelo pidió buscar con [BUSCAR:…] (hasta SEARCH_TERMS_LIMIT, sin repetidos ni vacíos).
+     *
+     * @param string $texto
+     *
+     * @return array<int, string>
+     */
+    private function search_terms_of(string $texto): array
+    {
+        if (! preg_match_all(self::SEARCH_MARKER_PATTERN, $texto, $encontrados)) {
+            return [];
+        }
+
+        $terminos = [];
+
+        foreach ($encontrados[1] as $termino) {
+            $termino = trim((string) preg_replace('/\s+/u', ' ', $termino));
+
+            if (mb_strlen($termino, 'UTF-8') >= 2 && ! in_array($termino, $terminos, true)) {
+                $terminos[] = mb_substr($termino, 0, 80, 'UTF-8');
+            }
+        }
+
+        return array_slice($terminos, 0, self::SEARCH_TERMS_LIMIT);
+    }
+
+    /**
+     * J6. El texto sin las marcas [BUSCAR…] (y recortado, que es como queda lo que va al cliente).
+     *
+     * @param string $texto
+     *
+     * @return string
+     */
+    private function without_search_marks(string $texto): string
+    {
+        $limpio = preg_replace(self::SEARCH_MARKER_PATTERN, '', $texto);
+
+        return is_null($limpio) ? $texto : trim($limpio);
+    }
+
+    /**
+     * J6. El bloque «Resultado de la búsqueda» con los artículos que encontró la búsqueda híbrida del turno para cada término, más la
+     * consigna de qué hacer con ellos.
+     *
+     * @param array<int, string> $terminos
+     * @param WhatsappChat $chat
+     * @param \App\Models\User|null $owner_user
+     *
+     * @return string
+     */
+    private function search_result_note(array $terminos, WhatsappChat $chat, $owner_user): string
+    {
+        $secciones = [];
+
+        foreach ($terminos as $termino) {
+            $encontrados = (new ArticleEmbeddingService())->search_hybrid_articles($termino, (int) $chat->user_id, self::SEARCH_RESULTS_PER_TERM)->all();
+
+            $secciones[] = 'Buscaste «' . $termino . '»:' . "\n" . $this->build_catalog_block(array_slice($encontrados, 0, self::SEARCH_RESULTS_PER_TERM), $owner_user);
+        }
+
+        return '[Nota interna del sistema, el cliente no la ve] Resultado de la búsqueda que pediste:' . "\n" . implode("\n\n", $secciones) . "\n"
+            . 'Contestale ahora al cliente: si el producto está, su precio y stock; si hay parecidos que sirven, ofrecelos; si no está, decí que no lo encontrás cargado. Si hace falta que una persona lo confirme, terminá con [CONSULTA:<qué hay que confirmar>]. No uses [BUSCAR] otra vez ni prometas verificar después.';
     }
 
     /**
@@ -1150,7 +1351,35 @@ RULE;
         }
 
         foreach ($oraciones as $oracion) {
-            if (preg_match(self::CONSULTA_PROMISE_PATTERN, $oracion) && ! preg_match(self::CONSULTA_CONDITIONAL_PATTERN, $oracion)) {
+            if ((preg_match(self::CONSULTA_PROMISE_PATTERN, $oracion) || preg_match(self::CONSULTA_PROMISE_EXTENDED_PATTERN, $oracion))
+                && ! preg_match(self::CONSULTA_CONDITIONAL_PATTERN, $oracion)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * J6. ¿El texto promete verificar o confirmar DESPUÉS con una forma que la red de seguridad clásica no reconocía («le confirmo», «en la
+     * brevedad»)? Sólo esas se reintentan: la promesa clásica («lo consulto y te confirmo») sigue su camino de siempre (la marca [CONSULTA]).
+     *
+     * @param string $cuerpo
+     *
+     * @return bool
+     */
+    private function promises_without_a_later(string $cuerpo): bool
+    {
+        $oraciones = preg_split('/(?<=[.!?\n])\s+/u', $cuerpo);
+
+        if ($oraciones === false) {
+            return false;
+        }
+
+        foreach ($oraciones as $oracion) {
+            if (preg_match(self::CONSULTA_PROMISE_EXTENDED_PATTERN, $oracion)
+                && ! preg_match(self::CONSULTA_PROMISE_PATTERN, $oracion)
+                && ! preg_match(self::CONSULTA_CONDITIONAL_PATTERN, $oracion)) {
                 return true;
             }
         }
@@ -1582,6 +1811,8 @@ RULE;
         // quede como prefijo del de después, byte por byte, y eso lo fijan `21_Horario_del_negocio_en_el_prompt_Test`
         // y `28_Objetivo_del_agente_Test`. Un bloque fijo al final los rompe a los dos.
         $blocks[] = self::FOLLOW_UP_RULE;
+        // J6: buscar antes de prometer verificar (parte fija, junto a las marcas).
+        $blocks[] = self::SEARCH_BEFORE_PROMISING_RULE;
 
         $business_name = $this->business_name($config);
         if ($business_name !== '') {
