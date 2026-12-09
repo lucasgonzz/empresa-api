@@ -215,7 +215,9 @@ class Texto_negro_Test extends CartelPrecioEfectivoTestCase
         $prendido = $this->pdf_del_ticket(array('texto_negro' => 1));
 
         $this->assertStringNotContainsString(self::AZUL, $apagado);
-        $this->assertSame(self::NEGRO, $this->color_de($apagado, 'SUPER OFERTA'));
+        /* El cartel de siempre no fija color de texto: FPDF imprime el título sin `q <color> ... Q`. */
+        $this->assertStringContainsString('Td (SUPER OFERTA) Tj ET', $apagado);
+        $this->assertNull($this->color_de($apagado, 'SUPER OFERTA'));
 
         preg_match_all('#stream\n(.*?)endstream#s', $apagado, $streams_apagado);
         preg_match_all('#stream\n(.*?)endstream#s', $prendido, $streams_prendido);
