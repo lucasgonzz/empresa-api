@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Http\Controllers\Helpers\sale\CotizacionPorArticuloHelper;
 
 use App\Http\Controllers\Helpers\UserHelper;
+use App\Http\Controllers\Helpers\sale\DescuentoAutomaticoDelTicketHelper;
 use App\Http\Controllers\Helpers\sale\DescuentosEnPreciosEsquemaHelper;
 use App\Http\Controllers\Helpers\sale\RecargosEnPreciosEsquemaHelper;
 use App\Models\Relations\RenglonesDeVenta;
@@ -102,7 +103,10 @@ class Sale extends Model
     }
 
     public function current_acount_payment_methods(){
-        return $this->belongsToMany(CurrentAcountPaymentMethod::class)->withPivot('amount', 'discount_percentage', 'discount_amount', 'caja_id', 'amount_cotizado', 'cotizacion', 'moneda_id', 'cuota_id');
+        // Las columnas informativas `auto_*` (descuento automático del ticket) se piden sólo si la base las tiene.
+        return $this->belongsToMany(CurrentAcountPaymentMethod::class)->withPivot(
+            DescuentoAutomaticoDelTicketHelper::columnas_pivot(['amount', 'discount_percentage', 'discount_amount', 'caja_id', 'amount_cotizado', 'cotizacion', 'moneda_id', 'cuota_id'])
+        );
     }
 
     function article_purchases() {
