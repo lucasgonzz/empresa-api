@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Stock\SetArticleStock;
 
 use App\Http\Controllers\Helpers\ArticleHelper;
+use App\Http\Controllers\Helpers\InventoryLinkageAvailabilityHelper;
 use App\Http\Controllers\Stock\SetArticleStock\CheckCartAmount;
 use App\Http\Controllers\Stock\SetArticleStock\CheckFromAddress;
 use App\Http\Controllers\Stock\SetArticleStock\CheckGlobalStock;
@@ -33,6 +34,11 @@ class SetArticleStock  {
             ArticleHelper::checkAdvises($article, $stock_anterior);
 
             CheckCartAmount::check_cart_amount($stock_movement, $article);
+
+            // Vinculación de inventario: si este artículo es el origen de copias de otros negocios, les
+            // transmite su DISPONIBILIDAD (nunca cantidades). Nunca rompe el movimiento: una falla queda
+            // en el log y la reintenta el reconciliador horario (salvo un deadlock en transacción abierta).
+            app(InventoryLinkageAvailabilityHelper::class)->propagate_from_origin_safely($article);
 
         } 
     }
