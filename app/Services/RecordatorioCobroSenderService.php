@@ -1246,13 +1246,13 @@ class RecordatorioCobroSenderService
         $chat = self::buscar_chat($owner_id, $client);
 
         if (is_null($chat)) {
-            return WhatsappChat::create([
+            // El chat que nace por un recordatorio respeta el modo inicial del negocio; uno existente no se toca.
+            return WhatsappChat::create(array_merge([
                 'user_id'      => $owner_id,
                 'phone'        => $phone,
                 'client_id'    => $client->id,
-                'ai_enabled'   => (bool) $config->ai_enabled_default,
                 'unread_count' => 0,
-            ]);
+            ], WhatsappChat::atributos_de_modo_inicial($config)));
         }
 
         if (is_null($chat->client_id)) {

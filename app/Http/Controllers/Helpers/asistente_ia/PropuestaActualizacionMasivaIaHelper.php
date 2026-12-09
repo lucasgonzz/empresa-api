@@ -5,9 +5,11 @@ namespace App\Http\Controllers\Helpers\asistente_ia;
 use App\Http\Controllers\Helpers\ArticleHelper;
 use App\Http\Controllers\Helpers\ConsultasSistemaIaHelper;
 use App\Http\Controllers\Helpers\MasiveUpdateHelper;
+use App\Http\Controllers\Helpers\article\CodigoDeProveedorEnMasivaHelper;
 use App\Http\Controllers\Helpers\article\PermisoStockPorSucursalHelper;
 use App\Http\Controllers\Helpers\article\StockMinimoMaximoEnMasivaHelper;
 use App\Http\Controllers\Helpers\article\precios\PrecioFinalEnMasivaHelper;
+use App\Http\Controllers\Helpers\masivas\EjecucionPorTandasHelper;
 use App\Models\Address;
 use App\Models\AiMessage;
 use App\Models\AiMessageAction;
@@ -24,7 +26,7 @@ use Illuminate\Support\Facades\Schema;
  * de tal categoría y cuyo precio no se actualizó desde tal fecha → ponele el margen en 40 %".
  *
  * Se encola por MasiveUpdateHelper::encolar_actualizacion(), el MISMO camino que `PUT update/article`
- * del listado: mismo guard de filtros efectivos, mismo tope de 3000, misma `criteria_json` con
+ * del listado: mismo guard de filtros efectivos, mismo tope (EjecucionPorTandasHelper::MAXIMO_ARTICULOS), misma `criteria_json` con
  * `resolved_models_id`, mismo historial de actualizaciones masivas y misma reversión. Lo que este
  * helper agrega es la traducción del lenguaje de la IA (filtros por FiltroDeArticulosIaHelper,
  * cambios por traducir_cambios()) al `update_form` que ya consume MasiveUpdateHelper::apply_form_change.
@@ -49,8 +51,24 @@ class PropuestaActualizacionMasivaIaHelper
      */
     const PERMISO = 'article.update';
 
-    /** Mismo tope que UpdateController / MasiveUpdateHelper::process_update. */
-    const TOPE = 3000;
+    /**
+     * Tope de artículos de una actualización masiva: es EL MISMO número que el techo del motor
+     * (EjecucionPorTandasHelper::MAXIMO_ARTICULOS, 50.000), sin repetirlo, para que una tarjeta
+     * aceptada nunca rebote después al encolarse. Un proveedor entero cabe en UNA tarjeta y UNA
+     * masiva; por encima se rechaza explicando cómo dividirlo (texto_de_tope_excedido()).
+     */
+    const TOPE = EjecucionPorTandasHelper::MAXIMO_ARTICULOS;
+
+    /**
+     * Tope aparte para el cambio de código de proveedor: calcula y lista el código de cada
+     * artículo dentro del request, guarda todos los ids en la tarjeta y su respuesta trae
+     * `excluidos` sin recorte. Escalarlo a 50.000 es otra misión; por eso conserva su límite
+     * anterior de 3.000 artículos por vez.
+     */
+    const TOPE_CODIGO_DE_PROVEEDOR = 3000;
+
+    /** Cuántos artículos lee por vez el análisis de precio (memoria acotada aunque sean 50.000). */
+    const ANALISIS_TANDA = 1000;
 
     const TITULO = 'Actualización masiva de artículos';
 
@@ -150,6 +168,23 @@ class PropuestaActualizacionMasivaIaHelper
     const CAMPO_STOCK_MAXIMO = 'stock_maximo';
 
     /**
+     * El campo de la IA para el código de proveedor de muchos artículos (misión asistente-diario-20261202, P2).
+     * Pablo (Ferre Total, conversaciones 100 y 101) pidió «a todos los códigos del proveedor ROMBOIDAL sacales el
+     * cero de adelante» y el asistente dijo que no había edición masiva. Ver cambio_de_codigo_de_proveedor() y
+     * CodigoDeProveedorEnMasivaHelper.
+     */
+    const CAMPO_CODIGO_DE_PROVEEDOR = 'codigo_de_proveedor';
+
+    /** Cuántos ejemplos «antes → después» lleva la tarjeta del código de proveedor. */
+    const MAX_EJEMPLOS_DE_CODIGO = 10;
+
+    /** Cuántos códigos le devuelve la propuesta al modelo (los primeros; la cantidad total va aparte). */
+    const MAX_CODIGOS_AL_MODELO = 50;
+
+    /** Cuántos artículos que no se cambian nombra el renglón «Atención» de la tarjeta. */
+    const MAX_EXCLUIDOS_NOMBRADOS = 5;
+
+    /**
      * El permiso de la pantalla para ver y editar el mínimo y el máximo
      * (`can('article.stock_min_max')` de EditAddressStock.vue; lo describe PermisosCatalogoHelper).
      */
@@ -163,6 +198,18 @@ class PropuestaActualizacionMasivaIaHelper
 
     /** Lo que dice la persona para "en todas las sucursales" (ya normalizado, ver normalizar_sucursal()). */
     const TODAS_LAS_SUCURSALES = ['todas', 'todos', 'todas las sucursales', 'todos los depositos', 'todas las sucursales y depositos', 'cada sucursal', 'en todas', 'en todas las sucursales'];
+
+    /**
+     * Texto de rechazo cuando el filtro alcanza más artículos que el tope. Lo comparte el renombre masivo.
+     *
+     * @param int $total Cantidad de artículos que alcanza el filtro.
+     * @return string Mensaje que guía al modelo a dividir el pedido con un filtro más angosto.
+     */
+    public static function texto_de_tope_excedido($total)
+    {
+        return 'Son ' . number_format($total, 0, ',', '.') . ' artículos y una actualización masiva alcanza hasta '
+            . number_format(self::TOPE, 0, ',', '.') . '. Dividila con un filtro más angosto (por ejemplo, además del proveedor, por categoría o por marca) y armá una tarjeta por cada parte: se procesan de a dos por vez.';
+    }
 
     /**
      * Herramienta proponer_actualizacion_masiva.
@@ -211,6 +258,22 @@ class PropuestaActualizacionMasivaIaHelper
         }
 
         /*
+         * El código de proveedor (misión asistente-diario-20261202, P2) va SOLO en su tarjeta y con un filtro por
+         * proveedor: sin saber de qué proveedor son los códigos no se puede asegurar que no queden repetidos.
+         */
+        $es_de_codigo_de_proveedor = self::trae_codigo_de_proveedor($cambios);
+
+        if ($es_de_codigo_de_proveedor) {
+
+            $rechazo_del_codigo = self::rechazo_del_codigo_de_proveedor($cambios, $filtros);
+
+            if (!is_null($rechazo_del_codigo)) {
+
+                return $rechazo_del_codigo;
+            }
+        }
+
+        /*
          * El mínimo o el máximo por sucursal se expanden en un renglón del update_form por sucursal,
          * así que ese update_form ya no está alineado uno a uno con los cambios. El único análisis que
          * reescribe el update_form por posición es el del precio (precio_manual / precio_final): con
@@ -228,11 +291,39 @@ class PropuestaActualizacionMasivaIaHelper
             return RespuestaDeCargaIa::error('Ningún artículo cumple ese filtro. Revisá el filtro con la persona.');
         }
 
-        if ($total >= self::TOPE) {
+        if ($total > self::TOPE) {
+
+            return RespuestaDeCargaIa::error(self::texto_de_tope_excedido($total));
+        }
+
+        // El código de proveedor conserva su límite propio (ver TOPE_CODIGO_DE_PROVEEDOR); va ANTES de calcular nada.
+        if ($es_de_codigo_de_proveedor && $total > self::TOPE_CODIGO_DE_PROVEEDOR) {
 
             return RespuestaDeCargaIa::error(
-                'Son ' . $total . ' artículos y el tope de una actualización masiva es ' . self::TOPE . ': acotá el filtro.'
+                'Son ' . number_format($total, 0, ',', '.') . ' artículos y el cambio de código de proveedor alcanza hasta '
+                . number_format(self::TOPE_CODIGO_DE_PROVEEDOR, 0, ',', '.') . ' por vez: acotá el filtro (por ejemplo por categoría o por marca).'
             );
+        }
+
+        /*
+         * Código de proveedor: el SISTEMA calcula el código nuevo de cada artículo (el modelo nunca los recorta) y la
+         * tarjeta lleva los ids que ve la persona. Lo que quedaría repetido o vacío se avisa y no se cambia; si ningún
+         * artículo cambia no hay tarjeta.
+         */
+        $vista_de_codigos = null;
+
+        if ($es_de_codigo_de_proveedor) {
+
+            $item_de_codigo = $cambios_traducidos['update_form'][0];
+
+            $vista_de_codigos = CodigoDeProveedorEnMasivaHelper::vista_previa($contexto->owner_id, $traducido['filter_form'], $traducido['imagen'], $item_de_codigo['operacion'], $item_de_codigo['prefijo']);
+
+            if (!count($vista_de_codigos['ids'])) {
+
+                return RespuestaDeCargaIa::error(self::texto_de_ningun_codigo_cambia($total, $vista_de_codigos));
+            }
+
+            $cambios_traducidos['update_form'] = [CodigoDeProveedorEnMasivaHelper::item_del_formulario($item_de_codigo['operacion'], $item_de_codigo['prefijo'], $vista_de_codigos['ids'])];
         }
 
         /*
@@ -284,6 +375,20 @@ class PropuestaActualizacionMasivaIaHelper
             $avisos[] = $renglon['valor'];
         }
 
+        // Código de proveedor: cuántos cambian, los ejemplos y lo que no se cambia (con su motivo).
+        if (!is_null($vista_de_codigos)) {
+
+            foreach (self::renglones_de_codigo_de_proveedor($vista_de_codigos) as $renglon) {
+
+                $renglones[] = $renglon;
+
+                if ($renglon['etiqueta'] === 'Atención') {
+
+                    $avisos[] = $renglon['valor'];
+                }
+            }
+        }
+
         /*
          * Stock mínimo / máximo (misión agente-mejoras-uso-real, E2): los renglones de atención de
          * las sucursales donde algún alcanzado no tiene stock repartido (ahí no se le pone el mínimo,
@@ -294,6 +399,22 @@ class PropuestaActualizacionMasivaIaHelper
 
             $renglones[] = $renglon;
             $avisos[] = $renglon['valor'];
+        }
+
+        // Sacar el proveedor: se avisa cuántos usan el margen del proveedor (misión asistente-diario-20261206, U3).
+        $aviso_de_margen_del_proveedor = self::aviso_de_quitar_el_proveedor($contexto, $traducido, $cambios);
+
+        if (!is_null($aviso_de_margen_del_proveedor)) {
+
+            $renglones[] = ['etiqueta' => 'Atención', 'valor' => $aviso_de_margen_del_proveedor];
+            $avisos[] = $aviso_de_margen_del_proveedor;
+        }
+
+        // Quitar el precio manual: cuántos cambian y cuántos quedarían sin precio de venta (misión asistente-diario-20261207, U3).
+        foreach (self::avisos_de_quitar_el_precio_manual($contexto, $traducido, $cambios) as $aviso_del_precio_manual) {
+
+            $renglones[] = ['etiqueta' => 'Atención', 'valor' => $aviso_del_precio_manual];
+            $avisos[] = $aviso_del_precio_manual;
         }
 
         $datos = [
@@ -356,6 +477,12 @@ class PropuestaActualizacionMasivaIaHelper
         if (count($ejemplos)) {
 
             $extra[self::CLAVE_EJEMPLOS] = self::lineas_de_ejemplos($ejemplos);
+        }
+
+        // Código de proveedor: la lista calculada por el sistema, para que el modelo la cuente TAL CUAL.
+        if (!is_null($vista_de_codigos)) {
+
+            $extra = array_merge($extra, self::respuesta_de_codigo_de_proveedor($vista_de_codigos));
         }
 
         return AccionesIaHelper::respuesta_de_propuesta(
@@ -435,7 +562,8 @@ class PropuestaActualizacionMasivaIaHelper
             $valor = EntradaDeCargaIa::valor($cambios[$i], 'valor');
             $redondear = !empty($cambios[$i]['redondear']);
 
-            if ($campo === self::CAMPO_PRECIO_MANUAL && !$cambia_el_margen) {
+            // `quitar` el precio manual no tiene porcentaje que analizar ni nada que convertir en precio final.
+            if ($campo === self::CAMPO_PRECIO_MANUAL && $operacion !== 'quitar' && !$cambia_el_margen) {
 
                 if (is_null($articulos)) {
 
@@ -510,6 +638,13 @@ class PropuestaActualizacionMasivaIaHelper
             $renglones[] = ['etiqueta' => 'Atención', 'valor' => 'El margen del artículo mueve la lista «Precio final»: las otras listas siguen con su margen'];
         }
 
+        // Con «Precio final» y otras listas la masiva de la pantalla fija el precio y vacía el margen; la del
+        // asistente no, porque la tarjeta dice que a los de margen "no les mueve el precio".
+        if (!empty($comercio['otras_listas'])) {
+
+            $update_form = self::marcar_precio_global_del_asistente($update_form);
+        }
+
         return [
             'renglones'   => $renglones,
             'update_form' => $update_form,
@@ -519,30 +654,67 @@ class PropuestaActualizacionMasivaIaHelper
     }
 
     /**
+     * Marca con `por_asistente` los ítems del precio manual global (`set_price`, `increment_price`,
+     * `decrement_price`) del formulario que arma el asistente.
+     *
+     * Misión precios-masivos-listas, ronda 3 (revisión 2A, H2): en una cuenta con la lista «Precio final» y
+     * otras listas, la masiva de la pantalla trata esas claves como el precio manual de «Precio final»
+     * (fija el precio y vacía el margen, como la ficha). La tarjeta del asistente, en cambio, le promete
+     * al dueño que los artículos que calculan con margen no cambian, así que sus masivas quedan fuera de esa
+     * rama (PrecioPorListaEnMasivaHelper::es_precio_global_con_precio_final()) y siguen como antes. Es una
+     * marca dentro del ítem del `update_form`, que viaja en `criteria_json`: no hace falta una columna.
+     *
+     * @param  array  $update_form
+     * @return array  El mismo formulario, con la marca en esos ítems.
+     */
+    protected static function marcar_precio_global_del_asistente(array $update_form)
+    {
+        foreach ($update_form as $i => $form) {
+
+            if (is_array($form) && isset($form['key']) && in_array($form['key'], ['set_price', 'increment_price', 'decrement_price'], true)) {
+
+                $update_form[$i]['por_asistente'] = true;
+            }
+        }
+
+        return $update_form;
+    }
+
+    /**
      * Los alcanzados con las columnas que miran la palanca y "por debajo de su costo" (con el
      * prefijo: el filtro puede joinear) y su proveedor, que trae el dólar con el que se cotiza el
-     * costo. Una consulta más la del proveedor; nada de withAll().
+     * costo. Nada de withAll().
+     *
+     * 🔴 POR TANDAS: devuelve una LazyCollection que lee de a ANALISIS_TANDA artículos ordenados por
+     * id (lazyById) y suelta cada tanda al terminarla. Antes era un `get()` de todos los alcanzados:
+     * con el techo de 50.000 serían cerca de 100 MB de modelos en el request del asistente/MCP
+     * (memory_limit de 128 MB en producción). Se puede recorrer más de una vez (cada recorrido vuelve a leer).
      *
      * @param  ContextoDeCargaIa  $contexto
      * @param  array  $traducido
-     * @return \Illuminate\Support\Collection
+     * @return \Illuminate\Support\LazyCollection
      */
     protected static function articulos_para_analizar(ContextoDeCargaIa $contexto, array $traducido)
     {
         return FiltroDeArticulosIaHelper::query($contexto->owner_id, $traducido['filter_form'], $traducido['imagen'])
-                                    ->with('provider')
-                                    ->get([
+                                    // El filtro puede dejar un orderBy propio: se pagina por id, así que se descarta.
+                                    ->reorder()
+                                    ->with(['provider', 'provider_price_list', 'price_types'])
+                                    ->select([
                                         'articles.id',
+                                        'articles.user_id',
                                         'articles.cost',
                                         'articles.price',
                                         'articles.percentage_gain',
                                         'articles.apply_provider_percentage_gain',
                                         'articles.provider_id',
+                                        'articles.provider_price_list_id',
                                         'articles.base_margen',
                                         'articles.costo_real',
                                         'articles.unidades_individuales',
                                         'articles.cost_in_dollars',
-                                    ]);
+                                    ])
+                                    ->lazyById(self::ANALISIS_TANDA, 'articles.id', 'id');
     }
 
     /**
@@ -553,7 +725,7 @@ class PropuestaActualizacionMasivaIaHelper
      *    dice. Si la tarjeta trae más cambios, error: el precio va en su tarjeta.
      *  - Algunos no → renglón de atención.
      *
-     * @param  \Illuminate\Support\Collection  $articulos
+     * @param  iterable  $articulos  Los alcanzados (se recorren una vez, por tandas; el total se cuenta al pasar).
      * @param  string  $operacion
      * @param  array  $comercio  PrecioFinalEnMasivaHelper::comercio().
      * @param  int  $cantidad_de_cambios
@@ -561,12 +733,14 @@ class PropuestaActualizacionMasivaIaHelper
      */
     protected static function analizar_precio_manual($articulos, $operacion, array $comercio, $cantidad_de_cambios)
     {
-        $total = count($articulos);
+        $total = 0;
         $es_setear = $operacion === 'setear';
 
         $mueve = 0;
 
         foreach ($articulos as $articulo) {
+
+            $total++;
 
             if (PrecioFinalEnMasivaHelper::el_precio_manual_lo_mueve($articulo, $es_setear, $comercio)) {
 
@@ -641,7 +815,7 @@ class PropuestaActualizacionMasivaIaHelper
      *    proveedor, y (con listas de precio) los que tienen el precio de alguna lista fijado a mano,
      *    que esa lista no cambia (una consulta).
      *
-     * @param  \Illuminate\Support\Collection  $articulos
+     * @param  iterable  $articulos  Los alcanzados (por tandas; PrecioFinalEnMasivaHelper::clasificar() sólo itera y cuenta).
      * @param  string  $operacion
      * @param  float  $porcentaje
      * @param  bool  $redondear
@@ -651,7 +825,6 @@ class PropuestaActualizacionMasivaIaHelper
      */
     protected static function analizar_precio_final($articulos, $operacion, $porcentaje, $redondear, array $comercio, $owner = null)
     {
-        $total = count($articulos);
         $sube = $operacion === 'subir_porcentaje';
         $con_listas = !empty($comercio['listas_de_precio']);
 
@@ -662,8 +835,19 @@ class PropuestaActualizacionMasivaIaHelper
         $costo = $conteo[PrecioFinalEnMasivaHelper::PALANCA_COSTO];
         $sin_precio = $conteo[PrecioFinalEnMasivaHelper::SIN_PRECIO];
         $en_cero = $conteo[PrecioFinalEnMasivaHelper::PRECIO_MANUAL_EN_CERO];
+        $with_provider_margin = $conteo[PrecioFinalEnMasivaHelper::SIN_PALANCA_PROVEEDOR];
 
         if ($margen + $manual + $costo === 0) {
+
+            // El total sólo hace falta para este rechazo: se cuenta acá (otra pasada por tandas, caso poco frecuente).
+            $total = $articulos instanceof \Illuminate\Support\LazyCollection ? $articulos->count() : count($articulos);
+
+            if ($with_provider_margin > 0) {
+                return RespuestaDeCargaIa::error('No se puede ajustar el precio de la selección. '
+                    . self::cantidad_de_articulos($with_provider_margin)
+                    . ($with_provider_margin === 1 ? ' usa' : ' usan')
+                    . ' el margen del proveedor y el resto carece de un precio ajustable.');
+            }
 
             return RespuestaDeCargaIa::error(self::texto_sin_precio_que_mover($total, $sin_precio, $en_cero, $sube, $con_listas));
         }
@@ -689,6 +873,15 @@ class PropuestaActualizacionMasivaIaHelper
                 'valor'    => $en_cero === 1
                     ? '1 tiene el precio manual en $0: no cambia'
                     : $en_cero . ' tienen el precio manual en $0: no cambian',
+            ];
+        }
+
+        if ($with_provider_margin > 0) {
+            $renglones[] = [
+                'etiqueta' => 'Atención',
+                'valor' => self::cantidad_de_articulos($with_provider_margin)
+                    . ($with_provider_margin === 1 ? ' usa' : ' usan')
+                    . ' el margen del proveedor y queda' . ($with_provider_margin === 1 ? '' : 'n') . ' fuera del ajuste',
             ];
         }
 
@@ -969,6 +1162,12 @@ class PropuestaActualizacionMasivaIaHelper
             ],
         ];
 
+        // J3 de asistente-diario-20261209: el id de la masiva que quedó en cola, para que consultar_actualizacion_masiva la encuentre.
+        if (isset($resultado['body']['masive_update_id'])) {
+
+            $resultado_de_la_tarjeta['masive_update_id'] = (int) $resultado['body']['masive_update_id'];
+        }
+
         /*
          * Los ejemplos de precio que vio la persona al proponer, repetidos (misión
          * asistente-altas-y-conversacion, D3): la masiva corre en segundo plano y el modelo tiene que
@@ -1044,6 +1243,23 @@ class PropuestaActualizacionMasivaIaHelper
 
         $ejemplos = [];
 
+        /*
+         * Misión asistente-diario-20261207 (U6, H6): con un cambio de COSTO la línea tiene que decir cómo cambia el costo, no sólo
+         * el precio de venta. En Pesca (Tica, costo = precio manual) el costo subió 7 % y el precio de venta no se movió
+         * («$187.550 → $187.550»): el asistente concluyó que el costo no cambiaba. Sólo si quien pide puede ver costos.
+         */
+        $cambia_el_costo = false;
+
+        foreach ($cambios as $cambio) {
+
+            if (mb_strtolower(EntradaDeCargaIa::texto($cambio, 'campo')) === 'costo') {
+
+                $cambia_el_costo = true;
+            }
+        }
+
+        $con_costo = $cambia_el_costo && ValorizacionDeStockIaHelper::puede_ver_costo($contexto->conversation);
+
         try {
 
             $ids = FiltroDeArticulosIaHelper::query($contexto->owner_id, $traducido['filter_form'], $traducido['imagen'])
@@ -1083,6 +1299,7 @@ class PropuestaActualizacionMasivaIaHelper
 
                     $antes = (float) $articulo->final_price;
                     $nombre = (string) $articulo->name;
+                    $costo_antes = (float) $articulo->cost;
 
                     foreach ($update_form as $form) {
 
@@ -1098,12 +1315,25 @@ class PropuestaActualizacionMasivaIaHelper
                         continue;
                     }
 
-                    $ejemplos[] = [
+                    $ejemplo = [
                         'article_id' => (int) $id,
                         'nombre'     => $nombre,
                         'antes'      => round($antes, 2),
                         'despues'    => round((float) $despues, 2),
                     ];
+
+                    if ($con_costo) {
+
+                        // El costo y el precio manual que quedaron en la misma transacción simulada (después se revierte).
+                        $guardado = DB::table('articles')->where('id', (int) $id)->first(['cost', 'price']);
+
+                        $ejemplo['costo_antes'] = round($costo_antes, 2);
+                        $ejemplo['costo_despues'] = round((float) $guardado->cost, 2);
+                        // Tiene precio manual si, recalculado, `price` sigue cargado: el precio de venta no sigue al costo.
+                        $ejemplo['precio_manual'] = !is_null($guardado->price) && (float) $guardado->price > 0;
+                    }
+
+                    $ejemplos[] = $ejemplo;
                 }
 
             } finally {
@@ -1191,7 +1421,16 @@ class PropuestaActualizacionMasivaIaHelper
                 continue;
             }
 
-            $lineas[] = $ejemplo['nombre'] . ': ' . FormatoIaHelper::monto($ejemplo['antes']) . ' → ' . FormatoIaHelper::monto($ejemplo['despues']);
+            $linea = $ejemplo['nombre'] . ': ' . FormatoIaHelper::monto($ejemplo['antes']) . ' → ' . FormatoIaHelper::monto($ejemplo['despues']);
+
+            // Con cambio de costo (y permiso para verlo): cómo cambia el costo y, si lo tiene, que el precio manual no se mueve.
+            if (isset($ejemplo['costo_antes'], $ejemplo['costo_despues'])) {
+
+                $linea .= ' (costo ' . FormatoIaHelper::monto($ejemplo['costo_antes']) . ' → ' . FormatoIaHelper::monto($ejemplo['costo_despues'])
+                    . (!empty($ejemplo['precio_manual']) ? '; tiene precio manual: el precio de venta no se mueve' : '') . ')';
+            }
+
+            $lineas[] = $linea;
         }
 
         return $lineas;
@@ -1317,6 +1556,15 @@ class PropuestaActualizacionMasivaIaHelper
             if ($campo === self::CAMPO_PRECIO_FINAL) {
 
                 $traducido = self::cambio_precio_final($operacion, $valor, !empty($cambio['redondear']));
+
+            } elseif ($campo === self::CAMPO_CODIGO_DE_PROVEEDOR) {
+
+                $traducido = self::cambio_de_codigo_de_proveedor($operacion, $valor);
+
+            } elseif ($campo === self::CAMPO_PRECIO_MANUAL && $operacion === 'quitar') {
+
+                // Misión asistente-diario-20261207 (U3): sacar el precio manual. `quitar` vale sólo para este campo.
+                $traducido = self::cambio_quitar_precio_manual();
 
             } elseif (isset(self::CAMPOS_NUMERICOS[$campo])) {
 
@@ -1873,6 +2121,83 @@ class PropuestaActualizacionMasivaIaHelper
     }
 
     /**
+     * quitar el precio manual: el artículo deja de tener `price` y su precio de venta vuelve a calcularse con el costo y el margen.
+     *
+     * Misión asistente-diario-20261207 (U3, H3): el dueño pidió «sacales el precio manual» a 570 artículos y el asistente dijo que
+     * no se podía. El form lleva `vaciar: true` porque el motor compartido con la pantalla ignora un valor vacío (así la pantalla no
+     * cambia en nada), igual que la rama `quitar` del proveedor. NO se usa `setear 0`: un 0 se lee como un precio manual de $0.
+     *
+     * @return array  ['form', 'texto'].
+     */
+    protected static function cambio_quitar_precio_manual()
+    {
+        return [
+            'form'  => ['type' => 'number', 'key' => 'set_price', 'value' => null, 'vaciar' => true],
+            'texto' => 'Precio manual → sin precio manual (el precio vuelve a calcularse con costo y margen)',
+        ];
+    }
+
+    /**
+     * Los avisos de la tarjeta que quita el precio manual: cuántos de los alcanzados lo tienen (los que cambian) y cuántos de
+     * ellos no tienen costo (sin precio manual y sin costo no hay con qué calcular el precio de venta). Vacío si la tarjeta no
+     * quita el precio manual.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  array  $traducido  Lo que devolvió FiltroDeArticulosIaHelper::traducir().
+     * @param  array  $cambios  Los cambios de la IA.
+     * @return array<int, string>
+     */
+    protected static function avisos_de_quitar_el_precio_manual(ContextoDeCargaIa $contexto, array $traducido, array $cambios)
+    {
+        $quita = false;
+
+        foreach ($cambios as $cambio) {
+
+            if (is_array($cambio) && mb_strtolower(EntradaDeCargaIa::texto($cambio, 'campo')) === self::CAMPO_PRECIO_MANUAL && mb_strtolower(EntradaDeCargaIa::texto($cambio, 'operacion')) === 'quitar') {
+
+                $quita = true;
+            }
+        }
+
+        if (!$quita) {
+
+            return [];
+        }
+
+        // Los alcanzados que hoy tienen precio manual: son los que cambian.
+        $con_precio_manual = FiltroDeArticulosIaHelper::query($contexto->owner_id, $traducido['filter_form'], $traducido['imagen'])
+            ->reorder()
+            ->whereNotNull('articles.price')
+            ->where('articles.price', '!=', '')
+            ->where('articles.price', '!=', 0);
+
+        $cambian = (clone $con_precio_manual)->count();
+
+        // De esos, los que no tienen costo (null o 0 o menos): sin precio manual quedan sin precio de venta.
+        $sin_costo = (clone $con_precio_manual)->where(function ($q) {
+            $q->whereNull('articles.cost')->orWhere('articles.cost', '<=', 0);
+        })->count();
+
+        $avisos = [];
+
+        if ($sin_costo > 0) {
+
+            $avisos[] = $sin_costo . ($sin_costo === 1 ? ' no tiene costo' : ' no tienen costo')
+                . ': sin precio manual quedan sin precio de venta hasta que les cargues el costo.';
+        }
+
+        // Los que no tenían precio manual no cambian: se dice cuántos cambian de verdad si no son todos.
+        $total = FiltroDeArticulosIaHelper::contar($contexto->owner_id, $traducido['filter_form'], $traducido['imagen']);
+
+        if ($cambian < $total) {
+
+            $avisos[] = 'De los ' . $total . ' alcanzados, ' . $cambian . ($cambian === 1 ? ' tiene' : ' tienen') . ' precio manual: esos son los que cambian.';
+        }
+
+        return $avisos;
+    }
+
+    /**
      * precio_final: subir_porcentaje o bajar_porcentaje del precio que se cobra.
      *
      * Siempre la operación de la masiva PrecioFinalEnMasivaHelper (`type` precio_final, con su
@@ -1951,6 +2276,45 @@ class PropuestaActualizacionMasivaIaHelper
     }
 
     /**
+     * El aviso de la tarjeta que saca el proveedor: cuántos de los alcanzados usan el margen del proveedor (sin proveedor su
+     * precio se recalcula sin ese margen). Null si la tarjeta no saca el proveedor o ninguno lo usa.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  array  $traducido  Lo que devolvió FiltroDeArticulosIaHelper::traducir().
+     * @param  array  $cambios  Los cambios de la IA.
+     * @return string|null
+     */
+    protected static function aviso_de_quitar_el_proveedor(ContextoDeCargaIa $contexto, array $traducido, array $cambios)
+    {
+        $quita = false;
+
+        foreach ($cambios as $cambio) {
+
+            if (is_array($cambio) && mb_strtolower(EntradaDeCargaIa::texto($cambio, 'campo')) === 'proveedor' && mb_strtolower(EntradaDeCargaIa::texto($cambio, 'operacion')) === 'quitar') {
+
+                $quita = true;
+            }
+        }
+
+        if (!$quita) {
+
+            return null;
+        }
+
+        $usan = FiltroDeArticulosIaHelper::query($contexto->owner_id, $traducido['filter_form'], $traducido['imagen'])
+            ->reorder()
+            ->where('articles.apply_provider_percentage_gain', 1)
+            ->count();
+
+        if ($usan < 1) {
+
+            return null;
+        }
+
+        return $usan . ($usan === 1 ? ' usa' : ' usan') . ' el margen del proveedor: sin proveedor, su precio se recalcula sin ese margen.';
+    }
+
+    /**
      * asignar un proveedor, una categoría, una subcategoría, una marca, una bodega o una cepa (las dos
      * últimas, con Vinoteca), por nombre.
      *
@@ -1963,6 +2327,19 @@ class PropuestaActualizacionMasivaIaHelper
     protected static function cambio_de_relacion($campo, $operacion, $valor, $owner_id)
     {
         $definicion = self::CAMPOS_DE_RELACION[$campo];
+
+        /*
+         * Misión asistente-diario-20261206 (U3, G3): «dejá sin proveedor a los de la marca Varios» no se podía pedir. `quitar` vale
+         * SÓLO para el proveedor; el form lleva `vaciar: true` porque el motor compartido con la pantalla ignora un valor vacío
+         * (así la pantalla no cambia en nada). Para categoría, marca, etc. sigue el error de siempre.
+         */
+        if ($campo === 'proveedor' && $operacion === 'quitar') {
+
+            return [
+                'form'  => ['type' => 'search', 'key' => $definicion['prop'], 'value' => null, 'vaciar' => true],
+                'texto' => $definicion['etiqueta'] . ' → sin proveedor',
+            ];
+        }
 
         if ($operacion !== 'asignar') {
 
@@ -2054,6 +2431,231 @@ class PropuestaActualizacionMasivaIaHelper
         return [
             'form'  => ['type' => 'checkbox', 'key' => $definicion['prop'], 'value' => $activar ? 1 : 0],
             'texto' => $definicion['etiqueta'] . ' → ' . ($activar ? 'activado' : 'desactivado'),
+        ];
+    }
+
+    // -------------------------------------------------------------------------------------------
+    // Código de proveedor (misión asistente-diario-20261202, P2)
+    // -------------------------------------------------------------------------------------------
+
+    /**
+     * El cambio de código de proveedor: sacar los ceros de adelante, sacar un prefijo o agregar uno. Valida la
+     * operación y el prefijo (1 a 20 caracteres, sólo con quitar_prefijo y agregar_prefijo) y arma el ítem del
+     * update_form SIN ids: los ids de lo que vio la persona los suma proponer() después de calcular la vista previa.
+     *
+     * @param  string  $operacion  quitar_ceros_a_la_izquierda | quitar_prefijo | agregar_prefijo
+     * @param  mixed  $valor  El prefijo (sólo con quitar_prefijo y agregar_prefijo).
+     * @return array  ['form' => [...], 'texto' => string] o la respuesta negativa.
+     */
+    protected static function cambio_de_codigo_de_proveedor($operacion, $valor)
+    {
+        if (!in_array($operacion, CodigoDeProveedorEnMasivaHelper::operaciones(), true)) {
+
+            return RespuestaDeCargaIa::error('Para el código de proveedor la operación tiene que ser ' . implode(', ', CodigoDeProveedorEnMasivaHelper::operaciones()) . '. "Sacale el cero de adelante" es quitar_ceros_a_la_izquierda.');
+        }
+
+        if ($operacion === CodigoDeProveedorEnMasivaHelper::OPERACION_QUITAR_CEROS) {
+
+            return [
+                'form'  => CodigoDeProveedorEnMasivaHelper::item_del_formulario($operacion, '', []),
+                'texto' => 'Código de proveedor: se sacan los ceros de adelante',
+            ];
+        }
+
+        $prefijo = is_scalar($valor) ? (string) $valor : '';
+
+        if (trim($prefijo) === '') {
+
+            return RespuestaDeCargaIa::faltan(['qué prefijo del código de proveedor hay que ' . ($operacion === CodigoDeProveedorEnMasivaHelper::OPERACION_QUITAR_PREFIJO ? 'sacar' : 'agregar')]);
+        }
+
+        if (mb_strlen($prefijo, 'UTF-8') > CodigoDeProveedorEnMasivaHelper::LARGO_MAXIMO_DEL_PREFIJO) {
+
+            return RespuestaDeCargaIa::error('El prefijo del código de proveedor puede tener hasta ' . CodigoDeProveedorEnMasivaHelper::LARGO_MAXIMO_DEL_PREFIJO . ' caracteres.');
+        }
+
+        $accion = $operacion === CodigoDeProveedorEnMasivaHelper::OPERACION_QUITAR_PREFIJO ? 'se saca' : 'se agrega';
+
+        return [
+            'form'  => CodigoDeProveedorEnMasivaHelper::item_del_formulario($operacion, $prefijo, []),
+            'texto' => 'Código de proveedor: ' . $accion . ' el prefijo «' . $prefijo . '»',
+        ];
+    }
+
+    /**
+     * true si alguno de los cambios es el del código de proveedor.
+     *
+     * @param  array  $cambios
+     * @return bool
+     */
+    protected static function trae_codigo_de_proveedor(array $cambios)
+    {
+        foreach ($cambios as $cambio) {
+
+            if (is_array($cambio) && mb_strtolower(EntradaDeCargaIa::texto($cambio, 'campo')) === self::CAMPO_CODIGO_DE_PROVEEDOR) {
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Las condiciones del código de proveedor: va SOLO en su tarjeta y con un filtro por proveedor igual a uno.
+     *
+     * @param  array  $cambios  Los cambios de la IA.
+     * @param  array  $filtros  Los filtros de la IA.
+     * @return array|null  La respuesta negativa, o null si se puede seguir.
+     */
+    protected static function rechazo_del_codigo_de_proveedor(array $cambios, array $filtros)
+    {
+        if (count($cambios) > 1) {
+
+            return RespuestaDeCargaIa::error('El código de proveedor va en una tarjeta aparte de cualquier otro cambio: primero uno y después el otro.');
+        }
+
+        foreach ($filtros as $filtro) {
+
+            if (is_array($filtro)
+                && mb_strtolower(EntradaDeCargaIa::texto($filtro, 'campo')) === 'proveedor'
+                && mb_strtolower(EntradaDeCargaIa::texto($filtro, 'operador')) === 'igual') {
+
+                return null;
+            }
+        }
+
+        return RespuestaDeCargaIa::faltan(['de qué proveedor son los códigos: el filtro tiene que ser proveedor igual a uno']);
+    }
+
+    /**
+     * El error cuando ningún artículo cambia de código.
+     *
+     * @param  int  $total  Los artículos alcanzados.
+     * @param  array  $vista  Lo que devolvió CodigoDeProveedorEnMasivaHelper::vista_previa().
+     * @return string
+     */
+    protected static function texto_de_ningun_codigo_cambia($total, array $vista)
+    {
+        $texto = 'Ninguno de los ' . $total . ' artículos cambia: ';
+
+        $partes = [];
+
+        if ($vista['iguales'] > 0) {
+
+            $partes[] = $vista['iguales'] . ' ya tienen el código como quedaría (o no tienen código)';
+        }
+
+        if (count($vista['excluidos'])) {
+
+            $partes[] = count($vista['excluidos']) . ' quedarían repetidos o vacíos (' . self::texto_de_excluidos($vista['excluidos']) . ')';
+        }
+
+        return $texto . implode('; ', $partes) . '.';
+    }
+
+    /**
+     * Los renglones de la tarjeta del código de proveedor: cuántos cambian, hasta 10 ejemplos «nombre: antes → después»,
+     * cuántos quedan igual y, si los hay, la atención con los que no se cambian.
+     *
+     * @param  array  $vista  Lo que devolvió CodigoDeProveedorEnMasivaHelper::vista_previa().
+     * @return array<int, array{etiqueta: string, valor: string}>
+     */
+    protected static function renglones_de_codigo_de_proveedor(array $vista)
+    {
+        $renglones = [['etiqueta' => 'Cambian', 'valor' => (string) count($vista['ids'])]];
+
+        foreach (array_slice($vista['ejemplos'], 0, self::MAX_EJEMPLOS_DE_CODIGO) as $ejemplo) {
+
+            $renglones[] = ['etiqueta' => 'Ejemplo', 'valor' => $ejemplo['nombre'] . ': ' . $ejemplo['antes'] . ' → ' . $ejemplo['despues']];
+        }
+
+        if ($vista['iguales'] > 0) {
+
+            $renglones[] = ['etiqueta' => 'Quedan igual', 'valor' => (string) $vista['iguales']];
+        }
+
+        if (count($vista['excluidos'])) {
+
+            $renglones[] = [
+                'etiqueta' => 'Atención',
+                'valor'    => 'No se cambian ' . count($vista['excluidos']) . ': quedarían repetidos o vacíos — ' . self::texto_de_excluidos($vista['excluidos']),
+            ];
+        }
+
+        return $renglones;
+    }
+
+    /**
+     * Los artículos que no se cambian, nombrados (hasta 5) con su motivo.
+     *
+     * @param  array  $excluidos
+     * @return string
+     */
+    protected static function texto_de_excluidos(array $excluidos)
+    {
+        $textos = [];
+
+        foreach (array_slice($excluidos, 0, self::MAX_EXCLUIDOS_NOMBRADOS) as $excluido) {
+
+            if ($excluido['motivo'] === 'repetido') {
+
+                $detalle = $excluido['antes'] . ' → ' . $excluido['despues'] . ', igual que ' . $excluido['con'];
+
+            } elseif ($excluido['motivo'] === 'vacio') {
+
+                $detalle = $excluido['antes'] . ' → quedaría vacío';
+
+            } elseif ($excluido['motivo'] === 'largo') {
+
+                $detalle = $excluido['antes'] . ' → quedaría demasiado largo';
+
+            } else {
+
+                $detalle = $excluido['antes'] . ' → el artículo no tiene proveedor';
+            }
+
+            $textos[] = $excluido['nombre'] . ' (' . $detalle . ')';
+        }
+
+        $texto = implode('; ', $textos);
+
+        if (count($excluidos) > self::MAX_EXCLUIDOS_NOMBRADOS) {
+
+            $texto .= '; y ' . (count($excluidos) - self::MAX_EXCLUIDOS_NOMBRADOS) . ' más';
+        }
+
+        return $texto;
+    }
+
+    /**
+     * Lo que se le suma a la respuesta de la propuesta para el modelo: la lista de códigos calculada por el sistema
+     * (hasta 50 renglones «nombre: antes → después»), cuántos cambian, los que no se cambian y cómo contarlo.
+     *
+     * @param  array  $vista  Lo que devolvió CodigoDeProveedorEnMasivaHelper::vista_previa().
+     * @return array
+     */
+    protected static function respuesta_de_codigo_de_proveedor(array $vista)
+    {
+        $codigos = [];
+
+        foreach (array_slice($vista['ejemplos'], 0, self::MAX_CODIGOS_AL_MODELO) as $ejemplo) {
+
+            $codigos[] = $ejemplo['nombre'] . ': ' . $ejemplo['antes'] . ' → ' . $ejemplo['despues'];
+        }
+
+        $excluidos = [];
+
+        foreach ($vista['excluidos'] as $excluido) {
+
+            $excluidos[] = $excluido['nombre'] . ': ' . $excluido['antes'] . ' → ' . $excluido['despues'] . ' (' . $excluido['motivo'] . ($excluido['con'] !== '' ? ', igual que ' . $excluido['con'] : '') . ')';
+        }
+
+        return [
+            'cambian'       => count($vista['ids']),
+            'codigos'       => $codigos,
+            'excluidos'     => $excluidos,
+            'como_contarlo' => 'Mostrale a la persona la cantidad y los códigos TAL CUAL vienen en `codigos`: nunca recortes un código vos, los calculó el sistema. Si hay `excluidos`, decile cuáles no se cambian y por qué (quedarían repetidos o vacíos). Todavía no se cambió nada: queda la tarjeta para confirmar.',
         ];
     }
 
@@ -2188,7 +2790,9 @@ class PropuestaActualizacionMasivaIaHelper
             array_keys(self::CAMPOS_DE_SELECT),
             array_keys(self::CAMPOS_DE_CHECKBOX),
             // Al final: misión agente-mejoras-uso-real (E2).
-            [self::CAMPO_STOCK_MINIMO, self::CAMPO_STOCK_MAXIMO]
+            [self::CAMPO_STOCK_MINIMO, self::CAMPO_STOCK_MAXIMO],
+            // Al final: misión asistente-diario-20261202 (P2).
+            [self::CAMPO_CODIGO_DE_PROVEEDOR]
         );
     }
 

@@ -173,9 +173,9 @@ class ProviderOrderPdf extends fpdf {
 	 * @param \App\Models\Article $article
 	 */
 	function printArticle($article) {
-		$cantidad = 'Ped: '.$article->pivot->amount;
+		$cantidad = 'Ped: '.\App\Http\Controllers\Helpers\Numbers::cantidad($article->pivot->amount);
 		if (!is_null($article->pivot->received) && $article->pivot->received !== '') {
-			$cantidad .= ' / Rec: '.$article->pivot->received;
+			$cantidad .= ' / Rec: '.\App\Http\Controllers\Helpers\Numbers::cantidad($article->pivot->received);
 		}
 		$alto = $this->line_height * max(
 			$this->lineCount($this->getFields()['Nombre'], $article->name),

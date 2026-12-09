@@ -170,7 +170,8 @@ class FiltroDeArticulosIaHelper
      * @var array<string, array<int, string>>
      */
     const OPERADORES = [
-        'search'   => ['igual', 'en_blanco', 'no_en_blanco'],
+        // `uno_de` (misión asistente-diario-20261207, H5): varias marcas, proveedores o rubros en UN filtro (se resuelve en traducir_uno_de()).
+        'search'   => ['igual', 'uno_de', 'en_blanco', 'no_en_blanco'],
         'text'     => ['contiene', 'igual', 'en_blanco', 'no_en_blanco'],
         'textarea' => ['contiene', 'igual', 'en_blanco', 'no_en_blanco'],
         'number'   => ['igual', 'mayor', 'menor', 'en_blanco', 'no_en_blanco'],
@@ -302,6 +303,23 @@ class FiltroDeArticulosIaHelper
                 $texto = $operador === 'en_blanco' ? 'en blanco' : 'no en blanco';
                 $legibles[] = $etiqueta . ': ' . $texto;
                 $renglones[] = ['etiqueta' => $etiqueta, 'valor' => $texto];
+
+                continue;
+            }
+
+            // «Uno de» varios nombres: es el único operador cuyo valor puede ser una lista (texto con separadores o array).
+            if ($operador === 'uno_de') {
+
+                $traducido = self::traducir_uno_de($definicion, $valor, $owner_id);
+
+                if (RespuestaDeCargaIa::es_negativa($traducido)) {
+
+                    return $traducido;
+                }
+
+                $filter_form[] = $traducido['filtro'];
+                $legibles[] = $etiqueta . ': ' . $traducido['texto'];
+                $renglones[] = ['etiqueta' => $etiqueta, 'valor' => $traducido['texto']];
 
                 continue;
             }
@@ -577,6 +595,97 @@ class FiltroDeArticulosIaHelper
         }
 
         return str_replace('.', ',', rtrim(rtrim(number_format($redondeado, 2, '.', ''), '0'), '.'));
+    }
+
+    /** Cuántos nombres como máximo acepta un filtro `uno_de`. */
+    const MAX_NOMBRES_DE_UNO_DE = 20;
+
+    /**
+     * El filtro `uno_de`: la relación (marca, proveedor, rubro, subrubro…) vale CUALQUIERA de los nombres dados.
+     *
+     * Misión asistente-diario-20261207 (H5, Pesca): subirle el costo 7 % a cuatro marcas armó cuatro tarjetas de masiva en el
+     * mismo mensaje y el sistema rechazó dos (procesa de a dos). Dos filtros de marca se combinan con AND y no alcanzan a nadie,
+     * así que hace falta poder decir «de estas marcas» en un solo filtro. El valor es un texto con los NOMBRES separados por
+     * coma, punto y coma, barra vertical o salto de línea (o un array de nombres), de 2 a MAX_NOMBRES_DE_UNO_DE. Cada nombre se
+     * resuelve con resolver_relacion() (tiene que ser del dueño); si uno falla, no se arma nada y el error nombra cuál.
+     *
+     * @param  array  $definicion  Entrada de CAMPOS (de tipo search).
+     * @param  mixed  $valor  Los nombres.
+     * @param  int  $owner_id
+     * @return array  ['filtro' => ['key', 'type' => 'search', 'uno_de' => [ids]], 'texto' => «A, B o C»] o negativa.
+     */
+    protected static function traducir_uno_de(array $definicion, $valor, $owner_id)
+    {
+        $etiqueta = $definicion['etiqueta'];
+
+        // Los nombres crudos: un array tal cual, o un texto partido por los separadores.
+        $crudos = is_array($valor) ? $valor : preg_split('/[,;|\r\n]+/', (string) $valor);
+
+        // Los nombres limpios, sin vacíos ni repetidos.
+        $nombres = [];
+
+        foreach ($crudos as $crudo) {
+
+            if (!is_scalar($crudo)) {
+
+                continue;
+            }
+
+            $nombre = trim((string) $crudo);
+
+            if ($nombre !== '' && !in_array($nombre, $nombres, true)) {
+
+                $nombres[] = $nombre;
+            }
+        }
+
+        if (count($nombres) < 2) {
+
+            return RespuestaDeCargaIa::error('Para ' . $etiqueta . ' uno_de necesita al menos dos nombres separados por coma (con uno solo usá igual).');
+        }
+
+        if (count($nombres) > self::MAX_NOMBRES_DE_UNO_DE) {
+
+            return RespuestaDeCargaIa::error('Para ' . $etiqueta . ' uno_de acepta hasta ' . self::MAX_NOMBRES_DE_UNO_DE . ' nombres: acotá la lista.');
+        }
+
+        // Los ids y los nombres tal como están cargados (los que se muestran en la tarjeta).
+        $ids = [];
+        $nombres_cargados = [];
+
+        foreach ($nombres as $nombre) {
+
+            $modelo = self::resolver_relacion($owner_id, $definicion['relacion'], $nombre);
+
+            if (RespuestaDeCargaIa::es_negativa($modelo)) {
+
+                // Un nombre ambiguo (faltan) ya trae las opciones para preguntar; un error se rehace nombrando cuál falló.
+                if (!empty($modelo['error'])) {
+
+                    return RespuestaDeCargaIa::error(
+                        'No encontré ' . mb_strtolower($etiqueta) . ' "' . $nombre . '": sacala o corregí el nombre. Las otras sí están, pero no armé nada hasta que se resuelva. (' . $modelo['error'] . ')'
+                    );
+                }
+
+                return $modelo;
+            }
+
+            // Dos nombres que resuelven al mismo registro cuentan una sola vez.
+            if (!in_array((int) $modelo->id, $ids, true)) {
+
+                $ids[] = (int) $modelo->id;
+                $nombres_cargados[] = (string) $modelo->name;
+            }
+        }
+
+        // «A, B o C»: el último con «o».
+        $ultimo = array_pop($nombres_cargados);
+        $texto = count($nombres_cargados) ? implode(', ', $nombres_cargados) . ' o ' . $ultimo : $ultimo;
+
+        return [
+            'filtro' => ['key' => $definicion['columna'], 'type' => 'search', 'uno_de' => $ids],
+            'texto'  => $texto,
+        ];
     }
 
     /**
@@ -1049,7 +1158,60 @@ class FiltroDeArticulosIaHelper
             $respuesta['nota_por_lista'] = 'por_lista dice, para cada lista, cuántos artículos cumplen el filtro en ESA lista, cuántos tienen stock (con_stock) y en cuántos el precio de esa lista está fijado a mano (con_precio_fijo: el margen no lo mueve). Contestá con esos números, por lista: nunca con uno solo de la muestra. muestra_por_lista son los primeros ' . self::TAMANO_DE_MUESTRA_POR_LISTA . ' (los que tienen stock primero), con su margen, su precio y si es fijo en cada lista.';
         }
 
+        /*
+         * 🔴 Misión asistente-diario-20261209 (J1): un filtro de stock «en cero» (igual 0, menor que 1 o en blanco) deja afuera los
+         * negativos y los que no tienen el stock cargado, y el Excel de «sin stock» sí los trae. El desglose da las tres partes
+         * para que el asistente conteste una sola cifra («599 sin stock: 463 en cero, ...») y no dos que no cierran.
+         */
+        if (self::es_filtro_de_sin_stock($parametros['filtros'])) {
+
+            $desglose = ValorizacionDeStockIaHelper::desglose_para_filtros($owner_id, $parametros['filtros']);
+
+            if (!is_null($desglose)) {
+
+                $respuesta['desglose_sin_stock'] = $desglose;
+                $respuesta['nota_sin_stock'] = 'total cuenta sólo lo que pidió el filtro de stock. «Sin stock» para la persona es total_sin_stock del desglose_sin_stock (en cero + negativos + sin stock cargado, con los demás filtros): contestá con esa suma y decí los tres números si no coinciden con total.';
+            }
+        }
+
         return $respuesta;
+    }
+
+    /**
+     * true si algún filtro habla del stock «en cero»: stock igual 0, stock menor que 0 o 1, o stock en blanco.
+     *
+     * @param  array  $filtros  {campo, operador, valor}.
+     * @return bool
+     */
+    protected static function es_filtro_de_sin_stock(array $filtros)
+    {
+        foreach ($filtros as $filtro) {
+
+            if (!is_array($filtro) || mb_strtolower(EntradaDeCargaIa::texto($filtro, 'campo')) !== 'stock') {
+
+                continue;
+            }
+
+            $operador = mb_strtolower(EntradaDeCargaIa::texto($filtro, 'operador'));
+            $valor = EntradaDeCargaIa::valor($filtro, 'valor');
+
+            if ($operador === 'en_blanco') {
+
+                return true;
+            }
+
+            if ($operador === 'igual' && is_numeric($valor) && (float) $valor == 0.0) {
+
+                return true;
+            }
+
+            if ($operador === 'menor' && is_numeric($valor) && (float) $valor <= 1.0) {
+
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

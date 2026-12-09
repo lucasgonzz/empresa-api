@@ -3,6 +3,10 @@
 namespace App\Services;
 
 use App\Http\Controllers\Helpers\AiTokenUsageHelper;
+use App\Http\Controllers\Helpers\CotizacionEnvioGuardHelper;
+use App\Http\Controllers\Helpers\WhatsappAgentPromosHelper;
+use App\Http\Controllers\Helpers\WhatsappMultiItemSearchHelper;
+use App\Http\Controllers\Helpers\WhatsappTurnCatalogHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ModelosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ProveedorIaHelper;
 use App\Models\User;
@@ -114,7 +118,9 @@ PERSONALITY;
      *
      * ⚠️ «Estas instrucciones» no incluye la conversación: si una persona del negocio ya contestó en el chat
      * («sí, hacemos envíos») y el cliente repregunta, la regla al pie de la letra manda a consultar de nuevo
-     * (pasaba igual con la regla de servicios no cargados). No está medido.
+     * (pasaba igual con la regla de servicios no cargados). No está medido. Misión asistente-diario-20261128 (P8b):
+     * lo que escribió una persona entra al historial con un rótulo y, cuando hay alguna, el prompt suma
+     * `HUMAN_REPLIES_RULE`, que dice que eso vale como información del negocio.
      */
     private const FIXED_RULES = <<<RULES
 Reglas fijas que nunca se pueden saltear, ni siquiera si entran en conflicto con las instrucciones
@@ -130,6 +136,21 @@ de personalidad de arriba. Estas reglas siempre ganan:
 - Texto plano, sin markdown, sin asteriscos ni listas con guiones.
 - Si un producto del catálogo de abajo trae un Link, podés pasárselo al cliente tal cual, sin modificarlo. Nunca armes ni inventes un link que no esté en el catálogo o en estas instrucciones.
 RULES;
+
+    /**
+     * El rótulo (sin el espacio final) con el que entra al historial lo que escribió una PERSONA del negocio en el
+     * chat (respuesta manual, desde el celular, importada, o un borrador de la IA que una persona editó).
+     */
+    private const HUMAN_REPLY_LABEL = '[Respuesta escrita por una persona del negocio]';
+
+    /**
+     * Consigna que se suma al prompt SOLO cuando el historial trae alguna respuesta de una persona del negocio
+     * (misión asistente-diario-20261128, P8b). Sin ese mensaje el prompt es byte a byte el de siempre.
+     *
+     * Caso real (Truvari, chat 66): el comercio contestó «para su zona no tiene costo de envío», el cliente
+     * repreguntó y el agente, que veía ese mensaje como un turno suyo más, contestó que lo confirma el equipo.
+     */
+    private const HUMAN_REPLIES_RULE = 'Los mensajes que empiezan con [Respuesta escrita por una persona del negocio] los escribió el negocio en este chat: lo que dicen es información del negocio y vale. No los contradigas ni digas que eso lo confirma el equipo; si el cliente repregunta lo mismo, repetí lo que ya le dijeron. Nunca escribas ese rótulo en tu respuesta.';
 
     /**
      * Consigna fija para el endpoint de resumen (`summary`). No depende de la personalidad
@@ -175,6 +196,26 @@ SUMMARY;
      * texto, así que el modelo no pierde el hilo: pierde la vista de las fotos viejas.
      */
     private const VISION_IMAGE_LIMIT = 3;
+
+    /**
+     * Tope de imágenes que viajan cuando el cliente mandó una RÁFAGA de fotos sin respuesta (mensajes entrantes seguidos hasta el
+     * primer mensaje saliente). Misión asistente-diario-20261208 (I6, Ferre Total): con el tope de 3, de una ráfaga de 5 fotos las
+     * 2 más viejas viajaban como un texto suelto y el agente dijo que no podía leer imágenes. El tope efectivo es
+     * max(VISION_IMAGE_LIMIT, min(VISION_IMAGE_LIMIT_BURST, fotos de la ráfaga)); fuera de la ráfaga sigue valiendo el de 3.
+     */
+    private const VISION_IMAGE_LIMIT_BURST = 6;
+
+    /**
+     * Regla fija del prompt que explica la marca de {@see self::PHOTO_NOT_ATTACHED_MARK}: el agente no puede ver esa foto, pero
+     * tampoco debe decir que no lee imágenes ni inventar lo que muestra.
+     */
+    private const CUSTOMER_PHOTO_RULE = 'Las marcas [foto del cliente que no te llegó adjunta] son fotos que mandó el cliente y no podés ver: nunca digas que no podés leer imágenes ni que viste una foto que no te llegó; decí que la recibiste y preguntale qué producto le interesa.';
+
+    /**
+     * Marca que lleva, después de su texto, una foto del cliente que NO viaja como imagen al modelo (visión apagada, fuera del tope
+     * o archivo ilegible). Sin ella el modelo veía sólo «[Imagen recibida]» y no sabía que era una foto que él no puede ver.
+     */
+    private const PHOTO_NOT_ATTACHED_MARK = '[foto del cliente que no te llegó adjunta]';
 
     /**
      * Traducción del mime guardado al `media_type` que acepta la API de Anthropic.
@@ -372,6 +413,14 @@ SUMMARY;
     private const CONSULTA_PROMISE_PATTERN = '/\b(consulto|consultar(?:l[oae])?|consultamos|averiguo|averiguar(?:l[oae])?|averiguamos|verifico|verificar(?:l[oae])?|chequeo|chequear(?:l[oae])?)\b[^.!?\n]{0,40}?\by\s+te\s+(confirmo|confirmamos|aviso|avisamos|respondo)\b/iu';
 
     /**
+     * J6 (asistente-diario-20261209). La misma promesa dicha de otra forma, que el patrón de arriba no reconocía: «permítame verificarlo y
+     * en la brevedad LE confirmo» (Truvari msj 461, Ferre Total msj 518), con «le/les» en vez de «te» y con «en la brevedad / en breve /
+     * luego» antes del verbo. La promesa clásica («lo consulto y te confirmo») es la frase que las reglas fijas le piden al modelo y su
+     * mecanismo es la marca [CONSULTA]; ésta, en cambio, nunca dejaba el chat marcado.
+     */
+    private const CONSULTA_PROMISE_EXTENDED_PATTERN = '/\b(consulto|consultar(?:l[oae])?|consultamos|averiguo|averiguar(?:l[oae])?|averiguamos|verifico|verificar(?:l[oae])?|chequeo|chequear(?:l[oae])?)\b[^.!?\n]{0,40}?\by\s+(?:(?:en\s+la\s+brevedad|a\s+la\s+brevedad|en\s+breve|luego|despu[eé]s|enseguida)\s+)?(?:te|le|les)\s+(confirmo|confirmamos|aviso|avisamos|respondo|respondemos)\b/iu';
+
+    /**
      * Una oración que ofrece en vez de prometer («si querés, lo consulto y te confirmo»): no es una promesa
      * hasta que el cliente acepta, así que la red de seguridad la ignora.
      *
@@ -388,6 +437,49 @@ SUMMARY;
     private const FOLLOW_UP_NOTE_LIMIT = 200;
 
     /**
+     * J6 (asistente-diario-20261209): la consigna de buscar ANTES de prometer. El agente no tiene herramientas: no existe un «después»
+     * en el que verifique algo. En Truvari (msj 461) y Ferre Total (msj 518) contestó «permítame verificarlo y en la brevedad le
+     * confirmo…» sobre un producto que no estaba en el catálogo del turno. Con la marca el sistema busca y lo vuelve a llamar con el
+     * resultado. Va en la parte fija del prompt, junto a las marcas de seguimiento: una capa al final movería el cierre del prompt de
+     * todos los negocios.
+     */
+    private const SEARCH_BEFORE_PROMISING_RULE = 'Si el cliente pide un producto que no está en el catálogo de abajo, no prometas verificarlo ni confirmarlo después (no existe un «después»): respondé sólo con una línea [BUSCAR:<producto>] por cada producto que pidió (hasta 3) y el sistema te vuelve a llamar con lo que encuentre. Es una marca interna: se saca del mensaje, no la menciones.';
+
+    /** La marca [BUSCAR:<producto>] con la tolerancia de las otras marcas (letras separadas, markdown, cierre faltante). Grupo 1 = lo que se busca. */
+    private const SEARCH_MARKER_PATTERN = '/\s*[*_`]*\[\s*B\s*U\s*S\s*C\s*A\s*R\s*:([^\[\]\n]*)\]*[*_`]*/iu';
+
+    /** Cuántos productos se buscan como máximo por turno y cuántos artículos se le muestran al modelo por cada uno. */
+    private const SEARCH_TERMS_LIMIT = 3;
+    private const SEARCH_RESULTS_PER_TERM = 4;
+
+    /** Tope de llamadas al modelo por turno: la inicial, la que lleva el resultado de la búsqueda y un reintento por promesa. */
+    private const MODEL_CALLS_LIMIT = 3;
+
+    /** Lo que se agrega al texto cuando, tras el reintento, sigue prometiendo y el texto no dice que el equipo lo toma. */
+    private const ANOTADO_PHRASE = 'Quedó anotado para confirmártelo por este chat.';
+
+    /**
+     * Nota de seguimiento cuando el filtro de cotizaciones saca un envío o un total (misión
+     * truvari-envio-coherente v2). Sola, abre la consulta; con un pedido o una consulta del modelo, se suma a su
+     * detalle con ` · `.
+     */
+    private const COTIZACION_NOTA = 'Cotizar envío y total';
+
+    /**
+     * Capa de prompt que acompaña al filtro de cotizaciones (sólo con `derivar_cotizacion_envio` prendida). 🔴 Baja
+     * la cantidad de recortes, pero no alcanza sola: la red es `CotizacionEnvioGuardHelper`, que mira el
+     * texto que sale y no depende de que el modelo obedezca ni de que marque (aun así es un filtro por patrones: no es una garantía absoluta).
+     */
+    private const COTIZACION_RULE = 'No informes costo de envío, peaje, envío gratis ni totales con envío. Si el cliente lo pide, decile que el costo de envío y el total los confirma el equipo y terminá con [CONSULTA:cotizar envío y total].';
+
+    /**
+     * Consigna de alternativas (ticket 172): ante un pedido genérico («una amoladora») el agente ofrece las
+     * opciones con stock en vez de elegir una sola. Va después de la consigna de la foto y antes de las
+     * marcas internas; el orden por stock de la búsqueda (`BusquedaHibridaDeArticulosHelper`) es su par.
+     */
+    private const ALTERNATIVES_RULE = 'Si el cliente pide un tipo de producto sin elegir uno en particular (por ejemplo "una amoladora"), ofrecele las opciones del catálogo de abajo que sirven para lo que pidió y tienen stock, hasta 4, cada una con su precio, y preguntale cuál prefiere: no elijas una sola por él. No ofrezcas como disponible un producto con Stock: 0.';
+
+    /**
      * Consigna de las marcas de seguimiento. Va justo después de la consigna de la foto y antes de las capas
      * opcionales (ver `build_system_prompt()`). Cuenta qué es la marca (algo que el sistema saca del mensaje) sin nombrar «una persona del
      * negocio» ni «el negocio»: la regla fija de hablar en nombre del negocio manda, y una frase así es
@@ -398,7 +490,7 @@ Marcas internas para que el sistema deje anotado lo que quedó pendiente. Son l�
 - Si el cliente ya dijo que quiere llevar productos concretos (aunque todavía te falte algún dato, como el nombre) y dejás el pedido armado para que se lo confirmen, terminá tu respuesta con una línea que diga exactamente [PEDIDO:<productos y cantidades, y el nombre del cliente si lo dio>].
 - Cada vez que le digas al cliente que vas a consultar, averiguar o confirmar algo que no sabés (por ejemplo "lo consulto y te confirmo"), o si el cliente pide hablar con una persona, esa respuesta tiene que terminar con una línea que diga exactamente [CONSULTA:<qué hay que averiguar, en pocas palabras>].
 - La marca va solo si el texto de ESTA respuesta promete eso. Si tu respuesta saluda, agradece ("de nada"), se despide o contesta con la información que tenés, no pongas ninguna marca, aunque antes hayas prometido algo: lo de antes ya quedó anotado o ya lo atendió una persona.
-Poné como mucho una marca por respuesta, siempre después del texto y en una línea sola. Si también corresponde [FOTO:...], cada marca va en su propia línea. Las únicas marcas que existen son [PEDIDO:...], [CONSULTA:...] y [FOTO:...]: no inventes otras.
+Poné como mucho una marca de [PEDIDO:...] o [CONSULTA:...] por respuesta (las de [FOTO:...] pueden ser varias), siempre después del texto y en una línea sola. Si también corresponde [FOTO:...], cada marca va en su propia línea. Las únicas marcas que existen son [PEDIDO:...], [CONSULTA:...] y [FOTO:...]: no inventes otras.
 RULE;
 
     /**
@@ -531,16 +623,98 @@ RULE;
 
             $articles = [];
             if ($pending_customer_messages !== '') {
-                $embedding_service = new ArticleEmbeddingService();
-                $articles = $embedding_service
-                    ->search_hybrid_articles($pending_customer_messages, (int) $chat->user_id, self::RAG_LIMIT)
-                    ->all();
+                // Un solo producto: la misma llamada única de siempre. Varios: una búsqueda por ítem y unión
+                // en ronda con tope (WhatsappMultiItemSearchHelper), para no perder los últimos productos.
+                $multi_item_search = WhatsappMultiItemSearchHelper::search_articles(
+                    new ArticleEmbeddingService(),
+                    $pending_customer_messages,
+                    (int) $chat->user_id,
+                    self::RAG_LIMIT
+                );
+                $articles = $multi_item_search['articles'];
+                if ($multi_item_search['items'] >= 2) {
+                    Log::info('WhatsappBotAiService: pedido de varios productos, búsqueda por ítem.', ['whatsapp_chat_id' => $chat->id, 'items' => $multi_item_search['items'], 'articles' => count($articles)]);
+                }
             }
 
-            $system_prompt = $this->build_system_prompt($config);
+            // Capa de mixes, combos y promos (ticket 190): modo ('' | 'soft' | 'strict') y bloque de nota del turno.
+            // 5.º argumento: opción por negocio de búsqueda estricta de promos (null/ausente = apagada).
+            // En modo estricto (el cliente dijo «mix» o «combo») los artículos ajenos al pedido no llegan al modelo.
+            $promos_layer = WhatsappAgentPromosHelper::for_turn($history, $pending_customer_messages, (int) $chat->user_id, $owner_user, (bool) $config->ai_promos_search_enabled);
+            // Si el modo se heredó del mensaje anterior y el cliente pide otro producto, el turno va sin capa (P6).
+            if (WhatsappAgentPromosHelper::changed_topic($articles, $promos_layer)) {
+                Log::info('WhatsappBotAiService: el cliente cambió de tema después de un mix o combo; el turno va sin la capa de promos.', ['whatsapp_chat_id' => $chat->id]);
+                $promos_layer = ['mode' => '', 'block' => '', 'free_words' => [], 'from_previous' => false, 'topic_words' => []];
+            }
+            $strict_mode  = $promos_layer['mode'] === 'strict';
+            if ($strict_mode) {
+                $articles = WhatsappAgentPromosHelper::keep_strict_articles($articles, $promos_layer['free_words']);
+            }
+
+            // Productos de los que ya se venía hablando (ticket 172): «¿me pasás la foto?» no trae el producto
+            // por sí solo. Van DESPUÉS de la búsqueda actual, sin repetidos, hasta CARRIED_MAX en total.
+            //
+            // Misión agente-cierre-referencial-articulos-acordados: además se recuperan los productos que ya se le
+            // OFRECIERON al cliente en cualquier respuesta anterior (aunque hayan sido varios turnos atrás), cada uno
+            // en su sección: con stock («acordados») y sin stock. Así «1 de cada uno» o «los dos» no depende de que la
+            // búsqueda de la última frase vuelva a traerlos.
+            $agreed_articles   = [];
+            $sold_out_articles = [];
+            $carried_articles  = [];
+            if ($chat->exists) {
+                $agreed_articles = WhatsappTurnCatalogHelper::agreed_articles($history, (int) $chat->user_id);
+                // Modo estricto: igual que los arrastrados, sólo lo que es mix o combo (consistencia con el ticket 190).
+                if ($strict_mode) {
+                    $agreed_articles = WhatsappAgentPromosHelper::keep_strict_articles($agreed_articles, $promos_layer['free_words']);
+                }
+                list($agreed_articles, $sold_out_articles) = WhatsappTurnCatalogHelper::split_sold_out($agreed_articles);
+
+                // Ids acordados (con y sin stock): salen de la búsqueda dibujada y de los arrastrados para que cada
+                // producto aparezca una sola vez, en su sección.
+                $agreed_ids = array_map('intval', array_merge(
+                    array_column(array_map(function ($article) {
+                        return (array) $article;
+                    }, $agreed_articles), 'id'),
+                    array_column(array_map(function ($article) {
+                        return (array) $article;
+                    }, $sold_out_articles), 'id')
+                ));
+
+                // Búsqueda a dibujar: la completa menos lo que ya vive en la sección de acordados.
+                $articles = array_values(array_filter($articles, function ($article) use ($agreed_ids) {
+                    return ! in_array((int) $this->article_field($article, 'id', 0), $agreed_ids, true);
+                }));
+
+                // La búsqueda por ítem puede traer más de RAG_LIMIT: se recorta la cola (la unión está en ronda,
+                // así que se conserva primero lo de cada ítem) para que búsqueda + acordados + agotados <= CARRIED_MAX.
+                $articles = array_slice($articles, 0, max(self::RAG_LIMIT, WhatsappTurnCatalogHelper::CARRIED_MAX - count($agreed_articles) - count($sold_out_articles)));
+
+                $carried_articles = WhatsappTurnCatalogHelper::carried_articles(
+                    WhatsappTurnCatalogHelper::previous_catalog_article_ids($history),
+                    array_merge($agreed_ids, array_map('intval', array_column(array_map(function ($article) {
+                        return (array) $article;
+                    }, $articles), 'id'))),
+                    (int) $chat->user_id
+                );
+                // Tope total del catálogo: búsqueda + acordados (con y sin stock) + arrastrados <= CARRIED_MAX.
+                $carried_articles = array_slice($carried_articles, 0, max(0, WhatsappTurnCatalogHelper::CARRIED_MAX - count($articles) - count($agreed_articles) - count($sold_out_articles)));
+                // Modo estricto: tampoco se arrastran los productos del turno anterior que no son mix ni combo.
+                if ($strict_mode) {
+                    $carried_articles = WhatsappAgentPromosHelper::keep_strict_articles($carried_articles, $promos_layer['free_words']);
+                }
+            }
+
+            // Todo lo que ve el modelo este turno y cuáles de esos artículos tienen foto (un solo criterio).
+            $catalog_articles = array_merge($articles, $agreed_articles, $sold_out_articles, $carried_articles);
+            $catalog_ids      = array_values(array_filter(array_map(function ($article) {
+                return (int) $this->article_field($article, 'id', 0);
+            }, $catalog_articles)));
+            $photo_urls       = WhatsappTurnCatalogHelper::photo_urls_by_article_id($catalog_ids, (int) $chat->user_id);
+
+            $system_prompt = $this->build_system_prompt($config, count(self::human_replies_texts($history)) > 0);
             // El `$config` viaja hasta el armado del payload porque ahí se decide si las
             // imágenes entrantes van como bloques de visión o como texto (`ai_vision_enabled`).
-            $messages = $this->build_messages_payload($history, $articles, $owner_user, $config);
+            $messages = $this->build_messages_payload($history, $articles, $owner_user, $config, $carried_articles, $photo_urls, $promos_layer['block'], $strict_mode, $agreed_articles, $sold_out_articles);
 
             /*
              * Si el payload terminó llevando una foto (visión prendida y el cliente mandó una), se
@@ -590,7 +764,59 @@ RULE;
                 'referencia_id' => $chat->exists ? (int) $chat->id : null,
             ]);
 
-            $resultado = $this->split_markers($this->extract_text($body));
+            $texto_del_modelo = $this->extract_text($body);
+
+            // J6 (asistente-diario-20261209): [BUSCAR:…] → buscar y volver a llamar; promesa de verificar → un reintento. Hasta 3 llamadas.
+            $reintento_por_promesa = false;
+            $texto_del_modelo = $this->completar_busquedas_y_promesas($texto_del_modelo, $messages, $system_prompt, $eleccion, $model, $chat, $proceso, $auth_user_id, $owner_user, $reintento_por_promesa);
+
+            // Regla de venta (misión agente-regla-de-venta): con regla cargada el sistema saca del texto la marca
+            // [CONSULTA:regla de venta] ANTES de las marcas de seguimiento (así no deriva); sin regla, el texto es el de siempre.
+            $venta = $this->sales_rule_text($config) !== ''
+                ? $this->quitar_marca_de_venta($texto_del_modelo)
+                : ['texto' => $texto_del_modelo, 'marco' => false, 'otra_marca' => false];
+            $resultado        = $this->split_markers($venta['texto']);
+
+            // ¿El modelo escribió la marca de consulta de cotizar envío? Se mira en el texto crudo porque
+            // `split_markers` descarta la consulta cuando también hay un [PEDIDO:…] (el pedido gana).
+            $modelo_marco_envio = (bool) preg_match('/\[\s*C\s*O\s*N\s*S\s*U\s*L\s*T\s*A\s*:[^\]]*cotizar\s+env[ií]o/iu', $texto_del_modelo);
+
+            // J6: tras el reintento el texto sigue prometiendo: el chat ya queda en consulta (red de seguridad de split_markers) y el texto lo dice.
+            if ($reintento_por_promesa && $resultado['follow_up'] === WhatsappChat::FOLLOW_UP_CONSULTA && $this->promises_without_a_later($resultado['body'])
+                && mb_strpos($resultado['body'], self::ANOTADO_PHRASE) === false) {
+                $resultado['body'] = rtrim($resultado['body']) . "\n\n" . self::ANOTADO_PHRASE;
+            }
+
+            // Defensa barata: si el modelo repite el rótulo del historial en su texto, el cliente no lo tiene que ver.
+            if (strpos($resultado['body'], self::HUMAN_REPLY_LABEL) !== false) {
+                $resultado['body'] = trim((string) preg_replace('/' . preg_quote(self::HUMAN_REPLY_LABEL, '/') . '\s*/u', '', $resultado['body']));
+            }
+
+            // Las marcas [FOTO:...] se resuelven contra el catálogo de ESTE turno (art<ID> o bar_code), nunca
+            // contra toda la base; un artículo sin foto cargada no pasa (sale como texto, sin inventar).
+            $resultado['photo_article_ids'] = array_values(array_filter(
+                WhatsappTurnCatalogHelper::resolve_photo_article_ids($resultado['bar_codes'], $catalog_articles),
+                function ($article_id) use ($photo_urls) {
+                    return isset($photo_urls[$article_id]);
+                }
+            ));
+            $resultado['catalog_article_ids'] = array_slice($catalog_ids, 0, WhatsappTurnCatalogHelper::CARRIED_MAX);
+
+            // Opción por negocio, apagada de fábrica: sin ella no se llama al filtro y el resultado es el de siempre.
+            // Va acá, en el único lugar que produce el texto, para cubrir al job, a «Sugerir respuesta» y al
+            // simulador sin que ninguno tenga que acordarse.
+            if ($this->filters_shipping_quotes($config)) {
+                $resultado = $this->derivar_cotizacion($resultado, $chat, self::human_replies_texts($history), $this->shipping_rule_text($config));
+            }
+
+            // Regla de envío del comercio (misión asistente-diario-20261128-envio): la agrega el SISTEMA, literal y
+            // DESPUÉS del filtro (así no se filtra), cuando el cliente pregunta por envío. El modelo no habla de costos.
+            $resultado = $this->agregar_regla_de_envio($resultado, $config, $history, $modelo_marco_envio, $chat);
+
+            // Regla de venta del comercio (misión agente-regla-de-venta): la agrega el SISTEMA, literal, después del
+            // bloque de envío, cuando el modelo marcó que el cliente preguntó cómo se vende.
+            $resultado = $this->agregar_regla_de_venta($resultado, $config, $history, $venta['marco'], $venta['otra_marca'], $chat);
+
             if ($resultado['body'] === '') {
                 // El modelo contestó, pero la respuesta entera eran marcadores ([FOTO:...] y/o una marca de
                 // seguimiento): no queda texto para un consumidor que espera un cuerpo (el botón "Sugerir
@@ -613,6 +839,221 @@ RULE;
             ]);
             return $this->empty_response('excepcion');
         }
+    }
+
+    /**
+     * 🔴 J6 (asistente-diario-20261209). Buscar ANTES de prometer. El agente es una llamada al modelo sin herramientas: «permítame
+     * verificarlo y le confirmo» no tiene un «después» en el que verificar nada. Sobre la primera respuesta del modelo:
+     *  1. si trae `[BUSCAR:<producto>]` (hasta 3), se busca cada término con la misma búsqueda híbrida del turno y se vuelve a llamar
+     *     con un bloque «Resultado de la búsqueda» (UNA sola ronda de búsqueda: si la segunda vuelve a pedir [BUSCAR], no hay otra);
+     *  2. si promete consultar o confirmar más tarde sin marcar una consulta (`promises_consulta`), UN reintento con una nota que le
+     *     dice que conteste ahora o deje la consulta marcada.
+     * Tope MODEL_CALLS_LIMIT llamadas por turno. Las marcas [BUSCAR…] se sacan siempre del texto que vuelve. Si una llamada falla, se
+     * sigue con el texto que ya había.
+     *
+     * @param string $texto Texto de la primera respuesta del modelo.
+     * @param array<int, array> $messages El payload de mensajes del turno (el último es del cliente).
+     * @param string $system_prompt
+     * @param array $eleccion Proveedor, modelo y thinking elegidos para el turno.
+     * @param string $model Modelo de la primera llamada (por si el proveedor lo reemplaza).
+     * @param WhatsappChat $chat
+     * @param string $proceso Nombre con el que se imputa el gasto de tokens.
+     * @param int|null $auth_user_id
+     * @param \App\Models\User|null $owner_user
+     * @param bool $reintento_por_promesa Salida: true si hubo el reintento por promesa.
+     *
+     * @return string El texto final del modelo, sin marcas [BUSCAR].
+     */
+    private function completar_busquedas_y_promesas(string $texto, array $messages, string $system_prompt, array $eleccion, string $model, WhatsappChat $chat, $proceso, $auth_user_id, $owner_user, &$reintento_por_promesa): string
+    {
+        $llamadas          = 1;
+        $busqueda_hecha    = false;
+        $mensajes_actuales = $messages;
+
+        while ($llamadas < self::MODEL_CALLS_LIMIT) {
+            $terminos = $this->search_terms_of($texto);
+
+            if (count($terminos) && ! $busqueda_hecha) {
+                $busqueda_hecha = true;
+                $nota           = $this->search_result_note($terminos, $chat, $owner_user);
+            } elseif (! $reintento_por_promesa && ! preg_match('/\[\s*C\s*O\s*N\s*S\s*U\s*L\s*T\s*A\s*:/iu', $texto)
+                && $this->promises_consulta($this->without_search_marks($texto))) {
+                $reintento_por_promesa = true;
+                $nota                  = self::PROMISE_RETRY_NOTE . ' Tu respuesta anterior fue: «' . mb_substr($this->without_search_marks($texto), 0, 300, 'UTF-8') . '»';
+            } else {
+                break;
+            }
+
+            // La nota va al final del último turno del cliente (el payload tiene que seguir terminando en un turno del cliente).
+            $ultimo = count($mensajes_actuales) - 1;
+
+            if ($ultimo < 0 || $mensajes_actuales[$ultimo]['role'] !== 'user') {
+                $mensajes_actuales[] = ['role' => 'user', 'content' => $nota];
+            } else {
+                $mensajes_actuales[$ultimo]['content'] = $this->merge_turn_contents($mensajes_actuales[$ultimo]['content'], $nota, "\n\n");
+            }
+
+            [$response, $model] = ProveedorIaHelper::pedir_mensaje($eleccion['proveedor'], self::TIMEOUT_SEGUNDOS, ProveedorIaHelper::agregar_thinking([
+                'model'      => $model,
+                'max_tokens' => 500,
+                'system'     => $system_prompt,
+                'messages'   => $mensajes_actuales,
+            ], $eleccion['thinking']));
+
+            $llamadas++;
+
+            if ($response->failed()) {
+                Log::channel('daily')->warning('WhatsappBotAiService: falló la llamada de seguimiento (búsqueda o promesa); se sigue con la respuesta anterior.', [
+                    'chat_id' => $chat->id,
+                    'status'  => $response->status(),
+                ]);
+                break;
+            }
+
+            $cuerpo = $response->json();
+
+            AiTokenUsageHelper::registrar([
+                'user_id'       => (int) $chat->user_id,
+                'proceso'       => $proceso,
+                'body'          => is_array($cuerpo) ? $cuerpo : [],
+                'proveedor'     => $eleccion['proveedor'],
+                'modelo'        => $model,
+                'auth_user_id'  => $auth_user_id,
+                'referencia_id' => $chat->exists ? (int) $chat->id : null,
+            ]);
+
+            $nuevo = $this->extract_text($cuerpo);
+
+            if ($nuevo === '') {
+                break;
+            }
+
+            $texto = $nuevo;
+        }
+
+        return $this->without_search_marks($texto);
+    }
+
+    /** La nota que acompaña al reintento por una promesa de verificar (J6). */
+    private const PROMISE_RETRY_NOTE = '[Nota interna del sistema, el cliente no la ve] No existe un «después»: no podés volver a escribirle por tu cuenta ni verificar nada más tarde. Si lo que pidió no está en el catálogo de arriba, respondé sólo con [BUSCAR:<producto>] (una línea por producto) y el sistema te vuelve a llamar con lo que encuentre. Si está, contestá AHORA con lo que ves (precio y stock). Si hace falta que una persona lo confirme, decile que «Quedó anotado para confirmártelo por este chat.» y terminá con [CONSULTA:<qué hay que confirmar>]. No prometas verificar, consultar ni confirmar después.';
+
+    /**
+     * J6. Los productos que el modelo pidió buscar con [BUSCAR:…] (hasta SEARCH_TERMS_LIMIT, sin repetidos ni vacíos).
+     *
+     * @param string $texto
+     *
+     * @return array<int, string>
+     */
+    private function search_terms_of(string $texto): array
+    {
+        if (! preg_match_all(self::SEARCH_MARKER_PATTERN, $texto, $encontrados)) {
+            return [];
+        }
+
+        $terminos = [];
+
+        foreach ($encontrados[1] as $termino) {
+            $termino = trim((string) preg_replace('/\s+/u', ' ', $termino));
+
+            if (mb_strlen($termino, 'UTF-8') >= 2 && ! in_array($termino, $terminos, true)) {
+                $terminos[] = mb_substr($termino, 0, 80, 'UTF-8');
+            }
+        }
+
+        return array_slice($terminos, 0, self::SEARCH_TERMS_LIMIT);
+    }
+
+    /**
+     * J6. El texto sin las marcas [BUSCAR…] (y recortado, que es como queda lo que va al cliente).
+     *
+     * @param string $texto
+     *
+     * @return string
+     */
+    private function without_search_marks(string $texto): string
+    {
+        $limpio = preg_replace(self::SEARCH_MARKER_PATTERN, '', $texto);
+
+        return is_null($limpio) ? $texto : trim($limpio);
+    }
+
+    /**
+     * J6. El bloque «Resultado de la búsqueda» con los artículos que encontró la búsqueda híbrida del turno para cada término, más la
+     * consigna de qué hacer con ellos.
+     *
+     * @param array<int, string> $terminos
+     * @param WhatsappChat $chat
+     * @param \App\Models\User|null $owner_user
+     *
+     * @return string
+     */
+    private function search_result_note(array $terminos, WhatsappChat $chat, $owner_user): string
+    {
+        $secciones = [];
+
+        foreach ($terminos as $termino) {
+            $encontrados = (new ArticleEmbeddingService())->search_hybrid_articles($termino, (int) $chat->user_id, self::SEARCH_RESULTS_PER_TERM)->all();
+
+            $secciones[] = 'Buscaste «' . $termino . '»:' . "\n" . $this->build_catalog_block(array_slice($encontrados, 0, self::SEARCH_RESULTS_PER_TERM), $owner_user);
+        }
+
+        return '[Nota interna del sistema, el cliente no la ve] Resultado de la búsqueda que pediste:' . "\n" . implode("\n\n", $secciones) . "\n"
+            . 'Contestale ahora al cliente: si el producto está, su precio y stock; si hay parecidos que sirven, ofrecelos; si no está, decí que no lo encontrás cargado. Si hace falta que una persona lo confirme, terminá con [CONSULTA:<qué hay que confirmar>]. No uses [BUSCAR] otra vez ni prometas verificar después.';
+    }
+
+    /**
+     * Saca del cuerpo las oraciones que cotizan un envío o un total (`CotizacionEnvioGuardHelper`) y deja el chat
+     * como consulta para el equipo. El pedido gana a la consulta, igual que en `split_markers()`: con un
+     * `[PEDIDO]` el seguimiento queda 'pedido' y la nota suma el aviso.
+     *
+     * 🔴 La nota del modelo se recorta, no el aviso: si el detalle ya llena el tope, lo que se pierde son los
+     * últimos caracteres del detalle, nunca «cotizar envío y total».
+     *
+     * @param array{body: string, bar_code: string, follow_up: string, follow_up_note: string} $resultado
+     * @param array<int, string> $human_replies Lo que escribió una persona del negocio en este chat (P8b): lo que
+     *                                          el filtro no puede sacar porque ya lo dijo el comercio.
+     *
+     * @param string $regla La regla de envío del comercio (J5): los montos que ella dice literalmente no se derivan.
+     *
+     * @return array{body: string, bar_code: string, follow_up: string, follow_up_note: string}
+     */
+    private function derivar_cotizacion(array $resultado, WhatsappChat $chat, array $human_replies = [], string $regla = ''): array
+    {
+        $revision = CotizacionEnvioGuardHelper::revisar($resultado['body'], $human_replies, $regla);
+
+        if (! $revision['derivo']) {
+            return $resultado;
+        }
+
+        Log::channel('daily')->info('WhatsappBotAiService: se derivó una cotización de envío o total al equipo.', [
+            'chat_id' => $chat->id,
+            'frases'  => $revision['frases'],
+        ]);
+
+        $resultado['body'] = $revision['body'];
+
+        if ($resultado['follow_up'] === '') {
+            $resultado['follow_up']      = WhatsappChat::FOLLOW_UP_CONSULTA;
+            $resultado['follow_up_note'] = self::COTIZACION_NOTA;
+
+            return $resultado;
+        }
+
+        $nota = $resultado['follow_up_note'];
+        if ($nota === '') {
+            $resultado['follow_up_note'] = self::COTIZACION_NOTA;
+
+            return $resultado;
+        }
+
+        $sufijo = ' · ' . mb_strtolower(self::COTIZACION_NOTA, 'UTF-8');
+        $cupo   = self::FOLLOW_UP_NOTE_LIMIT - mb_strlen($sufijo, 'UTF-8');
+        if (mb_strlen($nota, 'UTF-8') > $cupo) {
+            $nota = rtrim(mb_substr($nota, 0, $cupo, 'UTF-8')) . '…';
+        }
+        $resultado['follow_up_note'] = $nota . $sufijo;
+
+        return $resultado;
     }
 
     /**
@@ -641,7 +1082,9 @@ RULE;
      *
      * @param string $texto Respuesta cruda del modelo, con marcadores o sin ellos.
      *
-     * @return array{body: string, bar_code: string, follow_up: string, follow_up_note: string}
+     * @return array{body: string, bar_code: string, bar_codes: array<int,string>, follow_up: string, follow_up_note: string}
+     *         `bar_code` es el código marcado más cercano al final (compatibilidad); `bar_codes` son TODOS, en
+     *         el orden en que el modelo los escribió (ticket 172: hasta 4 fotos por respuesta).
      */
     private function split_markers(string $texto): array
     {
@@ -681,8 +1124,10 @@ RULE;
 
         // La cola, de a una y en cualquier orden. `split_photo_marker()` devuelve el texto tal cual (byte por
         // byte) cuando no hay foto, y `strip_tail_marker()` también cuando no hay nada que sacar.
-        $bar_code = '';
-        for ($vuelta = 0; $vuelta < 6; $vuelta++) {
+        $bar_code  = '';
+        // Todos los códigos de `[FOTO:...]` que se sacaron, del más cercano al final al más lejano (se invierte al terminar).
+        $bar_codes = [];
+        for ($vuelta = 0; $vuelta < 10; $vuelta++) {
             $foto = $this->split_photo_marker($cuerpo);
 
             // Se mira si el cuerpo CAMBIÓ y no si hay código: un `[FOTO:   ]` con el código en blanco es una
@@ -691,6 +1136,9 @@ RULE;
                 // Si hubiera más de una foto, se queda con la última (la más cercana al final).
                 if ($bar_code === '') {
                     $bar_code = $foto['bar_code'];
+                }
+                if ($foto['bar_code'] !== '') {
+                    $bar_codes[] = $foto['bar_code'];
                 }
                 $cuerpo = $foto['body'];
                 continue;
@@ -720,6 +1168,8 @@ RULE;
         return [
             'body'           => $cuerpo,
             'bar_code'       => $bar_code,
+            // Todos los códigos marcados, en el orden en que el modelo los escribió (el bucle sacó el último primero).
+            'bar_codes'      => array_reverse($bar_codes),
             'follow_up'      => $follow_up,
             'follow_up_note' => $follow_up_note,
         ];
@@ -901,7 +1351,35 @@ RULE;
         }
 
         foreach ($oraciones as $oracion) {
-            if (preg_match(self::CONSULTA_PROMISE_PATTERN, $oracion) && ! preg_match(self::CONSULTA_CONDITIONAL_PATTERN, $oracion)) {
+            if ((preg_match(self::CONSULTA_PROMISE_PATTERN, $oracion) || preg_match(self::CONSULTA_PROMISE_EXTENDED_PATTERN, $oracion))
+                && ! preg_match(self::CONSULTA_CONDITIONAL_PATTERN, $oracion)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * J6. ¿El texto promete verificar o confirmar DESPUÉS con una forma que la red de seguridad clásica no reconocía («le confirmo», «en la
+     * brevedad»)? Sólo esas se reintentan: la promesa clásica («lo consulto y te confirmo») sigue su camino de siempre (la marca [CONSULTA]).
+     *
+     * @param string $cuerpo
+     *
+     * @return bool
+     */
+    private function promises_without_a_later(string $cuerpo): bool
+    {
+        $oraciones = preg_split('/(?<=[.!?\n])\s+/u', $cuerpo);
+
+        if ($oraciones === false) {
+            return false;
+        }
+
+        foreach ($oraciones as $oracion) {
+            if (preg_match(self::CONSULTA_PROMISE_EXTENDED_PATTERN, $oracion)
+                && ! preg_match(self::CONSULTA_PROMISE_PATTERN, $oracion)
+                && ! preg_match(self::CONSULTA_CONDITIONAL_PATTERN, $oracion)) {
                 return true;
             }
         }
@@ -1006,7 +1484,11 @@ RULE;
      */
     private function empty_response(string $motivo = ''): array
     {
-        return ['body' => '', 'bar_code' => '', 'follow_up' => '', 'follow_up_note' => '', 'motivo' => $motivo];
+        return [
+            'body' => '', 'bar_code' => '', 'bar_codes' => [], 'follow_up' => '', 'follow_up_note' => '',
+            // Aditivos de la misión del ticket 172: fotos resueltas y artículos que vio el modelo.
+            'photo_article_ids' => [], 'catalog_article_ids' => [], 'motivo' => $motivo,
+        ];
     }
 
     /**
@@ -1090,6 +1572,67 @@ RULE;
             ]);
             return '';
         }
+    }
+
+    /**
+     * ¿El mensaje lo escribió una PERSONA del negocio en este chat (y no el agente de IA ni el cliente)?
+     * Sí si es saliente y su origen es manual, del celular o importado del historial, o si es un borrador de la IA
+     * que una persona editó (`source = ia` con `sent_by_user_id`). Misión asistente-diario-20261128, P8b.
+     *
+     * @param WhatsappChatMessage $message
+     *
+     * @return bool
+     */
+    private static function is_human_reply(WhatsappChatMessage $message): bool
+    {
+        if ($message->direction !== 'out') {
+            return false;
+        }
+
+        if (in_array((string) $message->source, ['manual', 'celular', 'historial'], true)) {
+            return true;
+        }
+
+        return (string) $message->source === 'ia' && ! is_null($message->sent_by_user_id);
+    }
+
+    /**
+     * Los textos de las respuestas que escribió una persona del negocio dentro del historial del turno.
+     *
+     * @param \Illuminate\Support\Collection<int, WhatsappChatMessage> $history_messages
+     *
+     * @return array<int, string>
+     */
+    private static function human_replies_texts($history_messages): array
+    {
+        $texts = [];
+
+        foreach ($history_messages as $message) {
+            if (self::is_human_reply($message) && trim((string) $message->body) !== '') {
+                $texts[] = trim((string) $message->body);
+            }
+        }
+
+        return $texts;
+    }
+
+    /**
+     * Le antepone el rótulo de «persona del negocio» al contenido de un turno (un texto, o la lista de bloques si
+     * lleva una foto: entonces va como un bloque de texto al principio).
+     *
+     * @param string|array $content
+     *
+     * @return string|array
+     */
+    private function label_human_reply($content)
+    {
+        if (is_array($content)) {
+            array_unshift($content, ['type' => 'text', 'text' => self::HUMAN_REPLY_LABEL]);
+
+            return $content;
+        }
+
+        return self::HUMAN_REPLY_LABEL . ' ' . $content;
     }
 
     /**
@@ -1213,10 +1756,12 @@ RULE;
      * no da el prompt y hacer que las dos respuestas dejen de ser comparables.
      *
      * @param WhatsappBotConfig $config
+     * @param bool              $has_human_replies true si el historial del turno trae alguna respuesta que
+     *                                             escribió una persona del negocio: suma HUMAN_REPLIES_RULE.
      *
      * @return string
      */
-    private function build_system_prompt(WhatsappBotConfig $config): string
+    private function build_system_prompt(WhatsappBotConfig $config, bool $has_human_replies = false): string
     {
         $personality = trim((string) $config->agent_personality);
         if ($personality === '') {
@@ -1227,15 +1772,17 @@ RULE;
         // queda al cliente después de sacarlo termina prolijo, sin un corte en medio de una
         // oración. Y se aclara que no lo mencione, porque si no el modelo tiende a explicarle
         // al cliente que "te mando la foto con el código", que es ruido de implementación.
-        $photo_rule = 'Si estás recomendando UN producto puntual del catálogo de abajo, terminá tu respuesta con'
-            .' una última línea que diga exactamente [FOTO:<código de barras del producto>], sin ningún otro'
-            .' texto en esa línea.'
+        $photo_rule = 'Cada producto del catálogo de abajo trae su Ref y dice si tiene Foto cargada (Foto: sí o Foto: no).'
+            ."\n"
+            .'Si el cliente te pide la foto de uno o varios productos, o si le estás recomendando UN producto puntual'
+            .' que tiene Foto: sí, terminá tu respuesta con una línea por producto que diga exactamente'
+            .' [FOTO:<Ref del producto>], sin ningún otro texto en esa línea. Como mucho 4 líneas así por respuesta.'
             ."\n"
             .'Esa línea es una marca interna del sistema: se saca del mensaje antes de mandárselo al cliente y'
             .' sirve para adjuntarle la foto del producto. No la menciones ni la expliques en el texto.'
             ."\n"
-            .'Poné como mucho una por respuesta, y solo si estás recomendando un producto puntual: si estás'
-            .' listando varios, o no estás recomendando ninguno, no la pongas.';
+            .'Si el cliente pide la foto de un producto que dice Foto: no, decile que de ese producto no tenés una'
+            .' foto cargada, sin prometer que se la mandás. Nunca pongas [FOTO:...] de un producto con Foto: no.';
 
         $blocks = [$personality];
 
@@ -1249,7 +1796,13 @@ RULE;
         }
 
         $blocks[] = self::FIXED_RULES;
+        if ($has_human_replies) {
+            $blocks[] = self::HUMAN_REPLIES_RULE;
+        }
         $blocks[] = $photo_rule;
+        // Fotos del cliente que no llegaron adjuntas (misión asistente-diario-20261208, I6): fija y antes de las capas opcionales.
+        $blocks[] = self::CUSTOMER_PHOTO_RULE;
+        $blocks[] = self::ALTERNATIVES_RULE;
 
         // Marcas de seguimiento (misión senal-pedidos-y-consultas-del-agente): es una parte FIJA del prompt, de
         // todos los negocios, con o sin objetivo («lo consulto y te confirmo» lo dice el agente de cualquiera), y
@@ -1258,6 +1811,8 @@ RULE;
         // quede como prefijo del de después, byte por byte, y eso lo fijan `21_Horario_del_negocio_en_el_prompt_Test`
         // y `28_Objetivo_del_agente_Test`. Un bloque fijo al final los rompe a los dos.
         $blocks[] = self::FOLLOW_UP_RULE;
+        // J6: buscar antes de prometer verificar (parte fija, junto a las marcas).
+        $blocks[] = self::SEARCH_BEFORE_PROMISING_RULE;
 
         $business_name = $this->business_name($config);
         if ($business_name !== '') {
@@ -1285,7 +1840,334 @@ RULE;
             $blocks[] = $capa_objetivo;
         }
 
+        // Derivar cotizaciones de envío (misión truvari-envio-coherente v2): opcional, apagada de fábrica y AL
+        // FINAL, como las otras capas opcionales, para que el prompt de antes quede como prefijo del de después.
+        // Con una regla de envío cargada (misión asistente-diario-20261128-envio) el prompt es el de develop con el flag
+        // encendido: COTIZACION_RULE tal cual y NADA de la regla. La regla no viaja al modelo: la agrega el sistema.
+        if ($this->filters_shipping_quotes($config)) {
+            $blocks[] = self::COTIZACION_RULE;
+        }
+
+        // Con regla cargada, una línea más: ante cualquier pregunta de envío el modelo marca la consulta y el sistema
+        // le pasa la regla (`agregar_regla_de_envio`). Sin regla, el prompt es el de develop.
+        if ($this->shipping_rule_text($config) !== '') {
+            $blocks[] = self::SHIPPING_RULE_ASK_MARKER;
+        }
+
+        // Con regla de venta cargada, una línea más (la última): el modelo marca la consulta y el sistema agrega la regla.
+        // Sin regla, el prompt es idéntico al de antes.
+        if ($this->sales_rule_text($config) !== '') {
+            $blocks[] = self::SALES_RULE_ASK_MARKER;
+        }
+
+        // J5 (asistente-diario-20261209): con una regla de envío que trae importes, la regla viaja al modelo en una capa AL FINAL (después
+        // de todo lo de develop, que sigue siendo prefijo) para que diga el monto con su condición. Sin importes, nada cambia.
+        $regla_de_envio = $this->shipping_rule_text($config);
+        if ($regla_de_envio !== '' && CotizacionEnvioGuardHelper::tiene_importes($regla_de_envio)) {
+            $blocks[] = self::SHIPPING_RULE_AMOUNTS_LAYER_HEAD . "\n" . $regla_de_envio . "\n\n" . self::SHIPPING_RULE_AMOUNTS_LAYER_RULES;
+        }
+
         return implode("\n\n", $blocks);
+    }
+
+    /**
+     * Línea que se suma al prompt cuando el comercio cargó regla de venta: el modelo no responde sobre cómo se vende,
+     * marca la consulta y el sistema agrega la regla tal cual.
+     */
+    private const SALES_RULE_ASK_MARKER = 'Si el cliente pregunta cómo vendemos un producto (por unidad, por caja o bulto, cantidades mínimas o compra mínima), no le digas que sí, que no ni que lo consultás, y no escribas nada sobre eso: terminá con [CONSULTA:regla de venta] (puede ir además de otra marca) y el sistema le pasa nuestra regla de venta.';
+
+    /**
+     * Capa (J5, asistente-diario-20261209) que se suma AL FINAL del prompt cuando la regla de envío del comercio trae importes. Truvari
+     * (08/12): el cliente preguntaba «¿cuánto sale el envío?» y el modelo nunca veía la regla, así que contestaba «lo confirma el equipo».
+     * Revierte a propósito, SÓLO para lo que la regla dice literalmente, la enmienda 2 de la misión asistente-diario-20261128-envio.
+     * Ojo: no puede llevar el texto de la capa vieja (los tests 45 y 46 lo niegan).
+     */
+    private const SHIPPING_RULE_AMOUNTS_LAYER_HEAD = 'Lo que el comercio dice sobre sus envíos (literal, lo escribió el dueño):';
+
+    /** Las consignas de la capa de montos de la regla de envío (J5). */
+    private const SHIPPING_RULE_AMOUNTS_LAYER_RULES = 'Si la regla dice cuánto cuesta el envío para el caso del cliente, decilo con el monto y la condición (p. ej. "$7.000, porque el pedido no supera $80.000"; "sin cargo porque supera $80.000"): es la excepción a lo de arriba sobre no informar el costo de envío, y vale sólo para lo que la regla dice. Lo que la regla no dice (el peaje vigente, el interior, otra zona) decí que lo confirmamos y terminá con [CONSULTA:cotizar envío y total]. No sumes totales con envío.';
+
+    /** Encabezado fijo del bloque que el sistema agrega con la regla de venta. */
+    private const SALES_RULE_BLOCK_HEADER = 'Nuestra regla de venta:';
+
+    /** Cuántos mensajes salientes recientes se miran para no repetir el bloque de regla de venta. */
+    private const SALES_RULE_BLOCK_LOOKBACK = 10;
+
+    /** Marca [CONSULTA:regla de venta] con la misma tolerancia que las marcas de seguimiento (mayúsculas, letras separadas, markdown, cierre faltante). */
+    private const SALES_RULE_MARKER_PATTERN = '/\s*[*_`]*\[\s*C\s*O\s*N\s*S\s*U\s*L\s*T\s*A\s*:\s*regla\s+de\s+venta[^\[\]\n]*\]*[*_`]*/iu';
+
+    /**
+     * Línea que se suma al prompt cuando el negocio cargó una regla de envío: le pide al modelo que ante cualquier
+     * pregunta de envíos, zonas, entregas o costo termine con la marca de consulta de cotizar envío, que es lo que
+     * dispara el bloque con la regla literal (misión asistente-diario-20261128-envio, ENMIENDA 2). La regla NO viaja
+     * al modelo.
+     */
+    private const SHIPPING_RULE_ASK_MARKER = 'Si el cliente pregunta por envíos, zonas a las que llegan, entregas o su costo, aunque no pida un número, terminá con [CONSULTA:cotizar envío y total]: el sistema le pasa nuestra regla de envío.';
+
+    /**
+     * Encabezado fijo del bloque con que el sistema le pasa al cliente la regla de envío del comercio. Va en una
+     * constante para que el texto no se escriba en dos lugares (el bloque y la detección de «ya salió»).
+     */
+    private const SHIPPING_RULE_BLOCK_HEADER = 'Nuestra regla de envío:';
+
+    /**
+     * Cuántos mensajes salientes hacia atrás se mira para saber si el bloque de la regla ya salió.
+     */
+    private const SHIPPING_RULE_BLOCK_LOOKBACK = 10;
+
+    /**
+     * Con regla de envío cargada, deja la respuesta terminando en el bloque «Nuestra regla de envío:» más la regla
+     * tal cual (a lo sumo una vez). Se llama DESPUÉS del filtro de cotizaciones: el bloque no se filtra. Se agrega
+     * si (i) el modelo marcó una consulta de cotizar envío (`[CONSULTA:cotizar envío y total]`, que el servicio ya
+     * dejó en `follow_up`/`follow_up_note`) o (ii) el filtro derivó una cotización (deja la misma nota). No se agrega si el
+     * bloque ya salió en los últimos mensajes salientes del chat. Sin regla, la respuesta queda como está.
+     *
+     * @param array{body: string, bar_code: string, follow_up: string, follow_up_note: string} $resultado
+     * @param WhatsappBotConfig $config Configuración del agente.
+     * @param \Illuminate\Support\Collection<int, WhatsappChatMessage> $history Historial del turno.
+     * @param bool $modelo_marco_envio true si el texto del modelo traía `[CONSULTA:cotizar envío…]` (aunque un
+     *                                 `[PEDIDO:…]` haya ganado el seguimiento).
+     *
+     * @return array{body: string, bar_code: string, follow_up: string, follow_up_note: string}
+     */
+    private function agregar_regla_de_envio(array $resultado, WhatsappBotConfig $config, $history, bool $modelo_marco_envio = false, $chat = null): array
+    {
+        $regla = $this->shipping_rule_text($config);
+
+        if ($regla === '') {
+            return $resultado;
+        }
+
+        // (i) y (ii): el modelo marcó la consulta de cotizar envío, o el filtro derivó (deja «cotizar envío y total» en
+        // la nota, sea cual sea el seguimiento: consulta, o pedido con la nota sumada).
+        $consulta_de_envio = $modelo_marco_envio
+            || (bool) preg_match('/cotizar\s+env[ií]o/iu', (string) $resultado['follow_up_note']);
+
+        if (! $consulta_de_envio) {
+            return $resultado;
+        }
+
+        $bloque = self::SHIPPING_RULE_BLOCK_HEADER . "\n" . $regla;
+
+        // J8 (asistente-diario-20261209): la regla no se repite aunque el dueño la haya editado entre mensajes (ver el método).
+        if ($this->el_bloque_ya_salio_en_el_chat(self::SHIPPING_RULE_BLOCK_HEADER, $bloque, self::SHIPPING_RULE_BLOCK_LOOKBACK, $history, $chat)) {
+            return $resultado;
+        }
+
+        $resultado['body'] = trim($resultado['body']) === '' ? $bloque : rtrim($resultado['body']) . "\n\n" . $bloque;
+
+        return $resultado;
+    }
+
+    /**
+     * J8 (asistente-diario-20261209). ¿Ya recibió el cliente el bloque de la regla («Nuestra regla de envío:» o «Nuestra regla de venta:»)?
+     * Sí si (1) el bloque de hoy está en los últimos salientes (como siempre), o (2) en cualquier punto del chat hay un saliente con el
+     * MISMO encabezado y otro texto: una versión anterior de la regla que el dueño editó después. Truvari (chat 77): el dueño editó la regla
+     * entre mensajes, la comparación era sólo por el texto de hoy y el bloque salió cuatro veces.
+     *
+     * @param string $encabezado El encabezado fijo del bloque.
+     * @param string $bloque El bloque de HOY (encabezado y regla actual).
+     * @param int $ventana Cuántos salientes recientes se miran para el bloque idéntico.
+     * @param \Illuminate\Support\Collection<int, WhatsappChatMessage> $history Historial del turno (sirve cuando el chat no está guardado).
+     * @param WhatsappChat|null $chat El chat del turno.
+     *
+     * @return bool
+     */
+    private function el_bloque_ya_salio_en_el_chat(string $encabezado, string $bloque, int $ventana, $history, $chat = null): bool
+    {
+        // (1) El bloque de HOY (idéntico) dentro de los últimos mensajes salientes: lo de siempre (tests 46 y 49).
+        $vistos = 0;
+        for ($index = $history->count() - 1; $index >= 0 && $vistos < $ventana; $index--) {
+            $message = $history->get($index);
+
+            if ($message->direction !== 'out') {
+                continue;
+            }
+
+            $vistos++;
+            if (strpos((string) $message->body, $bloque) !== false) {
+                return true;
+            }
+        }
+
+        // (2) Una versión ANTERIOR de la regla (el encabezado con otro texto) en cualquier punto del chat: el dueño la editó y el cliente ya
+        // la recibió una vez. Sin esto el bloque salió cuatro veces en el chat 77 de Truvari.
+        if ($chat instanceof WhatsappChat && $chat->exists) {
+
+            $con_encabezado = WhatsappChatMessage::where('whatsapp_chat_id', (int) $chat->id)
+                ->where('direction', 'out')
+                ->where('body', 'like', '%' . $encabezado . '%')
+                ->pluck('body');
+
+            foreach ($con_encabezado as $cuerpo) {
+                if (strpos((string) $cuerpo, $bloque) === false) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * La regla de venta que cargó el dueño, recortada ('' si no hay).
+     *
+     * @param WhatsappBotConfig $config Configuración del agente.
+     *
+     * @return string
+     */
+    private function sales_rule_text(WhatsappBotConfig $config): string
+    {
+        return trim((string) $config->sales_rule);
+    }
+
+    /**
+     * Saca del texto del modelo la marca [CONSULTA:regla de venta] (en cualquiera de sus variantes toleradas) y avisa
+     * si estaba y si quedó otra marca [PEDIDO]/[CONSULTA] explícita. Se corre ANTES de `split_markers`: así la marca
+     * de venta no ocupa el lugar del seguimiento ni deriva.
+     *
+     * @param string $texto Texto crudo del modelo.
+     *
+     * @return array{texto: string, marco: bool, otra_marca: bool}
+     */
+    private function quitar_marca_de_venta(string $texto): array
+    {
+        // Texto sin las marcas de venta; si la expresión falla (null) se deja el texto tal cual y no se marca nada.
+        $sin_marca = preg_replace(self::SALES_RULE_MARKER_PATTERN, '', $texto);
+
+        if ($sin_marca === null) {
+            return ['texto' => $texto, 'marco' => false, 'otra_marca' => false];
+        }
+
+        // Si no sacó nada, el texto queda exactamente como vino.
+        if ($sin_marca === $texto) {
+            return ['texto' => $texto, 'marco' => false, 'otra_marca' => false];
+        }
+
+        $sin_marca = trim($sin_marca);
+
+        return [
+            'texto'      => $sin_marca,
+            'marco'      => true,
+            'otra_marca' => (bool) preg_match(self::FOLLOW_UP_MARKER_PATTERN, $sin_marca),
+        ];
+    }
+
+    /**
+     * Con regla de venta cargada y la marca del modelo, deja la respuesta terminando en «Nuestra regla de venta:» más
+     * la regla tal cual. Se agrega si el cuerpo quedó vacío (nunca silencio) o si el bloque no salió en los últimos
+     * mensajes salientes. Si el bloque se agregó y la única consulta pendiente era la red de seguridad «lo consulto y
+     * te confirmo», se descarta: el bloque ya contesta y derivar sería un aviso de más.
+     *
+     * @param array{body: string, bar_code: string, follow_up: string, follow_up_note: string} $resultado
+     * @param WhatsappBotConfig $config Configuración del agente.
+     * @param \Illuminate\Support\Collection<int, WhatsappChatMessage> $history Historial del turno.
+     * @param bool $modelo_marco_venta true si el modelo escribió [CONSULTA:regla de venta].
+     * @param bool $hubo_otra_marca true si además quedó una marca [PEDIDO]/[CONSULTA] explícita.
+     *
+     * @return array{body: string, bar_code: string, follow_up: string, follow_up_note: string}
+     */
+    private function agregar_regla_de_venta(array $resultado, WhatsappBotConfig $config, $history, bool $modelo_marco_venta, bool $hubo_otra_marca, $chat = null): array
+    {
+        $regla = $this->sales_rule_text($config);
+
+        if ($regla === '' || ! $modelo_marco_venta) {
+            return $resultado;
+        }
+
+        $bloque = self::SALES_RULE_BLOCK_HEADER . "\n" . $regla;
+
+        // J8: ¿el bloque ya salió alguna vez en este chat (con la regla de hoy o con una anterior)?
+        $ya_salio = $this->el_bloque_ya_salio_en_el_chat(self::SALES_RULE_BLOCK_HEADER, $bloque, self::SALES_RULE_BLOCK_LOOKBACK, $history, $chat);
+
+        $cuerpo_vacio = trim($resultado['body']) === '';
+
+        // Ya salió y hay texto para el cliente: no se repite.
+        if ($ya_salio && ! $cuerpo_vacio) {
+            return $resultado;
+        }
+
+        // Se evalúa sobre el texto del modelo, antes de sumarle el bloque.
+        $promesa_generica = $this->consulta_promise_is_generic((string) $resultado['body']);
+
+        $resultado['body'] = $cuerpo_vacio ? $bloque : rtrim($resultado['body']) . "\n\n" . $bloque;
+
+        // Sólo la consulta de la red de seguridad (nota vacía) y de promesa genérica se descarta; si la promesa
+        // nombra otro tema («lo del Rosé lo consulto…») se conserva: ante la duda, derivar.
+        if (! $hubo_otra_marca && $promesa_generica && $resultado['follow_up'] === 'consulta' && (string) $resultado['follow_up_note'] === '') {
+            $resultado['follow_up']      = '';
+            $resultado['follow_up_note'] = '';
+        }
+
+        return $resultado;
+    }
+
+    /**
+     * ¿La promesa «lo consulto y te confirmo» es genérica, o sea que el texto del modelo no dice nada más? Es genérica
+     * SÓLO si TODO el cuerpo (todas las oraciones, no sólo las que prometen) tiene al menos una promesa de
+     * `CONSULTA_PROMISE_PATTERN` no condicional y, tras sacar de todo el cuerpo el verbo prometido, el «y te
+     * confirmo/aviso/respondo» y unas pocas palabras vacías, no queda ninguna palabra con contenido. Cualquier otra
+     * frase («Del Rosé no tengo precio.», «Dale,», «con el encargado») la vuelve no genérica: ante la duda, derivar.
+     *
+     * @param string $cuerpo Texto del modelo, sin marcas.
+     *
+     * @return bool true sólo si hay promesa y no queda nada más con contenido; sin promesa devuelve false.
+     */
+    private function consulta_promise_is_generic(string $cuerpo): bool
+    {
+        // Verbos prometidos, tomados del mismo patrón de detección (sólo la alternativa de verbos).
+        $verbos = '(consulto|consultar(?:l[oae])?|consultamos|averiguo|averiguar(?:l[oae])?|averiguamos|verifico|verificar(?:l[oae])?|chequeo|chequear(?:l[oae])?)';
+
+        // Hace falta al menos una promesa no condicional en alguna oración.
+        $hay_promesa = false;
+        foreach ((array) preg_split('/(?<=[.!?\n])\s+/u', $cuerpo) as $oracion) {
+            if (preg_match(self::CONSULTA_PROMISE_PATTERN, $oracion) && ! preg_match(self::CONSULTA_CONDITIONAL_PATTERN, $oracion)) {
+                $hay_promesa = true;
+                break;
+            }
+        }
+
+        if (! $hay_promesa) {
+            return false;
+        }
+
+        // Palabras vacías que no cambian de qué trata la promesa.
+        $palabras_vacias = ['lo', 'la', 'eso', 'ya', 'te', 'me', 'voy', 'a', 'un', 'momento', 'entonces', 'igual', 'y', 'que', 'tambien', 'también', 'dejame', 'déjame', 'mismo'];
+
+        // Se saca de TODO el cuerpo la frase prometida: el verbo y el «y te confirmo/aviso/respondo».
+        $resto = preg_replace('/\b' . $verbos . '\b/iu', ' ', $cuerpo);
+        $resto = preg_replace('/\by\s+te\s+(confirmo|confirmamos|aviso|avisamos|respondo)\b/iu', ' ', (string) $resto);
+
+        // Palabras (letras y números) que quedan, sin las vacías.
+        preg_match_all('/[\p{L}\p{N}]+/u', mb_strtolower((string) $resto, 'UTF-8'), $palabras);
+
+        return count(array_diff($palabras[0], $palabras_vacias)) === 0;
+    }
+
+    /**
+     * La regla de envío que cargó el dueño, recortada ('' si no hay).
+     *
+     * @param WhatsappBotConfig $config Configuración del agente.
+     *
+     * @return string
+     */
+    private function shipping_rule_text(WhatsappBotConfig $config): string
+    {
+        return trim((string) $config->shipping_rule);
+    }
+
+    /**
+     * ¿Hay que correr el filtro de cotizaciones en este negocio? Sí si el dueño prendió
+     * `derivar_cotizacion_envio` o si cargó una regla de envío: con regla y flag apagado, nada más haría cumplir
+     * «únicamente con la regla» (misión asistente-diario-20261128-envio).
+     *
+     * @param WhatsappBotConfig $config Configuración del agente.
+     *
+     * @return bool
+     */
+    private function filters_shipping_quotes(WhatsappBotConfig $config): bool
+    {
+        return (bool) $config->derivar_cotizacion_envio || $this->shipping_rule_text($config) !== '';
     }
 
     /**
@@ -1352,9 +2234,22 @@ RULE;
      *                                        de acá sale `ai_vision_enabled`. Null = sin visión
      *                                        (o sea, exactamente el comportamiento previo).
      *
+     * @param array                                                    $carried_articles Productos del turno
+     *                                        anterior (ticket 172), van después de la búsqueda actual.
+     * @param array<int,string>                                        $photo_urls id => URL de los artículos
+     *                                        con foto cargada, para la marca `Foto: sí|no` de cada línea.
+     * @param string                                                   $promos_block Nota de mixes, combos y
+     *                                        promos del turno (ticket 190); vacía = sin capa (payload de siempre).
+     * @param bool                                                     $strict En modo estricto, sin artículos ni
+     *                                        arrastrados no se manda `CATALOG_EMPTY` (contradiría «no ofrezcas otro producto»).
+     * @param array                                                    $agreed_articles Productos ya ofrecidos al cliente
+     *                                        en la conversación y con stock (misión agente-cierre-referencial), con su propia sección.
+     * @param array                                                    $sold_out_articles Productos de la conversación sin stock
+     *                                        (sección aparte, marcados AGOTADO).
+     *
      * @return array<int, array{role: string, content: string|array}>
      */
-    private function build_messages_payload($history_messages, array $articles, $owner_user = null, $config = null): array
+    private function build_messages_payload($history_messages, array $articles, $owner_user = null, $config = null, array $carried_articles = [], array $photo_urls = [], string $promos_block = '', bool $strict = false, array $agreed_articles = [], array $sold_out_articles = []): array
     {
         // Con el interruptor apagado (el default) no se lee un solo archivo del disco y el
         // payload sale idéntico al de antes de esta misión: la imagen entra como el texto de su
@@ -1367,6 +2262,9 @@ RULE;
 
         $turns = [];
 
+        // Misión asistente-diario-20261205 (U5, F4): a qué mensaje del chat responde cada entrante que cita (una sola consulta).
+        $reply_lines = $this->reply_context_lines($history_messages);
+
         foreach ($history_messages as $message) {
             $body = trim((string) $message->body);
 
@@ -1378,6 +2276,12 @@ RULE;
             }
 
             if (is_null($content)) {
+                // Una foto del cliente que no viaja como imagen lleva la marca (después de su texto, si lo tiene): el
+                // `body` guardado no cambia, sólo lo que viaja al modelo.
+                if ($message->direction === 'in' && (string) $message->media_type === 'image') {
+                    $body = trim($body . ' ' . self::PHOTO_NOT_ATTACHED_MARK);
+                }
+
                 if ($body === '') {
                     continue;
                 }
@@ -1385,6 +2289,17 @@ RULE;
             }
 
             $role = $message->direction === 'in' ? 'user' : 'assistant';
+
+            // El cliente respondió a un mensaje o a una foto: el modelo tiene que saber a cuál.
+            if (isset($reply_lines[(int) $message->id])) {
+                $content = $this->prefix_turn_content($content, $reply_lines[(int) $message->id]);
+            }
+
+            // Lo que escribió una persona del negocio entra rotulado: sin eso el modelo lo leía como un turno suyo más.
+            if (self::is_human_reply($message)) {
+                $content = $this->label_human_reply($content);
+            }
+
             $last_index = count($turns) - 1;
 
             if ($last_index >= 0 && $turns[$last_index]['role'] === $role) {
@@ -1402,7 +2317,15 @@ RULE;
             array_shift($turns);
         }
 
-        $catalog_block = $this->build_catalog_block($articles, $owner_user);
+        // Bloque final del turno: catálogo de artículos (salvo estricto sin nada que mostrar) y, después,
+        // la nota de promos y combos. Se unen sólo los que no están vacíos.
+        $catalog_block = '';
+        if (! ($strict && empty($articles) && empty($carried_articles) && empty($agreed_articles) && empty($sold_out_articles))) {
+            $catalog_block = $this->build_catalog_block($articles, $owner_user, $carried_articles, $photo_urls, $agreed_articles, $sold_out_articles);
+        }
+        if ($promos_block !== '') {
+            $catalog_block = $catalog_block === '' ? $promos_block : $catalog_block . "\n\n" . $promos_block;
+        }
         $last_index = count($turns) - 1;
 
         if ($last_index >= 0 && $turns[$last_index]['role'] === 'user') {
@@ -1417,6 +2340,93 @@ RULE;
         }
 
         return $turns;
+    }
+
+    /**
+     * Las líneas «[Responde a …]» de los entrantes del historial que citan un mensaje (misión asistente-diario-20261205,
+     * U5, F4: el cliente contesta «este cuál es?» con el «Responder» de WhatsApp sobre una de las fotos).
+     *
+     * Busca de una vez, en el MISMO chat, las filas cuyo `wa_message_id` es alguno de los citados:
+     *  - una foto (la que mandó el agente): «[Responde a la foto que mandaste: <pie de la foto o "sin nombre">]»;
+     *  - un texto del agente: «[Responde a tu mensaje: "<hasta 200 caracteres>"]»;
+     *  - un mensaje del propio cliente: «[Responde a un mensaje suyo anterior: "<hasta 200 caracteres>"]»;
+     *  - un wamid que no está en el chat: «[Responde a un mensaje anterior que no está en este historial]».
+     * Un entrante sin cita no aparece en el resultado y su contenido queda exactamente como antes.
+     *
+     * @param \Illuminate\Support\Collection<int, WhatsappChatMessage> $history_messages Historial en orden cronológico.
+     *
+     * @return array<int,string> id de la fila entrante => línea que se antepone a su contenido.
+     */
+    private function reply_context_lines($history_messages): array
+    {
+        // Wamids citados por los entrantes del historial.
+        $cited_ids = [];
+
+        foreach ($history_messages as $message) {
+            if ($message->direction === 'in' && trim((string) $message->reply_to_wa_message_id) !== '') {
+                $cited_ids[] = trim((string) $message->reply_to_wa_message_id);
+            }
+        }
+
+        if (empty($cited_ids)) {
+            return [];
+        }
+
+        // Filas citadas, por wamid, buscadas en el mismo chat que el historial.
+        $first = $history_messages->first();
+        $cited_rows = [];
+
+        foreach (WhatsappChatMessage::where('whatsapp_chat_id', $first->whatsapp_chat_id)
+            ->whereIn('wa_message_id', array_values(array_unique($cited_ids)))
+            ->get(['id', 'direction', 'body', 'media_type', 'wa_message_id']) as $row) {
+            $cited_rows[(string) $row->wa_message_id] = $row;
+        }
+
+        $lines = [];
+
+        foreach ($history_messages as $message) {
+            $cited_id = $message->direction === 'in' ? trim((string) $message->reply_to_wa_message_id) : '';
+
+            if ($cited_id === '') {
+                continue;
+            }
+
+            if (! isset($cited_rows[$cited_id])) {
+                $lines[(int) $message->id] = '[Responde a un mensaje anterior que no está en este historial]';
+                continue;
+            }
+
+            $cited = $cited_rows[$cited_id];
+            $cited_body = trim((string) $cited->body);
+
+            if ((string) $cited->media_type === 'image') {
+                $lines[(int) $message->id] = $cited->direction === 'out'
+                    ? '[Responde a la foto que mandaste: ' . ($cited_body !== '' ? $cited_body : 'sin nombre') . ']'
+                    : '[Responde a una foto que él mismo mandó antes]';
+            } else {
+                $lines[(int) $message->id] = '[Responde a ' . ($cited->direction === 'out' ? 'tu mensaje' : 'un mensaje suyo anterior') . ': "' . mb_substr($cited_body, 0, 200) . '"]';
+            }
+        }
+
+        return $lines;
+    }
+
+    /**
+     * Antepone una línea de contexto al contenido de un turno, sea texto o bloques de visión.
+     *
+     * @param string|array $content Contenido del turno.
+     * @param string       $prefix  Línea que va adelante.
+     *
+     * @return string|array
+     */
+    private function prefix_turn_content($content, string $prefix)
+    {
+        if (is_string($content)) {
+            return $prefix . ' ' . $content;
+        }
+
+        // Con visión el contenido son bloques: la línea entra como un bloque de texto al principio.
+        return array_merge([['type' => 'text', 'text' => $prefix]], $this->as_content_blocks($content));
     }
 
     /**
@@ -1438,8 +2448,11 @@ RULE;
     {
         $ids = [];
 
+        // Tope efectivo: 3 como siempre, o hasta 6 si la ráfaga final sin responder trae más fotos.
+        $limit = $this->vision_image_limit($history_messages);
+
         for ($index = $history_messages->count() - 1; $index >= 0; $index--) {
-            if (count($ids) >= self::VISION_IMAGE_LIMIT) {
+            if (count($ids) >= $limit) {
                 break;
             }
 
@@ -1459,6 +2472,38 @@ RULE;
         }
 
         return $ids;
+    }
+
+    /**
+     * Cuántas imágenes pueden viajar en este turno: `VISION_IMAGE_LIMIT`, o más (hasta `VISION_IMAGE_LIMIT_BURST`) cuando el cliente
+     * mandó una ráfaga de fotos sin respuesta.
+     *
+     * La ráfaga son los mensajes entrantes seguidos desde el final del historial hasta el primer saliente (el mismo criterio que
+     * `pending_customer_messages_body`). Se cuentan las fotos con archivo de esa ráfaga; las de antes de la respuesta no suman.
+     *
+     * @param \Illuminate\Support\Collection<int, WhatsappChatMessage> $history_messages
+     *
+     * @return int
+     */
+    private function vision_image_limit($history_messages): int
+    {
+        // Fotos con archivo dentro de la ráfaga final.
+        $burst_photos = 0;
+
+        for ($index = $history_messages->count() - 1; $index >= 0; $index--) {
+            $message = $history_messages->get($index);
+
+            // El primer mensaje saliente corta la ráfaga.
+            if ($message->direction !== 'in') {
+                break;
+            }
+
+            if ((string) $message->media_type === 'image' && trim((string) $message->media_path) !== '') {
+                $burst_photos++;
+            }
+        }
+
+        return max(self::VISION_IMAGE_LIMIT, min(self::VISION_IMAGE_LIMIT_BURST, $burst_photos));
     }
 
     /**
@@ -1600,7 +2645,7 @@ RULE;
         // no el catálogo entero. La fórmula es la de CATALOG_EMPTY y FIXED_RULES ("lo consultás y le confirmás"),
         // que es la que detecta CONSULTA_PROMISE_PATTERN: va AL FINAL para no romper el comienzo que fija el test 28.
         .' Es una selección del catálogo, no el catálogo completo: si lo que pidió no está en la lista, no digas'
-        .' que no lo tienen; pedí un dato más o decile que lo consultás y le confirmás.';
+        .' que no lo tienen ni prometas verificarlo después: respondé sólo con [BUSCAR:<producto>] y el sistema te vuelve a llamar con lo que encuentre.';
 
     /**
      * Bloque de catálogo cuando la búsqueda no trajo nada.
@@ -1612,7 +2657,7 @@ RULE;
      */
     private const CATALOG_EMPTY = '[Nota interna del sistema, el cliente no la ve] La búsqueda en el catálogo no'
         .' trajo productos para esta consulta. Eso no quiere decir que el negocio no los tenga: no digas que no'
-        .' hay. Si pregunta por un producto, decile que lo consultás y le confirmás.';
+        .' hay ni prometas verificarlo después. Si pregunta por un producto, respondé sólo con [BUSCAR:<producto>] y el sistema te vuelve a llamar con lo que encuentre.';
 
     /**
      * Arma el bloque de texto del catálogo relevante (RAG) con nombre, precio y stock de
@@ -1621,21 +2666,97 @@ RULE;
      * @param array                 $articles   Artículos devueltos por `search_similar_articles`
      *                                          (stdClass).
      * @param \App\Models\User|null $owner_user Dueño del bot, para el link a su tienda online.
+     * @param array                 $carried_articles Productos del turno anterior (van bajo su propio encabezado).
+     * @param array<int,string>     $photo_urls id => URL de los artículos con foto cargada.
+     * @param array                 $agreed_articles Productos ya ofrecidos al cliente con stock (sección propia, antes de los arrastrados).
+     * @param array                 $sold_out_articles Productos de la conversación sin stock (sección propia, cada línea marcada AGOTADO).
      *
      * @return string
      */
-    private function build_catalog_block(array $articles, $owner_user = null): string
+    private function build_catalog_block(array $articles, $owner_user = null, array $carried_articles = [], array $photo_urls = [], array $agreed_articles = [], array $sold_out_articles = []): string
     {
-        if (empty($articles)) {
+        if (empty($articles) && empty($carried_articles) && empty($agreed_articles) && empty($sold_out_articles)) {
             return self::CATALOG_EMPTY;
         }
 
+        // Misión asistente-diario-20261206 (U8, G12): los artículos cuyo precio es el de la CAJA, una consulta para todo el catálogo.
+        $boxes = $this->box_presentations_for_catalog(array_merge($articles, $carried_articles, $agreed_articles, $sold_out_articles), $owner_user);
+
         $lines = [];
         foreach ($articles as $article) {
-            $lines[] = $this->format_article_line($article, $owner_user);
+            $lines[] = $this->format_article_line($article, $owner_user, $photo_urls, $boxes);
+        }
+
+        // Productos que ya se le ofrecieron al cliente (con stock), en su propia sección.
+        if (! empty($agreed_articles)) {
+            $lines[] = WhatsappTurnCatalogHelper::AGREED_HEADER;
+            foreach ($agreed_articles as $article) {
+                $lines[] = $this->format_article_line($article, $owner_user, $photo_urls, $boxes);
+            }
+        }
+
+        // Productos de la conversación sin stock: no se ofrecen ni se anotan; cada línea lleva el sufijo AGOTADO.
+        if (! empty($sold_out_articles)) {
+            $lines[] = WhatsappTurnCatalogHelper::SOLD_OUT_HEADER;
+            foreach ($sold_out_articles as $article) {
+                $lines[] = $this->format_article_line($article, $owner_user, $photo_urls, $boxes) . WhatsappTurnCatalogHelper::SOLD_OUT_SUFFIX;
+            }
+        }
+
+        // Con productos arrastrados el bloque abre igual con el encabezado normal (no con CATALOG_EMPTY).
+        if (! empty($carried_articles)) {
+            $lines[] = WhatsappTurnCatalogHelper::CARRIED_HEADER;
+            foreach ($carried_articles as $article) {
+                $lines[] = $this->format_article_line($article, $owner_user, $photo_urls, $boxes);
+            }
         }
 
         return self::CATALOG_HEADER."\n".implode("\n", $lines);
+    }
+
+    /**
+     * Qué artículos del catálogo se venden por CAJA: id => unidades de la caja (Truvari, chat 75: el agente dio como precio por
+     * unidad el de la caja, porque la línea no decía la unidad de venta).
+     *
+     * Usa la misma regla que el asistente del dueño (`ArticleHelper::presentacion_multiplica_el_precio()`: vinoteca + presentación +
+     * precio calculado). Sin el módulo Vinoteca no hace ninguna consulta. Una sola consulta por lote para todo el catálogo.
+     *
+     * @param  array                 $articles   Los artículos de todas las secciones del catálogo (stdClass o array).
+     * @param  \App\Models\User|null $owner_user Dueño del bot.
+     *
+     * @return array<int,string>  id del artículo => unidades de la caja, ya dicho («6»). Sólo los de caja de 2 o más.
+     */
+    private function box_presentations_for_catalog(array $articles, $owner_user = null): array
+    {
+        if (is_null($owner_user) || ! \App\Http\Controllers\Helpers\UserHelper::hasExtencion('vinoteca', $owner_user)) {
+            return [];
+        }
+
+        $ids = [];
+        foreach ($articles as $article) {
+            $id = (int) $this->article_field($article, 'id', 0);
+            if ($id > 0) {
+                $ids[] = $id;
+            }
+        }
+
+        if (empty($ids)) {
+            return [];
+        }
+
+        $boxes = [];
+
+        foreach (\App\Models\Article::whereIn('id', array_unique($ids))->with('provider')->get() as $row) {
+            if ((float) $row->presentacion < 2) {
+                continue;
+            }
+
+            if (\App\Http\Controllers\Helpers\ArticleHelper::presentacion_multiplica_el_precio($row, $owner_user)) {
+                $boxes[(int) $row->id] = rtrim(rtrim(number_format((float) $row->presentacion, 2, '.', ''), '0'), '.');
+            }
+        }
+
+        return $boxes;
     }
 
     /**
@@ -1645,10 +2766,12 @@ RULE;
      *
      * @param array|object          $article
      * @param \App\Models\User|null $owner_user Dueño del bot, para el link a su tienda online.
+     * @param array<int,string>     $photo_urls id => URL de los artículos con foto cargada.
+     * @param array<int,string>     $boxes      id => unidades de la caja (box_presentations_for_catalog()): esos llevan « | Precio por: caja de N» al final.
      *
      * @return string
      */
-    private function format_article_line($article, $owner_user = null): string
+    private function format_article_line($article, $owner_user = null, array $photo_urls = [], array $boxes = []): string
     {
         $name  = (string) $this->article_field($article, 'name', '');
         $price = $this->article_field($article, 'final_price', null);
@@ -1681,6 +2804,18 @@ RULE;
         $bar_code = trim((string) $this->article_field($article, 'bar_code', ''));
         if ($bar_code !== '') {
             $line .= ' | Código: '.$bar_code;
+        }
+
+        // Ticket 172: la Ref interna (`art<ID>`) es la llave con la que el modelo marca la foto (el `bar_code`
+        // es nullable y no sirve de llave) y `Foto: sí|no` le dice si hay algo que mandar. Sin id no hay Ref.
+        $article_id = (int) $this->article_field($article, 'id', 0);
+        if ($article_id > 0) {
+            $line .= ' | Foto: '.(isset($photo_urls[$article_id]) ? 'sí' : 'no').' | Ref: art'.$article_id;
+        }
+
+        // El precio es el de la caja, no el de la unidad (U8, G12). Va al FINAL: lo que viene antes no cambia.
+        if ($article_id > 0 && isset($boxes[$article_id])) {
+            $line .= ' | Precio por: caja de '.$boxes[$article_id];
         }
 
         return $line;

@@ -57,6 +57,37 @@ class WhatsappChatHelper
     const ENVIO_FALLIDO = 'fallido';
 
     /**
+     * Cuántos minutos se calla el agente automático después de que una persona del comercio contestó el chat (J7, misión
+     * asistente-diario-20261209). Vuelta atrás: subir o bajar esta constante.
+     */
+    const MINUTOS_PAUSA_POR_PERSONA = 10;
+
+    /** Las fuentes de un saliente que son UNA PERSONA del comercio: desde el sistema (`manual`) o desde el celular (`celular`). */
+    const FUENTES_DE_UNA_PERSONA = ['manual', 'celular'];
+
+    /**
+     * 🔴 J7 (asistente-diario-20261209). ¿Una persona del comercio atendió este chat hace poco? Es true si hay un mensaje saliente con
+     * fuente `manual` o `celular` creado en los últimos MINUTOS_PAUSA_POR_PERSONA minutos. Ferre Total (chat 120): el vendedor contestaba
+     * desde el celular y el cliente respondía, pero el agente contestó igual encima suyo, porque el eco del celular sólo cancelaba el job
+     * que estaba en curso y el próximo mensaje del cliente lo reagendaba. Un saliente de la IA no cuenta como persona.
+     *
+     * @param  WhatsappChat  $chat
+     * @return bool
+     */
+    public static function una_persona_atendio_hace_poco(WhatsappChat $chat)
+    {
+        return WhatsappChatMessage::where('whatsapp_chat_id', (int) $chat->id)
+            ->where('direction', 'out')
+            ->whereIn('source', self::FUENTES_DE_UNA_PERSONA)
+            // Un comprobante (PDF) mandado desde el modal de Ventas queda con source `manual` y media_type `document`: no es atender el chat.
+            ->where(function ($sin_comprobante) {
+                $sin_comprobante->where('source', '!=', 'manual')->orWhereNull('media_type')->orWhere('media_type', '!=', 'document');
+            })
+            ->where('created_at', '>=', now()->subMinutes(self::MINUTOS_PAUSA_POR_PERSONA))
+            ->exists();
+    }
+
+    /**
      * Orden de "avance" de los estados de entrega: un estado nunca retrocede
      * (ej: si ya está `leido`, un evento `delivered` tardío no lo vuelve a `entregado`).
      *
@@ -89,6 +120,12 @@ class WhatsappChatHelper
      * riesgo de que dos puntas manden el mismo mensaje, que es peor que esperar un rato.
      */
     private const STALE_SENDING_MINUTES = 5;
+
+    /**
+     * Largo máximo del epígrafe de una imagen de WhatsApp. Si el texto del agente más el pie de la primera foto lo pasan,
+     * la primera foto sale sólo con el texto (misión asistente-diario-20261205, U5).
+     */
+    private const MAX_CAPTION_LENGTH = 1024;
 
     /**
      * Busca o crea el `WhatsappChat` del teléfono entrante, guarda el mensaje `in`,
@@ -134,8 +171,9 @@ class WhatsappChatHelper
             $chat = new WhatsappChat();
             $chat->user_id = $user_id;
             $chat->phone = $phone;
-            // Nace con la respuesta automática según lo que definió el dueño para chats nuevos.
-            $chat->ai_enabled = (bool) $config->ai_enabled_default;
+            // Nace en el modo que definió el dueño para chats nuevos (modo inicial, o `ai_enabled_default` si no
+            // eligió ninguno). Sólo acá, en el alta: un chat que ya existe conserva el suyo.
+            $chat->fill(WhatsappChat::atributos_de_modo_inicial($config));
             $chat->unread_count = 0;
             // Auto-vinculación: solo si hay un único cliente del owner cuyo teléfono matchea;
             // con 0 o más de 1 coincidencia se deja sin vincular (el usuario lo hace a mano).
@@ -176,6 +214,10 @@ class WhatsappChatHelper
             ? trim((string) $payload['message']['id'])
             : null;
 
+        // Misión asistente-diario-20261205 (U5, F4): wamid del mensaje que el cliente está respondiendo con el «Responder» de
+        // WhatsApp (`message.context.id`, la forma de Meta Cloud API que Kapso reenvía). Null si no cita nada.
+        $reply_to_wa_message_id = self::extract_reply_to_wa_message_id($payload);
+
         if (is_array($media)) {
             // `media_type` va SIEMPRE, con archivo o sin él: es lo que le dice a la
             // conversación "acá llegó una foto" aunque no se haya podido bajar (D14).
@@ -204,6 +246,7 @@ class WhatsappChatHelper
             'source' => 'cliente',
             'body' => $body,
             'wa_message_id' => $wa_message_id,
+            'reply_to_wa_message_id' => $reply_to_wa_message_id,
             // Lo único que distingue en la base este mensaje de uno que el cliente escribió
             // de verdad: `direction` y `source` son idénticos a propósito (la simulación tiene
             // que recorrer el mismo camino), así que sin esta columna el registro comercial
@@ -216,6 +259,26 @@ class WhatsappChatHelper
         $stored_message = $message;
 
         return $chat;
+    }
+
+    /**
+     * El wamid del mensaje que el cliente está citando, o null (misión asistente-diario-20261205, U5, F4).
+     *
+     * Lee `message.context.id` del payload del webhook. Sólo acepta un string no vacío y lo acota a 128 caracteres (el
+     * largo de la columna): cualquier otra forma, o su ausencia, es «no cita nada».
+     *
+     * @param  array  $payload  Payload completo del webhook.
+     * @return string|null
+     */
+    public static function extract_reply_to_wa_message_id(array $payload): ?string
+    {
+        $id = isset($payload['message']['context']['id']) ? $payload['message']['context']['id'] : null;
+
+        if (! is_string($id) || trim($id) === '') {
+            return null;
+        }
+
+        return mb_substr(trim($id), 0, 128);
     }
 
     /**
@@ -328,6 +391,7 @@ class WhatsappChatHelper
         // enviada y entregada (con la etiqueta «Simulado», porque responde a un entrante simulado).
         if ($chat->is_test) {
             self::mark_ai_message_sent($message, WhatsappBotSendService::id_de_prueba());
+            self::send_extra_ai_photos($message, $chat, $config);
 
             return self::ENVIO_HECHO;
         }
@@ -339,6 +403,7 @@ class WhatsappChatHelper
             ]);
 
             self::mark_ai_message_sent($message, null);
+            self::send_extra_ai_photos($message, $chat, $config);
 
             return self::ENVIO_HECHO;
         }
@@ -357,7 +422,10 @@ class WhatsappChatHelper
                 // simulación, y abajo el manejo del null— vale igual mande texto o mande foto, y
                 // duplicarlo en dos ramas es exactamente cómo se llega a que el cliente reciba
                 // el mismo mensaje dos veces. Lo único que cambia es con qué se manda.
-                $wa_message_id = (new WhatsappBotSendService())->send_image($chat->phone, ['link' => $message->media_url], (string) $message->body, $config);
+                //
+                // Misión asistente-diario-20261205 (U5, F4): con 2 a 4 fotos, el epígrafe de la primera es el texto y debajo
+                // el pie de ESA foto («NOMBRE — $ precio»); con una sola, el texto entero, como siempre.
+                $wa_message_id = (new WhatsappBotSendService())->send_image($chat->phone, ['link' => $message->media_url], self::first_photo_caption($message, $chat), $config);
             } else {
                 $wa_message_id = (new WhatsappBotSendService())->send_text($chat->phone, (string) $message->body, $config);
             }
@@ -383,6 +451,9 @@ class WhatsappChatHelper
 
         self::mark_ai_message_sent($message, $wa_message_id);
 
+        // Las fotos 2 a 4 de la respuesta (ticket 172) salen DESPUÉS de que la principal quedó enviada.
+        self::send_extra_ai_photos($message, $chat, $config);
+
         // «El local» del admin (misión el-local-fase-2, 3/11/2026): el agente del negocio contestó. Va acá, en el embudo
         // único de la respuesta del agente, y solo si salió de verdad: ni la simulación de arriba ni el modo demostración
         // le contestaron a nadie. Sin teléfono ni texto: el panel solo necesita saber que pasó.
@@ -394,6 +465,124 @@ class WhatsappChatHelper
         }
 
         return self::ENVIO_HECHO;
+    }
+
+    /**
+     * Manda las fotos 2 a 4 de una respuesta del agente (ticket 172: «pasame la foto de las cajas»).
+     *
+     * La respuesta principal ya salió con la primera foto y el texto como epígrafe; las demás viajan en
+     * `ai_extra_media_urls` y salen acá, en orden, cada una como imagen suelta sin texto y como fila
+     * saliente propia (`source = 'ia'`, ya enviada) para que la conversación las muestre. Se llama UNA sola
+     * vez por mensaje porque cuelga de `send_pending_ai_message()`, después de ganar el claim: no hay doble
+     * envío. En el chat de prueba y en simulación no se llama a Kapso. Si Kapso rechaza una foto la fila
+     * queda con `delivery_status = 'fallido'` y su `send_error`; no se reintenta (el texto ya salió).
+     *
+     * @param  WhatsappChatMessage  $message  Respuesta principal, ya marcada como enviada.
+     * @param  WhatsappChat  $chat  Chat al que se le responde.
+     * @param  WhatsappBotConfig  $config  Configuración del bot del dueño.
+     * @return void
+     */
+    private static function send_extra_ai_photos(WhatsappChatMessage $message, WhatsappChat $chat, WhatsappBotConfig $config)
+    {
+        // Sólo las URLs con valor: una lista vacía o nula (el 100% de las respuestas de antes) no hace nada.
+        $urls = array_values(array_filter((array) $message->ai_extra_media_urls, function ($url) {
+            return trim((string) $url) !== '';
+        }));
+
+        // Misión asistente-diario-20261205 (U5, F4): el pie de cada foto («NOMBRE — $ precio»). Sin pie resoluble, ''.
+        $captions = self::photo_captions_of($message, $chat);
+
+        foreach ($urls as $url) {
+            // Pie de esta foto: va como epígrafe y se guarda como cuerpo de su fila (así entra al historial del agente).
+            $photo_caption = isset($captions[$url]) ? $captions[$url] : '';
+
+            try {
+                // Prueba y simulación (sin demostración) no salen a Kapso; el id ficticio las deja enviadas.
+                if ($chat->is_test || ($chat->last_inbound_simulated && ! $config->esta_en_modo_demostracion())) {
+                    $wa_message_id = $chat->is_test ? WhatsappBotSendService::id_de_prueba() : null;
+                    $error         = null;
+                } else {
+                    $wa_message_id = (new WhatsappBotSendService())->send_image($chat->phone, ['link' => $url], $photo_caption, $config);
+                    $error         = is_null($wa_message_id) ? 'WhatsApp rechazó el envío de la foto.' : null;
+                }
+            } catch (\Throwable $exception) {
+                $wa_message_id = null;
+                $error         = 'No se pudo enviar la foto por WhatsApp: '.$exception->getMessage();
+            }
+
+            // Fila saliente de la foto: enviada si Kapso la aceptó (o si no hacía falta mandarla); con el
+            // error a la vista si no. `ai_status` queda 'enviado' en ambos casos: no hay borrador que confirmar.
+            $photo_message = self::store_outbound_message($chat, $photo_caption, $wa_message_id, 'ia', null, null, 'image', $url, 'enviado', is_null($error) ? [] : [
+                'delivery_status' => 'fallido',
+                'send_error'      => $error,
+            ]);
+
+            if (is_null($error) && is_null($wa_message_id)) {
+                // Simulación sin id: igual que la principal, queda enviada sin `wa_message_id`.
+                $photo_message->delivery_status = 'entregado';
+                $photo_message->save();
+            }
+        }
+    }
+
+    /**
+     * Los pies de las fotos de una respuesta del agente que sale con 2 a 4 fotos (misión asistente-diario-20261205, U5, F4).
+     *
+     * Se derivan de `ai_catalog_article_ids` (los artículos que el modelo vio en el turno) y de la URL de cada foto, así que
+     * no hace falta guardarlos en ninguna columna. Con una sola foto, sin fotos extra o ante cualquier falla devuelve [] y
+     * todo sale como antes: el pie es un agregado, nunca algo que pueda trabar el envío.
+     *
+     * @param  WhatsappChatMessage  $message  Respuesta principal del agente.
+     * @param  WhatsappChat  $chat  Chat al que se le responde (de ahí sale el dueño del catálogo).
+     * @return array<string,string>  URL de la foto => pie «NOMBRE — $ precio».
+     */
+    private static function photo_captions_of(WhatsappChatMessage $message, WhatsappChat $chat): array
+    {
+        // Sólo cuando hay fotos extra: con una sola foto el epígrafe es el texto entero y nada cambia.
+        $extra_urls = array_values(array_filter((array) $message->ai_extra_media_urls, function ($url) {
+            return trim((string) $url) !== '';
+        }));
+
+        if (empty($extra_urls) || empty($message->ai_catalog_article_ids)) {
+            return [];
+        }
+
+        try {
+            return WhatsappTurnCatalogHelper::photo_captions_by_url((array) $message->ai_catalog_article_ids, (int) $chat->user_id);
+        } catch (\Throwable $exception) {
+            Log::channel('daily')->warning('WhatsappChatHelper: no se pudieron armar los pies de las fotos, salen sin pie.', [
+                'message_id' => $message->id,
+                'error'      => $exception->getMessage(),
+            ]);
+
+            return [];
+        }
+    }
+
+    /**
+     * El epígrafe de la PRIMERA foto de una respuesta del agente (misión asistente-diario-20261205, U5, F4).
+     *
+     * Con 2 a 4 fotos es el texto del agente y, debajo, el pie de esa foto; si juntos pasan el límite de 1024 caracteres del
+     * epígrafe de WhatsApp, queda sólo el texto (como antes de la misión). Con una sola foto, o si la foto no tiene pie
+     * resoluble, es el texto entero sin cambios.
+     *
+     * @param  WhatsappChatMessage  $message  Respuesta principal del agente (con `media_url` de la primera foto).
+     * @param  WhatsappChat  $chat  Chat al que se le responde.
+     * @return string
+     */
+    private static function first_photo_caption(WhatsappChatMessage $message, WhatsappChat $chat): string
+    {
+        $text = (string) $message->body;
+
+        $captions = self::photo_captions_of($message, $chat);
+
+        if (! isset($captions[(string) $message->media_url])) {
+            return $text;
+        }
+
+        $with_caption = $text === '' ? $captions[(string) $message->media_url] : $text . "\n\n" . $captions[(string) $message->media_url];
+
+        return mb_strlen($with_caption) <= self::MAX_CAPTION_LENGTH ? $with_caption : $text;
     }
 
     /**
@@ -1152,6 +1341,16 @@ class WhatsappChatHelper
         if (! is_null($sent_by_user_id) && in_array($source, ['manual', 'plantilla'], true) && trim((string) $wa_message_id) !== '') {
             $chat->clear_follow_up();
         }
+
+        // 🔴 CUALQUIER SALIENTE GUARDADO TERMINA EL TURNO DEL AGENTE (misión whatsapp-progreso-modo-inicial): el
+        // borrador que arma el agente, un envío manual, un medio, una plantilla, el comprobante, el recordatorio o la
+        // sugerencia. Es coherente con lo que ya hace el job, que se abstiene cuando el último mensaje es saliente o
+        // hay un borrador. Se limpia ANTES del `save()` y del broadcast para que el mismo evento que trae el mensaje
+        // ya lleve `ai_progress = null` y la viñeta no parpadee entre «Armando la respuesta…» y el mensaje.
+        //
+        // La limpieza compara el token del chat en el mismo UPDATE: si ya entró un entrante más nuevo, su espera no se
+        // toca.
+        $chat->limpiar_progreso_ia((int) $chat->ai_schedule_token);
 
         $chat->last_message_at = now();
         $chat->save();

@@ -117,15 +117,34 @@ class Extenciones_description_y_desuso_Test extends TestCase
      * (96 en total) y pasan a en desuso las seis extensiones de IA que reemplaza (`asistente_ia`,
      * `escaneo_factura_compra`, `sugerencias_inteligentes`, `sugerencias_compras`, y las dos que ya estaban
      * en el padrón: `whatsapp` y `whatsapp_ia`): 12 + 6 = 18.
+     * Se agrega `compatibilidad_vehiculos` como extensión vigente, con 97 entradas en total.
+     *
+     * Cambio de contrato (misión lotes-formulas-remitos, 3/12/2026): el padrón suma
+     * `lotes_vencimientos` como extensión vigente (98 en total, las 18 en desuso no cambian). El nombre
+     * del método conserva el "97" para no mover el id del test en los informes de la línea base.
+     *
+     * Cambio de contrato (misión contabilidad-nucleo, 3/12/2026): el padrón suma `contabilidad` como
+     * extensión vigente.
+     * Cambio de contrato (misión formulas-produccion-lotes, a2a): el padrón suma `formulas_produccion`
+     * (100 en total entre las dos, las 18 en desuso no cambian).
+     * Cambio de contrato (mision remitos-entregas, a3a): el padron suma `remitos_entregas` (101 en total, las 18 en
+     * desuso no cambian).
+     * Cambio de contrato (mision fce-mipyme): el padron suma `fce_mipyme` (102 en total, las 18 en desuso no cambian).
+     * Cambio de contrato (mision bienes-de-uso, d2): el padron suma `bienes_de_uso` (104 en total; las misiones paralelas centros-de-costo y
+     * api-datos-tableros suman la suya: quien mergee despues ajusta el numero).
+     * Cambio de contrato (mision aviso-precio-compras, f1): el padron suma `aviso_precio_compras` (103 en total, las 18 en
+     * desuso no cambian).
+     * Cambio de contrato (mision centros-de-costo, d1): el padron suma `centros_de_costo` (104 en total, las 18 en desuso
+     * no cambian).
      *
      * @test
      * @return void
      */
-    public function el_padron_tiene_las_96_extensiones_y_las_18_en_desuso_las_12_anteriores_mas_las_6_que_reemplaza_agentes_ia()
+    public function el_padron_tiene_las_97_extensiones_y_las_18_en_desuso_las_12_anteriores_mas_las_6_que_reemplaza_agentes_ia()
     {
         $padron = ExtencionEmpresaDescriptionSeeder::padron();
 
-        $this->assertCount(96, $padron, 'El padrón no tiene las 91 de la misión 53 más agentes_ia y las 4 de IA que faltaban.');
+        $this->assertCount(108, $padron, 'El padrón suma formulas_produccion, contabilidad, remitos_entregas, fce_mipyme, aviso_precio_compras y bienes_de_uso y centros_de_costo e importaciones y multiempresa a las 98 extensiones anteriores.');
 
         $slugs = [];
         $en_desuso = 0;
@@ -141,7 +160,8 @@ class Extenciones_description_y_desuso_Test extends TestCase
             }
         }
 
-        $this->assertCount(96, array_unique($slugs), 'Hay slugs repetidos en el padrón.');
+        $this->assertContains('compatibilidad_vehiculos', $slugs);
+        $this->assertCount(108, array_unique($slugs), 'Hay slugs repetidos en el padrón.');
         $this->assertEquals(18, $en_desuso, 'Las marcadas en desuso no son 18: las 12 anteriores (11 de la misión 53 más article_price_range) más las 6 que reemplaza agentes_ia.');
     }
 

@@ -480,6 +480,24 @@ class ColumnFiltersHelper
                         }
                         // Log::info('Filtrando por text '.$filter['text']);
                     } else if ($filter['type'] == 'search'
+                        && isset($filter['uno_de'])
+                        && is_array($filter['uno_de'])
+                        && count($filter['uno_de'])) {
+
+                        // «Uno de»: la relación vale cualquiera de los ids (misión asistente-diario-20261207, H5). Sólo lo manda el
+                        // asistente (varias marcas en una masiva); la pantalla nunca manda `uno_de`. Los ids se castean a int.
+                        $ids_de_uno_de = array_map('intval', array_values($filter['uno_de']));
+
+                        $models = $models->whereIn($columna, $ids_de_uno_de);
+
+                        $used_filters[] = [
+                            'key'       => $filter['key'],
+                            'operator'  => 'uno_de',
+                            'value'     => $ids_de_uno_de,
+                            'type'      => $filter['type'],
+                        ];
+
+                    } else if ($filter['type'] == 'search'
                         && isset($filter['igual_que'])
                         && $filter['igual_que'] != 0
                         && $filter['igual_que'] != '') {

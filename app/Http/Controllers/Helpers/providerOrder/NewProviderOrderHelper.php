@@ -607,6 +607,10 @@ class NewProviderOrderHelper {
         }
 
         foreach ($this->provider_order->articles as $article) {
+            // Misión aviso-precio-compras: un renglón con "Actualizar costo" apagado no toca el artículo.
+            if (!$this->row_updates_prices($article->pivot)) {
+                continue;
+            }
 
             $articulo = Article::find($article->id);
 
@@ -673,6 +677,10 @@ class NewProviderOrderHelper {
         $article_ids = [];
 
         foreach ($this->provider_order->articles as $article) {
+            // Misión aviso-precio-compras: un renglón con "Actualizar costo" apagado no toca el artículo.
+            if (!$this->row_updates_prices($article->pivot)) {
+                continue;
+            }
             $article_ids[] = (int) $article->id;
         }
 
@@ -682,6 +690,10 @@ class NewProviderOrderHelper {
         $existen = array_flip($existentes);
 
         foreach ($this->provider_order->articles as $article) {
+            // Misión aviso-precio-compras: un renglón con "Actualizar costo" apagado no toca el artículo.
+            if (!$this->row_updates_prices($article->pivot)) {
+                continue;
+            }
 
             if (isset($existen[(int) $article->id])) {
                 $this->recalcular_precio($article);
@@ -912,6 +924,10 @@ class NewProviderOrderHelper {
          * artículo (recalcular_precio()), después de guardar todos sus recargos.
          */
         foreach ($this->provider_order->articles as $article) {
+            // Misión aviso-precio-compras: un renglón con "Actualizar costo" apagado no toca el artículo.
+            if (!$this->row_updates_prices($article->pivot)) {
+                continue;
+            }
 
             // Subtotal de este ítem, calculado con la misma lógica que usa set_totales()
             // para sumar total_articulos (get_total_article), así el prorrateo es
@@ -1062,6 +1078,10 @@ class NewProviderOrderHelper {
         $candidatos = [];
 
         foreach ($this->provider_order->articles as $article) {
+            // Misión aviso-precio-compras: un renglón con "Actualizar costo" apagado no toca el artículo.
+            if (!$this->row_updates_prices($article->pivot)) {
+                continue;
+            }
 
             $res            = $this->get_total_article($article);
             $subtotal_item  = (float)$res['sub_total_article'];
@@ -1506,7 +1526,7 @@ class NewProviderOrderHelper {
             Log::info('Sumando '.$sub_total_article.' de '.$article->name);
             Log::info('Descuentos de articulo '.$article_descuento);
 
-            $des[] = Numbers::price($sub_total_article, true).' x '.$article->pivot->amount.' u. de '.$article->name;
+            $des[] = Numbers::price($sub_total_article, true).' x '.Numbers::cantidad($article->pivot->amount).' u. de '.$article->name;
         }
 
         if ($total_articulos > 0) {
@@ -2156,6 +2176,9 @@ class NewProviderOrderHelper {
                 'cost_in_dollars',
                 'amount_pedida',
                 'update_provider',
+                // Lotes y vencimientos (extension lotes_vencimientos): lote y vencimiento del renglon.
+                'lot_code',
+                'lot_expiration_date',
             ];
 
             foreach ($pivotKeys as $pivotKey) {
@@ -2165,6 +2188,12 @@ class NewProviderOrderHelper {
                 // edición): siempre se graba como NULL explícito, nunca como 0 ni se deja el valor viejo
                 // sin tocar. Ver bug 20/7/2026, refactor_empresa/compras.md.
                 if ($pivotKey == 'received' && $value === '') {
+                    $pivotData[$pivotKey] = null;
+                    continue;
+                }
+
+                // Lote / vencimiento vacios: se graban como NULL (una fecha '' rompe la columna date).
+                if (($pivotKey == 'lot_code' || $pivotKey == 'lot_expiration_date') && $value === '') {
                     $pivotData[$pivotKey] = null;
                     continue;
                 }
@@ -2179,6 +2208,13 @@ class NewProviderOrderHelper {
                 $pivotData['update_provider'] = filter_var($pivotData['update_provider'] ?? false, FILTER_VALIDATE_BOOLEAN);
             }
 
+            // Misión aviso-precio-compras: decisión por renglón "Actualizar costo". Se graba SOLO si el renglón
+            // trae la marca explícita (como update_provider): las filas viejas y los importadores siguen igual.
+            if (filter_var(GeneralHelper::getPivotValue($new_article, 'update_cost_explicit'), FILTER_VALIDATE_BOOLEAN)) {
+                $pivotData['update_cost_explicit'] = true;
+                $pivotData['update_cost'] = filter_var(GeneralHelper::getPivotValue($new_article, 'update_cost') ?? false, FILTER_VALIDATE_BOOLEAN);
+            }
+
             $syncData[$new_article['id']] = $pivotData;
         }
 
@@ -2186,15 +2222,27 @@ class NewProviderOrderHelper {
         if ($syncData) {
             // Una edición anterior a esta función puede devolver el flag viejo u omitir ambos.
             // En ese caso prevalece la decisión explícita que ya quedó grabada para la fila.
+            // Misión aviso-precio-compras: la MISMA consulta trae también la decisión "Actualizar costo"
+            // (ninguna consulta nueva en el guardado).
             $decisiones = $articles->newPivotQuery()
                 ->whereIn('article_id', array_keys($syncData))
-                ->where('update_provider_explicit', true)
-                ->pluck('update_provider', 'article_id');
+                ->where(function ($consulta) {
+                    $consulta->where('update_provider_explicit', true)
+                        ->orWhere('update_cost_explicit', true);
+                })
+                ->get(['article_id', 'update_provider', 'update_provider_explicit', 'update_cost', 'update_cost_explicit']);
 
-            foreach ($decisiones as $article_id => $actualizar) {
-                if (empty($syncData[$article_id]['update_provider_explicit'])) {
+            foreach ($decisiones as $decision) {
+                $article_id = $decision->article_id;
+
+                if ($decision->update_provider_explicit && empty($syncData[$article_id]['update_provider_explicit'])) {
                     $syncData[$article_id]['update_provider_explicit'] = true;
-                    $syncData[$article_id]['update_provider'] = (bool) $actualizar;
+                    $syncData[$article_id]['update_provider'] = (bool) $decision->update_provider;
+                }
+
+                if ($decision->update_cost_explicit && empty($syncData[$article_id]['update_cost_explicit'])) {
+                    $syncData[$article_id]['update_cost_explicit'] = true;
+                    $syncData[$article_id]['update_cost'] = (bool) $decision->update_cost;
                 }
             }
         }
@@ -2207,6 +2255,10 @@ class NewProviderOrderHelper {
 
         foreach ($this->new_articles as $new_article) {
             $datos_guardados = $syncData[$new_article['id']];
+            if (!empty($datos_guardados['update_cost_explicit'])) {
+                $new_article['pivot']['update_cost_explicit'] = true;
+                $new_article['pivot']['update_cost'] = $datos_guardados['update_cost'];
+            }
             if (!empty($datos_guardados['update_provider_explicit'])) {
                 // El pivot representa una sola fila por artículo, igual que la decisión.
                 $new_article['pivot']['update_provider_explicit'] = true;
@@ -2233,7 +2285,9 @@ class NewProviderOrderHelper {
                 && !empty($this->provider_order->provider_id)
                 && (int) $article->provider_id !== (int) $this->provider_order->provider_id;
             
-            if ($this->provider_order->update_prices) {
+            // Misión aviso-precio-compras: un renglón con la decisión explícita "no actualizar el costo" no
+            // cambia el costo ni el precio del artículo, aunque la compra actualice precios.
+            if ($this->provider_order->update_prices && $this->row_updates_prices($new_article['pivot'])) {
 
                 Log::info('update_prices');
 
@@ -2253,6 +2307,7 @@ class NewProviderOrderHelper {
                 // ¿El costo de esta compra se usó para actualizar el costo del artículo? Sólo con
                 // "actualizar precios" y si el costo realmente cambió.
                 $costo_usado = $this->provider_order->update_prices
+                    && $this->row_updates_prices($new_article['pivot'])
                     && abs((float) $article->cost - (float) $costo_antes) > 0.000001;
 
                 $this->catalogar_costo_proveedor($article, $new_article, [
@@ -2278,6 +2333,32 @@ class NewProviderOrderHelper {
 
             $article->save();
         }
+    }
+
+    /**
+     * Misión aviso-precio-compras: ¿este renglón actualiza el costo y el precio del artículo cuando la compra
+     * tiene "Actualizar precios"? Sólo NO lo hace si la persona decidió explícitamente no actualizarlo
+     * (`update_cost_explicit` = 1 y `update_cost` = 0). Cualquier otro caso (filas viejas, importadores,
+     * renglones sin decisión) actualiza como siempre.
+     *
+     * @param array|object|null $pivot Pivot del renglón (arreglo del request o pivot de Eloquent).
+     * @return bool
+     */
+    function row_updates_prices($pivot)
+    {
+        if (is_null($pivot)) {
+            return true;
+        }
+
+        $explicita = is_array($pivot)
+            ? ($pivot['update_cost_explicit'] ?? 0)
+            : ($pivot->update_cost_explicit ?? 0);
+
+        $actualizar = is_array($pivot)
+            ? ($pivot['update_cost'] ?? 0)
+            : ($pivot->update_cost ?? 0);
+
+        return !(filter_var($explicita, FILTER_VALIDATE_BOOLEAN) && !filter_var($actualizar, FILTER_VALIDATE_BOOLEAN));
     }
 
     /**
@@ -2371,7 +2452,10 @@ class NewProviderOrderHelper {
             $pivot_data['provider_code'] = $new_article['provider_code'];
         }
 
+        // withTrashed: el vínculo puede existir con un proveedor borrado (SoftDeletes);
+        // si no se lo ve, el attach() choca con el índice único uniq_article_provider.
         $existe_relacion = $article->providers()
+                                    ->withTrashed()
                                     ->where('provider_id', $provider_id)
                                     ->exists();
 
@@ -2500,7 +2584,8 @@ class NewProviderOrderHelper {
             if (isset($this->ultimos_articulos_recividos[$article->id])) {
                 $se_esta_actualizando = true;
                 Log::info('antes habia '.$this->ultimos_articulos_recividos[$article->id]);
-                $amount -= $this->ultimos_articulos_recividos[$article->id];
+                // El delta se redondea a 2 decimales (como la columna) para no generar movimientos de ruido de float.
+                $amount = round((float) $amount - (float) $this->ultimos_articulos_recividos[$article->id], 2);
                 Log::info('amount quedo en: '.$amount);
             }
 
@@ -2531,6 +2616,23 @@ class NewProviderOrderHelper {
                 $data['provider_id'] = $this->provider_order->provider_id;
 
                 $data['provider_order_id'] = $this->provider_order->id;
+
+                // Lote del renglon: solo un ingreso lo crea o lo suma; las salidas (edicion a menos)
+                // las reparte el motor desde los lotes de esta compra. Un articulo sin lotes lo ignora.
+                $lot_code = isset($new_article['pivot']['lot_code']) ? trim((string) $new_article['pivot']['lot_code']) : '';
+
+                if ($lot_code !== '' && $amount > 0) {
+
+                    $data['lots'] = [[
+                        'code'              => $lot_code,
+                        'expiration_date'   => !empty($new_article['pivot']['lot_expiration_date']) ? $new_article['pivot']['lot_expiration_date'] : null,
+                        // En unidades de stock: un articulo que se compra por bulto multiplica.
+                        'amount'            => $amount * (!is_null($article->unidades_individuales) ? $article->unidades_individuales : 1),
+                        'provider_id'       => $this->provider_order->provider_id,
+                        'provider_order_id' => $this->provider_order->id,
+                        'cost'              => $this->costo_neto_de_renglon($new_article),
+                    ]];
+                }
 
                 if ($se_esta_actualizando) {
 
@@ -2565,6 +2667,30 @@ class NewProviderOrderHelper {
         }
 
         return $article;
+    }
+
+    /**
+     * Costo unitario neto del renglon de compra (costo menos descuento) para guardarlo en el lote.
+     * null si el renglon no trae costo.
+     *
+     * @param array $new_article  Renglon del payload de la compra.
+     * @return float|null
+     */
+    function costo_neto_de_renglon($new_article) {
+
+        $costo = isset($new_article['pivot']['cost']) && is_numeric($new_article['pivot']['cost'])
+            ? (float) $new_article['pivot']['cost']
+            : null;
+
+        if (is_null($costo)) {
+            return null;
+        }
+
+        $descuento = isset($new_article['pivot']['discount']) && is_numeric($new_article['pivot']['discount'])
+            ? (float) $new_article['pivot']['discount']
+            : 0;
+
+        return $descuento > 0 ? $costo * (1 - $descuento / 100) : $costo;
     }
 
     function update_iva($article, $new_article) {

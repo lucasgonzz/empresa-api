@@ -180,9 +180,12 @@ class HitosDePruebaTest extends EmpresaTestCase
 
     /**
      * Eran once tipos hasta la misión prueba-e2e-campana-imperio (11/11/2026), que sumó a propósito
-     * `prueba.venta_cc` y `prueba.articulo_actualizado`: por eso ahora son trece.
+     * `prueba.venta_cc` y `prueba.articulo_actualizado`: por eso eran trece.
+     *
+     * Superado por seguimiento-implementacion-contextual (1/12/2026): suma `prueba.agente_trabajo` y ahora son
+     * catorce.
      */
-    public function test_el_estado_para_el_admin_trae_los_trece_tipos_con_su_primer_momento()
+    public function test_el_estado_para_el_admin_trae_los_catorce_tipos_con_su_primer_momento()
     {
         $this->prender_la_prueba();
 
@@ -190,7 +193,8 @@ class HitosDePruebaTest extends EmpresaTestCase
 
         $estado = PruebaHelper::estado_para_admin($this->dueno->id);
 
-        $this->assertCount(13, $estado['hitos']);
+        $this->assertCount(14, $estado['hitos']);
+        $this->assertArrayHasKey('prueba.agente_trabajo', $estado['hitos']);
         $this->assertArrayHasKey('prueba.venta_cc', $estado['hitos']);
         $this->assertArrayHasKey('prueba.articulo_actualizado', $estado['hitos']);
         $this->assertNull($estado['hitos']['prueba.venta_cc']);

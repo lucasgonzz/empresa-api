@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Helpers\article;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Helpers\CatalogoPorListaHelper;
 use App\Http\Controllers\Helpers\PriceTypeHelper;
+use App\Http\Controllers\Helpers\import\article\motor\PreciosEnLote;
 use App\Http\Controllers\Helpers\UserHelper;
 use App\Models\PriceType;
 use Carbon\Carbon;
@@ -21,7 +22,15 @@ class ArticlePriceTypeHelper {
 
     static function attach_price_types_sin_historial($article, $price_types) {
 
-        // if (UserHelper::hasExtencion('ventas_en_dolares')) return;
+        if (!$price_types) {
+            return;
+        }
+
+        // La ficha sólo puede aplicar sus preferencias a listas del mismo negocio.
+        $owner_lists = PriceType::where('user_id', $article->user_id)
+            ->whereIn('id', collect($price_types)->pluck('id')->filter()->all())
+            ->get()
+            ->keyBy('id');
 
         /*
          * La lista «Precio final» (misión prueba-listas-siempre, 3/11/2026): su pivote es un espejo
@@ -32,14 +41,17 @@ class ArticlePriceTypeHelper {
         $lista_precio_final = PriceTypeHelper::lista_precio_final((int) $article->user_id);
 
         foreach ($price_types as $price_type) {
+            $price_type_model = $owner_lists->get($price_type['id'] ?? null);
 
-            if (!is_null($lista_precio_final) && (int) $price_type['id'] === (int) $lista_precio_final->id) {
+            if (is_null($price_type_model)) {
+                continue;
+            }
+
+            if (!is_null($lista_precio_final) && (int) $price_type_model->id === (int) $lista_precio_final->id) {
                 Self::write_through_precio_final($article, $price_type);
             }
 
-            $article->price_types()->syncWithoutDetaching($price_type['id']);
-
-            $price_type_model = null;
+            $article->price_types()->syncWithoutDetaching($price_type_model->id);
 
             $final_price = null;
 
@@ -47,9 +59,6 @@ class ArticlePriceTypeHelper {
 
                 $percentage = $price_type['pivot']['percentage'];
             } else {
-
-                $price_type_model = Self::get_price_type($price_type['id']);
-
                 $percentage = $price_type_model->percentage;
             }
 
@@ -88,8 +97,55 @@ class ArticlePriceTypeHelper {
                 $columnas_del_pivot['visible_en_tienda'] = $visible_en_tienda;
             }
 
-            $article->price_types()->updateExistingPivot($price_type['id'], $columnas_del_pivot);
+            // Ausente o nulo significa que una ficha anterior no cambió la preferencia.
+            $use_provider_margin = CatalogoPorListaHelper::sanear_booleano($price_type['pivot']['use_provider_margin'] ?? null);
+            if (!is_null($use_provider_margin)) {
+                $columnas_del_pivot['use_provider_margin'] = $use_provider_margin;
+            }
+
+            $article->price_types()->updateExistingPivot($price_type_model->id, $columnas_del_pivot);
         }
+
+        // El motor de precios puede recibir este mismo modelo con la relación cargada.
+        $article->unsetRelation('price_types');
+    }
+
+    /**
+     * Lee la preferencia de una lista. NULL conserva el cálculo anterior.
+     *
+     * @param \App\Models\Article $article
+     * @param int $price_type_id
+     * @return int|null
+     */
+    public static function provider_margin_preference($article, $price_type_id)
+    {
+        $relation = PreciosEnLote::esta_activo()
+            ? PreciosEnLote::pivot_actual($article, $price_type_id)
+            : $article->price_types->firstWhere('id', $price_type_id);
+
+        return is_null($relation) ? null
+            : CatalogoPorListaHelper::sanear_booleano($relation->pivot->use_provider_margin);
+    }
+
+    /**
+     * Obtiene el margen vigente. La lista del proveedor tiene prioridad si sigue asignada al
+     * proveedor del artículo. Un porcentaje de cero es válido.
+     *
+     * @param \App\Models\Article $article
+     * @return float|null
+     */
+    public static function provider_margin_percentage($article)
+    {
+        $provider_list = $article->provider_price_list;
+
+        if ($provider_list && (int) $provider_list->provider_id === (int) $article->provider_id
+            && is_numeric($provider_list->percentage)) {
+            return (float) $provider_list->percentage;
+        }
+
+        $percentage = $article->provider->percentage_gain ?? null;
+
+        return is_numeric($percentage) ? (float) $percentage : null;
     }
 
     /**
@@ -148,7 +204,12 @@ class ArticlePriceTypeHelper {
 
         $manual = is_null($setear) ? (bool) $setear_guardado : $setear;
 
-        if (!$manual && array_key_exists('percentage', $pivot) && $distinto($percentage, $percentage_guardado)) {
+        $preference = CatalogoPorListaHelper::sanear_booleano($pivot['use_provider_margin'] ?? null);
+        if (is_null($preference) && !is_null($guardado)) {
+            $preference = CatalogoPorListaHelper::sanear_booleano($guardado->pivot->use_provider_margin);
+        }
+
+        if ((!$manual || !is_null($preference)) && array_key_exists('percentage', $pivot) && $distinto($percentage, $percentage_guardado)) {
             $article->percentage_gain = $percentage;
             $cambio = true;
         }
@@ -168,7 +229,7 @@ class ArticlePriceTypeHelper {
              * margen se vacía, como lo vaciaría la persona en el recuadro. Al destildar queda el
              * artículo sin margen propio (precio por costo + lo demás), hasta que cargue uno.
              */
-            if ($setear) {
+            if ($setear && is_null($preference)) {
                 $article->percentage_gain = null;
             }
 

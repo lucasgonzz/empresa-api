@@ -120,6 +120,13 @@ class UserController extends Controller
             $request->validate(['vender_exigir_eleccion_medio_pago' => 'required|boolean']);
             $model->vender_exigir_eleccion_medio_pago = $request->boolean('vender_exigir_eleccion_medio_pago');
         }
+        // Son opciones del dueño. Los perfiles que no envían una opción conservan su valor.
+        if (is_null($model->owner_id) && $request->has('recargos_en_precios_personalizados')) {
+            $model->recargos_en_precios_personalizados = $request->boolean('recargos_en_precios_personalizados');
+        }
+        if (is_null($model->owner_id) && $request->has('cuenta_corriente_como_medio_de_pago')) {
+            $model->cuenta_corriente_como_medio_de_pago = $request->boolean('cuenta_corriente_como_medio_de_pago');
+        }
         $model->discount_stock_from_recipe_after_advance_to_next_status               = $request->discount_stock_from_recipe_after_advance_to_next_status;
         $model->article_ticket_info_id          = $request->article_ticket_info_id;
 
@@ -333,6 +340,19 @@ class UserController extends Controller
          */
         if ($request->has('ofertas_periodicidad') && !is_null($request->ofertas_periodicidad)) {
             $model->ofertas_periodicidad = $request->ofertas_periodicidad;
+        }
+
+        /*
+         * Misión aviso-precio-compras: umbral (%) del aviso de cambio de costo en compras. Sólo lo guarda el
+         * dueño (un empleado postea su propia fila, que no es la del comercio), sólo si la clave viene y sólo
+         * si está entre 0,01 y 1000: cualquier otra cosa se ignora y queda el valor que había.
+         */
+        if (is_null($model->owner_id)
+            && $request->has('umbral_aviso_precio_porcentaje')
+            && is_numeric($request->umbral_aviso_precio_porcentaje)
+            && (float) $request->umbral_aviso_precio_porcentaje >= 0.01
+            && (float) $request->umbral_aviso_precio_porcentaje <= 1000) {
+            $model->umbral_aviso_precio_porcentaje = round((float) $request->umbral_aviso_precio_porcentaje, 2);
         }
 
         $model->save();

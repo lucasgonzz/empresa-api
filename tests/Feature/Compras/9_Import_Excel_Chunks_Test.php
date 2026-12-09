@@ -441,4 +441,65 @@ class Import_Excel_Chunks_Test extends ComprasTestCase
             $this->restaurar_articulo($pinza, $snapshot);
         }
     }
+
+    /**
+     * Misión `compras-cantidades-decimales` (CA6): el informe de diferencias del Excel de
+     * "recibido" trabaja con decimales. Compra con pedida 2,5 y Excel que dice 1,25 recibido:
+     * `pedida` 2.5, `recibida` 1.25, `diff` -1.25 (floats redondeados a 2) y status 'parcial'.
+     * Con el pivote entero daba pedida 3, recibida 1, diff -2.
+     *
+     * @group compras
+     * @test
+     */
+    public function modo_recibido_con_decimales_calcula_el_diff_con_decimales()
+    {
+        Bus::fake([ProcessProviderOrderArticleImport::class]);
+
+        $pinza = $this->articulo('Pinza');
+        $snapshot = $this->snapshot_articulo($pinza);
+
+        try {
+            $provider_order = $this->crear_orden_vacia([
+                'update_stock'  => 0,
+                'update_prices' => 0,
+                'articles' => [
+                    $this->item('Pinza', 1000, 2.5, ['received' => null]),
+                ],
+            ]);
+
+            $archivo = $this->generar_excel_de_recibido([
+                ['nombre' => $pinza->name, 'cantidad_recibida' => 1.25],
+            ]);
+
+            $data = array_merge([
+                'models'             => new UploadedFile($archivo, basename($archivo), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', null, true),
+                'provider_order_id'  => $provider_order->id,
+                'start_row'          => 2,
+                'finish_row'         => 2,
+                'import_type'        => 'recibido',
+                'overwrite_articles' => 0,
+            ], $this->columnas_recibido());
+
+            $response = $this->post('api/provider-order/excel/import', $data);
+            $response->assertStatus(200);
+
+            $job = Bus::dispatched(ProcessProviderOrderArticleImport::class)->first();
+            $job->handle();
+
+            $diff_response = $this->getJson('api/provider-order/' . $provider_order->id . '/import-diff');
+            $diff_response->assertStatus(200);
+
+            $diff = $diff_response->json('diff');
+
+            $this->assertIsArray($diff);
+            $this->assertCount(1, $diff);
+            $this->assertSame($pinza->id, $diff[0]['id']);
+            $this->assertEqualsWithDelta(2.5, (float) $diff[0]['pedida'], 0.001, 'La pedida tiene que ser 2,5 (con INT daba 3).');
+            $this->assertEqualsWithDelta(1.25, (float) $diff[0]['recibida'], 0.001, 'La recibida tiene que ser 1,25 (con INT daba 1).');
+            $this->assertEqualsWithDelta(-1.25, (float) $diff[0]['diff'], 0.001, 'La diferencia tiene que ser -1,25 (con INT daba -2).');
+            $this->assertSame('parcial', $diff[0]['status']);
+        } finally {
+            $this->restaurar_articulo($pinza, $snapshot);
+        }
+    }
 }

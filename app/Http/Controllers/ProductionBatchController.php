@@ -12,7 +12,9 @@ class ProductionBatchController extends Controller
 {
 
     public function index($from_date = null, $until_date = null) {
+        // Las ordenes de "Formulas y produccion" (is_production_run = 1) no se listan en V2.
         $models = ProductionBatch::where('user_id', $this->userId())
+                            ->where('is_production_run', 0)
                             ->orderBy('created_at', 'DESC')
                             ->withAll();
         if (!is_null($from_date)) {
@@ -100,6 +102,11 @@ class ProductionBatchController extends Controller
         // Solo lotes de este comercio: con el findOrFail pelado un id ajeno se llevaba el lote de
         // otro dueño (la base de produccion compartida tiene 51 comercios).
         $model = ProductionBatch::where('user_id', $this->userId())->findOrFail($id);
+
+        // Una orden de "Formulas y produccion" se anula desde su pantalla, no con el borrado de V2.
+        if ((int) $model->is_production_run === 1) {
+            return response()->json(['message' => 'Esta orden se anula desde Fórmulas y producción.'], 422);
+        }
 
         // Revierte todos los movimientos del lote (insumos devueltos, producto sacado) y recien
         // despues lo borra, todo en una transaccion.

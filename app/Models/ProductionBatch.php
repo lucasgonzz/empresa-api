@@ -13,6 +13,18 @@ class ProductionBatch extends Model
 {
     protected $guarded = [];
 
+    /**
+     * Conversiones de tipo de las columnas de la orden de produccion simple (formulas y
+     * produccion). Las de V2 no cambian: sin estas columnas el cast no se aplica.
+     *
+     * @var array
+     */
+    protected $casts = [
+        'is_production_run' => 'integer',
+        'run_number'        => 'integer',
+        'batch_count'       => 'float',
+    ];
+
     protected $appends = ['amounts_by_status', 'amounts_by_provider'];
     
     function scopeWithAll($query)
@@ -54,6 +66,37 @@ class ProductionBatch extends Model
     public function production_batch_movements()
     {
         return $this->hasMany(ProductionBatchMovement::class);
+    }
+
+    /**
+     * Pedidos que cubre una orden planificada desde pedidos (a2b).
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\HasMany
+     */
+    public function sales()
+    {
+        return $this->hasMany(ProductionBatchSale::class, 'production_batch_id');
+    }
+
+    /**
+     * Insumos que consumio una orden de produccion simple (formulas y produccion). No se agrega a
+     * `scopeWithAll`: lo piden solo los endpoints de ordenes, asi Produccion V2 no suma consultas.
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\HasMany
+     */
+    public function inputs()
+    {
+        return $this->hasMany(ProductionBatchInput::class, 'production_batch_id');
+    }
+
+    /**
+     * Lote del producto terminado que creo esta orden (`article_lots.production_batch_id`).
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\HasOne
+     */
+    public function output_lot()
+    {
+        return $this->hasOne(ArticleLot::class, 'production_batch_id');
     }
 
 

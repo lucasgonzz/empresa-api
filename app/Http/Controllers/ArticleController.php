@@ -18,6 +18,7 @@ use App\Http\Controllers\Helpers\DesglosePrecioHelper;
 use App\Http\Controllers\Helpers\InventoryLinkageHelper;
 use App\Http\Controllers\Helpers\Numbers;
 use App\Http\Controllers\Helpers\UserHelper;
+use App\Http\Controllers\Helpers\VehicleCompatibilityHelper;
 use App\Http\Controllers\Helpers\article\ArticlePriceTypeHelper;
 use App\Http\Controllers\Helpers\article\ArticlePricesHelper;
 use App\Http\Controllers\Helpers\article\ArticlePriceTypeMonedaHelper;
@@ -349,6 +350,8 @@ class ArticleController extends Controller
     }
 
     function store_sin_historial(Request $request) {
+        // El campo opcional se valida antes de crear la ficha y se guarda en su misma transacción.
+        $vehicle_rows = VehicleCompatibilityHelper::submitted_rows($request, 'article.store');
         \App\Services\ProductFacts\ApplyProductFacts::validate($request, $this->userId());
         $model = new Article();
         // $model->num                               = $this->num('articles');
@@ -456,12 +459,15 @@ class ArticleController extends Controller
             $model->status = $request->status;
         }
         $model->save();
+        if ($vehicle_rows !== null) {
+            VehicleCompatibilityHelper::replace_rows($model, $vehicle_rows);
+        }
 
         BarCodeAutomaticoHelper::set_bar_code($model);
 
         $model->addresses()->sync([]);
         
-        ArticlePriceTypeMonedaHelper::attach_price_type_monedas($model, $request->price_type_monedas);
+        ArticlePriceTypeMonedaHelper::attach_price_type_monedas($model, $request->price_type_monedas, null, $request->price_types);
 
         ArticlePriceTypeHelper::attach_price_types($model, $request->price_types);
 
@@ -541,7 +547,10 @@ class ArticleController extends Controller
             $article->provider_id
         ) {
 
-            $exist = $article->providers()->where('provider_id', $article->provider_id)->first();
+            // Se incluyen proveedores borrados (SoftDeletes): el vínculo puede existir en
+            // article_provider aunque el proveedor esté borrado, y un attach() chocaría
+            // con el índice único uniq_article_provider (error 500).
+            $exist = $article->providers()->withTrashed()->where('provider_id', $article->provider_id)->first();
 
             if ($exist) {
                 
@@ -574,7 +583,16 @@ class ArticleController extends Controller
 
     function update_sin_historial(Request $request) {
         // Log::info('Se esta usando la bbdd = '.config('database.connections.mysql.database'));
-        $model = Article::find($request->id);
+        // El contrato anterior de ficha usa el ID del cuerpo. La nueva escritura además
+        // confirma la ruta y la pertenencia antes de afectar el catálogo de un comercio.
+        $vehicle_rows = VehicleCompatibilityHelper::submitted_rows($request, 'article.update');
+        if ($vehicle_rows !== null) {
+            abort_unless((string) $request->route('article') === (string) $request->id, 404);
+            $model = VehicleCompatibilityHelper::owned_article((int) $request->id, $this->userId(), true);
+            VehicleCompatibilityHelper::check_revision($model, $request);
+        } else {
+            $model = Article::find($request->id);
+        }
 
         $actual_stock = $model->stock;
         $actual_provider_id = $model->provider_id;
@@ -708,6 +726,10 @@ class ArticleController extends Controller
             $model->slug = ArticleHelper::slug($request->name, $model->id);
         }
         $model->save();
+        if ($vehicle_rows !== null) {
+            VehicleCompatibilityHelper::replace_rows($model, $vehicle_rows);
+        }
+
         
         // GeneralHelper::attachModels($model, 'addresses', $request->addresses, ['amount']);
         // ArticleHelper::setArticleStockFromAddresses($model);
@@ -722,7 +744,7 @@ class ArticleController extends Controller
         $foto_de_pivots  = ArticlePricesHelper::foto_de_pivots($model);
         $foto_de_monedas = ArticlePricesHelper::foto_de_monedas($model);
 
-        ArticlePriceTypeMonedaHelper::attach_price_type_monedas($model, $request->price_type_monedas);
+        ArticlePriceTypeMonedaHelper::attach_price_type_monedas($model, $request->price_type_monedas, null, $request->price_types);
         
         ArticlePriceTypeHelper::attach_price_types($model, $request->price_types);
 
@@ -788,7 +810,12 @@ class ArticleController extends Controller
             PruebaHitosHelper::emitir('prueba.articulo_actualizado', ['id' => (int) $model->id]);
         });
 
-        return response()->json(['model' => $this->fullModel('Article', $model->id)], 200);
+        $response = ['model' => $this->fullModel('Article', $model->id)];
+        if ($vehicle_rows !== null && $request->exists('vehicle_compatibilities_revision')) {
+            $response['vehicle_compatibilities_revision'] = VehicleCompatibilityHelper::current_revision($model);
+        }
+
+        return response()->json($response, 200);
     }
 
     /**
@@ -1110,15 +1137,8 @@ class ArticleController extends Controller
 
     function setFeatured($id) {
         $model = Article::find($id);
-        if (!is_null($model->featured)) {
-            $model->featured = null;
-        } else {
-            $models_featured = Article::where('user_id', $this->userId())
-                                        ->whereNotNull('featured')
-                                        ->get();
-            $model->featured = count($models_featured) + 1;
-        }
-        $model->save();
+        // Misión asistente-diario-20261121 (M1): la cuenta del orden vive en el helper, que usa también el asistente.
+        \App\Http\Controllers\Helpers\article\DestacadoDeArticuloHelper::alternar($model, $this->userId());
         return response()->json(['model' => $this->fullModel('Article', $model->id)], 200);
     }
 

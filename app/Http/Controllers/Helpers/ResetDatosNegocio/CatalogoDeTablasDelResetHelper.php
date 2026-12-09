@@ -37,6 +37,10 @@ class CatalogoDeTablasDelResetHelper
      * @var array<int, string>
      */
     const TABLAS_A_VACIAR = [
+        // Detiene los lotes de compatibilidad antes de vaciar los artículos y su catálogo.
+        'vehicle_compatibility_imports',
+        // Registro de uso de las claves de la API de datos (las claves se conservan: ver TABLAS_DE_CONFIGURACION).
+        'data_api_requests',
         'acopio_article_deliveries', 'acopio_article_delivery_article', 'address_article', 'address_article_variant',
         'advises', 'afip_errors', 'afip_observations', 'afip_tickets', 'agente_consolidacion_estados',
         'agente_consolidacion_hallazgos', 'agente_consolidacion_memorias', 'agente_consolidaciones', 'ai_archivos',
@@ -50,12 +54,30 @@ class CatalogoDeTablasDelResetHelper
         'article_discounts', 'article_image_search_attempts', 'article_import_result_observations', 'article_import_results',
         'article_inventory_performance', 'article_me_li_order', 'article_meli_attribute', 'article_order',
         'article_order_production', 'article_order_production_finished', 'article_performances', 'article_pre_import_ranges',
+        // Lotes y vencimientos (extension lotes_vencimientos): saldos y trazabilidad son datos de negocio.
+        'article_lot_address', 'article_lots',
+        // Remitos y entregas (extension remitos_entregas): los remitos y sus renglones son datos de negocio.
+        'delivery_notes', 'delivery_note_items',
+        // FCE MiPyME con seguimiento (extension fce_mipyme): el seguimiento y su historial son datos de negocio.
+        'fce_trackings', 'fce_tracking_events',
+        // Bienes de uso (d2): bienes, cuotas de amortizacion y corridas son datos de negocio.
+        'fixed_assets', 'fixed_asset_depreciations', 'fixed_asset_depreciation_runs',
+        // Importaciones (d3): despachos, renglones, gastos y liquidaciones son datos de negocio.
+        'import_dispatches', 'import_dispatch_items', 'import_dispatch_costs', 'import_dispatch_settlements',
+        // Contabilidad por partida doble (extension contabilidad): asientos, bandeja de eventos y la configuracion
+        // (marcas de agua, cierre, numeracion) son datos de negocio; el plan de cuentas y sus roles se conservan abajo.
+        'journal_entries', 'journal_entry_lines', 'accounting_events', 'accounting_settings',
+        // Centros de costo: la distribucion de gastos y compras es dato de negocio.
+        'cost_center_allocations',
+        // Libros de IVA y cierre de ejercicio (b2): los datos fiscales del libro de compras, los ejercicios y el historial
+        // de cierres y reaperturas son datos contables del negocio.
+        'accounting_vat_book_documents', 'accounting_fiscal_years', 'accounting_period_logs',
         'article_price_ranges', 'article_price_type', 'article_price_type_monedas', 'article_prices', 'article_prices_list',
         'article_promocion_vinoteca', 'article_properties', 'article_property_article_property_value', 'article_property_value_article_variant',
         'article_provider', 'article_provider_order', 'article_purchases', 'article_recipe', 'article_recipe_route',
         'article_sale', 'article_sale_modification_antes_de_actualizar', 'article_sale_modification_despues_de_actualizar',
         'article_sale_tax', 'article_size', 'article_surchage_blancos', 'article_surchages', 'article_tag',
-        'article_tienda_nube_order', 'article_variants', 'articles', 'articles_pre_imports', 'audit_logs',
+        'article_tienda_nube_order', 'article_variants', 'article_vehicle_compatibilities', 'articles', 'articles_pre_imports', 'audit_logs',
         'background_processes', 'bodegas', 'brands', 'budget_combo', 'budget_discount', 'budget_observations',
         'budget_order_production_status', 'budget_product_article_stocks', 'budget_product_deliveries',
         'budget_products', 'budget_promocion_vinoteca', 'budget_service', 'budget_surchage', 'budgets',
@@ -72,7 +94,7 @@ class CatalogoDeTablasDelResetHelper
         'company_performances', 'credit_account_snapshots', 'credit_accounts', 'cuotas', 'cupon_order',
         'cupons', 'current_acount_current_acount_payment_method', 'current_acount_discount', 'current_acount_payment_method_sale',
         'current_acount_seller_commission', 'current_acount_service', 'current_acount_surchage', 'current_acounts',
-        'debt_snapshots', 'deposit_movement_modifications', 'deposit_movements', 'descriptions', 'dimension_search_items',
+        'debt_snapshots', 'deposit_movement_differences', 'deposit_movement_lines', 'deposit_movement_modifications', 'deposit_movements', 'descriptions', 'dimension_search_items',
         'dimension_search_runs', 'discount_order', 'discount_sale', 'embedding_runs', 'envios', 'excel_analysis_runs',
         'expense_current_acount_payment_method', 'expenses', 'export_histories', 'failed_jobs', 'filter_histories',
         'ia_imagen_pedidos', 'image_assignment_items', 'image_assignment_runs', 'images', 'import_conflicts',
@@ -93,7 +115,7 @@ class CatalogoDeTablasDelResetHelper
         'orders', 'pagado_por', 'payment_card_infos', 'payment_plan_cuotas', 'payment_plans', 'payments',
         'pdf_links', 'pending_completeds', 'pendings', 'platelets', 'price_change_price_type', 'price_changes',
         'price_type_sub_category', 'price_update_run_articles', 'price_update_runs', 'prices_lists', 'print_jobs',
-        'product_enrichments', 'production_batch_movement_inputs', 'production_batch_movements', 'production_batches',
+        'product_enrichments', 'production_batch_inputs', 'production_batch_sales', 'production_batch_movement_inputs', 'production_batch_movements', 'production_batches',
         'production_movements', 'promocion_vinoteca_sale', 'promocion_vinotecas', 'provider_discounts',
         'provider_import_mappings', 'provider_order_afip_ticket_ivas', 'provider_order_afip_tickets', 'provider_order_discounts',
         'provider_order_extra_costs', 'provider_order_scan_images', 'provider_order_scans', 'provider_orders',
@@ -102,7 +124,7 @@ class CatalogoDeTablasDelResetHelper
         'road_map_client_positions', 'road_map_sale', 'road_maps', 'sale_article_attachments', 'sale_delivery_infos',
         'sale_modifications', 'sale_pdf_access_tokens', 'sale_service', 'sale_surchage', 'sale_taxes',
         'sales', 'seller_commission_current_acount_payment_method', 'seller_commissions', 'semilla_registros',
-        'services', 'stock_movements', 'stock_suggestion_articles', 'stock_suggestions', 'sub_categories',
+        'services', 'stock_movement_lots', 'stock_movements', 'stock_suggestion_articles', 'stock_suggestions', 'sub_categories',
         'super_budget_feature_items', 'super_budget_features', 'super_budget_titles', 'super_budgets',
         'sync_from_meli_article_article', 'sync_from_meli_articles', 'sync_from_meli_orders', 'sync_to_meli_articles',
         'sync_to_t_n_articles', 'tags', 'task_user', 'tasks', 'tienda_nube_orders', 'tipo_envases',
@@ -112,6 +134,7 @@ class CatalogoDeTablasDelResetHelper
         // quedaría con ids colgados, así que se vacía. Lo único que apunta a ella es el asistente de IA (lectura).
         // La columna demanda_no_satisfecha_* de purchase_suggestion_articles no necesita ajuste: la tabla ya se vacía.
         'unmet_demands',
+        'vehicle_models', 'vehicle_brands',
         'views',
         'whatsapp_chat_messages', 'whatsapp_chats',
     ];
@@ -123,7 +146,17 @@ class CatalogoDeTablasDelResetHelper
      * @var array<int, string>
      */
     const TABLAS_DE_CONFIGURACION = [
-        'acceso_soporte_tokens', 'addresses', 'afip_information', 'afip_selected_payment_methods', 'afip_tipo_comprobantes',
+        // Contabilidad: el plan de cuentas y "a que cuenta va cada operacion" son configuracion del dueño.
+        'accounting_accounts', 'accounting_account_roles',
+        // API de datos para tableros: las claves son del dueño (configuracion, se conservan); su uso es dato.
+        'data_api_keys',
+        // Bienes de uso (d2): los rubros son configuracion del dueño.
+        'fixed_asset_categories',
+        // Unidades de negocio (c1): las unidades son configuracion del dueño (agrupan sucursales, cajas y puntos de venta).
+        'business_units',
+        // Centros de costo: los centros son configuracion del dueño (las imputaciones se vacian, ver TABLAS_A_VACIAR).
+        'cost_centers',
+        'acceso_soporte_tokens', 'address_caja', 'addresses', 'afip_information', 'afip_selected_payment_methods', 'afip_tipo_comprobantes',
         'agente_contexto_archivos', 'agente_contexto_revisiones', 'ai_conocimiento_del_negocio', 'article_pdf_observations', 'article_pdfs',
         'article_price_type_groups', 'article_property_types', 'article_property_values', 'article_ticket_designs',
         'article_ticket_infos', 'article_ubications', 'balanzas', 'budget_statuses', 'business_hours_configs',
@@ -255,6 +288,7 @@ class CatalogoDeTablasDelResetHelper
      */
     const CARPETAS_DE_ARCHIVOS = [
         'vender-items', 'provider_order_scans', 'asistente_imagenes', 'whatsapp', 'imported_files',
+        'vehicle-compatibility-imports',
     ];
 
     /**

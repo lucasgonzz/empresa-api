@@ -19,6 +19,7 @@ use App\Services\WhatsappInboundMediaService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 
 class WhatsappBotController extends Controller
 {
@@ -45,17 +46,35 @@ class WhatsappBotController extends Controller
      * cualquier error de procesamiento interno se loguea pero no cambia la respuesta HTTP.
      *
      * 🔴 Misión agentes-ia-extension-unica (22/10/2026): el bot de WhatsApp es de la extensión `agentes_ia`.
-     * Acá NO hay sesión, así que el dueño se resuelve sin `Auth`: es el dueño de la configuración activa del
-     * bot (`$config->user_id`, el mismo comercio para el que `process_inbound()` persiste el chat). En una
+     * Acá NO hay sesión, así que el dueño se resuelve sin `Auth`: es el dueño de la configuración resuelta por
+     * `phone_number_id` (`$config->user_id`, el mismo comercio para el que `process_inbound()` persiste el chat). En una
      * instancia normal es idéntico a `config('app.USER_ID')`; si la base fuera compartida, es el comercio
      * correcto y no el primero que aparezca. Sin la extensión se responde **200 sin procesar y sin encolar nada**
      * (Kapso reintenta ante cualquier otro código; un 403 o un 404 lo dejaría reintentando para siempre). La
      * firma inválida sigue contestando 401 como siempre: la extensión se mira DESPUÉS de autenticar a Kapso.
+     *
+     * 🔴 Misión whatsapp-canal-independiente (27/11/2026): `is_active` = el AGENTE contesta solo; el canal SIEMPRE recibe.
+     * Con el agente apagado igual se persisten entrantes, estados, ecos y reacciones y se emite `WhatsappChatUpdated`;
+     * no se agenda ni se manda nada de IA (lo frenan el scheduler y los jobs). La firma se exige siempre y un
+     * `webhook_secret` vacío nunca autentica.
      */
     public function receive(Request $request): JsonResponse
     {
-        $config = WhatsappBotConfig::where('is_active', true)->first();
+        // 🔴 La config se resuelve por `phone_number_id`, NUNCA por `is_active` (misión whatsapp-canal-independiente):
+        // con el agente apagado el canal tiene que seguir recibiendo entrantes y estados de entrega. Quien frena al
+        // agente es `WhatsappAgentScheduler`/`can_generate_ai()`, no esta puerta. Se decodifica acá sólo para leer
+        // el número; la firma se valida sobre el cuerpo crudo antes de procesar nada.
+        $payload_crudo = json_decode($request->getContent(), true);
+        $config = WhatsappBotConexionHelper::config_del_webhook(is_array($payload_crudo) ? $payload_crudo : []);
         if (! $config) {
+            return response()->json(['ok' => true], 200);
+        }
+
+        // Una fila sin secreto no puede autenticar a nadie (una firma calculada con clave vacía sería válida). Se
+        // contesta 200 y no 401 para que Kapso no reintente para siempre (mismo criterio que el docblock de arriba).
+        if (trim((string) $config->webhook_secret) === '') {
+            Log::channel('daily')->warning('WhatsappBotController: conexión sin webhook_secret, se descarta el evento.');
+
             return response()->json(['ok' => true], 200);
         }
 
@@ -266,7 +285,7 @@ class WhatsappBotController extends Controller
      * omitidos se ignoran (nunca se borra ni se persiste una máscara). `is_active` sí lo edita el dueño. Los campos de
      * configuración funcional del agente (agent_personality, agent_skills,
      * ai_enabled_default, auto_send_sale_pdf, ai_vision_enabled, chat_simulation_enabled,
-     * agent_objective, agent_objective_detail; grupo 137, Prompt 07, más las misiones
+     * derivar_cotizacion_envio, ai_promos_search_enabled, agent_objective, agent_objective_detail, shipping_rule, sales_rule; grupo 137, Prompt 07, más las misiones
      * personalizacion-agente-whatsapp y objetivo-agente-whatsapp) se editan desde
      * la pantalla de Configuración del módulo WhatsApp, solo visible para el dueño. Ambas
      * pantallas pegan al mismo endpoint pero cada una manda solo sus propios campos: cada campo
@@ -318,6 +337,9 @@ class WhatsappBotController extends Controller
             'agent_personality'        => 'sometimes|nullable|string|max:5000',
             'agent_personality_template' => 'sometimes|nullable|string|in:amigable,profesional,cordial',
             'ai_enabled_default'       => 'sometimes|boolean',
+            // Modo con el que nacen las conversaciones NUEVAS (misión whatsapp-progreso-modo-inicial): lista cerrada,
+            // o null = el comportamiento de siempre (`ai_enabled_default`, chat legacy).
+            'ai_mode_default'          => 'sometimes|nullable|in:automatic,semi_automatic,manual',
             'auto_send_sale_pdf'       => 'sometimes|boolean',
             // Techos elegidos: 10 min para la espera de respuesta y 1 h para la de
             // confirmación. Más que eso y el problema real pasa a ser la ventana de 24 h de
@@ -332,10 +354,20 @@ class WhatsappBotController extends Controller
             // Si el dueño habilitó el botón de simular mensajes del cliente en la conversación
             // y en la bandeja (misión personalizacion-agente-whatsapp, addendum Parte B).
             'chat_simulation_enabled'  => 'sometimes|boolean',
+            // Si el agente deja de informar envíos y totales y los deriva al equipo (misión
+            // truvari-envio-coherente v2). Apagado de fábrica.
+            'derivar_cotizacion_envio' => 'sometimes|boolean',
+            // Búsqueda estricta de mixes y promos de vinoteca (misión soporte-t190-m51). Apagada de fábrica.
+            'ai_promos_search_enabled' => 'sometimes|boolean',
             // Objetivo de la conversación (misión objetivo-agente-whatsapp): una clave de la lista
             // cerrada, o null/'' para "sin objetivo". El detalle son indicaciones libres del dueño.
             'agent_objective'          => 'sometimes|nullable|string|in:' . implode(',', WhatsappBotConfig::OBJETIVOS),
             'agent_objective_detail'   => 'sometimes|nullable|string|max:1000',
+            // Regla de envío del comercio (misión asistente-diario-20261128-envio): texto libre, el agente la copia tal cual.
+            'shipping_rule'            => 'sometimes|nullable|string|max:2000',
+            // Regla de venta del comercio (misión agente-regla-de-venta): texto libre, el sistema lo copia tal cual
+            // cuando el cliente pregunta cómo se vende. Mismo patrón de validación que la regla de envío.
+            'sales_rule'               => 'sometimes|nullable|string|max:2000',
         ]);
 
         // Se arranca vacío y se agrega cada campo solo si vino en el request.
@@ -357,6 +389,30 @@ class WhatsappBotController extends Controller
         // Si los chats nuevos nacen con la respuesta automática de IA prendida.
         if ($request->has('ai_enabled_default')) {
             $data['ai_enabled_default'] = (bool) $request->ai_enabled_default;
+        }
+
+        // Modo inicial de las conversaciones nuevas (misión whatsapp-progreso-modo-inicial). Sólo si la migración ya
+        // corrió: sin la columna no se escribe nada (y el booleano de arriba sigue funcionando como siempre).
+        if (Schema::hasColumn('whatsapp_bot_configs', 'ai_mode_default')) {
+            $modo_inicial = $request->input('ai_mode_default');
+
+            if ($request->has('ai_mode_default')) {
+                // El campo explícito manda, aunque venga también `ai_enabled_default`. Con un modo elegido el booleano
+                // viejo se sincroniza (true sólo en Automático) para que una versión anterior de la API lea algo
+                // coherente: manual y semiautomático no responden solos. Con null sólo se limpia el modo y el
+                // booleano no se toca.
+                $data['ai_mode_default'] = $modo_inicial === '' ? null : $modo_inicial;
+
+                if (! is_null($data['ai_mode_default'])) {
+                    $data['ai_enabled_default'] = $data['ai_mode_default'] === WhatsappChat::MODE_AUTOMATIC;
+                }
+            } elseif (isset($data['ai_enabled_default']) && ! is_null($config_previa) && ! is_null($config_previa->ai_mode_default)
+                && (bool) $config_previa->ai_enabled_default !== $data['ai_enabled_default']) {
+                // Cliente legado (la SPA anterior) que manda SÓLO el booleano y lo CAMBIÓ: está eligiendo el
+                // comportamiento de antes, así que se limpia el modo explícito. Si reenvía el mismo valor que ya
+                // estaba guardado (guardó otro ajuste y el booleano viaja de relleno) el modo elegido se conserva.
+                $data['ai_mode_default'] = null;
+            }
         }
 
         // Si se envía el comprobante PDF de la venta automáticamente por WhatsApp.
@@ -402,6 +458,20 @@ class WhatsappBotController extends Controller
             $data['chat_simulation_enabled'] = (bool) $request->chat_simulation_enabled;
         }
 
+        // Derivar cotizaciones de envío y totales al equipo (misión truvari-envio-coherente v2). Su propio `if`,
+        // por el mismo motivo que los de arriba: las pantallas que pegan a este endpoint no mandan este campo
+        // y no tienen que pisarlo con `false`.
+        if ($request->has('derivar_cotizacion_envio')) {
+            $data['derivar_cotizacion_envio'] = (bool) $request->derivar_cotizacion_envio;
+        }
+
+        // Búsqueda estricta de promos (misión soporte-t190-m51). Su propio `if` (las otras pantallas no mandan el campo
+        // y no tienen que pisarlo) y con guard de columna por si la API se despliega antes que la migración.
+        if ($request->has('ai_promos_search_enabled')
+            && Schema::hasColumn('whatsapp_bot_configs', 'ai_promos_search_enabled')) {
+            $data['ai_promos_search_enabled'] = (bool) $request->ai_promos_search_enabled;
+        }
+
         // Objetivo de la conversación (misión objetivo-agente-whatsapp). Cada uno en su propio `if`,
         // por el mismo motivo que todos los de arriba: la pantalla de Conexión pega a este endpoint sin
         // estos campos y no los puede pisar. '' se guarda como NULL: "sin objetivo" es una sola cosa en
@@ -409,6 +479,18 @@ class WhatsappBotController extends Controller
         if ($request->has('agent_objective')) {
             $objetivo = trim((string) $request->agent_objective);
             $data['agent_objective'] = $objetivo === '' ? null : $objetivo;
+        }
+
+        // Regla de envío: propio `has()` (la pantalla de Conexión no la manda y no se debe pisar). Vacío = sin regla.
+        if ($request->has('shipping_rule')) {
+            $regla_de_envio = trim((string) $request->shipping_rule);
+            $data['shipping_rule'] = $regla_de_envio === '' ? null : $regla_de_envio;
+        }
+
+        // Regla de venta: propio `has()` (la pantalla de Conexión no la manda y no se debe pisar). Vacío = sin regla.
+        if ($request->has('sales_rule')) {
+            $regla_de_venta = trim((string) $request->sales_rule);
+            $data['sales_rule'] = $regla_de_venta === '' ? null : $regla_de_venta;
         }
 
         if ($request->has('agent_objective_detail')) {
@@ -467,7 +549,7 @@ class WhatsappBotController extends Controller
      *     lee lo que el agente contestó sin que se le haya mandado nada a nadie.
      *
      * 🔴 La config se resuelve SIEMPRE por el usuario autenticado, nunca con el atajo
-     * mono-tenant del webhook (`where('is_active', true)->first()`). Eso es lo único que
+     * mono-tenant del webhook (`WhatsappBotConexionHelper::config_del_webhook()`). Eso es lo único que
      * impide que el dueño de una empresa inyecte mensajes en la cuenta de otra.
      *
      * La ruta lleva además un `throttle` propio y bajo (ver `routes/api.php`): cada llamada
@@ -573,6 +655,11 @@ class WhatsappBotController extends Controller
      */
     private function verify_signature(Request $request, WhatsappBotConfig $config): bool
     {
+        // Defensa en profundidad: con secreto vacío `hash_hmac` igual calcula una firma «válida».
+        if (trim((string) $config->webhook_secret) === '') {
+            return false;
+        }
+
         $signature = (string) ($request->header('X-Kapso-Signature') ?: $request->header('X-Webhook-Signature'));
         if ($signature === '') {
             return false;

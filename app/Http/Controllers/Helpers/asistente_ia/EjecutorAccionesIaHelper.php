@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\Helpers\asistente_ia;
 
+use App\Http\Controllers\Helpers\PruebaHelper;
+use App\Http\Controllers\Helpers\PruebaHitosHelper;
 use App\Models\AiConversation;
 use App\Models\AiMessage;
 use App\Models\AiMessageAction;
@@ -242,6 +244,8 @@ class EjecutorAccionesIaHelper {
             return self::respuesta(500, ['message' => self::MENSAJE_ERROR_GENERICO]);
         }
 
+        self::emitir_hito_de_trabajo($conversation, $accion_id);
+
         return self::respuesta(200, ['model' => AiMessageAction::find((int) $accion_id)]);
     }
 
@@ -369,6 +373,9 @@ class EjecutorAccionesIaHelper {
 
         self::cerrar_la_reserva($accion_id, $resultado);
 
+        // Si el cierre falló la tarjeta quedó 'en_curso' y el hito no sale (se verifica adentro).
+        self::emitir_hito_de_trabajo($conversation, $accion_id);
+
         return self::respuesta(200, ['model' => AiMessageAction::find((int) $accion_id)]);
     }
 
@@ -391,6 +398,55 @@ class EjecutorAccionesIaHelper {
         } catch (\Throwable $e) {
 
             Log::warning('EjecutorAccionesIaHelper: no se pudo devolver a propuesta una tarjeta en curso', [
+                'ai_message_action_id' => (int) $accion_id,
+                'error'                => $e->getMessage(),
+            ]);
+        }
+    }
+
+    /**
+     * Hito de la prueba gratuita `prueba.agente_trabajo` (misión seguimiento-implementacion-contextual, CA32):
+     * el agente HIZO un trabajo, o sea una tarjeta que el dueño confirmó y que terminó 'confirmada' sin error.
+     *
+     * 🔴 SE RELEE LA FILA EN VEZ DE CONFIAR EN EL CAMINO: los dos caminos (una y dos etapas) llaman acá recién
+     * cuando ya no queda nada por hacer, y lo que cuenta es lo GUARDADO. Una carga que falla, una reserva que se
+     * suelta, un cierre que no escribió (la tarjeta queda 'en_curso') o una propuesta cancelada/descartada no
+     * son un trabajo hecho y no pasan este control, aunque algún día se llame desde otro lado. Se usa
+     * `estado_guardado()` porque el accesor `estado` convierte lo viejo en 'vencida'.
+     *
+     * Un hito es una métrica: nada de acá puede romper la confirmación que ya se hizo. El hito es único por
+     * dueño y tipo (lo garantiza RegistrarHitoDePruebaJob) y cuesta cero fuera de una prueba.
+     *
+     * @param  \App\Models\AiConversation  $conversation
+     * @param  int  $accion_id
+     * @return void
+     */
+    protected static function emitir_hito_de_trabajo(AiConversation $conversation, $accion_id) {
+
+        try {
+
+            $accion = AiMessageAction::find((int) $accion_id);
+
+            if (is_null($accion)
+                || $accion->estado_guardado() !== AiMessageAction::ESTADO_CONFIRMADA
+                || !is_null($accion->error_mensaje)) {
+
+                return;
+            }
+
+            // El canal es el del mensaje que propuso la tarjeta ('whatsapp' o 'sistema').
+            $mensaje = AiMessage::find((int) $accion->ai_message_id);
+
+            PruebaHitosHelper::emitir('prueba.agente_trabajo', [
+                'fuente' => 'accion',
+                'id'     => (int) $accion->id,
+                'tipo'   => (string) $accion->tipo,
+                'canal'  => PruebaHelper::canal_para_el_hito(is_null($mensaje) ? null : $mensaje->canal),
+            ], (int) $conversation->user_id);
+
+        } catch (\Throwable $e) {
+
+            Log::warning('EjecutorAccionesIaHelper: no se pudo emitir el hito de trabajo del agente', [
                 'ai_message_action_id' => (int) $accion_id,
                 'error'                => $e->getMessage(),
             ]);
@@ -704,6 +760,12 @@ class EjecutorAccionesIaHelper {
              * emite la notificación de alta: por eso su tipo está en TIPOS_DE_DOS_ETAPAS.
              */
             case AiMessageAction::TIPO_PRESUPUESTO:
+                // U4 de asistente-diario-20261204 (D2): la tarjeta de cambios en un presupuesto que ya existe va por `PUT api/budget/{id}`.
+                if (is_array($accion->datos) && isset($accion->datos['operacion']) && $accion->datos['operacion'] === EdicionDePresupuestoIaHelper::OPERACION) {
+
+                    return EdicionDePresupuestoIaHelper::ejecutar($contexto, $accion);
+                }
+
                 return PropuestaPresupuestoIaHelper::ejecutar($contexto, $accion);
 
             /*
@@ -767,6 +829,13 @@ class EjecutorAccionesIaHelper {
              */
             case AiMessageAction::TIPO_RENOMBRE_MASIVO:
                 return \App\Http\Controllers\Helpers\asistente_ia\PropuestaRenombreMasivoIaHelper::ejecutar($contexto, $accion);
+
+            /*
+             * Misión asistente-diario-20261121 (M1): destacar un artículo en la tienda. Ver
+             * PropuestaDestacadoArticuloIaHelper.
+             */
+            case AiMessageAction::TIPO_DESTACADO_ARTICULO:
+                return PropuestaDestacadoArticuloIaHelper::ejecutar($contexto, $accion);
         }
 
         throw new AccionIaException(422, 'Esta tarjeta no se puede confirmar.');

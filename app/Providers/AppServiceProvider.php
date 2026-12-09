@@ -96,6 +96,34 @@ class AppServiceProvider extends ServiceProvider
         PriceType::observe(PriceTypeObserver::class);
 
         /*
+         * Contabilidad por partida doble (misión contabilidad-nucleo, b1): un mismo observer deja una fila
+         * en la bandeja de eventos cuando cambia un documento que genera asientos. Sin la extensión no hace
+         * ninguna consulta ni escritura (lo decide `AccountingGate` en memoria).
+         */
+        $accounting_observer = \App\Observers\AccountingSourceObserver::class;
+        \App\Models\Sale::observe($accounting_observer);
+        \App\Models\AfipTicket::observe($accounting_observer);
+        \App\Models\CurrentAcount::observe($accounting_observer);
+        \App\Models\ProviderOrder::observe($accounting_observer);
+        \App\Models\ProviderOrderAfipTicket::observe($accounting_observer);
+        \App\Models\Expense::observe($accounting_observer);
+        \App\Models\Cheque::observe($accounting_observer);
+        \App\Models\MovimientoCaja::observe($accounting_observer);
+        \App\Models\MovimientoEntreCaja::observe($accounting_observer);
+        \App\Models\DeliveryNote::observe($accounting_observer);
+
+        // La memoria de "ya anote este documento" vive una request (o un job de la cola).
+        $this->app->terminating(function () {
+            \App\Http\Controllers\Helpers\contabilidad\asientos\AccountingEventRecorder::forget_recorded();
+        });
+        \Illuminate\Support\Facades\Queue::before(function () {
+            \App\Http\Controllers\Helpers\contabilidad\asientos\AccountingEventRecorder::forget_recorded();
+        });
+        \Illuminate\Support\Facades\Queue::after(function () {
+            \App\Http\Controllers\Helpers\contabilidad\asientos\AccountingEventRecorder::forget_recorded();
+        });
+
+        /*
          * Auditoría de cambios (misión auditoria-de-cambios, 30/9/2026): un listener global de los
          * eventos de Eloquent deja una fila en `audit_logs` por cada cambio de cualquier modelo.
          * Se registra acá, en una sola línea, y no en cada modelo: así cubre también a los modelos

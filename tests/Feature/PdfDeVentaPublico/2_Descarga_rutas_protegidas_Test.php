@@ -33,6 +33,7 @@ class Descarga_rutas_protegidas_Test extends DescargaTestCase
         'sale/etiqueta-envio/pdf/{sale_id}'                           => 'descarga.comercio:sale,sale_id',
         'road-map/pdf/{id}'                                           => 'descarga.comercio:road_map,id',
         'deposit-movement/pdf/{id}'                                   => 'descarga.comercio:deposit_movement,id',
+        'unit-transfer/pdf/{id}'                                      => 'descarga.comercio:deposit_movement,id',
         'article/pdf/{ids}/{moneda_id?}'                              => 'descarga.comercio:articles,ids',
         'article/tickets-pdf/{ids}'                                   => 'descarga.comercio:articles,ids',
         'article/bar-codes-pdf/{ids}'                                 => 'descarga.comercio:articles,ids',

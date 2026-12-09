@@ -38,6 +38,13 @@ class ProgresoIaHelper
     const ETIQUETAS = [
         'consultar_stock_de_articulos'              => 'Revisando el stock…',
         'consultar_stock_por_deposito'              => 'Revisando el stock por depósito…',
+        'consultar_faltantes'                       => 'Buscando lo que falta…',
+        'consultar_historial_de_articulo'           => 'Revisando el historial del artículo…',
+        'consultar_movimientos_de_stock'            => 'Revisando los movimientos del stock…',
+        'consultar_actualizacion_masiva'            => 'Revisando cómo quedó la actualización masiva…',
+        'exportar_ventas_excel'                     => 'Armando el Excel de ventas…',
+        'consultar_permisos_de_empleados'           => 'Revisando los permisos de los empleados…',
+        'proponer_cambios_en_presupuesto'           => 'Armando los cambios del presupuesto…',
         'consultar_clientes'                        => 'Buscando los clientes…',
         'consultar_movimientos_de_cuenta_corriente' => 'Revisando la cuenta corriente…',
         'consultar_cuentas_corrientes'              => 'Revisando las cuentas corrientes…',
@@ -85,6 +92,8 @@ class ProgresoIaHelper
         // Misión asistente-diario-20261119 (rama C, A4 y M3): el renombre masivo y la foto a medida.
         'proponer_renombre_masivo'                  => 'Armando el renombre…',
         'ajustar_foto_a_medida'                     => 'Ajustando la foto…',
+        // Misión asistente-diario-20261121 (M1): destacar un artículo en la tienda.
+        'proponer_destacado_articulo'               => 'Armando el destacado…',
     ];
 
     /**

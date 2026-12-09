@@ -74,6 +74,13 @@ class Kernel extends HttpKernel
              * el acceso maestro, el de soporte y `api/admin-sync/*`.
              */
             \App\Http\Middleware\BloqueoPorActualizacion::class,
+            /**
+             * Bloqueo administrativo del sistema (misión cobranza-sincronia-y-bloqueo, 30/11/2026): si el admin
+             * bloqueó al dueño, cierra la sesión (del dueño y de sus empleados) y contesta el 403
+             * `sistema_bloqueado`. Va al final, después de BloqueoPorActualizacion, por el mismo motivo (necesita la
+             * sesión de Sanctum); saltea el acceso maestro, el de soporte y `api/admin-sync/*`.
+             */
+            \App\Http\Middleware\SistemaBloqueado::class,
         ],
     ];
 
@@ -105,6 +112,8 @@ class Kernel extends HttpKernel
         'demo.session.vigente' => \App\Http\Middleware\DemoSessionVigente::class,
         /* Autentica al agente de impresion por su token de equipo (X-Print-Agent-Token). */
         'print.agent.token' => \App\Http\Middleware\PrintAgentToken::class,
+        /* Autentica una consulta a la API de datos para tableros externos por su clave (mision api-datos-tableros). */
+        'datos.api.clave' => \App\Http\Middleware\DataApiKeyAuth::class,
         /* Solo el dueño (o admin_access / acceso maestro) entra al asistente de IA. */
         'solo_el_dueno_ia' => \App\Http\Middleware\SoloElDuenoIa::class,
         /* Solo el dueño (o un empleado con admin_access) escribe la configuración general y online. */

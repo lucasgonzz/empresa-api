@@ -52,7 +52,7 @@ class OnlineConfigurationController extends Controller
                 }
                 if ($nuevo) {
                     if ((int) $model->reserva_stock_tienda_protocolo !== 1 || !$model->reserva_stock_tienda_url) {
-                        throw \Illuminate\Validation\ValidationException::withMessages(['reservar_stock_pedidos_web' => 'Primero verificá la compatibilidad de la tienda con el equipo de soporte.']);
+                        throw \Illuminate\Validation\ValidationException::withMessages(['reservar_stock_pedidos_web' => 'Esta tienda todavía no está verificada para reservar stock. Pedile al soporte de ComercioCity que la verifique y después volvé a activar esta opción.']);
                     }
                     \App\Http\Controllers\Helpers\Order\ReservaStockWebHelper::comprobar_tienda($model->reserva_stock_tienda_url, $model->user_id);
                 } else {
@@ -133,6 +133,13 @@ class OnlineConfigurationController extends Controller
         // la conoce no puede apagarla sola, y un deploy que sube el código antes de migrar no rompe.
         if ($request->has('mostrar_leyenda_de_descuento') && Schema::hasColumn('online_configurations', 'mostrar_leyenda_de_descuento')) {
             $model->mostrar_leyenda_de_descuento = $request->boolean('mostrar_leyenda_de_descuento');
+        }
+
+        // Confirmación de contraseña en el registro de la tienda (misión soporte-t201-m55, ticket #201).
+        // Solo se asigna si el PUT trae la clave y la columna existe: una pantalla vieja que no la
+        // conoce no puede apagarla sola, y un deploy que sube el código antes de migrar no rompe.
+        if ($request->has('repetir_contrasena_al_registrarse') && Schema::hasColumn('online_configurations', 'repetir_contrasena_al_registrarse')) {
+            $model->repetir_contrasena_al_registrarse = $request->boolean('repetir_contrasena_al_registrarse');
         }
 
         $model->online_description              = $request->online_description;

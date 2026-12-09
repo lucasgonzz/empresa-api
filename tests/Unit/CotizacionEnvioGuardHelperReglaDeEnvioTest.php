@@ -1,0 +1,176 @@
+<?php
+
+namespace Tests\Unit;
+
+use App\Http\Controllers\Helpers\CotizacionEnvioGuardHelper;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Misión asistente-diario-20261128-envio (CA5, CA6 y CA9 unit) — TESTS DE ACEPTACIÓN de la regla de envío del comercio
+ * en el filtro de cotizaciones, contra la clase pura (sin Laravel ni base).
+ *
+ * La regla es un texto que escribe el dueño y que el agente tiene que COPIAR palabra por palabra:
+ * `revisar($cuerpo, $dichos, $regla_de_envio)` la acepta sólo como oración literal; todo lo demás sobre el
+ * envío (paráfrasis, recortes, cálculos, zonas o tarifas inventadas, formas elipticas sin la palabra «envío»)
+ * se deriva como siempre.
+ *
+ * 🔴 Estado esperado en el commit de tests (el filtro todavía ignora el tercer argumento):
+ *   - ROJOS: la regla copiada tal cual (con y sin tildes ni asteriscos), «ochenta mil» literal, las formas elipticas
+ *     (CA5.3, .5, .7), el recorte de la regla en una línea (CA5.10) y la omisión del lugar (CA6).
+ *   - GUARDAS que ya pasan hoy y se dejan explícitas: paráfrasis, cálculo con la palabra envío, zona con peaje,
+ *     tarifa inventada, recorte sin lugar y peaje inventado (siguen derivándose), el precio de catálogo, lo que
+ *     dijo el comercio en el chat, y la equivalencia de dos argumentos contra `''` (CA9).
+ *
+ * Nota (REVISION-2): el modo regla del filtro se reemplazó por el bloque literal que agrega el sistema
+ * (Feature 46); acá quedan sólo las guardas que siguen aplicando: lo que develop ya deriva, el precio de catálogo, lo
+ * que dijo el comercio en el chat y la equivalencia de dos argumentos.
+ *
+ * PHP 7.4: sin match, sin el operador nullsafe, sin str_contains, sin argumentos nombrados, sin union types.
+ */
+class CotizacionEnvioGuardHelperReglaDeEnvioTest extends TestCase
+{
+    /** Frase fija que el filtro agrega cuando saca una oración. */
+    const FRASE = 'El costo de envío y el total final los confirma el equipo en breve.';
+
+    /** Regla de Truvari en tres renglones. */
+    const REGLA_RENGLONES = "Envío sin cargo en Córdoba capital con compras desde \$80.000.\nEn Córdoba capital, para compras de menos de \$80.000, el envío cuesta \$7.000.\nA La Calera, Villa Allende y Carlos Paz se suma el peaje.";
+
+    /** Regla de Truvari en una línea (el texto de Lucas). */
+    const REGLA_UNA_LINEA = 'Sin cargo desde $80.000 en Córdoba capital, $7.000 debajo, peaje en La Calera/Villa Allende/Carlos Paz.';
+
+    /**
+     * Revisa un cuerpo con una regla cargada.
+     *
+     * @param  string  $cuerpo
+     * @param  string  $regla
+     * @param  array<int, string>  $dichos  Lo que dijo una persona del comercio en el chat.
+     * @return array{body: string, derivo: bool, frases: int}
+     */
+    protected function con_regla($cuerpo, $regla, array $dichos = [])
+    {
+        return CotizacionEnvioGuardHelper::revisar($cuerpo, $dichos, $regla);
+    }
+
+    /**
+     * Afirma que la oración se derivó entera: queda sólo la frase fija.
+     *
+     * @param  array  $resultado  Salida de `revisar`.
+     * @param  string  $mensaje
+     * @return void
+     */
+    protected function assert_derivada(array $resultado, $mensaje)
+    {
+        $this->assertTrue($resultado['derivo'], $mensaje . ' — tenía que derivarse.');
+        $this->assertSame(self::FRASE, $resultado['body'], $mensaje . ' — sólo tenía que quedar la frase fija.');
+    }
+
+    /**
+     * Afirma que el cuerpo salió idéntico, sin derivar.
+     *
+     * @param  string  $esperado  El cuerpo que entró.
+     * @param  array  $resultado
+     * @param  string  $mensaje
+     * @return void
+     */
+    protected function assert_pasa_igual($esperado, array $resultado, $mensaje)
+    {
+        $this->assertFalse($resultado['derivo'], $mensaje . ' — no tenía que derivarse.');
+        $this->assertSame($esperado, $resultado['body'], $mensaje . ' — tenía que salir idéntico.');
+    }
+
+    /**
+     * Casos de CA5 con UNA sola oración: cada uno se deriva entero (queda sólo la frase fija). Los marcados GUARDA
+     * ya se derivan hoy (con la palabra de envío el filtro actual los ve); los marcados ROJO necesitan la regla (R1 o
+     * el recorte de la regla en una línea).
+     *
+     * @return array<string, array{0: string, 1: string}>
+     */
+    public function casos_de_una_oracion_que_se_derivan()
+    {
+        return [
+            'GUARDA 1 parafrasis'                      => ['Para Córdoba capital, con compras desde $80.000 el envío es sin cargo.', self::REGLA_RENGLONES],
+            'GUARDA 2 calculo con la palabra envio'    => ['Como su pedido de $86.000 supera los $80.000, el envío es sin cargo.', self::REGLA_RENGLONES],
+            'GUARDA 4 zona con peaje sin cargo'        => ['El envío a Villa Allende es sin cargo.', self::REGLA_RENGLONES],
+            'GUARDA 6 tarifa inventada'                => ['El envío a Río Cuarto cuesta $9.000.', self::REGLA_RENGLONES],
+            'GUARDA 8 recorte sin lugar'               => ['El envío cuesta $7.000.', self::REGLA_RENGLONES],
+            'GUARDA 9 peaje inventado'                 => ['El peaje a La Calera es de $6.000.', self::REGLA_RENGLONES],
+        ];
+    }
+
+    /**
+     * CA5 (unit) — Cada caso de una oración que no es la regla tal cual se deriva entero.
+     *
+     * @dataProvider casos_de_una_oracion_que_se_derivan
+     * @test
+     *
+     * @param  string  $oracion  Lo que contestó el modelo.
+     * @param  string  $regla  Regla cargada.
+     * @return void
+     */
+    public function lo_que_no_es_la_regla_tal_cual_se_deriva($oracion, $regla)
+    {
+        $this->assert_derivada($this->con_regla($oracion, $regla), $oracion);
+    }
+
+    /**
+     * Guarda (ya pasa hoy) — Un precio de catálogo sin una oración de envío vecina sale como siempre, con regla
+     * cargada o sin ella.
+     *
+     * @test
+     */
+    public function el_precio_de_catalogo_sin_vecina_de_envio_sale_igual()
+    {
+        $cuerpo = 'El Fernet Branca 750 ml sale $17.000.';
+
+        $this->assert_pasa_igual($cuerpo, $this->con_regla($cuerpo, self::REGLA_RENGLONES), 'Con regla');
+        $this->assert_pasa_igual($cuerpo, $this->con_regla($cuerpo, ''), 'Sin regla');
+    }
+
+    /**
+     * Guarda (ya pasa hoy) — CA8 en puro: lo que dijo una persona del comercio en el chat se rescata con el criterio
+     * de siempre aunque haya una regla cargada.
+     *
+     * @test
+     */
+    public function lo_que_dijo_el_comercio_en_el_chat_sigue_rescatando_con_regla_cargada()
+    {
+        $dicho  = 'Para su zona no tiene costo de envío';
+        $cuerpo = 'Para su zona no tiene costo de envío.';
+
+        $this->assert_pasa_igual($cuerpo, $this->con_regla($cuerpo, self::REGLA_RENGLONES, [$dicho]), 'Dicho del chat con regla');
+    }
+
+    /**
+     * Guarda (ya pasa hoy) — CA9: con la regla vacía el filtro es el de siempre; `revisar($c, $d)` y
+     * `revisar($c, $d, '')` devuelven exactamente lo mismo para casos de las suites existentes.
+     *
+     * @test
+     */
+    public function sin_regla_el_filtro_es_el_de_siempre()
+    {
+        $casos = [
+            ['El envío sale $7.000.', []],
+            ['Sí, con esa compra el envío es sin cargo.', []],
+            ['3 botellas serían $51.000.', []],
+            ['El envío es sin cargo.', ['Envío sin cargo en Córdoba capital.']],
+            ['Para su zona no tiene costo de envío.', ['Para su zona no tiene costo de envío']],
+            ["El Fernet sale \$17.000.\n\nEl envío a La Calera cuesta \$7.000, más \$6.000 de peaje.", []],
+            ['A Villa Allende también sin cargo.', []],
+            ['El envío está a cargo del equipo, que lo confirma en breve.', []],
+        ];
+
+        foreach ($casos as $caso) {
+            $dos_argumentos = CotizacionEnvioGuardHelper::revisar($caso[0], $caso[1]);
+            $con_vacia      = CotizacionEnvioGuardHelper::revisar($caso[0], $caso[1], '');
+
+            $this->assertSame($dos_argumentos, $con_vacia, 'Regla vacía = filtro de siempre: ' . $caso[0]);
+        }
+
+        // Y una regla en blanco no activa nada: no hay modo regla con sólo espacios.
+        $this->assertSame(
+            CotizacionEnvioGuardHelper::revisar('A Villa Allende también sin cargo.', []),
+            CotizacionEnvioGuardHelper::revisar('A Villa Allende también sin cargo.', [], ''),
+            'Sin regla, las formas elipticas siguen como hoy (R1 y R2 sólo con regla).'
+        );
+    }
+}

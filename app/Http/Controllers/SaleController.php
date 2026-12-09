@@ -30,6 +30,7 @@ use App\Http\Controllers\Helpers\sale\AcopioHelper;
 use App\Http\Controllers\Helpers\sale\CambioDeCuentaDeVentaHelper;
 use App\Http\Controllers\Helpers\sale\DescuentosEnPreciosEsquemaHelper;
 use App\Http\Controllers\Helpers\sale\ForzarTotalEsquemaHelper;
+use App\Http\Controllers\Helpers\remitos\DeliveryNoteSaleGuardHelper;
 use App\Http\Controllers\Helpers\sale\IvaEnArticulosSinIvaEsquemaHelper;
 use App\Http\Controllers\Helpers\sale\OfflineUuidEsquemaHelper;
 use App\Http\Controllers\Helpers\sale\VentaOfflineHelper;
@@ -397,9 +398,11 @@ class SaleController extends Controller
          */
         $client_de_la_venta = $request->client_id ? Client::withTrashed()->find($request->client_id) : null;
 
-        $price_type_id = PriceTypeHelper::resolver_price_type_id_para_guardar($request->price_type_id, $client_de_la_venta, $this->user());
+        // Las preferencias de Vender y las listas pertenecen al mismo dueño.
+        $owner = $this->user();
+        $price_type_id = PriceTypeHelper::resolver_price_type_id_para_guardar($request->price_type_id, $client_de_la_venta, $owner);
 
-        if (is_null($price_type_id) && PriceTypeHelper::requiere_lista_de_precios($this->user())) {
+        if (is_null($price_type_id) && PriceTypeHelper::requiere_lista_de_precios($owner)) {
 
             Log::info('store sale: rechazada sin lista de precios (user_id '.$this->userId().', client_id '.$request->client_id.').');
 
@@ -419,11 +422,13 @@ class SaleController extends Controller
          * válido, y por qué un request que no habla del cobro no se rechaza— vive en el docblock
          * de PaymentMethodHelper.
          */
-        $error_metodo_de_pago = PaymentMethodHelper::validar_venta_nueva($request);
+        // La preferencia es del comercio, también cuando vende un empleado.
+        $account_as_payment = (bool) optional($owner)->cuenta_corriente_como_medio_de_pago;
+        $error_metodo_de_pago = PaymentMethodHelper::validar_venta_nueva($request, $account_as_payment);
 
         if (!is_null($error_metodo_de_pago)) {
 
-            Log::info('store sale: rechazada sin metodo de pago (user_id '.$this->userId().', client_id '.$request->client_id.').');
+            Log::info('store sale: rechazada por metodo de pago (user_id '.$this->userId().', client_id '.$request->client_id.').');
 
             return response()->json($error_metodo_de_pago, 422);
         }
@@ -585,6 +590,14 @@ class SaleController extends Controller
             /** Checkbox "Enviar correo" en vender: sin extensión no se persiste ni se encola mail. */
             $can_enviar_mail_a_clientes = UserHelper::hasExtencion('enviar_mail_a_clientes');
 
+            /*
+             * Remitos (misión remitos-entregas, a3a): ¿la venta se entrega por remitos? Sin el flag
+             * `uses_delivery_notes` en el request esto no ejecuta ninguna consulta. Si es por remitos nace con
+             * `discount_stock = 0` (el stock sale con cada remito) y se marca después de crearla; la clave
+             * NO va en el array del create para no romper el INSERT en la ventana del deploy.
+             */
+            $por_remitos = DeliveryNoteSaleGuardHelper::es_venta_por_remitos($request);
+
             // La guarda de iva_en_articulos_sin_iva envuelve todo: saca la clave si la columna no está (ventana del deploy).
             // Y la de aplicar_descuentos_directo_a_items envuelve a esa: mismo motivo, otra columna (ver la clave, más abajo).
             // Y la de offline_uuid envuelve a todas: mismo motivo, otra columna (ver OfflineUuidEsquemaHelper).
@@ -678,7 +691,7 @@ class SaleController extends Controller
                 'aplicar_descuentos_directo_a_items' => $request->aplicar_descuentos_directo_a_items,
                 'sale_status_id'                    => $request->sale_status_id,
                 // Si no se envía el campo, se asume true (comportamiento por defecto: descontar stock)
-                'discount_stock'                    => !is_null($request->discount_stock) ? $request->discount_stock : 1,
+                'discount_stock'                    => $por_remitos ? 0 : (!is_null($request->discount_stock) ? $request->discount_stock : 1),
                 // Si no se envía el campo, se asume true (comportamiento por defecto: precios con IVA).
                 'iva_aplicado'                      => !is_null($request->iva_aplicado) ? $request->iva_aplicado : 1,
                 // Check de Vender "Sumar IVA a los artículos sin IVA": si no se envía (SPA vieja), queda apagado.
@@ -745,6 +758,10 @@ class SaleController extends Controller
              * `sales.total` ya viene neteado por el front; lo que escribe aplicar() son las dos
              * columnas que explican esa diferencia y el movimiento negativo con su consumo FIFO.
              */
+            if ($por_remitos) {
+                DeliveryNoteSaleGuardHelper::marcar_venta($model);
+            }
+
             PuntosCanjeHelper::aplicar($model, $request);
 
             SaleHelper::attachProperies($model, $request);
@@ -983,21 +1000,19 @@ class SaleController extends Controller
         }
 
         /*
-         * Método de pago obligatorio, lado edición (tanda 2, 18/9/2026). En el update el cobro se
-         * rehace desde cero —`attachSelectedPaymentMethods()` hace detach y vuelve a adjuntar lo
-         * que traiga el PUT—, así que un PUT de una venta de contado con el select en el
-         * placeholder la dejaría cobrada con nada. Mismo 422 y misma regla que en store(), ANTES
-         * de la transacción. Solo opina si el PUT habla del cobro (la SPA manda las dos claves
-         * siempre); "de contado" se mira sobre lo que la venta va a tener después del update. Ver
-         * PaymentMethodHelper.
+         * Método de pago obligatorio, lado edición (tanda 2, 18/9/2026). Al actualizar una
+         * venta de contado se rehace el cobro. Si falta un medio válido, el 422 evita que quede
+         * cobrada con nada. El modo anterior conserva el chequeo temprano; el selector nuevo
+         * se valida bajo candado porque una edición puede cambiar el modo de cobro guardado.
          */
-        $error_metodo_de_pago = PaymentMethodHelper::validar_venta_actualizada($request, $sale_a_actualizar);
-
-        if (!is_null($error_metodo_de_pago)) {
-
-            Log::info('update sale id '.$id.': rechazado sin metodo de pago.');
-
-            return response()->json($error_metodo_de_pago, 422);
+        // La preferencia pertenece al dueño de la venta.
+        $account_as_payment = (bool) optional($sale_a_actualizar->user)->cuenta_corriente_como_medio_de_pago;
+        if (!$account_as_payment) {
+            $error_metodo_de_pago = PaymentMethodHelper::validar_venta_actualizada($request, $sale_a_actualizar);
+            if (!is_null($error_metodo_de_pago)) {
+                Log::info('update sale id '.$id.': rechazado sin metodo de pago.');
+                return response()->json($error_metodo_de_pago, 422);
+            }
         }
 
         /*
@@ -1080,6 +1095,18 @@ class SaleController extends Controller
             }
 
             /*
+             * Remitos (misión remitos-entregas, a3a): una venta por remitos no puede llevar combos ni
+             * promociones ni quedar con menos de lo ya remitido. Una venta común no consulta nada: la marca
+             * `uses_delivery_notes` ya viene con la fila bloqueada de arriba.
+             */
+            $motivo_remitos = DeliveryNoteSaleGuardHelper::motivo_por_el_que_no_se_puede_editar($model, $request);
+
+            if (!is_null($motivo_remitos)) {
+                DB::rollBack();
+                return response()->json(['message' => $motivo_remitos], 422);
+            }
+
+            /*
              * 🔴 Candado de la cuenta corriente, inmediatamente después del de la venta y antes de
              * cualquier lectura común (misión cuenta-corriente-carrera-y-velocidad, 23/9/2026). El
              * orden es fijo en todos los caminos: primero la venta, después la cuenta. Es la carrera
@@ -1091,6 +1118,17 @@ class SaleController extends Controller
              * bloquea en orden ascendente.
              */
             CuentaCorrienteLock::bloquear('client', [$model->client_id, $request->client_id]);
+
+            if ($account_as_payment) {
+                // El PUT puede omitir la decisión. Se toma la de la venta bloqueada y se revisan
+                // las imputaciones que hayan quedado antes de tomar el candado de la cuenta.
+                $payment_error = PaymentMethodHelper::validar_venta_actualizada($request, $model, true)
+                    ?? PaymentMethodHelper::validar_conversion_de_cuenta_corriente($request, $model);
+                if (!is_null($payment_error)) {
+                    DB::rollBack();
+                    return response()->json($payment_error, 422);
+                }
+            }
 
             /*
              * Si el débito de la venta se muda (cambio de cliente o de moneda, misión
@@ -1267,7 +1305,8 @@ class SaleController extends Controller
              * entero. Una SPA que no manda la clave no puede cambiar el comportamiento de la venta;
              * mismo patrón que `BudgetController::update()`.
              */
-            if (!$old_discount_stock) {
+            // Una venta por remitos (a3a) conserva discount_stock en 0: el stock sale con cada remito.
+            if (!$old_discount_stock && !$model->uses_delivery_notes) {
                 $model->discount_stock = !is_null($request->discount_stock) ? $request->discount_stock : $model->discount_stock;
             }
             
@@ -1393,7 +1432,8 @@ class SaleController extends Controller
             }
 
             $model->updated_at                          = Carbon::now();
-            
+
+            SaleHelper::clear_previous_payments_for_current_account($model, $account_as_payment);
             $model->save();
 
             /*
@@ -2581,6 +2621,13 @@ class SaleController extends Controller
 
     function unidades_entregadas(Request $request, $sale_id) {
         $sale = Sale::find($sale_id);
+
+        // Una venta por remitos (a3a) se entrega con Remitos, no con el acopio.
+        $motivo_remitos = DeliveryNoteSaleGuardHelper::motivo_por_el_que_no_hay_acopio($sale);
+
+        if (!is_null($motivo_remitos)) {
+            return response()->json(['message' => $motivo_remitos], 422);
+        }
 
         AcopioHelper::set_delivered_amount($sale, $request->articles);
 

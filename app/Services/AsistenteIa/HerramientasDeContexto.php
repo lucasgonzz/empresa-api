@@ -5,6 +5,7 @@ namespace App\Services\AsistenteIa;
 use App\Http\Controllers\Helpers\AgentesIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\AgenteContextoHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ConocimientoDelNegocioIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\PermisosIaHelper;
 use App\Models\AiConversation;
 use App\Models\User;
 
@@ -142,12 +143,65 @@ class HerramientasDeContexto
             return self::resultado(['error' => 'La memoria del agente es parte de Agentes de IA, y este negocio no la tiene activa.'], false);
         }
 
+        /*
+         * Misión asistente-empleados (D5): la persona que habla puede ser un empleado. Si no es dueño ni
+         * administrador, la memoria del negocio es de sólo lectura para él y la carpeta privada del
+         * dueño (`dueno/`) no se lee. Sin persona (proceso automático) no se restringe nada.
+         */
+        $persona = self::persona_restringida($conversation);
+
         if ((string) $tool_name === self::LEER) {
+
+            if (!is_null($persona) && self::es_ruta_privada_del_dueno(isset($input['ruta']) ? (string) $input['ruta'] : '')) {
+
+                return self::resultado(['error' => 'Esa parte de la memoria es privada del dueño.'], false);
+            }
 
             return self::resultado(self::leer($owner, $input), false);
         }
 
+        if (!is_null($persona)) {
+
+            return self::resultado(['error' => 'Sólo el dueño o un administrador pueden guardar cosas en la memoria del negocio.'], false);
+        }
+
         return self::resultado(self::guardar($owner, $input, $conversation), false);
+    }
+
+    /**
+     * La persona del turno cuando NO es dueño ni administrador (un empleado con permisos acotados), o
+     * null si puede todo (dueño, administrador o turno sin persona).
+     *
+     * @param  \App\Models\AiConversation  $conversation
+     * @return \App\Models\User|null
+     */
+    protected static function persona_restringida(AiConversation $conversation)
+    {
+        if (empty($conversation->auth_user_id)) {
+
+            return null;
+        }
+
+        /** La persona que escribe (puede ser un empleado). */
+        $persona = User::find((int) $conversation->auth_user_id);
+
+        if (is_null($persona) || PermisosIaHelper::es_admin($persona)) {
+
+            return null;
+        }
+
+        return $persona;
+    }
+
+    /**
+     * true si la ruta cae en la carpeta `dueno/` de la memoria, la privada del dueño.
+     *
+     * @param  string  $ruta  La ruta pedida, sin normalizar.
+     * @return bool
+     */
+    protected static function es_ruta_privada_del_dueno($ruta)
+    {
+        return strpos(mb_strtolower(AgenteContextoHelper::normalizar_ruta($ruta)), 'dueno/') === 0;
     }
 
     /**

@@ -16,6 +16,10 @@ class ExtencionSeeder extends Seeder
     {
         $extencions = [
             [
+                'name' => ExtencionCompatibilidadVehiculosSeeder::NAME,
+                'slug' => \App\Http\Controllers\Helpers\VehicleCompatibilityHelper::EXTENSION,
+            ],
+            [
                 // 1
                 'name' => 'Presupuestos',
                 'slug' => 'budgets',
@@ -503,6 +507,78 @@ class ExtencionSeeder extends Seeder
                 // Queda APAGADA: ningún setup la incluye en las extensiones que asigna.
                 'name' => 'Sistema de puntos para clientes',
                 'slug' => 'puntos_clientes',
+            ],
+            [
+                // Misión lotes-formulas-remitos (a1). Va acá por la misma razón que la de arriba:
+                // UserSetupHelper/DemoSetupHelper corren SOLO este seeder. Queda APAGADA (no la
+                // asigna ningún setup). Para bases existentes: ExtencionLotesVencimientosSeeder.
+                'name' => 'Lotes y vencimientos',
+                'slug' => 'lotes_vencimientos',
+            ],
+            [
+                // Misión contabilidad-nucleo (b1). Va acá por la misma razón que la de arriba:
+                // UserSetupHelper/DemoSetupHelper corren SOLO este seeder. Queda APAGADA (no la
+                // asigna ningún setup). Para bases existentes: ExtencionContabilidadSeeder.
+                'name' => 'Contabilidad',
+                'slug' => 'contabilidad',
+            ],
+            [
+                // Mision formulas-produccion-lotes (a2a). Va aca por la misma razon que la de arriba:
+                // UserSetupHelper/DemoSetupHelper corren SOLO este seeder. Queda APAGADA (no la
+                // asigna ningun setup). Para bases existentes: ExtencionFormulasProduccionSeeder.
+                'name' => 'Fórmulas y producción',
+                'slug' => 'formulas_produccion',
+            ],
+            [
+                // Misión remitos-entregas (a3a). Va acá por la misma razón que la de arriba:
+                // UserSetupHelper/DemoSetupHelper corren SOLO este seeder. Queda APAGADA (no la
+                // asigna ningún setup). Para bases existentes: ExtencionRemitosEntregasSeeder.
+                'name' => 'Remitos y entregas',
+                'slug' => 'remitos_entregas',
+            ],
+            [
+                // Misión aviso-precio-compras (f1). Va acá por la misma razón que la de arriba:
+                // UserSetupHelper/DemoSetupHelper corren SOLO este seeder. Queda APAGADA (no la
+                // asigna ningún setup). Para bases existentes: ExtencionAvisoPrecioComprasSeeder.
+                'name' => 'Aviso de precio en compras',
+                'slug' => 'aviso_precio_compras',
+            ],
+            [
+                // Mision api-datos-tableros (f2): claves de solo lectura para conectar Power BI, Excel y Looker Studio.
+                // Va acá por la misma razón que la de arriba: UserSetupHelper/DemoSetupHelper corren SOLO este seeder.
+                // Queda APAGADA (la prende el admin por cliente). Para bases existentes: ExtencionApiDatosSeeder.
+                'name' => 'Acceso a datos para tableros',
+                'slug' => 'api_datos',
+            ],
+            [
+                // Mision fce-mipyme: seguimiento de Facturas de Crédito MiPyME. Queda APAGADA (la prende el admin
+                // por cliente). Para bases existentes: ExtencionFceMipymeSeeder.
+                'name' => 'Facturas de crédito MiPyME',
+                'slug' => 'fce_mipyme',
+            ],
+            [
+                // Mision bienes-de-uso (d2): bienes de uso y amortizaciones. Queda APAGADA (la prende el admin por
+                // cliente). Para bases existentes: ExtencionBienesDeUsoSeeder.
+                'name' => 'Bienes de uso y amortizaciones',
+                'slug' => 'bienes_de_uso',
+            ],
+            [
+                // Mision centros-de-costo (d1): centros de costo y multi-imputacion. Queda APAGADA (la prende el
+                // admin por cliente). Para bases existentes: ExtencionCentrosDeCostoSeeder.
+                'name' => 'Centros de costo',
+                'slug' => 'centros_de_costo',
+            ],
+            [
+                // Mision importaciones-despachos (d3): despachos de importacion con costo puesto. Queda APAGADA (la
+                // prende el admin por cliente). Para bases existentes: ExtencionImportacionesSeeder.
+                'name' => 'Importaciones',
+                'slug' => 'importaciones',
+            ],
+            [
+                // Mision unidades-de-negocio (c1): unidades de negocio / multiempresa. Queda APAGADA (la prende el
+                // admin por cliente). Para bases existentes: ExtencionMultiempresaSeeder.
+                'name' => 'Unidades de negocio (multiempresa)',
+                'slug' => 'multiempresa',
             ],
 
         ];

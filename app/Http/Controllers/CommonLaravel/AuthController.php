@@ -4,6 +4,7 @@ namespace App\Http\Controllers\CommonLaravel;
 
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Helpers\ActualizacionDelSistemaHelper;
+use App\Http\Controllers\Helpers\SistemaBloqueadoHelper;
 use App\Http\Controllers\Helpers\DemoIngresoTokenHelper;
 use App\Http\Controllers\Helpers\MostradorHelper;
 use App\Http\Controllers\Helpers\PriceTypeHelper;
@@ -96,6 +97,17 @@ class AuthController extends Controller
                 Auth::logout();
 
                 return ActualizacionDelSistemaHelper::respuesta_marca_de_login();
+            }
+
+            /*
+             * Sistema bloqueado por administración (misión cobranza-sincronia-y-bloqueo): mismo lugar y mismo motivo
+             * que el corte de arriba (después de `Auth::attempt`, antes del candado de sesión única).
+             */
+            if (SistemaBloqueadoHelper::bloquea_el_ingreso(Auth::user())) {
+                $owner_bloqueado = SistemaBloqueadoHelper::owner_id_de(Auth::user());
+                Auth::logout();
+
+                return SistemaBloqueadoHelper::respuesta_marca_de_login($owner_bloqueado);
             }
             
             if ($this->checkUserLastActivity()) {
@@ -194,6 +206,14 @@ class AuthController extends Controller
                 Auth::logout();
 
                 return ActualizacionDelSistemaHelper::respuesta_marca_de_login();
+            }
+
+            // Sistema bloqueado por administración: mismo corte que en login().
+            if (SistemaBloqueadoHelper::bloquea_el_ingreso($auth_user)) {
+                $owner_bloqueado = SistemaBloqueadoHelper::owner_id_de($auth_user);
+                Auth::logout();
+
+                return SistemaBloqueadoHelper::respuesta_marca_de_login($owner_bloqueado);
             }
 
             /**
@@ -524,6 +544,14 @@ class AuthController extends Controller
                     Auth::logout();
 
                     return ActualizacionDelSistemaHelper::respuesta_marca_de_login();
+                }
+
+                // Sistema bloqueado por administración: la transferencia entre versiones también se corta (salvo el acceso maestro).
+                if (!$transfer['master_login_bypass'] && SistemaBloqueadoHelper::bloquea_el_ingreso($candidate)) {
+                    $owner_bloqueado = SistemaBloqueadoHelper::owner_id_de($candidate);
+                    Auth::logout();
+
+                    return SistemaBloqueadoHelper::respuesta_marca_de_login($owner_bloqueado);
                 }
 
                 if ($es_transferencia_de_demo) {

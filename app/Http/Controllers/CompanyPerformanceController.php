@@ -9,6 +9,8 @@ namespace App\Http\Controllers;
 use App\Http\Controllers\Helpers\CompanyPerformanceHelper;
 use App\Http\Controllers\Helpers\CompanyPerformanceUsersAddressesPaymentMethodsHelper as PaymentMethodsHelper;
 use App\Http\Controllers\Helpers\PerformanceHelper;
+use App\Http\Controllers\Helpers\ReportPaymentMethodHelper;
+use App\Http\Controllers\Helpers\RangoFechasReporteHelper;
 use App\Models\CompanyPerformance;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -31,6 +33,16 @@ class CompanyPerformanceController extends Controller
             /* Cuando no hay fin se interpreta como un único día */
             $fecha_fin = !is_null($fin) ? $fin : $inicio;
 
+            /* Soporte t177: fechas inválidas, "Desde" posterior a "Hasta" o más de 366 días → 422 en
+               castellano en lugar del 500 "Server Error" (el reporte legado carga todo en memoria y
+               un rango enorme lo mata). Los reportes contables nuevos no tienen este tope. */
+            $rango_invalido = RangoFechasReporteHelper::validar($inicio, $fecha_fin, RangoFechasReporteHelper::MAX_DIAS_GRAFICOS);
+
+            if (!is_null($rango_invalido)) {
+
+                return $rango_invalido;
+            }
+
             $helper = new CompanyPerformanceHelper();
 
             $result = $helper->get_company_performances_from_dates($inicio, $fecha_fin);
@@ -49,6 +61,9 @@ class CompanyPerformanceController extends Controller
         $this->check_tiempo_ultima_creada($request->boolean('forzar'));
 
         $company_performance = $this->get_company_performance_today(true);
+
+        /* Ítem sintético "Sin método de pago / Otros" para lo cobrado sin método o con un método borrado (ticket 177) */
+        ReportPaymentMethodHelper::append_no_method_items($company_performance);
 
         $helper = new PaymentMethodsHelper($company_performance, $this->userId());
 

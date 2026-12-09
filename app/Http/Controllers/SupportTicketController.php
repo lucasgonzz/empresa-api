@@ -32,7 +32,7 @@ class SupportTicketController extends Controller
             ->where(function ($query) use ($incluye_whatsapp, $autorizados_por_admin) {
                 $query->where('origen', SupportTicket::ORIGEN_SISTEMA);
                 if ($incluye_whatsapp) {
-                    $query->orWhereNotNull('sistema_exclusivo_at')->orWhereIn('id', $autorizados_por_admin);
+                    $query->orWhereNotNull('sistema_exclusivo_at')->orWhereIn('id', array_keys($autorizados_por_admin));
                 }
             })
             ->withAll()
@@ -42,6 +42,13 @@ class SupportTicketController extends Controller
             ->sort(function (SupportTicket $a, SupportTicket $b) {
                 return ($b->last_message_at <=> $a->last_message_at) ?: ($b->id <=> $a->id);
             })->values();
+
+        // La marca viene del listado autorizado actual y sólo se agrega a la respuesta.
+        foreach ($models as $ticket) {
+            if ($autorizados_por_admin[$ticket->id] ?? false) {
+                $ticket->primer_recorrido = true;
+            }
+        }
 
         return response()->json(['models' => $models->makeVisible('admin_ticket_id')], 200);
     }

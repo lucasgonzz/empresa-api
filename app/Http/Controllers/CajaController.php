@@ -7,6 +7,7 @@ use App\Http\Controllers\CommonLaravel\ImageController;
 use App\Http\Controllers\Helpers\caja\CajaAperturaHelper;
 use App\Http\Controllers\Helpers\caja\CajaCierreHelper;
 use App\Http\Controllers\Helpers\caja\CajaLiquidacionHelper;
+use App\Http\Controllers\Helpers\caja\CajaSucursalHelper;
 use App\Http\Controllers\Helpers\caja\CajaVisibilidadHelper;
 use App\Models\Caja;
 use Carbon\Carbon;
@@ -105,6 +106,9 @@ class CajaController extends Controller
         GeneralHelper::attachModels($model, 'users', $request->users);
 
         GeneralHelper::attachModels($model, 'treasury_users', $request->input('treasury_users') ?? []);
+
+        // Sucursales adicionales donde se usa la caja (sólo si el pedido trae la clave `addresses`).
+        $this->sincronizar_sucursales_adicionales($request, $model);
         
         $this->sendAddModelNotification('Caja', $model->id);
         return response()->json(['model' => $this->con_visibilidad($this->fullModel('Caja', $model->id))], 201);
@@ -153,6 +157,9 @@ class CajaController extends Controller
         GeneralHelper::attachModels($model, 'users', $request->users);
 
         GeneralHelper::attachModels($model, 'treasury_users', $request->input('treasury_users') ?? []);
+
+        // Sucursales adicionales donde se usa la caja (sólo si el pedido trae la clave `addresses`).
+        $this->sincronizar_sucursales_adicionales($request, $model);
         
         $this->sendAddModelNotification('Caja', $model->id);
         return response()->json(['model' => $this->con_visibilidad($this->fullModel('Caja', $model->id))], 200);
@@ -174,9 +181,32 @@ class CajaController extends Controller
         return response()->json(['model' => $this->fullModel('Caja', $caja_id)], 200);
     }
 
+    /**
+     * Sincroniza las sucursales adicionales de la caja. Sólo toca el pivote si el pedido trae la
+     * clave `addresses`; sin la clave (SPA vieja) queda como está. Si la caja pasó a "todas"
+     * (`address_id` null) el pivote se vacía, porque ya no tiene sentido.
+     *
+     * @param \Illuminate\Http\Request $request
+     * @param \App\Models\Caja $model Caja ya guardada.
+     * @return void
+     */
+    protected function sincronizar_sucursales_adicionales(Request $request, Caja $model) {
+        if (!$request->has('addresses') && !empty($model->address_id)) {
+            return;
+        }
+
+        GeneralHelper::attachModels(
+            $model,
+            'addresses',
+            CajaSucursalHelper::normalizar_sucursales_adicionales($request->input('addresses'), $model, $this->userId())
+        );
+    }
+
     public function destroy($id) {
         $model = Caja::find($id);
         ImageController::deleteModelImages($model);
+        // El pivote de sucursales adicionales no tiene FK: se limpia a mano.
+        $model->addresses()->detach();
         $model->delete();
         $this->sendDeleteModelNotification('Caja', $model->id);
         return response(null);

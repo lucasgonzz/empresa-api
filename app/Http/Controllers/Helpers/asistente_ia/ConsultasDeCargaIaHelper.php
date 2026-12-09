@@ -36,8 +36,16 @@ class ConsultasDeCargaIaHelper {
      * Proveedores del dueño que coinciden con la búsqueda, con sus cuentas corrientes.
      *
      * @param  ContextoDeCargaIa  $contexto
+     * 🔴 Misión asistente-diario-20261206 (U2, G2): Pesca Mayorista tenía 20+ proveedores y el asistente dijo «Surfish no
+     * figura» (existía, con 412 artículos). Esta consulta cortaba en 20 SIN avisar que había más, y una búsqueda que no
+     * encajaba devolvía `[]` sin nada más. Ahora:
+     *  - búsqueda vacía y más proveedores que el tope: `{proveedores, total, hay_mas: true, nota}`;
+     *  - búsqueda sin resultados: `{proveedores: [], parecidos: [{id, nombre}], total, nota}`;
+     *  - cualquier otro caso: la lista plana de siempre (la usan otras herramientas y el MCP).
+     *
+     * @param  ContextoDeCargaIa  $contexto
      * @param  string  $busqueda  Nombre o parte; vacío trae los primeros por nombre.
-     * @return array  [{id, proveedor, telefono, cuentas: [{moneda, saldo, lectura}]}]
+     * @return array  [{id, proveedor, telefono, cuentas: [{moneda, saldo, lectura}]}], o el envoltorio de arriba.
      */
     static function proveedores(ContextoDeCargaIa $contexto, $busqueda) {
 
@@ -69,6 +77,42 @@ class ConsultasDeCargaIaHelper {
                 'proveedor' => (string) $proveedor->name,
                 'telefono'  => (string) ($proveedor->phone ?? ''),
                 'cuentas'   => $cuentas,
+            ];
+        }
+
+        // Sin búsqueda: si hay más proveedores que el tope, la lista NO es completa y se dice.
+        if ($busqueda === '') {
+
+            $total = Provider::where('user_id', $contexto->owner_id)->count();
+
+            if ($total > self::TOPE) {
+
+                return [
+                    'proveedores' => $resultado,
+                    'total'       => $total,
+                    'hay_mas'     => true,
+                    'nota'        => 'Son ' . $total . ' proveedores y acá van los primeros ' . self::TOPE . ' por nombre: no es la lista completa. Para saber si uno existe, buscalo por su nombre.',
+                ];
+            }
+
+            return $resultado;
+        }
+
+        // Con búsqueda y sin resultados: parecidos (errores de tipeo) y la advertencia de no negar que exista.
+        if (!count($resultado)) {
+
+            $parecidos = [];
+
+            foreach (BusquedaPorPalabrasIaHelper::parecidos(Provider::where('user_id', $contexto->owner_id), $busqueda, 'name') as $parecido) {
+
+                $parecidos[] = ['id' => (int) $parecido['id'], 'nombre' => (string) $parecido['nombre']];
+            }
+
+            return [
+                'proveedores' => [],
+                'parecidos'   => $parecidos,
+                'total'       => Provider::where('user_id', $contexto->owner_id)->count(),
+                'nota'        => 'Ninguno se llama «' . $busqueda . '». Antes de decir que no existe, probá con otra parte del nombre; nunca enumeres los proveedores como si fueran todos.',
             ];
         }
 

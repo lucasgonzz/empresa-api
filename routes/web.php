@@ -264,6 +264,16 @@ Route::middleware('descarga.comercio:afip_ticket,id')->group(function () {
 });
 
 Route::get('sale/delivered-articles-pdf/{id}', 'SaleController@deliveredArticlesPdf')->middleware('descarga.comercio:sale,id');
+// Remito (mision remitos-entregas, a3a): PDF con o sin precios (`?with_prices=0|1`). Solo lo baja el dueño del remito.
+// La ruta resuelve el controlador al atender el pedido (y no al registrarse): asi Laravel no lo guarda dentro de
+// la ruta cuando se le piden sus middlewares, y un test puede reemplazar el controlador en el contenedor.
+Route::get('delivery-note/pdf/{id}', function (\Illuminate\Http\Request $request, $id) {
+    return app(\App\Http\Controllers\DeliveryNoteController::class)->pdf($request, $id);
+})->middleware('descarga.comercio:delivery_note,id');
+// Parte de produccion (mision produccion-desde-pedidos, a2b): `?day=1` imprime todas las ordenes del dia. Mismo patron que el remito.
+Route::get('production-run/pdf/{id}', function (\Illuminate\Http\Request $request, $id) {
+    return app(\App\Http\Controllers\ProductionRunController::class)->pdf($request, $id);
+})->middleware('descarga.comercio:production_run,id');
 Route::get('sale/etiqueta-envio/pdf/{sale_id}', 'SaleController@etiqueta_envio')->middleware('descarga.comercio:sale,sale_id');
 
 
@@ -276,6 +286,12 @@ Route::get('road-map/pdf/{id}', 'RoadMapController@pdf')->middleware('descarga.c
 
 // Deposit Movement
 Route::get('deposit-movement/pdf/{id}', 'DepositMovementController@pdf')->middleware('descarga.comercio:deposit_movement,id');
+
+// Remito de una transferencia entre unidades (mision transferencias-entre-unidades, c2): `?note=salida|recepcion`. Como el de
+// remitos de a3a, resuelve el controlador al atender el pedido (asi un test puede reemplazarlo en el contenedor).
+Route::get('unit-transfer/pdf/{id}', function (\Illuminate\Http\Request $request, $id) {
+    return app(\App\Http\Controllers\UnitTransferController::class)->pdf($request, $id);
+})->middleware('descarga.comercio:deposit_movement,id');
 
 
 // Article

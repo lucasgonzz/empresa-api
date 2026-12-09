@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\Helpers\PruebaHelper;
+use App\Http\Controllers\Helpers\PrimerRecorridoHelper;
 use App\Http\Controllers\Helpers\UserHelper;
 use App\Services\WhatsappBotAiService;
 use Illuminate\Http\JsonResponse;
@@ -23,17 +24,17 @@ class PruebaController extends Controller
     /**
      * @return \Illuminate\Http\JsonResponse
      */
-    public function estado(): JsonResponse
+    public function estado(Request $request): JsonResponse
     {
         return response()->json([
-            'prueba' => PruebaHelper::resumen_para_spa(UserHelper::userId(true)),
+            'prueba' => PruebaHelper::resumen_para_spa(UserHelper::userId(true), $request),
         ], 200);
     }
 
     /**
      * @return \Illuminate\Http\JsonResponse
      */
-    public function modal_visto(): JsonResponse
+    public function modal_visto(Request $request): JsonResponse
     {
         $owner_id = UserHelper::userId(true);
 
@@ -42,8 +43,33 @@ class PruebaController extends Controller
         }
 
         return response()->json([
-            'prueba' => PruebaHelper::resumen_para_spa($owner_id),
+            'prueba' => PruebaHelper::resumen_para_spa($owner_id, $request),
         ], 200);
+    }
+
+    /** Guarda el avance del recorrido de la prueba desde la sesión web de su dueño. */
+    public function primer_recorrido_progreso(Request $request): JsonResponse
+    {
+        $usuario = $request->user();
+        $owner_id = (int) $usuario->id;
+        $no_disponible = ['message' => 'El primer recorrido no está habilitado para esta sesión.'];
+
+        if (!PrimerRecorridoHelper::sesion_del_dueno($usuario, $request, $owner_id)
+            || !PruebaHelper::en_periodo_vigente($owner_id)
+            || !optional(PruebaHelper::config($owner_id))->primer_recorrido_url) {
+            return response()->json($no_disponible, 403);
+        }
+
+        $datos = PrimerRecorridoHelper::validar_progreso($request);
+        if ($datos['video_id'] !== PrimerRecorridoHelper::VIDEO_ID) {
+            return response()->json(['message' => 'Actualizá la página para volver a abrir el primer recorrido.'], 409);
+        }
+
+        $recorrido = PrimerRecorridoHelper::registrar($owner_id, $datos);
+
+        return $recorrido !== null
+            ? response()->json(['primer_recorrido' => $recorrido])
+            : response()->json($no_disponible, 403);
     }
 
     public function simular_agente(Request $request, WhatsappBotAiService $agente): JsonResponse

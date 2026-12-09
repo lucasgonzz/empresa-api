@@ -88,6 +88,8 @@ class PermisosCatalogoHelper
                     una nota de crédito que quedó sin CAE).
                 */
                 'comprobantes.index'                            => 'Ver Comprobantes (notas de crédito y pagos de clientes)',
+                // Misión remitos-entregas (a3a): deja emitir remitos de muestra. Standalone: PermissionRemitosMuestrasSeeder.
+                'remitos.muestras'                              => 'Emitir remitos de muestra',
             ],
 
             'Artículos (Listado)' => [
@@ -108,6 +110,8 @@ class PermisosCatalogoHelper
                 'article.edit_stock_only_sucursal'              => 'Modificar el stock solo de su sucursal',
                 'article.stock_only_sucursal'                   => 'Ver el stock solo de su sucursal',
                 'article.stock_min_max'                         => 'Ver y editar el stock mínimo y máximo',
+                // Misión lotes-formulas-remitos (a1): item de menú "Lotes y vencimientos". Standalone: PermissionLotesIndexSeeder.
+                'lotes.index'                                   => 'Ver lotes y vencimientos',
                 /*
                     Movimientos de depósito (misión movimientos-deposito-auditoria, 3/10/2026). Los
                     chequea DepositMovementController (el dueño y admin_access pueden todo).
@@ -246,6 +250,54 @@ class PermisosCatalogoHelper
                 'production_movement.delete'                    => 'Eliminar movimientos de producción (módulo viejo)',
             ],
 
+            /*
+                Contabilidad por partida doble (misión contabilidad-nucleo, b1). `contabilidad.index` abre
+                el item de menú y los libros; `contabilidad.editar` deja cargar asientos manuales, tocar el
+                plan de cuentas y cerrar períodos. Standalone para bases existentes: PermissionContabilidadSeeder.
+            */
+            'Contabilidad' => [
+                'contabilidad.index'                            => 'Entrar a Contabilidad (libro diario, mayor, sumas y saldos)',
+                'contabilidad.editar'                           => 'Contabilidad: cargar asientos, editar el plan de cuentas y cerrar períodos',
+                // Misión centros-de-costo (d1). Standalone para bases existentes: PermissionCentrosDeCostoSeeder.
+                'centros_de_costo.index'                        => 'Centros de costo: administrar los centros y ver los informes',
+            ],
+
+            /*
+                Bienes de uso y amortizaciones (misión bienes-de-uso, d2). `bienes_uso.index` abre el listado y las
+                amortizaciones; `bienes_uso.editar` deja cargar, editar, dar de baja y amortizar. Standalone para
+                bases existentes: PermissionBienesUsoSeeder.
+            */
+            'Bienes de uso' => [
+                'bienes_uso.index'                              => 'Entrar a Bienes de uso (listado y amortizaciones)',
+                'bienes_uso.editar'                             => 'Bienes de uso: cargar, editar, dar de baja y amortizar',
+            ],
+
+            /*
+                Importaciones: despachos con costo puesto (misión importaciones-despachos, d3). `importaciones.index` deja
+                ver los despachos y su vista previa; `importaciones.editar` deja cargar, editar, liquidar, deshacer y borrar.
+                Standalone para bases existentes: PermissionImportacionesSeeder.
+            */
+            'Importaciones' => [
+                'importaciones.index'                           => 'Entrar a Importaciones (despachos y vista previa)',
+                'importaciones.editar'                          => 'Importaciones: cargar, editar, liquidar y borrar despachos',
+            ],
+
+            /*
+                Unidades de negocio / multiempresa (misión unidades-de-negocio, c1). `unidades_negocio.index` abre el
+                tablero y el listado; `unidades_negocio.editar` deja crear, editar y borrar unidades y asignar sus
+                sucursales, cajas y puntos de venta. Standalone para bases existentes: PermissionUnidadesNegocioSeeder.
+            */
+            'Unidades de negocio' => [
+                'unidades_negocio.index'                        => 'Entrar a Unidades de negocio (tablero y unidades)',
+                'unidades_negocio.editar'                       => 'Unidades de negocio: crear, editar y borrar unidades y asignar sucursales, cajas y puntos de venta',
+
+                // Transferencias entre unidades (mision transferencias-entre-unidades, c2). Standalone para bases
+                // existentes: PermissionTransferenciasUnidadesSeeder.
+                'unidades_transferencias.index'                 => 'Ver las transferencias entre unidades',
+                'unidades_transferencias.enviar'                => 'Transferencias entre unidades: pedir, borrar un pedido y enviar mercadería',
+                'unidades_transferencias.recibir'               => 'Transferencias entre unidades: recibir, rechazar y resolver faltantes',
+            ],
+
             'Configuración (ABM)' => [
                 'abm'                                           => 'Usar el módulo ABM (categorías, marcas, precios, etc.)',
             ],
@@ -325,6 +377,7 @@ class PermisosCatalogoHelper
         ['/^road_map\./',                                   'envio envios reparto entrega logistica'],
         ['/^order\.|^buyer\.|^cupon\.|^mercado_libre\./',   'ecommerce web online tienda pedidos'],
         ['/^produccion|^recipe|^order_production|^production_movement/', 'fabricar receta elaborar'],
+        ['/^contabilidad\./',                              'asientos libro diario mayor balance sumas y saldos plan de cuentas contador cierre de periodo'],
         ['/^abm$/',                                         'configuracion ajustes categorias marcas listas de precios'],
     ];
 

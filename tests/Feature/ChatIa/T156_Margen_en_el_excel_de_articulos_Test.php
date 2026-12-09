@@ -131,6 +131,12 @@ class T156_Margen_en_el_excel_de_articulos_Test extends EmpresaTestCase
             'owner_id' => $this->dueno->id,
         ]);
 
+        // Fixture: el gate de lectura de asistente-empleados exige el permiso de la herramienta; este test mide costos, no el permiso de ver. El empleado sigue SIN article.cost.
+        $permiso_de_exportar = \App\Models\PermissionEmpresa::where('slug', 'article.excel.export')->first()
+            ?: \App\Models\PermissionEmpresa::forceCreate(['slug' => 'article.excel.export', 'name' => 'article.excel.export', 'model_name' => 'Asistente']);
+        $empleado->permissions()->sync([$permiso_de_exportar->id]);
+        $empleado->load('permissions');
+
         $conversation = AiConversation::create(['user_id' => $this->dueno->id, 'auth_user_id' => $empleado->id]);
 
         $r = $this->exportar(['columnas' => ['nombre', 'precio', 'margen', 'ganancia_por_unidad']], $conversation);

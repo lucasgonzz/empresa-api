@@ -165,6 +165,36 @@ class Kernel extends ConsoleKernel
                 ->runInBackground();
         }
 
+        // Worker de la cola propia de embeddings, en shared Y en VPS (misión embeddings-lote-cola).
+        //
+        // Los embeddings de artículos (lotes del comando, job de un artículo de los observers y el
+        // finalizador de la tanda) van a `<cola>_embeddings` para no tapar a `default`. El consumidor es
+        // ESTE scheduler en todos los entornos y no supervisor: en el shared el cron corre schedule:run y
+        // en el VPS cada cliente ya tiene el programa `_schedule` con cc-schedule-runner.sh, así que la
+        // cola nueva llega con el código, sin tocar supervisor. Por eso va FUERA del `if` del shared de
+        // más arriba.
+        //
+        // 🔴 Tres decisiones que no son obvias:
+        //  - `exec` con PREFIJO_CIERRE_DE_CANDADOS_HEREDADOS y no `command()`: en el shared un worker de
+        //    hasta 20 minutos retendría el flock del cron y haría saltear el schedule:run siguiente
+        //    entero, incluido el worker de `default` (informe 20261121-asistente-whatsapp-velocidad).
+        //  - withoutOverlapping(25) > --max-time=1200 (20 min): UN solo worker de embeddings por
+        //    instancia (cuida el rate limit de OpenAI) y debajo del SIGKILL de 30 min de Hostinger.
+        //  - when(hay pendientes): no arranca un artisan por minuto si no hay nada (el motivo por el que
+        //    el VPS apagó el worker de `default` del scheduler, ver config/queue.php).
+        // Se registra si el interruptor está prendido y el dueño tiene agentes_ia, o si quedan jobs
+        // pendientes en la cola propia (vuelta atrás sin huérfanos).
+        $cola_embeddings = \App\Services\ColaDeEmbeddings::cola_para_el_schedule($company_owner);
+        if ($cola_embeddings !== null) {
+            $schedule->exec(\App\Services\ColaDeEmbeddings::comando_del_worker($cola_embeddings))
+                ->everyMinute()
+                ->withoutOverlapping(\App\Services\ColaDeEmbeddings::MINUTOS_DEL_MUTEX)
+                ->runInBackground()
+                ->when(function () use ($cola_embeddings) {
+                    return \App\Services\ColaDeEmbeddings::hay_pendientes($cola_embeddings);
+                });
+        }
+
         // Sincronización de artículos pendientes hacia Tienda Nube solo si tiene la extensión.
         //
         // El when() es la misma consulta con la que arranca el comando (sync_to_t_n_articles del
@@ -363,6 +393,47 @@ class Kernel extends ConsoleKernel
         if ($company_owner && UserHelper::hasExtencion('puntos_clientes', $company_owner)) {
             $schedule->command('puntos:vencer')
                 ->dailyAt('04:30')
+                ->withoutOverlapping(30);
+        }
+
+        // Conciliación de lotes y vencimientos (misión lotes-formulas-remitos, a1): manda al lote
+        // "Sin identificar" lo que las escrituras de stock que esquivan el motor (importaciones)
+        // desfasaron. 04:10: dentro de la ventana nocturna y sin pisar a los comandos de 04:00 y
+        // 04:30. Costo permanente sin la extensión: CERO consultas (el gate corta antes de que el
+        // comando arranque; $company_owner ya está resuelto arriba).
+        if ($company_owner && UserHelper::hasExtencion('lotes_vencimientos', $company_owner)) {
+            $schedule->command('lotes:conciliar')
+                ->dailyAt('04:10')
+                ->withoutOverlapping(30);
+        }
+
+        // Contabilidad por partida doble (misión contabilidad-nucleo, b1): genera los asientos de lo que
+        // cambió (cada minuto, solo si hay eventos pendientes) y concilia por hash de noche (04:20, sin
+        // pisar a los comandos de 04:10 y 04:30). Costo permanente sin la extensión: CERO (ni se agenda).
+        if ($company_owner && UserHelper::hasExtencion('contabilidad', $company_owner)) {
+            $schedule->command('contabilidad:procesar')
+                ->everyMinute()
+                ->withoutOverlapping(10)
+                ->runInBackground()
+                ->when(function () {
+                    return $this->gate_de_datos(function () {
+                        return \Illuminate\Support\Facades\DB::table('accounting_events')
+                            ->whereNull('processed_at')
+                            ->where('attempts', '<', 5)
+                            ->exists();
+                    });
+                });
+
+            $schedule->command('contabilidad:conciliar')
+                ->dailyAt('04:20')
+                ->withoutOverlapping(60);
+        }
+
+        // Bienes de uso (misión bienes-de-uso, d2): amortiza el 1 de cada mes a las 04:40 (dentro de la ventana
+        // nocturna, sin pisar a los comandos de 04:00 a 04:30). Costo permanente sin la extensión: CERO (ni se agenda).
+        if ($company_owner && UserHelper::hasExtencion('bienes_de_uso', $company_owner)) {
+            $schedule->command('bienes-uso:amortizar')
+                ->monthlyOn(1, '04:40')
                 ->withoutOverlapping(30);
         }
 

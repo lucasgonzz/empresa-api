@@ -56,6 +56,23 @@ namespace App\Http\Controllers\Helpers\asistente_ia;
  *   - BOTÓN ("Tocá Confirmar"): no cuenta "te toca confirmar" ni una explicación de cómo hacerlo
  *     desde una pantalla ("entrá a Presupuestos, abrilo y tocá Confirmar").
  *
+ *   - LOTE (misión asistente-diario-20261202, P1): la forma PLURAL de lo mismo. 🔴 EL CASO REAL (Ferre Total,
+ *     chat del sistema, conversación 101, mensajes 926-936): Pablo confirmaba de a tres cambios del código de
+ *     proveedor; los lotes 922 y 924 trajeron sus acciones, pero los seis siguientes («Siguen tres más: … Confirmá
+ *     estas y voy con las que faltan.», «Dejé estas tres tarjetas listas: …», «Dejé las dos últimas: …») no traían
+ *     NINGUNA, y el cierre dijo que los 20 estaban corregidos. El detector sólo conocía el singular. Tres formas:
+ *       · A — plural con cantidad o demostrativo, pegado a «tarjetas» («Dejé estas tres tarjetas listas», «Te dejé
+ *         las 3 tarjetas…»): dos patrones más (pasado y promesa), con las excepciones de siempre.
+ *       · B — sustantivo elidido, la ORACIÓN ENTERA es «Dejé las dos últimas:» (con «listo», «te», «listas»
+ *         opcionales).
+ *       · C — el pedido de confirmar el lote, al comienzo de la oración: «Confirmá estas y voy con las que
+ *         faltan.», «Confirmá estas dos y quedan los 20…». No cuenta si trae una promesa de armar («Confirmá
+ *         estas y te armo las tarjetas»: es una vista previa honesta) ni si sigue un sustantivo («Confirmá estos
+ *         datos…») o un complemento («Confirmá estas tres con el proveedor…»).
+ *     B y C exigen además que el texto entero tenga al menos un renglón de cambio con flecha («A → B» o «A -> B»),
+ *     que es la firma de «te muestro el lote que dejé»: sin flecha («Confirmá estas y sigo.», «Dejé las dos
+ *     últimas.») no disparan. Falso negativo aceptado: un lote sin flechas.
+ *
  *   Y para todos: "tarjeta" como medio de pago ("ventas con tarjeta", "el recargo de la tarjeta",
  *   "tarjeta de crédito", "tarjetas SUBE") no es una tarjeta del asistente, y una oración que repasa
  *   una tarjeta VIEJA ("ayer te dejé la tarjeta y la confirmaste", "la tarjeta de arriba", "quedó
@@ -184,6 +201,25 @@ class TarjetaPrometidaIaHelper
 
     /** El artículo pegado a "tarjeta": "te dejo EL DETALLE de las ventas con tarjeta" no lo tiene. */
     const DETERMINANTE = '(?:la|las|una|tu|tus|esta|esa|otra|nueva)';
+
+    /**
+     * El determinante del PLURAL de un lote («las», «estas», «esas», «tus», «otras», «nuevas»), pegado a
+     * «tarjetas» —con hasta dos palabras de cantidad en el medio— en la forma A. Aparte de DETERMINANTE a
+     * propósito: DETERMINANTE lo usan la cola de la promesa y los patrones de estado.
+     */
+    const DETERMINANTE_DE_LOTE = '(?:las|estas|esas|tus|otras|nuevas)';
+
+    /** La cantidad que puede ir entre el determinante y «tarjetas» (sobre texto normalizado, sin tildes). */
+    const CANTIDAD_DE_LOTE = '(?:dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|\\d+|primeras|ultimas|siguientes|restantes|otras|nuevas)';
+
+    /** La firma de un lote que se muestra: un renglón de cambio con flecha («A: 020729 → 20729» o «A -> B»). */
+    const FLECHA_DE_CAMBIO = '/(?:→|->)/u';
+
+    /**
+     * Lo que anuncia una vista previa sin cambios, sobre texto normalizado: «así quedarían», «quedarían así»,
+     * «sin cambiar nada (todavía)», «todavía no cambié nada», «te muestro cómo…». Con esto la forma C no dispara.
+     */
+    const VISTA_PREVIA_SIN_CAMBIOS = '/\b(?:quedarian?|sin cambiar nada|todavia no (?:se )?(?:cambi\w*|toque|toco)|te muestro como)\b/u';
 
     /**
      * Verbos en pasado (sin tildes): "dejé", "armé", "creé"… Varios se escriben igual que su subjuntivo.
@@ -587,6 +623,8 @@ class TarjetaPrometidaIaHelper
     {
         $v = self::VENTANA;
         $det = self::DETERMINANTE;
+        $lote = self::DETERMINANTE_DE_LOTE;
+        $cantidad = self::CANTIDAD_DE_LOTE;
 
         return [
             /* "Dejé la tarjeta…", "Te armé una tarjeta…", "Te creé la tarjeta del gasto…". */
@@ -607,6 +645,10 @@ class TarjetaPrometidaIaHelper
             ['/\btarjetas?\b' . $v . '{0,30}\bpara (?:que (?:la |lo )?(?:confirmes|revises|apruebes)|confirmar|revisar|aprobar)\b/u', 'estado'],
             /* "Tocá Confirmar", "Tocá en la tarjeta el botón Confirmar", "Dale a Confirmar". */
             ['/\b(?:toca|toques|apreta|presiona|pulsa|hace clic|hace click|dale clic|dale click|dale a)\b' . $v . '{0,30}\bconfirmar\b/u', 'boton'],
+            /* LOTE, forma A (asistente-diario-20261202): "Dejé estas tres tarjetas listas", "Te dejé las 3 tarjetas…". */
+            ['/\b' . self::PASADO . '\b' . $v . '{0,50}\b' . $lote . '\s+(?:' . $cantidad . '\s+){0,2}tarjetas\b/u', 'pasado'],
+            /* LOTE, forma A en presente o futuro: "Dejo las tres tarjetas…", "Te voy a dejar las tarjetas…". */
+            ['/\b' . self::PRESENTE . '\b' . $v . '{0,50}\b' . $lote . '\s+(?:' . $cantidad . '\s+){0,2}tarjetas\b/u', 'promesa'],
         ];
     }
 
@@ -620,11 +662,17 @@ class TarjetaPrometidaIaHelper
     {
         $oraciones = self::oraciones($texto);
 
+        // LOTE (formas B y C): sólo si el texto entero muestra al menos un renglón de cambio con flecha.
+        $con_flecha = preg_match(self::FLECHA_DE_CAMBIO, (string) $texto) === 1;
+
+        // Ronda 2: un texto que anuncia que es una vista previa sin cambios no pide confirmar un lote ya armado.
+        $es_vista_previa = preg_match(self::VISTA_PREVIA_SIN_CAMBIOS, self::normalizar($texto)) === 1;
+
         foreach ($oraciones as $indice => $oracion) {
 
             $anterior = $indice > 0 ? self::sin_tarjetas_de_pago(self::normalizar($oraciones[$indice - 1])) : '';
 
-            if (self::oracion_afirma_una_tarjeta(self::normalizar($oracion), $anterior, mb_strtolower(trim((string) $oracion), 'UTF-8'))) {
+            if (self::oracion_afirma_una_tarjeta(self::normalizar($oracion), $anterior, mb_strtolower(trim((string) $oracion), 'UTF-8'), $con_flecha, $es_vista_previa)) {
 
                 return true;
             }
@@ -666,9 +714,12 @@ class TarjetaPrometidaIaHelper
      * mensaje y con el pedido de la persona (clase_del_pedido) es del servicio.
      *
      * @param  string  $texto  El texto final, saneado (lo que leería la persona).
+     * @param  bool  $cuenta_pasar_de  true (por defecto) si «pasó de A a B» solo cuenta como carga dada por hecha: es el
+     *                                 caso del plan (respuesta a la aclaración de un pedido de carga de stock, por
+     *                                 WhatsApp). El servicio pasa false en todo lo demás (ver tipo_de_carga_de_la_oracion()).
      * @return string  '' | 'hecho' | 'quedo' | 'promesa'
      */
-    public static function afirma_una_carga_hecha($texto)
+    public static function afirma_una_carga_hecha($texto, $cuenta_pasar_de = true)
     {
         $oraciones = self::oraciones_sin_renglones_de_lista(self::sin_lo_que_va_entre_comillas($texto));
 
@@ -681,7 +732,7 @@ class TarjetaPrometidaIaHelper
 
             $anterior = $indice > 0 ? self::normalizar($oraciones[$indice - 1]) : '';
 
-            $tipo = self::tipo_de_carga_de_la_oracion($oracion, $anterior);
+            $tipo = self::tipo_de_carga_de_la_oracion($oracion, $anterior, $cuenta_pasar_de);
 
             if ($tipo === 'hecho') {
 
@@ -1111,9 +1162,11 @@ class TarjetaPrometidaIaHelper
      * @param  string  $oracion   Normalizada.
      * @param  string  $anterior  La oración de antes, normalizada ('' si es la primera).
      * @param  string  $oracion_con_tildes  La misma oración en minúscula CON tildes ('' si no se tiene).
+     * @param  bool  $con_flecha  true si el texto entero trae un renglón de cambio con flecha (habilita las formas B y C del lote).
+     * @param  bool  $es_vista_previa  true si el texto entero anuncia una vista previa sin cambios (la forma C no dispara).
      * @return bool
      */
-    protected static function oracion_afirma_una_tarjeta($oracion, $anterior, $oracion_con_tildes = '')
+    protected static function oracion_afirma_una_tarjeta($oracion, $anterior, $oracion_con_tildes = '', $con_flecha = false, $es_vista_previa = false)
     {
         if ($oracion === '') {
 
@@ -1131,6 +1184,12 @@ class TarjetaPrometidaIaHelper
 
         $oracion = self::sin_tarjetas_de_pago($oracion);
 
+        // LOTE, formas B y C (asistente-diario-20261202): sólo si el texto muestra renglones de cambio con flecha.
+        if ($con_flecha && self::oracion_afirma_un_lote($oracion, $oracion_con_tildes, $anterior, $es_vista_previa)) {
+
+            return true;
+        }
+
         foreach (self::patrones() as $patron) {
 
             if (! preg_match_all($patron[0], $oracion, $coincidencias, PREG_OFFSET_CAPTURE)) {
@@ -1147,6 +1206,59 @@ class TarjetaPrometidaIaHelper
         }
 
         return false;
+    }
+
+    /**
+     * true si UNA oración es la forma B o C del lote (misión asistente-diario-20261202, P1). El llamador ya
+     * comprobó que el texto trae renglones de cambio con flecha.
+     *
+     *   - B, sustantivo elidido: la oración ENTERA es «Dejé las dos últimas:», «Listo, te armé los tres
+     *     siguientes.», «Dejé estas dos primeras listas». No nombra «tarjeta» ni «para confirmar».
+     *   - C, pedido de confirmar el lote: la oración EMPIEZA con «Confirmá estas (tres)» y sigue sólo el fin de la
+     *     oración o «y voy / sigo / quedan…». No dispara si trae una promesa de armar («Confirmá estas y te armo
+     *     las tarjetas»: vista previa honesta), ni con un sustantivo («Confirmá estos datos…») o un complemento
+     *     («Confirmá estas tres con el proveedor…»), ni si es una pregunta.
+     *
+     * @param  string  $normalizada  La oración normalizada (minúscula, sin tildes, sin «tarjetas» de pago).
+     * @param  string  $con_tildes  La misma oración en minúscula CON tildes ('' si no se tiene).
+     * @param  string  $anterior  La oración de antes, normalizada: si es una pregunta («¿Te parecen bien?»), C no dispara.
+     * @param  bool  $es_vista_previa  true si el texto anuncia una vista previa sin cambios: C no dispara.
+     * @return bool
+     */
+    protected static function oracion_afirma_un_lote($normalizada, $con_tildes = '', $anterior = '', $es_vista_previa = false)
+    {
+        $cantidad = self::CANTIDAD_DE_LOTE;
+
+        // B: la oración entera, sin pregunta ni negación (el ancla ^…$ ya las deja afuera).
+        if (preg_match('/^(?:(?:listo|ya|dale)[,.]?\s+)*(?:te\s+)?(?:deje|arme|prepare)\s+(?:las|los|estas|estos)\s+(?:' . $cantidad . '\s+)?(?:ultim[oa]s|primer[oa]s|siguientes|restantes)(?:\s+list[oa]s)?\s*[:.]?$/u', trim($normalizada))) {
+
+            return true;
+        }
+
+        // C: se mira con tildes («confirmá» es el pedido) y al comienzo de la oración.
+        $minuscula = $con_tildes !== '' ? $con_tildes : trim($normalizada);
+
+        // Ronda 2: una vista previa que anuncia que no cambia nada, o que viene de una pregunta de conformidad.
+        if ($es_vista_previa || substr(rtrim($anterior), -1) === '?') {
+
+            return false;
+        }
+
+        /*
+         * Una promesa de armar en la misma oración, en cualquier forma («armo», «voy armando», «paso a armar», «te las
+         * dejo», «preparo»), o «tarjeta(s)» nombradas detrás: son las tarjetas como algo que viene DESPUÉS, una
+         * vista previa honesta.
+         */
+        if (preg_match('/\b(?:arm|dej|prepar)\w*|\btarjetas?\b|\bte paso\b/u', self::normalizar($minuscula))) {
+
+            return false;
+        }
+
+        return preg_match(
+            '/^confirm(?:á|a)(?:\s+(?:las|los))?\s+(?:estas|estos|esta|este|esas|esos)(?:\s+' . $cantidad . ')?'
+            . '(?:\s*[.:]?\s*$|,?\s+y\s+(?:sigo|voy|contin(?:ú|u)o|seguimos|paso|arranco|termino|queda|quedan)\b)/u',
+            $minuscula
+        ) === 1;
     }
 
     /**
@@ -1587,9 +1699,10 @@ class TarjetaPrometidaIaHelper
      *
      * @param  string  $oracion   La oración tal cual.
      * @param  string  $anterior  La oración de antes, normalizada ('' si es la primera).
+     * @param  bool  $cuenta_pasar_de  Si «pasó de A a B» solo (sin «quedó» ni otro verbo de carga) cuenta como 'quedo'.
      * @return string
      */
-    protected static function tipo_de_carga_de_la_oracion($oracion, $anterior)
+    protected static function tipo_de_carga_de_la_oracion($oracion, $anterior, $cuenta_pasar_de = true)
     {
         $minuscula   = mb_strtolower(trim((string) $oracion), 'UTF-8');
         $normalizada = self::normalizar($oracion);
@@ -1621,6 +1734,24 @@ class TarjetaPrometidaIaHelper
         }
 
         if (self::oracion_afirma_que_quedo($minuscula, $normalizada)) {
+
+            return 'quedo';
+        }
+
+        /*
+         * Misión asistente-diario-20261201 (P1): «El DESCONFIADO VERMUT pasó de 0 a 6 unidades.» cuenta lo que
+         * quedó cargado sin decir «quedó». Sólo la afirmación (no la pregunta) y sin plata: «El precio pasó de
+         * $100 a $120 en la última lista» es otra cosa.
+         *
+         * 🔴 Revisión 1 (ronda 2): SÓLO en el caso del plan ($cuenta_pasar_de). En una consulta («El costo del Fernet
+         * pasó de 8500 a 9200 con la última lista», «El ticket promedio pasó de 3500 a 4200») la misma frase es la
+         * respuesta correcta y no hay carga que verificar. Si la oración además afirma la carga («Quedó cargado: …
+         * pasó de 0 a 6»), ya la contó oracion_afirma_que_quedo() más arriba, sin esta regla.
+         */
+        if ($cuenta_pasar_de
+            && ! self::es_pregunta($oracion)
+            && strpos($normalizada, '$') === false
+            && preg_match('/\bpaso de \d+(?:[.,]\d+)? a \d+(?:[.,]\d+)?\b/u', $normalizada)) {
 
             return 'quedo';
         }
@@ -2007,15 +2138,16 @@ class TarjetaPrometidaIaHelper
      *
      * @param  string  $texto
      * @param  string  $aviso
+     * @param  bool  $cuenta_pasar_de  El mismo criterio con el que se detectó la carga (ver afirma_una_carga_hecha()).
      * @return string
      */
-    public static function sin_las_cargas_dadas_por_hechas($texto, $aviso)
+    public static function sin_las_cargas_dadas_por_hechas($texto, $aviso, $cuenta_pasar_de = true)
     {
-        return VeracidadDelTurnoIaHelper::reemplazar_oraciones($texto, function ($oracion, $indice, array $todas) {
+        return VeracidadDelTurnoIaHelper::reemplazar_oraciones($texto, function ($oracion, $indice, array $todas) use ($cuenta_pasar_de) {
 
             $anterior = $indice > 0 ? self::normalizar($todas[$indice - 1]) : '';
 
-            return in_array(self::tipo_de_carga_de_la_oracion($oracion, $anterior), ['hecho', 'quedo', 'promesa', 'cierre'], true) ? '' : null;
+            return in_array(self::tipo_de_carga_de_la_oracion($oracion, $anterior, $cuenta_pasar_de), ['hecho', 'quedo', 'promesa', 'cierre'], true) ? '' : null;
         }, $aviso);
     }
 

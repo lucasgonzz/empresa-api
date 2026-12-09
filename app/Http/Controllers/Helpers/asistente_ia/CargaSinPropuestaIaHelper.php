@@ -123,6 +123,118 @@ class CargaSinPropuestaIaHelper
     }
 
     /**
+     * true si el texto TERMINA OFRECIENDO ejecutar una carga con un verbo en primera persona que
+     * termina_pidiendo_confirmar() no conoce: «¿La cobro igual: contado, en efectivo…?» o «…o decirme si aplico
+     * el 5% y dejamos $640.300.». Lo mira la guarda de la carga dada por hecha en WhatsApp para saber si el «Sí»
+     * de la persona contesta una oferta que lleva a una carga.
+     *
+     * 🔴 EL CASO REAL (Truvari, WhatsApp, conversación 93, 02/12/2026, misión asistente-diario-20261203): el
+     * asistente preguntó en el msg 1039 «Ahora cargo la nueva con el descuento… ¿La cobro igual: contado, en
+     * efectivo, en la caja de efectivo?» y en el 1051 «…o decirme si aplico el 5% y dejamos $640.300.»; el dueño
+     * dijo que sí las dos veces y el asistente contestó «Quedó registrada la venta nueva…» (msgs 1041 y 1053) sin
+     * ejecutar ninguna acción. La guarda no corría porque ninguna de las dos era un pedido de confirmar conocido.
+     *
+     * Es a propósito MÁS CHICO que oracion_pide_confirmar() (un falso positivo cuesta un reintento y, si el
+     * modelo insiste, un aviso sobre algo que quizá sí se hizo): sólo dos formas, en las últimas oraciones.
+     *   - la pregunta que arranca con el verbo y el pronombre del objeto: «¿La cobro…?», «¿Lo aplico…?»;
+     *   - «decime / decirme / avisame si aplico / cobro / cargo / registro…» (el condicional de la oferta).
+     * No cuenta una pregunta por un dato («¿A qué caja la cobro?») ni una que elige entre dos («¿La cobro en
+     * efectivo o con tarjeta?»), ni un envío, ni la oferta de OTRA carga («Avisame si cargo otra»). Tampoco cuenta
+     * si esa respuesta ya ejecutó una carga: eso lo decide el servicio (revisión 1, 03/12/2026).
+     *
+     * @param  string  $texto  La respuesta anterior del asistente.
+     * @return bool
+     */
+    public static function termina_ofreciendo_ejecutar_una_carga($texto)
+    {
+        /* Los verbos de la oferta, en primera persona del presente, normalizados. */
+        $verbo = '(?:cobro|aplico|cargo|registro|facturo|anulo|dejo|guardo)';
+
+        /*
+         * Revisión 1 (asistente-diario-20261203): ofrecer OTRA carga («Avisame si cargo otra», «Decime si cargo otra
+         * venta», «una más») es un cierre de cortesía tras una carga hecha, no algo que el «Sí» deje pendiente.
+         */
+        $otra = '/\b(?:otra|otro|otras|otros|mas)\b/';
+
+        foreach (array_slice(VeracidadDelTurnoIaHelper::oraciones($texto), -self::ORACIONES_DEL_FINAL) as $oracion) {
+
+            if (preg_match($otra, VeracidadDelTurnoIaHelper::normalizar($oracion))) {
+                continue;
+            }
+
+            if (VeracidadDelTurnoIaHelper::es_pregunta($oracion)) {
+
+                $abre = mb_strpos($oracion, '¿');
+                $n = VeracidadDelTurnoIaHelper::normalizar($abre === false ? $oracion : mb_substr($oracion, $abre));
+
+                /* Una pregunta por un dato o que elige entre dos, o un envío, no es una oferta de ejecutar. */
+                if (preg_match('/\b(?:que|cual|cuales|cuanto|cuanta|cuantos|cuantas|cuando|donde|a quien|a quienes|mando|envio)\b|\bo\s+\w/', $n)) {
+                    continue;
+                }
+
+                if (preg_match('/^(?:(?:y|entonces|listo|dale|ok|bueno)\s+)?(?:lo|la|los|las)\s+' . $verbo . '\b/', $n)) {
+                    return true;
+                }
+
+                continue;
+            }
+
+            $n = VeracidadDelTurnoIaHelper::normalizar($oracion);
+
+            if (preg_match('/\b(?:decirme|decime|avisame|avisarme)\s+si\s+(?:lo\s+|la\s+)?' . $verbo . '\b/', $n)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * true si el texto es un PEDIDO de carga de stock («Sumale 6 unidades en stock», «Agrégale 4 unidades»,
+     * «ponele stock de cuatro»): un imperativo de stock/carga —sin pregunta— y una cantidad (dígitos o
+     * número en letras) o una palabra de stock (stock, unidades, cajas, botellas).
+     *
+     * Misión asistente-diario-20261201 (P1/P5): lo usan la guarda de la carga dada por hecha (para saber si la
+     * aclaración que el asistente hizo venía de un pedido de carga) y la nota del último aviso de sin stock.
+     *
+     * @param  string  $texto  Lo que escribió la persona.
+     * @return bool
+     */
+    public static function es_pedido_de_carga($texto)
+    {
+        $normalizado = VeracidadDelTurnoIaHelper::normalizar((string) $texto);
+
+        /* Una pregunta («¿Cuánto stock hay?») es una consulta, no un pedido. */
+        if ($normalizado === '' || strpos((string) $texto, '?') !== false || strpos((string) $texto, '¿') !== false) {
+            return false;
+        }
+
+        /* El verbo imperativo de stock o carga, al empezar alguna palabra: «sumale», «agregale», «ponele». */
+        if (! preg_match('/\b(?:sum|agreg|carg|pon|repon|sub|baj|sac|rest|descont|dej)\w*/', $normalizado)) {
+            return false;
+        }
+
+        /* La cantidad (dígitos o en letras) o una palabra de stock. */
+        return (bool) preg_match('/\d|\b(?:uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|doce|veinte|stock|unidades?|cajas?|botellas?)\b/', $normalizado);
+    }
+
+    /**
+     * true si la respuesta anterior del asistente fue una ACLARACIÓN (terminó preguntando) a un pedido de
+     * carga: «Sumale 6 unidades en stock» → «¿Las 6 van a DESCONFIADO VERMUT?». El «Si» (o el nombre) que
+     * sigue contesta esa aclaración y lo que el asistente hace después es la carga: si dice que quedó hecha,
+     * tiene que haberla hecho. Misión asistente-diario-20261201 (P1).
+     *
+     * @param  string  $respuesta_anterior  Lo que contestó el asistente antes de este turno.
+     * @param  string  $pedido_anterior     El mensaje de la persona al que contestó esa respuesta.
+     * @return bool
+     */
+    public static function aclara_una_carga_pedida($respuesta_anterior, $pedido_anterior)
+    {
+        return TarjetaPrometidaIaHelper::termina_preguntando((string) $respuesta_anterior)
+            && self::es_pedido_de_carga($pedido_anterior);
+    }
+
+    /**
      * La nota del reintento.
      *
      * @return string

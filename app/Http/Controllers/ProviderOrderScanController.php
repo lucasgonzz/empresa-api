@@ -1002,6 +1002,12 @@ class ProviderOrderScanController extends Controller
                 ? filter_var($item['update_provider'], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE)
                 : null;
 
+            // Misión aviso-precio-compras: decisión "Actualizar costo" de la fila. Sólo si el item trae la clave
+            // `update_cost` (booleano); sin ella el renglón se comporta como siempre.
+            $actualizar_costo = isset($item['update_cost'])
+                ? filter_var($item['update_cost'], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE)
+                : null;
+
             /* La forma del array es la que espera NewProviderOrderHelper, no una propia. */
             $articles[] = [
                 'id'            => $article->id,
@@ -1039,6 +1045,8 @@ class ProviderOrderScanController extends Controller
                     'cost_in_dollars' => $article->cost_in_dollars,
                     'update_provider' => $actualizar_proveedor ?? 0,
                     'update_provider_explicit' => is_null($actualizar_proveedor) ? null : true,
+                    'update_cost' => $actualizar_costo,
+                    'update_cost_explicit' => is_null($actualizar_costo) ? null : true,
                 ],
             ];
 

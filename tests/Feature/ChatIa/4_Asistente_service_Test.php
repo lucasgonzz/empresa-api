@@ -58,6 +58,11 @@ class Asistente_service_Test extends TestCase
             'owner_id' => $this->comercio->id,
         ]);
 
+        // Fixture: el gate de lectura de asistente-empleados exige el permiso de la herramienta (article.index para el stock); este archivo mide el loop, no el permiso de ver.
+        $permiso_de_ver_articulos = \App\Models\PermissionEmpresa::where('slug', 'article.index')->first()
+            ?: \App\Models\PermissionEmpresa::forceCreate(['slug' => 'article.index', 'name' => 'article.index', 'model_name' => 'Asistente']);
+        $this->empleado->permissions()->sync([$permiso_de_ver_articulos->id]);
+
         $this->service = new AsistenteIaService();
     }
 
@@ -100,7 +105,7 @@ class Asistente_service_Test extends TestCase
                 'model'       => 'claude-modelo-fake',
                 'stop_reason' => 'end_turn',
                 'content'     => [
-                    ['type' => 'text', 'text' => 'Tenés 12 unidades de tornillos.'],
+                    ['type' => 'text', 'text' => 'Los tornillos están en el estante del fondo.'],
                 ],
                 'usage'       => ['input_tokens' => 500, 'output_tokens' => 30],
             ], 200),
@@ -110,7 +115,7 @@ class Asistente_service_Test extends TestCase
 
         $texto = $this->service->responder($conversation, $assistant);
 
-        $this->assertEquals('Tenés 12 unidades de tornillos.', $texto);
+        $this->assertEquals('Los tornillos están en el estante del fondo.', $texto);
 
         $filas = AiTokenUsage::where('ai_conversation_id', $conversation->id)->get();
 

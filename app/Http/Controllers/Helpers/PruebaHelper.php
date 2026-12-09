@@ -58,6 +58,8 @@ class PruebaHelper
         'prueba.gasto',
         'prueba.tienda_pedido',
         'prueba.agente',
+        // Misión seguimiento-implementacion-contextual: el agente HIZO un trabajo (acción confirmada o factura leída).
+        'prueba.agente_trabajo',
         'prueba.vencida',
     ];
 
@@ -282,6 +284,13 @@ class PruebaHelper
                 'prueba.dias' => ['`dias` tiene que ser un entero mayor a cero.'],
             ]);
         }
+
+        if (isset($data['prueba']['primer_recorrido_url'])
+            && !PrimerRecorridoHelper::url_valida($data['prueba']['primer_recorrido_url'])) {
+            throw ValidationException::withMessages([
+                'prueba.primer_recorrido_url' => ['El primer recorrido necesita una URL MP4 de ComercioCity Store.'],
+            ]);
+        }
     }
 
     /**
@@ -290,7 +299,7 @@ class PruebaHelper
      * los dos, no vence (el admin lo puede fijar después por C3).
      *
      * @param \App\Models\User $user Dueño recién creado.
-     * @param array $prueba `{dias, vence_at, video_url, whatsapp_soporte}` (todas opcionales).
+     * @param array $prueba `{dias, vence_at, video_url, whatsapp_soporte, primer_recorrido_url}` (opcionales).
      * @return \App\Models\PruebaConfig
      */
     public static function activar_desde_payload(User $user, array $prueba)
@@ -302,17 +311,21 @@ class PruebaHelper
             $vence_at = Carbon::now()->addDays($dias);
         }
 
-        $config = PruebaConfig::updateOrCreate(
-            ['owner_id' => (int) $user->id],
-            [
-                'dias'               => $dias,
-                'video_url'          => self::texto_o_null(isset($prueba['video_url']) ? $prueba['video_url'] : null, 500),
-                'whatsapp_soporte'   => self::texto_o_null(isset($prueba['whatsapp_soporte']) ? $prueba['whatsapp_soporte'] : null, 40),
-                'modal_visto_at'     => null,
-                'importacion_origen' => null,
-                'semilla_borrada_at' => null,
-            ]
-        );
+        $atributos = [
+            'dias'               => $dias,
+            'video_url'          => self::texto_o_null(isset($prueba['video_url']) ? $prueba['video_url'] : null, 500),
+            'whatsapp_soporte'   => self::texto_o_null(isset($prueba['whatsapp_soporte']) ? $prueba['whatsapp_soporte'] : null, 40),
+            'modal_visto_at'     => null,
+            'importacion_origen' => null,
+            'semilla_borrada_at' => null,
+        ];
+
+        // El campo opcional se escribe solo para altas incorporadas al recorrido nuevo.
+        if (isset($prueba['primer_recorrido_url'])) {
+            $atributos['primer_recorrido_url'] = $prueba['primer_recorrido_url'];
+        }
+
+        $config = PruebaConfig::updateOrCreate(['owner_id' => (int) $user->id], $atributos);
 
         self::fijar_vencimiento($user->id, $vence_at);
         self::olvidar_cache();
@@ -608,9 +621,10 @@ class PruebaHelper
      * viejo o un cliente real no ven nada nuevo.
      *
      * @param int $owner_id
+     * @param \Illuminate\Http\Request|null $request Sesión del dueño para incluir su progreso.
      * @return array|null
      */
-    public static function resumen_para_spa($owner_id)
+    public static function resumen_para_spa($owner_id, ?Request $request = null)
     {
         if (!self::activa($owner_id)) {
             return null;
@@ -620,7 +634,7 @@ class PruebaHelper
         $vence_at = self::vence_at($owner_id);
         $vigente = self::en_periodo_vigente($owner_id);
 
-        return [
+        $resumen = [
             'activa'             => true,
             'imagenes_catalogo'  => true,
             'puede_simular_agente' => $vigente,
@@ -632,6 +646,15 @@ class PruebaHelper
             'modal_visto'        => !is_null($config->modal_visto_at),
             'semilla_presente'   => SemillaRegistroHelper::semilla_presente($owner_id),
         ];
+
+        if ($vigente && $request !== null && PrimerRecorridoHelper::sesion_del_dueno($request->user(), $request, (int) $owner_id)) {
+            $recorrido = PrimerRecorridoHelper::resumen($config);
+            if ($recorrido !== null) {
+                $resumen['primer_recorrido'] = $recorrido;
+            }
+        }
+
+        return $resumen;
     }
 
     /**
@@ -647,7 +670,7 @@ class PruebaHelper
             return $user;
         }
 
-        $user->prueba = self::resumen_para_spa(self::owner_id_de($user));
+        $user->prueba = self::resumen_para_spa(self::owner_id_de($user), request());
         $user->puede_usar_chat_prueba = self::puede_usar_chat($user, request());
         $user->puede_unificar_chat_prueba = $user->puede_usar_chat_prueba
             && app(AsistenteUnificadoDePrueba::class)->disponible_para($user);
@@ -679,13 +702,57 @@ class PruebaHelper
             }
         }
 
-        return [
+        $config = self::config($owner_id);
+        $estado = [
             'vence_at'         => is_null($vence_at) ? null : self::iso($vence_at),
             'vencida'          => self::vencida($owner_id),
             'semilla_presente' => SemillaRegistroHelper::semilla_presente($owner_id),
             'hitos'            => $hitos,
-            'activa'           => !is_null(self::config($owner_id)),
+            'activa'           => !is_null($config),
+            'estado_real'      => self::estado_real($owner_id),
         ];
+
+        $recorrido = PrimerRecorridoHelper::resumen($config);
+        if ($recorrido !== null) {
+            $estado['primer_recorrido'] = $recorrido;
+        }
+
+        return $estado;
+    }
+
+    /**
+     * El canal que viaja en `datos.canal` de los hitos del agente: `whatsapp` si el mensaje es de WhatsApp y
+     * `sistema` para todo lo demás (panel, `mcp`, `app`, sin dato).
+     *
+     * @param string|null $canal El `canal` del AiMessage.
+     * @return string 'whatsapp' | 'sistema'
+     */
+    public static function canal_para_el_hito($canal)
+    {
+        return (string) $canal === 'whatsapp' ? 'whatsapp' : 'sistema';
+    }
+
+    /**
+     * Lo que el negocio TIENE de verdad, independiente de los hitos (que sólo dicen qué hizo por primera vez):
+     * `{articulos}` = artículos activos y sin borrar del dueño, sin contar los de la semilla de ejemplo. El
+     * admin lo usa para no pedirle «cargá artículos» a quien ya los cargó por otro camino.
+     *
+     * @param int $owner_id
+     * @return array
+     */
+    public static function estado_real($owner_id)
+    {
+        // Ids de los artículos de ejemplo que sembró el sistema: no son del negocio.
+        $ids_de_la_semilla = SemillaRegistroHelper::ids($owner_id, 'articles');
+
+        // El modelo Article usa SoftDeletes: los borrados ya quedan afuera.
+        $consulta = Article::where('user_id', (int) $owner_id)->where('status', 'active');
+
+        if (count($ids_de_la_semilla)) {
+            $consulta->whereNotIn('id', $ids_de_la_semilla);
+        }
+
+        return ['articulos' => (int) $consulta->count()];
     }
 
     /**

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Helpers;
 
 use App\Http\Controllers\Helpers\asistente_ia\BusquedaPorPalabrasIaHelper;
+use App\Http\Controllers\Helpers\article\ArticlePricesHelper;
 use App\Http\Controllers\Helpers\asistente_ia\TiendaDelNegocioIaHelper;
 use App\Http\Controllers\Helpers\sale\VentasSinCobrarHelper;
 use App\Models\Address;
@@ -67,6 +68,12 @@ class ConsultasSistemaIaHelper
     const TOPE_DURO_DE_RESULTADOS = 100;
 
     /**
+     * Cuántos artículos que coinciden con una frase se ofrecen o se suman como máximo (misión asistente-diario-20261208, I2): «cemento»
+     * encaja con varios y las consultas de UN artículo contestaban sobre el primero en silencio. Si hay más, se avisa.
+     */
+    const MAX_OPCIONES_DE_ARTICULOS = 10;
+
+    /**
      * Artículos activos del dueño con precio y stock, filtrados por nombre,
      * código de barras o código de proveedor.
      *
@@ -115,7 +122,11 @@ class ConsultasSistemaIaHelper
 
             $extras = self::stock_y_tienda($owner_id, [$articulo], $con_costo);
 
-            return [array_merge($fila, $extras[(int) $articulo->id])];
+            return self::con_stock_por_deposito(
+                self::con_precio_actualizado_y_unidad([self::con_codigo_de_proveedor(array_merge($fila, $extras[(int) $articulo->id]), $articulo)], [$articulo]),
+                [$articulo],
+                $owner_id
+            );
         }
 
         $busqueda = trim($busqueda);
@@ -137,7 +148,7 @@ class ConsultasSistemaIaHelper
             ->orderBy('id')
             ->offset(($pagina - 1) * $limite)
             ->limit($limite)
-            ->get(['id', 'name', 'bar_code', 'provider_code', 'price', 'final_price', 'stock', 'online', 'slug']);
+            ->get(['id', 'name', 'bar_code', 'provider_code', 'price', 'final_price', 'stock', 'online', 'slug', 'final_price_updated_at', 'unidad_medida_id']);
 
         // Misión asistente-omnisciente (21/9/2026): si el artículo tiene foto, en UNA consulta para
         // todo el lote. Es lo que le permite al modelo ofrecer mostrarla (mostrar_imagenes_de_articulos)
@@ -149,7 +160,7 @@ class ConsultasSistemaIaHelper
         // Aplanamos a un array simple y legible para Claude.
         $result = [];
         foreach ($articles as $article) {
-            $result[] = array_merge([
+            $result[] = self::con_codigo_de_proveedor(array_merge([
                 'id'            => (int) $article->id,
                 'nombre'        => (string) $article->name,
                 'codigo'        => (string) ($article->bar_code ?? $article->provider_code ?? ''),
@@ -157,10 +168,154 @@ class ConsultasSistemaIaHelper
                 // B3 (13/11/2026): NULL no es 0. Ver stock_y_tienda().
                 'stock'         => $article->stock !== null ? (float) $article->stock : null,
                 'tiene_imagen'  => isset($con_imagen[(int) $article->id]),
-            ], $extras[(int) $article->id]);
+            ], $extras[(int) $article->id]), $article);
         }
 
-        return $result;
+        return self::con_stock_por_deposito(self::con_precio_actualizado_y_unidad($result, $articles->all()), $articles->all(), $owner_id);
+    }
+
+    /**
+     * Suma AL FINAL de cada fila `stock_por_deposito` (misión asistente-diario-20261208, D2, I1): el reparto del stock del artículo
+     * entre los depósitos del negocio, `[{deposito, stock}]`, con TODOS los depósitos (también los que están en cero).
+     *
+     * 🔴 El `stock` de la fila es el TOTAL de la ficha y `stock_en_depositos` sólo la suma del reparto: nunca decían cuánto había en
+     * cada depósito, y en San Blas el asistente mezcló el total con el de un depósito. Sólo se suma con DOS O MÁS depósitos (el mismo
+     * criterio que `stock_por_deposito()`): con uno solo la fila queda idéntica a la de siempre. Los depósitos son las `addresses` del
+     * dueño sin comprador. Una sola consulta para todo el lote.
+     *
+     * @param  array<int, array<string, mixed>>  $filas  Las filas ya armadas, en el mismo orden que $articulos.
+     * @param  array<int, \App\Models\Article>  $articulos  Los artículos de esas filas.
+     * @param  int  $owner_id  Dueño (nunca Auth).
+     * @return array<int, array<string, mixed>>
+     */
+    protected static function con_stock_por_deposito(array $filas, array $articulos, int $owner_id): array
+    {
+        if (!count($filas)) {
+
+            return $filas;
+        }
+
+        // Los depósitos del negocio, en el orden en que se crearon.
+        $depositos = DB::table('addresses')
+            ->where('user_id', $owner_id)
+            ->whereNull('buyer_id')
+            ->orderBy('id')
+            ->get(['id', 'street']);
+
+        // Con un solo depósito (o ninguno) no hay reparto que contar: las filas quedan como estaban.
+        if ($depositos->count() < 2) {
+
+            return $filas;
+        }
+
+        $ids = [];
+
+        foreach ($articulos as $articulo) {
+
+            $ids[] = (int) $articulo->id;
+        }
+
+        // article_id → address_id → cantidad.
+        $cantidades = [];
+
+        foreach (DB::table('address_article')->whereIn('article_id', $ids)->get(['article_id', 'address_id', 'amount']) as $fila_de_stock) {
+
+            $cantidades[(int) $fila_de_stock->article_id][(int) $fila_de_stock->address_id] = is_null($fila_de_stock->amount) ? 0.0 : (float) $fila_de_stock->amount;
+        }
+
+        foreach (array_values($articulos) as $indice => $articulo) {
+
+            if (!isset($filas[$indice])) {
+
+                continue;
+            }
+
+            $reparto = [];
+
+            foreach ($depositos as $deposito) {
+
+                $reparto[] = [
+                    'deposito' => (string) $deposito->street,
+                    'stock'    => isset($cantidades[(int) $articulo->id][(int) $deposito->id]) ? $cantidades[(int) $articulo->id][(int) $deposito->id] : 0.0,
+                ];
+            }
+
+            $filas[$indice]['stock_por_deposito'] = $reparto;
+        }
+
+        return $filas;
+    }
+
+    /**
+     * Suma AL FINAL de cada fila `precio_actualizado` y `unidad_medida` (misión asistente-diario-20261205, U7, F6 y F9).
+     *
+     *  - `precio_actualizado`: cuándo cambió por última vez el precio de venta (`articles.final_price_updated_at`), como
+     *    «d/m/Y H:i»; null si el artículo no tiene fecha registrada (nunca se inventa una).
+     *  - `unidad_medida`: el nombre de la unidad en que está cargado el artículo (Kilo, Metro…), o null si no tiene.
+     * Antes la persona preguntaba «¿cuándo actualizaste este precio?» o «¿en qué unidad está?» y la consulta no lo traía:
+     * el asistente mandaba a revisar la ficha. Las unidades se buscan en UNA consulta para todo el lote. Va al final de la
+     * fila porque hay tests que fijan el orden de las primeras claves.
+     *
+     * @param  array<int, array<string, mixed>>  $filas  Las filas ya armadas, en el mismo orden que $articulos.
+     * @param  array<int, \App\Models\Article>  $articulos  Los artículos de esas filas, con `final_price_updated_at` y `unidad_medida_id` leídos.
+     * @return array<int, array<string, mixed>>
+     */
+    protected static function con_precio_actualizado_y_unidad(array $filas, array $articulos): array
+    {
+        // Unidades de todo el lote, por id.
+        $ids_de_unidad = [];
+
+        foreach ($articulos as $articulo) {
+            if (!empty($articulo->unidad_medida_id)) {
+                $ids_de_unidad[] = (int) $articulo->unidad_medida_id;
+            }
+        }
+
+        $unidades = count($ids_de_unidad)
+            ? DB::table('unidad_medidas')->whereIn('id', array_values(array_unique($ids_de_unidad)))->pluck('name', 'id')->all()
+            : [];
+
+        foreach (array_values($articulos) as $indice => $articulo) {
+
+            if (!isset($filas[$indice])) {
+                continue;
+            }
+
+            $filas[$indice]['precio_actualizado'] = is_null($articulo->final_price_updated_at)
+                ? null
+                : $articulo->final_price_updated_at->format('d/m/Y H:i');
+
+            $unidad = !empty($articulo->unidad_medida_id) && isset($unidades[(int) $articulo->unidad_medida_id])
+                ? trim((string) $unidades[(int) $articulo->unidad_medida_id])
+                : '';
+
+            $filas[$indice]['unidad_medida'] = $unidad !== '' ? $unidad : null;
+        }
+
+        return $filas;
+    }
+
+    /**
+     * Suma AL FINAL de la fila de un artículo su `codigo_de_proveedor` (misión asistente-diario-20261202, P2), sólo
+     * si lo tiene y es distinto del `codigo` de la fila. En Ferre Total (conversación 101, mensaje 906) el artículo
+     * «0130110» se encontraba buscando «130110», pero la fila traía `bar_code ?? provider_code`: con código de barras
+     * propio el de proveedor no se veía y el modelo concluyó que «no aparece en la búsqueda». Una fila de un
+     * artículo sin código de proveedor queda idéntica a como era.
+     *
+     * @param  array  $fila  La fila ya armada.
+     * @param  \App\Models\Article  $articulo  Con `provider_code` leído.
+     * @return array
+     */
+    protected static function con_codigo_de_proveedor(array $fila, $articulo)
+    {
+        $codigo_de_proveedor = trim((string) $articulo->provider_code);
+
+        if ($codigo_de_proveedor !== '' && $codigo_de_proveedor !== $fila['codigo']) {
+
+            $fila['codigo_de_proveedor'] = $codigo_de_proveedor;
+        }
+
+        return $fila;
     }
 
     /**
@@ -298,6 +453,8 @@ class ConsultasSistemaIaHelper
      *    En Truvari el asistente dijo «la consulta no trae la presentación» e inventó «6» («lo tomé del
      *    ejemplo del Rutini»); el dueño se lo explicó cinco veces.
      *  - `precio_es_por`: «caja de N» o «unidad del listado».
+     *  - Sólo con listas de precio (P6, asistente-diario-20261128): `precio` (el de la lista, que pisa al final_price de la
+     *    fila al hacer array_merge sin cambiar su posición), `precio_de_la_lista` y `precios_por_lista`.
      *  - Con $con_costo, `costo` y `costo_es_por`: con la presentación multiplicando, el costo cargado es el
      *    de UNA unidad suelta (el precio sale de costo × margen × presentación), no el de la caja. El
      *    asistente le dijo «costo $5.060 la caja» a un costo por botella.
@@ -343,6 +500,9 @@ class ConsultasSistemaIaHelper
             ? Article::withTrashed()->with('provider')->whereIn('id', $ids)->get(['id', 'price', 'cost', 'presentacion', 'provider_id'])->keyBy('id')
             : collect();
 
+        // Con listas de precio, el precio de venta es el de la lista (en UNA consulta para todo el lote).
+        $con_listas = count($ids) ? self::precios_con_listas($owner_id, $ids, $owner) : [];
+
         $extras = [];
 
         foreach ($articulos as $articulo) {
@@ -355,10 +515,80 @@ class ConsultasSistemaIaHelper
                 'link_tienda'         => TiendaDelNegocioIaHelper::link_del_articulo($tienda, $articulo, $owner_id),
             ];
 
-            $extras[$id] = array_merge($extras[$id], self::presentacion_y_unidades($articulo, $de_precio->get($id), $owner, $con_costo));
+            $precio_resuelto = isset($con_listas[$id]) ? $con_listas[$id]['precio'] : null;
+
+            $extras[$id] = array_merge($extras[$id], self::presentacion_y_unidades($articulo, $de_precio->get($id), $owner, $con_costo, $precio_resuelto));
+
+            // Al final de la fila, sólo con listas: sin listas la fila queda idéntica a la de siempre.
+            if (isset($con_listas[$id])) {
+
+                $extras[$id]['precio_de_la_lista'] = $con_listas[$id]['precio_de_la_lista'];
+                $extras[$id]['precios_por_lista'] = $con_listas[$id]['precios_por_lista'];
+                // El `precio` base de la fila (final_price) se pisa en stock_de_articulos() con éste.
+                $extras[$id]['precio'] = $con_listas[$id]['precio'];
+            }
         }
 
         return $extras;
+    }
+
+    /**
+     * El precio de venta de cada artículo cuando la cuenta trabaja con listas de precio (misión
+     * asistente-diario-20261128, P6). Vacío si la cuenta no usa listas: el llamador deja la fila como siempre.
+     *
+     * 🔴 Con listas, `articles.final_price` es un número que NO se le cobra a nadie: el precio de venta lo
+     * resuelve ArticlePricesHelper::resolver_precio_de_venta() (la única cascada), y se informa de qué lista es y
+     * el precio de TODAS (por `position` ascendente; la lista «Precio final» vale `articles.final_price`).
+     *
+     * @param  int  $owner_id
+     * @param  array<int, int>  $ids  Ids de artículos.
+     * @param  \App\Models\User|null  $owner  El dueño de la cuenta.
+     * @return array<int, array{precio: float, precio_de_la_lista: string|null, precios_por_lista: array}>  id => datos.
+     */
+    public static function precios_con_listas(int $owner_id, array $ids, $owner): array
+    {
+        if (is_null($owner) || !UserHelper::uses_listas_de_precio($owner) || !count($ids)) {
+
+            return [];
+        }
+
+        $articulos = Article::withTrashed()->with('price_types')->where('user_id', $owner_id)->whereIn('id', $ids)->get(['id', 'price', 'final_price']);
+
+        $resultado = [];
+
+        foreach ($articulos as $articulo) {
+
+            $resuelto = ArticlePricesHelper::resolver_precio_de_venta($articulo, $owner);
+
+            // Las listas del artículo por position ascendente (desempate por id), sólo las que tienen precio.
+            $listas = $articulo->price_types->sortBy(function ($lista) {
+                return sprintf('%010d-%010d', is_null($lista->position) ? 0 : (int) $lista->position, (int) $lista->id);
+            });
+
+            $por_lista = [];
+
+            foreach ($listas as $lista) {
+
+                $precio_de_la_lista = PriceTypeHelper::es_lista_precio_final($lista) ? $articulo->final_price : $lista->pivot->final_price;
+
+                if (is_null($precio_de_la_lista)) {
+
+                    continue;
+                }
+
+                $por_lista[] = ['lista' => (string) $lista->name, 'precio' => (float) $precio_de_la_lista];
+            }
+
+            $precio = !is_null($resuelto['final_price']) ? (float) $resuelto['final_price'] : (!is_null($articulo->final_price) ? (float) $articulo->final_price : (float) $articulo->price);
+
+            $resultado[(int) $articulo->id] = [
+                'precio'             => $precio,
+                'precio_de_la_lista' => is_null($resuelto['price_type_name']) ? null : (string) $resuelto['price_type_name'],
+                'precios_por_lista'  => $por_lista,
+            ];
+        }
+
+        return $resultado;
     }
 
     /**
@@ -368,9 +598,10 @@ class ConsultasSistemaIaHelper
      * @param  \App\Models\Article|null  $completo  El artículo con price, cost, presentacion y provider.
      * @param  \App\Models\User|null  $owner
      * @param  bool  $con_costo
+     * @param  float|null  $precio_resuelto  El precio de venta de la lista, si la cuenta usa listas (P6); si no, el final_price.
      * @return array<string, mixed>
      */
-    protected static function presentacion_y_unidades($articulo, $completo, $owner, $con_costo): array
+    protected static function presentacion_y_unidades($articulo, $completo, $owner, $con_costo, $precio_resuelto = null): array
     {
         $presentacion = !is_null($completo) && is_numeric($completo->presentacion) && (float) $completo->presentacion > 0
             ? (float) $completo->presentacion
@@ -379,7 +610,7 @@ class ConsultasSistemaIaHelper
         $multiplica = !is_null($completo) && !is_null($presentacion) && $presentacion > 1
             && ArticleHelper::presentacion_multiplica_el_precio($completo, $owner);
 
-        $precio = $articulo->final_price !== null ? (float) $articulo->final_price : (float) $articulo->price;
+        $precio = !is_null($precio_resuelto) ? (float) $precio_resuelto : ($articulo->final_price !== null ? (float) $articulo->final_price : (float) $articulo->price);
 
         $numero = is_null($presentacion) ? '' : rtrim(rtrim(number_format($presentacion, 2, '.', ''), '0'), '.');
 
@@ -463,7 +694,9 @@ class ConsultasSistemaIaHelper
         $clients = $clients_query
             ->orderBy('name')
             ->limit(self::MAX_RESULTS)
-            ->get(['id', 'name', 'phone', 'email']);
+            // U7 de asistente-diario-20261204 (D4): el CUIT, la razón social y la condición de IVA salen de la ficha del cliente.
+            ->with('iva_condition')
+            ->get(['id', 'name', 'phone', 'email', 'cuit', 'razon_social', 'iva_condition_id']);
 
         $saldos = self::saldos_en_pesos_de_clientes($owner_id, $clients->pluck('id')->all());
 
@@ -476,6 +709,10 @@ class ConsultasSistemaIaHelper
                 'email'     => (string) ($client->email ?? ''),
                 // Sin cuenta corriente, 0 como cuando la columna vieja venía null.
                 'saldo'     => isset($saldos[(int) $client->id]) ? $saldos[(int) $client->id] : 0,
+                // Misión asistente-diario-20261204 (U7, D4), AL FINAL: las claves de siempre no se mueven. '' si el cliente no lo tiene cargado.
+                'cuit'          => (string) ($client->cuit ?? ''),
+                'razon_social'  => (string) ($client->razon_social ?? ''),
+                'condicion_iva' => $client->iva_condition ? (string) $client->iva_condition->name : '',
             ];
         }
 
@@ -587,6 +824,50 @@ class ConsultasSistemaIaHelper
         }
 
         return $result;
+    }
+
+    /**
+     * Cómo se pagó cada pago de una página de movimientos de cuenta corriente (misión asistente-diario-20261205, U8, F7).
+     *
+     * San Blas (conv 61): «los cinco pagos figuran sin método» era lo único que la herramienta podía decir, porque las filas
+     * no traían el método. El pivot `current_acount_current_acount_payment_method` guarda cada método con su monto; acá se
+     * lee en UNA consulta para toda la página (con el nombre del método), sólo de los movimientos con haber.
+     *
+     * @param  \Illuminate\Support\Collection  $movimientos  La página de CurrentAcount (con `id` y `haber`).
+     * @return array<int, array<int, array{metodo: string, monto: float}>>  id del movimiento => [{metodo, monto}].
+     */
+    protected static function metodos_de_pago_de_los_movimientos($movimientos): array
+    {
+        $ids = [];
+
+        foreach ($movimientos as $movimiento) {
+            if ($movimiento->haber !== null && (float) $movimiento->haber > 0) {
+                $ids[] = (int) $movimiento->id;
+            }
+        }
+
+        if (!count($ids)) {
+
+            return [];
+        }
+
+        $filas = DB::table('current_acount_current_acount_payment_method as pivot')
+            ->join('current_acount_payment_methods as metodo', 'metodo.id', '=', 'pivot.current_acount_payment_method_id')
+            ->whereIn('pivot.current_acount_id', $ids)
+            ->orderBy('pivot.id')
+            ->get(['pivot.current_acount_id', 'metodo.name', 'pivot.amount']);
+
+        $por_movimiento = [];
+
+        foreach ($filas as $fila) {
+
+            $por_movimiento[(int) $fila->current_acount_id][] = [
+                'metodo' => (string) $fila->name,
+                'monto'  => (float) $fila->amount,
+            ];
+        }
+
+        return $por_movimiento;
     }
 
     /**
@@ -711,6 +992,9 @@ class ConsultasSistemaIaHelper
             ->take($limite)
             ->get(['id', 'detalle', 'description', 'debe', 'haber', 'saldo', 'status', 'sale_id', 'credit_account_id', 'moneda_id', 'created_at']);
 
+        // U8 (misión asistente-diario-20261205, F7): cómo se pagó cada pago de la página, en UNA consulta al pivot.
+        $metodos_de_los_pagos = self::metodos_de_pago_de_los_movimientos($movimientos);
+
         $lista = [];
 
         foreach ($movimientos as $movimiento) {
@@ -734,6 +1018,12 @@ class ConsultasSistemaIaHelper
                 'venta_id'          => is_null($movimiento->sale_id) ? null : (int) $movimiento->sale_id,
                 'credit_account_id' => is_null($movimiento->credit_account_id) ? null : (int) $movimiento->credit_account_id,
             ];
+
+            // Sólo los pagos (haber > 0) traen `metodos_de_pago`, siempre al final de la fila: vacío = sin método cargado.
+            if ($movimiento->haber !== null && (float) $movimiento->haber > 0) {
+
+                $lista[count($lista) - 1]['metodos_de_pago'] = isset($metodos_de_los_pagos[(int) $movimiento->id]) ? $metodos_de_los_pagos[(int) $movimiento->id] : [];
+            }
         }
 
         $saldos = self::saldos_en_pesos_de_clientes($owner_id, [(int) $cliente->id]);
@@ -818,6 +1108,19 @@ class ConsultasSistemaIaHelper
 
         if ($limpio === '') {
             return null;
+        }
+
+        /*
+         * 🔴 UTC (asistente-diario-20261209, informe del 08/12): el modelo mandó «2026-12-08T00:00:00Z» y strtotime + date lo pasaron a la
+         * zona del servidor: medianoche UTC son las 21:00 del 07/12 en Argentina y la consulta contó el día equivocado. El día es el que la
+         * fecha trae ESCRITO (fecha_del_rango, la misma que usa el permiso de «sólo hoy»), sin pasar por ninguna zona. strtotime queda
+         * sólo para lo que no tiene ese formato («hoy», «ayer», «8 dec 2026»).
+         */
+        $literal = self::fecha_del_rango($limpio);
+
+        if (!is_null($literal)) {
+
+            return $literal;
         }
 
         $momento = strtotime($limpio);
@@ -1590,11 +1893,14 @@ class ConsultasSistemaIaHelper
             $dias = 30;
         }
 
-        $elegido = self::resolver_articulo($owner_id, $busqueda, $articulo_id);
+        // Misión asistente-diario-20261208 (I2): si la frase encaja con varios, se contesta sobre el primero pero se avisa.
+        $encontrados = self::resolver_articulos($owner_id, $busqueda, $articulo_id);
 
-        if (is_null($elegido)) {
+        if (!count($encontrados)) {
             return [];
         }
+
+        $elegido = $encontrados[0];
 
         $service = new ActividadDeClientesService($owner_id);
         /*
@@ -1630,7 +1936,7 @@ class ConsultasSistemaIaHelper
             ];
         }
 
-        return self::con_estado_del_articulo([
+        return self::con_otros_que_coinciden(self::con_estado_del_articulo([
             'articulo'                   => (string) $elegido->name,
             'ventana_dias'               => $dias,
             'interesados_encontrados'    => count($interesados),
@@ -1640,7 +1946,42 @@ class ConsultasSistemaIaHelper
             // pero "lo están mirando 15 personas que no puedo nombrar" es un dato del negocio.
             'visitantes_anonimos'        => (int) $anonimos['visitantes'],
             'eventos_de_anonimos'        => (int) $anonimos['eventos'],
-        ], $elegido);
+        ], $elegido), $encontrados);
+    }
+
+    /**
+     * Suma AL FINAL de la respuesta `otros_que_coinciden` y `nota_de_coincidencias` cuando la frase encajó con VARIOS artículos y la
+     * consulta contestó sobre el primero (misión asistente-diario-20261208, I2).
+     *
+     * 🔴 San Blas (07/12): «cemento» encaja con varios artículos (blanco, Loma Negra, Portland) y las consultas de UN artículo
+     * contestaban sobre «CEMENTO BLANCO» —el primero por nombre— en silencio: «cero». Ahora la respuesta dice cuáles otros
+     * coinciden, con su id, para que el modelo diga sobre cuál contestó y ofrezca los demás. Con un solo candidato la respuesta
+     * queda idéntica.
+     *
+     * @param  array<string, mixed>  $respuesta  La respuesta ya armada, sobre el primero de $encontrados.
+     * @param  array<int, \App\Models\Article>  $encontrados  Lo que devolvió resolver_articulos().
+     * @return array<string, mixed>
+     */
+    protected static function con_otros_que_coinciden(array $respuesta, array $encontrados): array
+    {
+        if (count($encontrados) < 2) {
+
+            return $respuesta;
+        }
+
+        $otros = [];
+
+        foreach (array_slice($encontrados, 1, self::MAX_OPCIONES_DE_ARTICULOS) as $otro) {
+
+            $otros[] = ['articulo_id' => (int) $otro->id, 'nombre' => (string) $otro->name];
+        }
+
+        $respuesta['otros_que_coinciden'] = $otros;
+        $respuesta['nota_de_coincidencias'] = 'Contesté sobre «' . (string) $encontrados[0]->name . '»; hay otros artículos que coinciden con la búsqueda'
+            . (count($encontrados) > self::MAX_OPCIONES_DE_ARTICULOS ? ' (más de ' . self::MAX_OPCIONES_DE_ARTICULOS . ')' : '')
+            . '. Decí sobre cuál contestaste y, si era otro, volvé a llamar con su articulo_id.';
+
+        return $respuesta;
     }
 
     /**
@@ -1669,15 +2010,17 @@ class ConsultasSistemaIaHelper
      * @param  int     $owner_id  Id del dueño (articles.user_id).
      * @param  string  $busqueda  Nombre (o parte), código de barras o código de proveedor.
      * @param  int|null  $articulo_id  Opcional: el id del artículo, que manda sobre el texto.
-     * @return Article|null  null cuando la búsqueda viene vacía o no matchea ningún artículo del dueño
+     * @return array<int, Article>  UN artículo (por id, exacto, exacto normalizado o único seguro), o TODOS los que contienen la
+     *         frase (misión asistente-diario-20261208, I2: hasta MAX_OPCIONES_DE_ARTICULOS + 1, el primero es el de siempre), o
+     *         [] cuando la búsqueda viene vacía o no matchea ningún artículo del dueño
      */
-    protected static function resolver_articulo(int $owner_id, string $busqueda, $articulo_id = null)
+    protected static function resolver_articulos(int $owner_id, string $busqueda, $articulo_id = null): array
     {
         if (! is_null($articulo_id) && (int) $articulo_id > 0) {
             $por_id = self::articulo_por_id($owner_id, (int) $articulo_id);
 
             if (! is_null($por_id)) {
-                return $por_id;
+                return [$por_id];
             }
         }
 
@@ -1689,7 +2032,7 @@ class ConsultasSistemaIaHelper
          * preguntó, que es la peor forma de estar equivocado.
          */
         if ($busqueda === '') {
-            return null;
+            return [];
         }
 
         // Las columnas van fijas acá y no las elige el que llama: así ningún consumidor se lleva
@@ -1703,7 +2046,7 @@ class ConsultasSistemaIaHelper
             ->first($columnas);
 
         if (! is_null($elegido)) {
-            return $elegido;
+            return [$elegido];
         }
 
         /*
@@ -1728,7 +2071,7 @@ class ConsultasSistemaIaHelper
             ->get($columnas);
 
         if ($candidatos->isEmpty()) {
-            return null;
+            return [];
         }
 
         /*
@@ -1742,20 +2085,38 @@ class ConsultasSistemaIaHelper
         if (count($con_la_frase)) {
             $candidatos = collect($con_la_frase);
         } elseif (count($candidatos) === 1 && BusquedaPorPalabrasIaHelper::es_seguro((string) $candidatos[0]->name, $busqueda)) {
-            return $candidatos[0];
+            return [$candidatos[0]];
         } else {
-            return null;
+            return [];
         }
 
         // Sin match exacto en la base, el primero por nombre. Antes de eso, el mismo nombre
         // ignorando mayúsculas y acentos, que es como lo escribe una persona en el chat.
         foreach ($candidatos as $candidato) {
             if (self::normalize_text((string) $candidato->name) === self::normalize_text($busqueda)) {
-                return $candidato;
+                return [$candidato];
             }
         }
 
-        return $candidatos->first();
+        // Varios contienen la frase y ninguno es exacto: se devuelven todos (hasta uno más que el máximo, para que quien llama
+        // pueda avisar que hay más). El primero es el mismo que elegía antes resolver_articulo().
+        return $candidatos->take(self::MAX_OPCIONES_DE_ARTICULOS + 1)->values()->all();
+    }
+
+    /**
+     * Resuelve UN artículo del dueño: el primero de resolver_articulos(). Mismo comportamiento de siempre (los consumidores que
+     * eligen uno solo no cambian); las consultas que tienen que avisar cuando la frase encaja con varios usan resolver_articulos().
+     *
+     * @param  int     $owner_id  Id del dueño (articles.user_id).
+     * @param  string  $busqueda  Nombre (o parte), código de barras o código de proveedor.
+     * @param  int|null  $articulo_id  Opcional: el id del artículo, que manda sobre el texto.
+     * @return Article|null  null cuando la búsqueda viene vacía o no matchea ningún artículo del dueño
+     */
+    protected static function resolver_articulo(int $owner_id, string $busqueda, $articulo_id = null)
+    {
+        $encontrados = self::resolver_articulos($owner_id, $busqueda, $articulo_id);
+
+        return count($encontrados) ? $encontrados[0] : null;
     }
 
     /**
@@ -1844,9 +2205,10 @@ class ConsultasSistemaIaHelper
      *
      * @param  string  $busqueda
      * @param  int|null  $articulo_id
-     * @return array<string, string>
+     * @param  int|null  $owner_id  Misión asistente-diario-20261208 (I3): con el dueño y un texto, suma `parecidos` y `nota`.
+     * @return array<string, mixed>
      */
-    protected static function articulo_no_encontrado(string $busqueda, $articulo_id = null): array
+    protected static function articulo_no_encontrado(string $busqueda, $articulo_id = null, $owner_id = null): array
     {
         if (! is_null($articulo_id) && (int) $articulo_id > 0 && trim($busqueda) === '') {
             return self::no_encontrado(
@@ -1855,12 +2217,32 @@ class ConsultasSistemaIaHelper
             );
         }
 
-        return self::no_encontrado(
+        $respuesta = self::no_encontrado(
             trim($busqueda) === ''
                 ? 'Necesito el nombre o el codigo del articulo para poder buscarlo.'
                 : 'No encontre ningun articulo de este negocio que coincida con "' . trim($busqueda) . '".',
             'Si el articulo salio de una respuesta anterior, volve a llamar con su id en articulo_id. Si no, buscalo con consultar_stock_de_articulos y volve a llamar con el id que devuelva.'
         );
+
+        /*
+         * Misión asistente-diario-20261208 (I3): con texto y sin id, los PARECIDOS (un nombre escrito con una letra de menos o
+         * dictado distinto). Antes sólo consultar_stock_de_articulos los ofrecía; las demás consultas de UN artículo
+         * contestaban «no encontré» y la persona se quedaba sin salida. Nunca elige uno: son para preguntar.
+         */
+        if (! is_null($owner_id) && trim($busqueda) !== '' && (is_null($articulo_id) || (int) $articulo_id <= 0)) {
+
+            $parecidos = BusquedaPorPalabrasIaHelper::parecidos_de_articulos((int) $owner_id, trim($busqueda));
+
+            if (count($parecidos)) {
+
+                $con_parecidos = BusquedaPorPalabrasIaHelper::sin_resultados_con_parecidos($parecidos, trim($busqueda), 'artículos');
+
+                $respuesta['parecidos'] = $con_parecidos['parecidos'];
+                $respuesta['nota']      = $con_parecidos['nota'];
+            }
+        }
+
+        return $respuesta;
     }
 
     /**
@@ -1877,7 +2259,7 @@ class ConsultasSistemaIaHelper
         return Article::withTrashed()
             ->where('user_id', $owner_id)
             ->where('id', $articulo_id)
-            ->first(['id', 'name', 'bar_code', 'provider_code', 'stock', 'price', 'final_price', 'status', 'deleted_at', 'online', 'slug']);
+            ->first(['id', 'name', 'bar_code', 'provider_code', 'stock', 'price', 'final_price', 'status', 'deleted_at', 'online', 'slug', 'final_price_updated_at', 'unidad_medida_id']);
     }
 
     /**
@@ -2208,27 +2590,57 @@ class ConsultasSistemaIaHelper
      * @param  string  $busqueda  Nombre (o parte), código de barras o código de proveedor.
      * @param  int     $dias      Ventana hacia atrás; 0 = toda la historia.
      * @param  int     $limite    0 = MAX_RESULTS.
-     * @return array<string, mixed>  Vacío si la búsqueda no resolvió ningún artículo del dueño
+     * @param  int|null  $articulo_id  El id del artículo, que manda sobre la búsqueda.
+     * @param  string|null  $desde  Misión asistente-diario-20261208 (I2): primer día (AAAA-MM-DD). Con `desde` o `hasta`, `$dias` se ignora.
+     * @param  string|null  $hasta  Último día (AAAA-MM-DD, inclusive). Con desde = hasta = hoy se pide «hoy».
+     * @return array<string, mixed>  Con varios artículos que coinciden (y ninguno exacto) los SUMA y trae `articulos_incluidos`;
+     *         siempre trae `cargadas_por` al final. Si no encuentra nada, el «no encontré» (con `parecidos` si los hay).
      */
-    public static function quien_compro_un_articulo(int $owner_id, string $busqueda, int $dias = 0, int $limite = 0, $articulo_id = null): array
+    public static function quien_compro_un_articulo(int $owner_id, string $busqueda, int $dias = 0, int $limite = 0, $articulo_id = null, $desde = null, $hasta = null): array
     {
         $limite = self::limite_pedido($limite);
 
-        $articulo = self::resolver_articulo($owner_id, $busqueda, $articulo_id);
+        // Misión asistente-diario-20261208 (I2): si la frase encaja con VARIOS artículos y ninguno es exacto, se suman todos (con el
+        // desglose); con uno solo, la respuesta de siempre.
+        $encontrados = self::resolver_articulos($owner_id, $busqueda, $articulo_id);
 
         // "No encontre el articulo" y "nadie lo compro" / "no tiene compras" son dos respuestas muy
         // distintas, y vacio se lee como la segunda. Ver no_encontrado().
-        if (is_null($articulo)) {
-            return self::articulo_no_encontrado($busqueda, $articulo_id);
+        if (!count($encontrados)) {
+            return self::articulo_no_encontrado($busqueda, $articulo_id, $owner_id);
+        }
+
+        // Hasta MAX_OPCIONES_DE_ARTICULOS se suman; si había más, la nota lo dice.
+        $hay_mas_candidatos = count($encontrados) > self::MAX_OPCIONES_DE_ARTICULOS;
+        $incluidos          = array_slice($encontrados, 0, self::MAX_OPCIONES_DE_ARTICULOS);
+        $varios             = count($incluidos) > 1;
+        $articulo           = $incluidos[0];
+
+        $ids_de_articulos = [];
+
+        foreach ($incluidos as $incluido) {
+            $ids_de_articulos[] = (int) $incluido->id;
         }
 
         $base = Sale::query()
             ->soloVentasReales()
             ->where('sales.user_id', $owner_id)
             ->join('article_purchases', 'article_purchases.sale_id', '=', 'sales.id')
-            ->where('article_purchases.article_id', (int) $articulo->id);
+            ->whereIn('article_purchases.article_id', $ids_de_articulos);
 
-        if ($dias > 0) {
+        // El rango de fechas (AAAA-MM-DD, inclusive los dos días) manda sobre `dias`: es lo que permite pedir «hoy».
+        $desde_normalizada = self::fecha_del_rango($desde);
+        $hasta_normalizada = self::fecha_del_rango($hasta);
+
+        if (!is_null($desde_normalizada) || !is_null($hasta_normalizada)) {
+            if (!is_null($desde_normalizada)) {
+                $base = $base->where('sales.created_at', '>=', $desde_normalizada . ' 00:00:00');
+            }
+
+            if (!is_null($hasta_normalizada)) {
+                $base = $base->where('sales.created_at', '<=', $hasta_normalizada . ' 23:59:59');
+            }
+        } elseif ($dias > 0) {
             // La fecha que manda es la de la VENTA. article_purchases.created_at se copia de ahí
             // (ArticlePurchaseHelper:33), así que da lo mismo — pero una sola fecha es una sola
             // verdad el día que deje de copiarse.
@@ -2306,11 +2718,12 @@ class ConsultasSistemaIaHelper
             ];
         }
 
-        // Con el estado del artículo si no está activo (E2): "no existe" no es lo mismo que "está borrado".
-        return self::con_estado_del_articulo([
-            'articulo'                      => (string) $articulo->name,
-            'articulo_id'                   => (int) $articulo->id,
-            'ventana_dias'                  => $dias > 0 ? $dias : null,
+        $respuesta = [
+            'articulo'                      => $varios
+                ? count($incluidos) . ' artículos que coinciden con «' . trim($busqueda) . '»'
+                : (string) $articulo->name,
+            'articulo_id'                   => $varios ? null : (int) $articulo->id,
+            'ventana_dias'                  => $dias > 0 && is_null($desde_normalizada) && is_null($hasta_normalizada) ? $dias : null,
             'clientes_encontrados'          => (int) $totales->clientes,
             'clientes_en_esta_lista'        => count($lista),
             'unidades_vendidas_en_total'    => (float) $totales->unidades,
@@ -2328,7 +2741,158 @@ class ConsultasSistemaIaHelper
              */
             'unidades_sin_precio_en_pesos'  => (float) $totales->sin_precio,
             'clientes'                      => $lista,
-        ], $articulo);
+        ];
+
+        // Misión asistente-diario-20261208 (I2): con un rango de fechas la respuesta dice cuál (para decir «hoy» sin inventar).
+        if (!is_null($desde_normalizada) || !is_null($hasta_normalizada)) {
+            $respuesta['desde'] = $desde_normalizada;
+            $respuesta['hasta'] = $hasta_normalizada;
+        }
+
+        // Con VARIOS artículos: el desglose de cada uno (también los que vendieron 0) y la nota que manda a decir cuáles se sumaron.
+        if ($varios) {
+            $respuesta['articulos_incluidos'] = self::desglose_por_articulo($base, $incluidos);
+            $respuesta['nota'] = 'Sumé estos ' . count($incluidos) . ' artículos que coinciden con «' . trim($busqueda) . '»'
+                . ($hay_mas_candidatos ? ' (hay más que coinciden: pedí uno más específico)' : '')
+                . '; decí cuáles son y desglosá cuántas unidades vendió cada uno (articulos_incluidos).';
+        }
+
+        // Con el estado del artículo si no está activo (E2): "no existe" no es lo mismo que "está borrado".
+        $respuesta = $varios ? $respuesta : self::con_estado_del_articulo($respuesta, $articulo);
+
+        // Quién cargó las ventas (la persona que las registró), AL FINAL de la respuesta: «quién vendió X» es quién cargó.
+        $respuesta['cargadas_por'] = self::ventas_cargadas_por($base, $owner_id);
+
+        return $respuesta;
+    }
+
+    /**
+     * Normaliza una fecha de rango a AAAA-MM-DD. ES LA ÚNICA FUNCIÓN DE FECHAS DE RANGO: la usan la consulta y el permiso de «sólo hoy»
+     * (PermisosDeLecturaIaHelper), para que lo que el permiso deja pasar sea exactamente lo que la consulta filtra (ronda 2 de la
+     * revisión: «2026-12-08T00:00:00» pasaba el permiso y la consulta, que sólo entendía AAAA-MM-DD, quedaba sin filtro).
+     *
+     * Acepta «AAAA-MM-DD» y «AAAA-MM-DD[ T]HH:MM[:SS[.fracción]][Z|±HH:MM]» (la hora se descarta: el rango es por día).
+     *
+     * @param  mixed  $fecha  Lo que mandó el modelo (puede ser null, vacío o inválido).
+     * @return string|null  La fecha en AAAA-MM-DD, o null si no vino o no es una fecha válida.
+     */
+    public static function fecha_del_rango($fecha)
+    {
+        $texto = trim((string) $fecha);
+
+        if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})(?:[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/', $texto, $partes)) {
+
+            return null;
+        }
+
+        // checkdate descarta el 2026-02-31 y similares.
+        return checkdate((int) $partes[2], (int) $partes[3], (int) $partes[1]) ? $partes[1] . '-' . $partes[2] . '-' . $partes[3] : null;
+    }
+
+    /**
+     * El desglose de las unidades, las ventas y el monto de cada artículo sumado (misión asistente-diario-20261208, I2). Van TODOS los
+     * incluidos, también los que no vendieron (0): decirle a la persona «sumé cemento blanco, que no vendió» es información.
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder  $base  Las ventas reales del período con article_purchases (sin ejecutar).
+     * @param  array<int, \App\Models\Article>  $incluidos
+     * @return array<int, array{articulo_id: int, articulo: string, unidades: float, ventas: int, monto_en_pesos: float}>
+     */
+    protected static function desglose_por_articulo($base, array $incluidos): array
+    {
+        $filas = (clone $base)
+            ->groupBy('article_purchases.article_id')
+            ->toBase()
+            ->selectRaw(
+                'article_purchases.article_id as article_id, '
+                . 'COALESCE(SUM(article_purchases.amount), 0) as unidades, '
+                . 'COUNT(DISTINCT sales.id) as ventas, '
+                . 'COALESCE(SUM(CASE WHEN article_purchases.price IS NOT NULL THEN article_purchases.amount * article_purchases.price ELSE 0 END), 0) as monto'
+            )
+            ->get();
+
+        $por_articulo = [];
+
+        foreach ($filas as $fila) {
+
+            $por_articulo[(int) $fila->article_id] = $fila;
+        }
+
+        $desglose = [];
+
+        foreach ($incluidos as $incluido) {
+
+            $fila = isset($por_articulo[(int) $incluido->id]) ? $por_articulo[(int) $incluido->id] : null;
+
+            $desglose[] = [
+                'articulo_id'    => (int) $incluido->id,
+                'articulo'       => (string) $incluido->name,
+                'unidades'       => is_null($fila) ? 0.0 : (float) $fila->unidades,
+                'ventas'         => is_null($fila) ? 0 : (int) $fila->ventas,
+                'monto_en_pesos' => is_null($fila) ? 0.0 : round((float) $fila->monto, 2),
+            ];
+        }
+
+        return $desglose;
+    }
+
+    /**
+     * Quién cargó las ventas del período, `[{empleado, unidades, ventas}]` del que más unidades cargó al que menos (misión
+     * asistente-diario-20261208, I2 + I9: «quién vendió X» es quién cargó).
+     *
+     * Se agrupa por `sales.employee_id` y el nombre sale con la misma regla que `RecolectorBase::nombre_de_empleado`: una venta sin
+     * empleado, o de una persona que no es de la cuenta, cuenta como el dueño; dos grupos con el mismo nombre se funden.
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder  $base  Las ventas reales del período con article_purchases (sin ejecutar).
+     * @param  int  $owner_id
+     * @return array<int, array{empleado: string, unidades: float, ventas: int}>
+     */
+    protected static function ventas_cargadas_por($base, int $owner_id): array
+    {
+        $filas = (clone $base)
+            ->groupBy('sales.employee_id')
+            ->toBase()
+            ->selectRaw(
+                'sales.employee_id as employee_id, '
+                . 'COALESCE(SUM(article_purchases.amount), 0) as unidades, '
+                . 'COUNT(DISTINCT sales.id) as ventas'
+            )
+            ->get();
+
+        // users.id → nombre del dueño y de sus empleados.
+        $nombres = [];
+
+        foreach (DB::table('users')->where(function ($donde) use ($owner_id) {
+            $donde->where('id', $owner_id)->orWhere('owner_id', $owner_id);
+        })->get(['id', 'name']) as $persona) {
+
+            $nombres[(int) $persona->id] = (string) $persona->name;
+        }
+
+        $nombre_del_dueno = isset($nombres[$owner_id]) && $nombres[$owner_id] !== '' ? $nombres[$owner_id] : 'Dueño';
+
+        $por_nombre = [];
+
+        foreach ($filas as $fila) {
+
+            $nombre = ((int) $fila->employee_id > 0 && isset($nombres[(int) $fila->employee_id])) ? $nombres[(int) $fila->employee_id] : $nombre_del_dueno;
+
+            if (!isset($por_nombre[$nombre])) {
+
+                $por_nombre[$nombre] = ['empleado' => $nombre, 'unidades' => 0.0, 'ventas' => 0];
+            }
+
+            $por_nombre[$nombre]['unidades'] += (float) $fila->unidades;
+            $por_nombre[$nombre]['ventas']   += (int) $fila->ventas;
+        }
+
+        $cargadas = array_values($por_nombre);
+
+        usort($cargadas, function ($a, $b) {
+
+            return $b['unidades'] <=> $a['unidades'] ?: strcmp($a['empleado'], $b['empleado']);
+        });
+
+        return $cargadas;
     }
 
     /**
@@ -2355,13 +2919,15 @@ class ConsultasSistemaIaHelper
     {
         $limite = self::limite_pedido($limite);
 
-        $articulo = self::resolver_articulo($owner_id, $busqueda, $articulo_id);
+        $encontrados = self::resolver_articulos($owner_id, $busqueda, $articulo_id);
 
         // "No encontre el articulo" y "nadie lo compro" / "no tiene compras" son dos respuestas muy
         // distintas, y vacio se lee como la segunda. Ver no_encontrado().
-        if (is_null($articulo)) {
-            return self::articulo_no_encontrado($busqueda, $articulo_id);
+        if (!count($encontrados)) {
+            return self::articulo_no_encontrado($busqueda, $articulo_id, $owner_id);
         }
+
+        $articulo = $encontrados[0];
 
         $base = DB::table('article_provider_order')
             ->join('provider_orders', 'provider_orders.id', '=', 'article_provider_order.provider_order_id')
@@ -2421,7 +2987,7 @@ class ConsultasSistemaIaHelper
             ];
         }
 
-        return self::con_estado_del_articulo([
+        return self::con_otros_que_coinciden(self::con_estado_del_articulo([
             'articulo'                     => (string) $articulo->name,
             'articulo_id'                  => (int) $articulo->id,
             'compras_encontradas'          => (int) $totales->compras,
@@ -2432,7 +2998,7 @@ class ConsultasSistemaIaHelper
             // De la más nueva a la más vieja: la primera fila de `compras` es la última compra.
             'orden'                        => 'mas_nuevas_primero',
             'compras'                      => $lista,
-        ], $articulo);
+        ], $articulo), $encontrados);
     }
 
     /**
@@ -2615,13 +3181,15 @@ class ConsultasSistemaIaHelper
          */
         $limite = self::limite_pedido($limite > 0 ? $limite : self::TOPE_DURO_DE_RESULTADOS);
 
-        $articulo = self::resolver_articulo($owner_id, $busqueda, $articulo_id);
+        $encontrados = self::resolver_articulos($owner_id, $busqueda, $articulo_id);
 
         // "No encontre el articulo" y "nadie lo compro" / "no tiene compras" son dos respuestas muy
         // distintas, y vacio se lee como la segunda. Ver no_encontrado().
-        if (is_null($articulo)) {
-            return self::articulo_no_encontrado($busqueda, $articulo_id);
+        if (!count($encontrados)) {
+            return self::articulo_no_encontrado($busqueda, $articulo_id, $owner_id);
         }
+
+        $articulo = $encontrados[0];
 
         // Las sucursales del comercio son las addresses del dueño, igual que en AddressController
         // y en RecolectorStock.
@@ -2712,8 +3280,8 @@ class ConsultasSistemaIaHelper
                 . '. Si el que buscás no está, decí que la lista está recortada, nunca que el depósito no existe.';
         }
 
-        // Con el estado del artículo si no está activo (E2).
-        return self::con_estado_del_articulo($respuesta, $articulo);
+        // Con el estado del artículo si no está activo (E2) y, si la frase encajó con varios, cuáles otros (I2).
+        return self::con_otros_que_coinciden(self::con_estado_del_articulo($respuesta, $articulo), $encontrados);
     }
 
     /**

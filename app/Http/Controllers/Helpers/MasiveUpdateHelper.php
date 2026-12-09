@@ -11,6 +11,7 @@ use App\Http\Controllers\Helpers\article\ArticlePricesHelper;
 use App\Http\Controllers\Helpers\article\ArticleProviderDiscountHelper;
 use App\Http\Controllers\Helpers\article\StockMinimoMaximoEnMasivaHelper;
 use App\Http\Controllers\Helpers\article\precios\PrecioFinalEnMasivaHelper;
+use App\Http\Controllers\Helpers\article\precios\PrecioPorListaEnMasivaHelper;
 use App\Http\Controllers\Helpers\article\precios\RecalculoDePreciosEnLote;
 use App\Http\Controllers\Helpers\combo\ComboCalculadoHelper;
 use App\Http\Controllers\Stock\StockMovementController;
@@ -84,7 +85,7 @@ class MasiveUpdateHelper
      *
      * Es el cuerpo que tenía UpdateController::update() (misión asistente-masivas-imagenes-y-remito,
      * 19/9/2026), movido acá para que la pantalla y el asistente encolen por EL MISMO camino: mismo
-     * guard de "al menos un filtro efectivo", mismo tope de 3000, misma `criteria_json`, mismo
+     * guard de "al menos un filtro efectivo", el tope por artículos (EjecucionPorTandasHelper::MAXIMO_ARTICULOS; 3000 en el resto), misma `criteria_json`, mismo
      * historial y misma reversión. El controller solo traduce el request y la respuesta:
      * `response()->json($r['body'], $r['status'])`. Ninguna respuesta observable del endpoint cambia.
      *
@@ -110,9 +111,16 @@ class MasiveUpdateHelper
      * @param  callable|null  $filtro_extra
      * @param  array|null  $used_filters_manual  Solo sin $from_filter: el criterio legible que
      *                                           reemplaza a "Seleccion manual" en el historial.
+     * @param  array  $opciones  Opcionales (misión masiva-sin-tope-confirmar-75), todas booleanas:
+     *                           `check_inventory_percentage` pide el freno de negocio (sólo artículos): si la
+     *                           selección alcanza MÁS del 75% del inventario activo del dueño devuelve 422
+     *                           `requires_confirmation` sin encolar nada; `confirmed_massive` es la
+     *                           confirmación de la persona y saltea ese freno. Sin `check_inventory_percentage`
+     *                           (el asistente de IA, que tiene su propia tarjeta, y las pantallas viejas) no
+     *                           cambia nada.
      * @return array  ['status' => 200|422, 'body' => array]
      */
-    public static function encolar_actualizacion($model_name, $from_filter, $filter_form, $update_form, $models_id, $owner_id, $auth_user_id, $filtro_extra = null, $used_filters_manual = null)
+    public static function encolar_actualizacion($model_name, $from_filter, $filter_form, $update_form, $models_id, $owner_id, $auth_user_id, $filtro_extra = null, $used_filters_manual = null, array $opciones = [])
     {
         $models = [];
         $formated_model_name = GeneralHelper::getModelName($model_name);
@@ -223,10 +231,14 @@ class MasiveUpdateHelper
                     return self::respuesta_de_encolado(422, ['message' => 'No se permite actualizar por filtro si no hay criterios de filtrado.']);
                 }
                 // Una sola lectura de IDs congela la selección; ni OFFSET ni relaciones de 30000 modelos.
-                $seleccionados = $query->setEagerLoads([])->limit(3000)->pluck('articles.id')->all();
+                // Se lee un id de más que el techo para saber si lo superó sin traer todo el conjunto.
+                $seleccionados = $query->setEagerLoads([])->limit(EjecucionPorTandasHelper::MAXIMO_ARTICULOS + 1)->pluck('articles.id')->all();
                 $models = collect();
-                if (count($seleccionados) >= 3000) {
-                    return self::respuesta_de_encolado(422, ['message' => 'No se permitio actualizar 3000 registros']);
+                if (count($seleccionados) > EjecucionPorTandasHelper::MAXIMO_ARTICULOS) {
+                    // Se cuenta el total real (la lectura de IDs se corta en el techo + 1) para decirle a la persona de cuánto se pasó.
+                    $total_real = (clone $query)->setEagerLoads([])->count('articles.id');
+                    Log::info('NO se permitio actualizar por filtro: ' . $total_real . ' artículos superan el tope.');
+                    return self::respuesta_de_encolado(422, ['message' => self::mensaje_tope_excedido($total_real, 'artículos', EjecucionPorTandasHelper::MAXIMO_ARTICULOS)]);
                 }
                 if (is_callable($filtro_extra)) {
                     // El callback sólo usa id/images; no cargar embeddings, precios ni withAll.
@@ -278,8 +290,8 @@ class MasiveUpdateHelper
                 ]);
             }
             if ($model_name === 'article') {
-                if (count($models_id) >= 3000) {
-                    return self::respuesta_de_encolado(422, ['message' => 'No se permitio actualizar ' . count($models_id) . ' registros']);
+                if (count($models_id) > EjecucionPorTandasHelper::MAXIMO_ARTICULOS) {
+                    return self::respuesta_de_encolado(422, ['message' => self::mensaje_tope_excedido(count($models_id), 'artículos', EjecucionPorTandasHelper::MAXIMO_ARTICULOS)]);
                 }
                 $propios = array_fill_keys(Article::where('user_id', $owner_id)->whereIn('id', $models_id)->pluck('id')->all(), true);
                 if (count($propios) < count($models_id)) {
@@ -308,9 +320,11 @@ class MasiveUpdateHelper
                 ];
         }
 
-        if (count($models) >= 3000) {
+        // Los artículos ya se acotaron arriba contra su techo técnico; el resto de los modelos se resuelve
+        // con find() uno por uno en un solo job (sin tandas) y conserva el tope de 3000.
+        if ($model_name !== 'article' && count($models) >= 3000) {
             Log::info('NO se permitio actualizar los '.count($models).' '.$model_name);
-            return self::respuesta_de_encolado(422, ['message' => 'No se permitio actualizar '.count($models).' registros']);
+            return self::respuesta_de_encolado(422, ['message' => self::mensaje_tope_excedido(count($models), 'registros', 2999)]);
         }
 
         $resolved_models_id = [];
@@ -324,6 +338,16 @@ class MasiveUpdateHelper
             return self::respuesta_de_encolado(422, [
                 'message' => 'No hay registros para actualizar',
             ]);
+        }
+
+        // Freno de negocio: más del 75% del inventario activo pide confirmación antes de crear nada.
+        if ($model_name === 'article'
+            && !empty($opciones['check_inventory_percentage'])
+            && empty($opciones['confirmed_massive'])) {
+            $confirmacion = self::confirmacion_por_inventario($owner_id, $resolved_models_id);
+            if ($confirmacion !== null) {
+                return $confirmacion;
+            }
         }
 
         $criteria = [
@@ -364,6 +388,68 @@ class MasiveUpdateHelper
     }
 
     /**
+     * Decide si una masiva de artículos alcanza MÁS del 75% del inventario del dueño y, si es así,
+     * arma la respuesta 422 que le pide a la pantalla que confirme.
+     *
+     * Inventario = artículos del dueño con status `active` y no eliminados (SoftDeletes), que es lo que
+     * muestra y filtra el listado; el conteo de "alcanzados" usa la misma definición, así que el
+     * porcentaje nunca pasa de 100 aunque una selección manual traiga inactivos. La comparación es en
+     * enteros (count * 4 > total * 3): exactamente 75% NO pide confirmación. Sin umbral mínimo de
+     * inventario: el pedido es literal y la confirmación es un clic.
+     *
+     * @param  int  $owner_id  Dueño de la cuenta.
+     * @param  int[]  $ids  Ids resueltos de la selección congelada.
+     * @return array|null  Respuesta de encolado (422) o null si no hace falta confirmar.
+     */
+    protected static function confirmacion_por_inventario($owner_id, array $ids)
+    {
+        // Inventario activo del dueño (el SoftDeletes del modelo excluye los eliminados).
+        $total = Article::where('user_id', $owner_id)->where('status', 'active')->count();
+        if ($total <= 0) {
+            return null;
+        }
+        // Activos alcanzados por la selección.
+        $alcanzados = Article::where('user_id', $owner_id)->where('status', 'active')->whereIn('id', $ids)->count();
+        if ($alcanzados * 4 <= $total * 3) {
+            return null;
+        }
+        $porcentaje = round($alcanzados * 100 / $total, 1);
+        // Entero sin decimales ("80%"); con decimal, coma ("92,4%").
+        $porcentaje_texto = floor($porcentaje) == $porcentaje
+            ? number_format($porcentaje, 0, ',', '.')
+            : number_format($porcentaje, 1, ',', '.');
+        $mensaje = 'Esta actualización afecta el ' . $porcentaje_texto . '% de tu inventario ('
+            . number_format($alcanzados, 0, ',', '.') . ' de ' . number_format($total, 0, ',', '.')
+            . ' artículos). ¿Confirmás que querés seguir?';
+        return self::respuesta_de_encolado(422, [
+            'requires_confirmation' => true,
+            'code'                  => 'confirmar_porcentaje_inventario',
+            'percentage'            => $porcentaje,
+            'count'                 => $alcanzados,
+            'total'                 => $total,
+            'message'               => $mensaje,
+        ]);
+    }
+
+    /**
+     * Arma el mensaje claro cuando una actualización masiva supera el tope de registros por vez.
+     *
+     * El máximo viene por parámetro porque no es el mismo para todos los modelos (los artículos
+     * tienen un techo técnico propio) y el texto tiene que decirle a la persona el número real.
+     *
+     * @param  int  $cantidad  Registros que alcanzaba la selección o el filtro.
+     * @param  string  $unidad  Nombre en plural de lo que se iba a actualizar.
+     * @param  int  $maximo  Máximo de registros permitido por actualización masiva.
+     * @return string
+     */
+    protected static function mensaje_tope_excedido($cantidad, $unidad, $maximo)
+    {
+        return 'No se pudo actualizar: la selección alcanza ' . number_format((int) $cantidad, 0, ',', '.') . ' ' . $unidad
+            . ' y el máximo permitido por actualización masiva es ' . number_format((int) $maximo, 0, ',', '.') . '. '
+            . 'Acotá el filtro (por ejemplo por categoría, proveedor o rango de código) y repetí la acción por tandas.';
+    }
+
+    /**
      * @param  int  $status
      * @param  array  $body
      * @return array
@@ -388,8 +474,8 @@ class MasiveUpdateHelper
         $criteria = ['revert_of_masive_update_id' => $parent_masive_update->id];
         if (EjecucionPorTandasHelper::es_de_articulos($parent_masive_update)) {
             $criteria['resolved_models_id'] = DB::table('masive_update_article')->where('masive_update_id', $parent_masive_update->id)
-                ->orderBy('id')->limit(3000)->pluck('id')->all();
-            if (count($criteria['resolved_models_id']) >= 3000) {
+                ->orderBy('id')->limit(EjecucionPorTandasHelper::MAXIMO_ARTICULOS + 1)->pluck('id')->all();
+            if (count($criteria['resolved_models_id']) > EjecucionPorTandasHelper::MAXIMO_ARTICULOS) {
                 throw new \RuntimeException('La reversión supera el límite de registros.');
             }
             $criteria = EjecucionPorTandasHelper::inicializar($criteria);
@@ -551,6 +637,8 @@ class MasiveUpdateHelper
         );
 
         if (count($models) >= 3000) {
+            // Camino viejo (modelos que no son artículos, ya cortado en el encolado): se conserva el texto
+            // original porque un test del área (ProcesosEnSegundoPlano) fija que menciona "3000" sin separador.
             throw new Exception('No se permitio actualizar ' . count($models) . ' registros');
         }
 
@@ -560,6 +648,17 @@ class MasiveUpdateHelper
         $non_article_items = $aplicado['otros'];
 
         $criteria['used_filters_resolved'] = $used_filters;
+
+        /*
+         * Avisos de la corrida (misión soporte-t204-m53, ticket #204): lo que la masiva NO pudo
+         * aplicar aunque lo intentó (por ejemplo, un Precio manual que el margen o las listas de
+         * precio reemplazaron al recalcular). Se guardan en el criterio, junto a lo demás de la
+         * corrida, para que notify_result() los cuente en el modal «Resultado». Sólo van si hubo.
+         */
+        if (!empty($aplicado['avisos'])) {
+            $criteria['avisos'] = $aplicado['avisos'];
+        }
+
         $masive_update->criteria_json = json_encode($criteria);
         $masive_update->non_article_items_json = count($non_article_items)
             ? json_encode($non_article_items)
@@ -630,11 +729,44 @@ class MasiveUpdateHelper
         $memoria_de_la_corrida = CatalogoPorListaHelper::nueva_memoria_de_corrida();
 
         /*
+         * «Precio final» con otras listas (misión precios-masivos-listas, ronda 3): el precio manual de la
+         * lista va DESPUÉS del margen del artículo, así gana el precio manual en cualquier orden de envío.
+         */
+        if ($model_name == 'article') {
+            $update_form = PrecioPorListaEnMasivaHelper::ordenar_formulario($update_form, $user_del_comercio, $memoria_de_la_corrida);
+        }
+
+        /*
          * Articulos que ya tienen sus cambios guardados y a los que les falta el precio (mision
          * recalculo-precios-motor-rapido, 28/9/2026). Ver recalcular_precios_de_la_masiva(): el
          * setFinalPrice() por articulo paso a correr en tandas con el motor en bloque.
          */
         $pendientes_de_precio = [];
+
+        /*
+         * Cambios de `price` de los articulos de la tanda pendiente (mision soporte-t204-m53, ticket
+         * #204): [article_id => todos los cambios del articulo, tal como se guardaron en el historial].
+         * apply_form_change() guarda el precio y lo informa como cambio, pero el recalculo de la tanda
+         * puede deshacerlo (el margen lo anula, las listas lo ignoran). Despues de cada recalculo se
+         * relee la base y se concilia lo informado con lo que quedo (ver
+         * conciliar_precio_manual_persistido()). Se vacia junto con $pendientes_de_precio.
+         */
+        $cambios_de_precio_pendientes = [];
+
+        /*
+         * Cuántas operaciones sobre `price` se contaron por artículo de la tanda pendiente
+         * ([article_id => cantidad]). El historial del artículo guarda UN cambio por campo (la última
+         * operación pisa a la anterior) pero `$changes_count` suma una vez por operación: si el
+         * recálculo deshace el precio hay que descontar todas, no una.
+         */
+        $operaciones_de_precio_pendientes = [];
+
+        /*
+         * Avisos de la corrida: cuantos articulos tuvieron un Precio manual que no persistio
+         * (`precio_manual_descartado`) y cuantos lo conservaron pero el comercio trabaja con listas de
+         * precio que ese precio no mueve (`precio_manual_sin_efecto_en_listas`).
+         */
+        $avisos = ['precio_manual_descartado' => 0, 'precio_manual_sin_efecto_en_listas' => 0];
 
         $tamanio_de_tanda = RecalculoDePreciosEnLote::tamanio_de_lote();
 
@@ -665,6 +797,8 @@ class MasiveUpdateHelper
             foreach ($update_form as $form) {
                 $change = self::apply_form_change($model, $form, $user_del_comercio, $masive_update->employee_id, $memoria_de_la_corrida);
                 if ($change) {
+                    // Si el precio vació el margen, `margen_anterior` es el de ANTES de la masiva (no el de otra tarjeta).
+                    $change = PrecioPorListaEnMasivaHelper::con_margen_de_antes_de_la_masiva($change, $article_changes);
                     $model_had_changes = true;
                     $changes_count++;
                     $change_payload = [
@@ -673,8 +807,24 @@ class MasiveUpdateHelper
                         'operation' => $change['operation'],
                         'form_key' => $change['form_key'],
                     ];
+                    /*
+                     * Margen / precio manual por lista (misión precios-masivos-listas): el cambio trae
+                     * cómo estaba la fila del pivote para poder revertirla. El historial lo ignora.
+                     */
+                    if (isset($change['pivot_anterior'])) {
+                        $change_payload['pivot_anterior'] = $change['pivot_anterior'];
+                    }
+                    // Precio manual de «Precio final» con otras listas: el margen que se vació, para la reversión.
+                    if (array_key_exists('margen_anterior', $change)) {
+                        $change_payload['margen_anterior'] = $change['margen_anterior'];
+                    }
                     if ($model_name == 'article') {
                         $article_changes[$change['prop_key']] = $change_payload;
+
+                        // Una operación más sobre el precio de este artículo.
+                        if ($change['prop_key'] === 'price') {
+                            $operaciones_de_precio_pendientes[(int) $model->id] = (isset($operaciones_de_precio_pendientes[(int) $model->id]) ? $operaciones_de_precio_pendientes[(int) $model->id] : 0) + 1;
+                        }
                     } else {
                         $model_changes[$change['prop_key']] = $change_payload;
                     }
@@ -728,6 +878,11 @@ class MasiveUpdateHelper
                     $masive_update->articles()->attach($model->id, [
                         'changes_json' => json_encode($article_changes),
                     ]);
+
+                    // Si tocó el precio, se recuerda para conciliarlo después del recálculo.
+                    if (isset($article_changes['price'])) {
+                        $cambios_de_precio_pendientes[(int) $model->id] = $article_changes;
+                    }
                 } else {
                     $non_article_items[] = [
                         'model_id' => $model->id,
@@ -746,7 +901,20 @@ class MasiveUpdateHelper
                     $masive_update->employee_id
                 );
 
+                self::conciliar_precio_manual_persistido(
+                    $masive_update,
+                    $cambios_de_precio_pendientes,
+                    $user_del_comercio,
+                    $memoria_de_la_corrida,
+                    $affected_count,
+                    $changes_count,
+                    $avisos,
+                    $operaciones_de_precio_pendientes
+                );
+
                 $pendientes_de_precio = [];
+                $cambios_de_precio_pendientes = [];
+                $operaciones_de_precio_pendientes = [];
             }
 
             /*
@@ -770,7 +938,114 @@ class MasiveUpdateHelper
             $masive_update->employee_id
         );
 
-        return ['afectados' => $affected_count, 'cambios' => $changes_count, 'otros' => $non_article_items];
+        self::conciliar_precio_manual_persistido(
+            $masive_update,
+            $cambios_de_precio_pendientes,
+            $user_del_comercio,
+            $memoria_de_la_corrida,
+            $affected_count,
+            $changes_count,
+            $avisos,
+            $operaciones_de_precio_pendientes
+        );
+
+        // Sólo viajan los avisos que ocurrieron.
+        $avisos = array_filter($avisos, function ($cantidad) {
+            return $cantidad > 0;
+        });
+
+        return ['afectados' => $affected_count, 'cambios' => $changes_count, 'otros' => $non_article_items, 'avisos' => $avisos];
+    }
+
+    /**
+     * Concilia los cambios de `price` que la masiva informó con lo que quedó guardado DESPUÉS del
+     * recálculo de la tanda (misión soporte-t204-m53, ticket #204, 3DTisk: «Precio manual» informaba
+     * 43 cambios y los artículos seguían igual).
+     *
+     * apply_form_change() guarda `articles.price` y devuelve el cambio, pero setFinalPrice() puede
+     * deshacerlo: pone `price` en null cuando el margen manda y, con listas de precio, ignora el
+     * manual. Se relee `articles.price` de los artículos de la tanda (una consulta) y, por artículo:
+     *
+     *  - quedó en el valor nuevo: el cambio es real y queda. Si el comercio trabaja con listas de
+     *    precio (sin lista «Precio final»), ese precio no mueve ninguna lista: se cuenta en el aviso
+     *    `precio_manual_sin_efecto_en_listas`.
+     *  - quedó en null o en el valor de antes: NO persistió. Se saca del historial de la masiva
+     *    (si era lo único que tenía el artículo, el artículo sale del historial), se descuenta de
+     *    los contadores y se cuenta en el aviso `precio_manual_descartado`.
+     *  - quedó en otro valor: se audita el valor real que quedó guardado.
+     *
+     * @param  \App\Models\MasiveUpdate $masive_update       La masiva en curso.
+     * @param  array                    $cambios_pendientes   [article_id => cambios del artículo], con 'price'.
+     * @param  \App\Models\User|null    $owner                Dueño del comercio.
+     * @param  \ArrayObject|null         $memoria              Memoria de la corrida (comercio resuelto una vez).
+     * @param  int                      $affected_count       Contador de afectados (por referencia).
+     * @param  int                      $changes_count        Contador de cambios (por referencia).
+     * @param  array                    $avisos               Contadores de avisos (por referencia).
+     * @param  array                    $operaciones_de_precio [article_id => operaciones sobre `price` contadas]; al descartar se descuentan todas (mínimo 1).
+     * @return void
+     */
+    protected static function conciliar_precio_manual_persistido(MasiveUpdate $masive_update, array $cambios_pendientes, $owner, $memoria, &$affected_count, &$changes_count, array &$avisos, array $operaciones_de_precio = [])
+    {
+        if (count($cambios_pendientes) === 0) {
+            return;
+        }
+
+        // Tolerancia: `articles.price` guarda 2 decimales.
+        $tolerancia = 0.005;
+
+        // El precio que quedó guardado de cada artículo de la tanda: una sola consulta.
+        $precios_guardados = DB::table('articles')
+            ->whereIn('id', array_keys($cambios_pendientes))
+            ->pluck('price', 'id');
+
+        // Si el comercio calcula todo con listas de precio, el precio manual no las mueve.
+        $comercio = PrecioFinalEnMasivaHelper::comercio($owner, $memoria);
+
+        foreach ($cambios_pendientes as $article_id => $article_changes) {
+
+            $persistido = $precios_guardados->has($article_id) ? $precios_guardados->get($article_id) : null;
+            $viejo = $article_changes['price']['old'];
+            $nuevo = $article_changes['price']['new'];
+
+            // Quitar el precio manual (U3, 07/12): que `price` quede null ES el valor nuevo, no un «no persistió».
+            if (is_null($nuevo) && is_null($persistido)) {
+                continue;
+            }
+
+            // Quedó en el valor nuevo: el cambio es real.
+            if (!is_null($persistido) && !is_null($nuevo) && abs((float) $persistido - (float) $nuevo) < $tolerancia) {
+                if (!empty($comercio['listas_de_precio'])) {
+                    $avisos['precio_manual_sin_efecto_en_listas']++;
+                }
+                continue;
+            }
+
+            $no_persistio = is_null($persistido)
+                || (!is_null($viejo) && abs((float) $persistido - (float) $viejo) < $tolerancia);
+
+            // Quedó en otro valor (lo calculó el sistema): se audita lo que de verdad quedó.
+            if (!$no_persistio) {
+                $article_changes['price']['new'] = $persistido;
+                $masive_update->articles()->updateExistingPivot($article_id, [
+                    'changes_json' => json_encode($article_changes),
+                ]);
+                continue;
+            }
+
+            // No persistió: fuera del historial y de los contadores.
+            unset($article_changes['price']);
+            $changes_count -= isset($operaciones_de_precio[$article_id]) ? max(1, (int) $operaciones_de_precio[$article_id]) : 1;
+            $avisos['precio_manual_descartado']++;
+
+            if (count($article_changes) === 0) {
+                $masive_update->articles()->detach($article_id);
+                $affected_count--;
+            } else {
+                $masive_update->articles()->updateExistingPivot($article_id, [
+                    'changes_json' => json_encode($article_changes),
+                ]);
+            }
+        }
     }
 
     /**
@@ -1280,6 +1555,33 @@ class MasiveUpdateHelper
         }
 
         /*
+         * "Margen de ganancia / precio manual de la lista X" (misión precios-masivos-listas,
+         * 1/12/2026): `{increment|decrement|set}_{percentage_gain|price}_lista_{id}` vive en el pivote
+         * `article_price_type`, no en `articles`. Rama propia y antes de las genéricas (darían "Unknown
+         * column"). Valida negocio y lista, escribe sólo el pivote (el motor recalcula el precio en la
+         * tanda) y deja `pivot_anterior` para la reversión. Detalle en PrecioPorListaEnMasivaHelper.
+         */
+        if (PrecioPorListaEnMasivaHelper::es_clave_de_masiva($form['key'])) {
+            return PrecioPorListaEnMasivaHelper::aplicar_en_masiva($model, $form, $owner, $memoria_de_la_corrida);
+        }
+
+        /*
+         * «Precio manual» de la lista «Precio final» con otras listas (misión precios-masivos-listas, ronda 2):
+         * la SPA le arma a esa lista las tarjetas con las claves globales `set_price` / `increment_price` /
+         * `decrement_price`. Sólo en una cuenta con listas por artículo Y con la lista «Precio final», fijar
+         * el precio vacía el margen del artículo (como la ficha) y un % sólo toca a los que ya tienen precio
+         * manual. Fuera de ese contexto no interviene y siguen las ramas genéricas de siempre. Si da false,
+         * que la resuelva la rama genérica. Detalle en PrecioPorListaEnMasivaHelper.
+         */
+        if (PrecioPorListaEnMasivaHelper::es_precio_global_con_precio_final($model, $form, $owner, $memoria_de_la_corrida)) {
+            $cambio_de_precio = PrecioPorListaEnMasivaHelper::aplicar_precio_global_con_precio_final($model, $form, $memoria_de_la_corrida);
+
+            if ($cambio_de_precio !== false) {
+                return $cambio_de_precio;
+            }
+        }
+
+        /*
          * "Precio final sube/baja X %" (misión asistente-masiva-precio-manual, 10/10/2026): no es una
          * columna sino el precio que se cobra, así que tiene su propia rama. La palanca se decide por
          * artículo, con el comercio: en uno de precio manual sube ese precio; donde el margen no mueve
@@ -1302,6 +1604,17 @@ class MasiveUpdateHelper
          */
         if (\App\Http\Controllers\Helpers\article\RenombreEnMasivaHelper::es_de_la_masiva($form)) {
             return \App\Http\Controllers\Helpers\article\RenombreEnMasivaHelper::aplicar($model, $form, $owner);
+        }
+
+        /*
+         * "Sacale el cero de adelante a los códigos de ese proveedor" (misión asistente-diario-20261202, P2):
+         * `type: codigo_de_proveedor` no lo lee ninguna rama genérica, así que va antes que ellas. Cambia el código
+         * del artículo y el de su fila de `article_provider`, sólo de los ids que vio la persona en la tarjeta, sin
+         * dejar repetidos ni vacíos, y devuelve el cambio con `pivot_anterior` para la reversión. Detalle en
+         * CodigoDeProveedorEnMasivaHelper.
+         */
+        if (\App\Http\Controllers\Helpers\article\CodigoDeProveedorEnMasivaHelper::es_de_la_masiva($form)) {
+            return \App\Http\Controllers\Helpers\article\CodigoDeProveedorEnMasivaHelper::aplicar($model, $form, $owner, $memoria_de_la_corrida);
         }
 
         if ($form['type'] == 'number' && strpos($form['key'], 'decrement') !== false && self::form_scalar_value_is_filled($form['value'])) {
@@ -1386,6 +1699,25 @@ class MasiveUpdateHelper
             ];
         }
 
+        /*
+         * Quitar el PRECIO MANUAL (misión asistente-diario-20261207, U3): sólo lo manda el asistente, con `vaciar: true`.
+         * `price` vuelve a null y la tanda recalcula el precio. La pantalla no manda `vaciar` (sigue la rama `set_`).
+         * Un 0 no sirve para quitarlo: se leería como un precio manual de $0.
+         */
+        if ($form['type'] == 'number' && $form['key'] === 'set_price' && !empty($form['vaciar'])) {
+            $old_value = $model->price;
+
+            // Ya no tenía precio manual (null o vacío): no hay nada que quitar ni que revertir.
+            if (is_null($old_value) || $old_value === '') {
+                return null;
+            }
+
+            $model->price = null;
+            $model->save();
+
+            return ['prop_key' => 'price', 'old_value' => $old_value, 'new_value' => null, 'operation' => 'set', 'form_key' => 'set_price'];
+        }
+
         if ($form['type'] == 'number' && strpos($form['key'], 'set_') !== false && self::form_scalar_value_is_filled($form['value'])) {
             $prop_key = substr($form['key'], 4);
             $old_value = $model->{$prop_key};
@@ -1417,6 +1749,32 @@ class MasiveUpdateHelper
                 'new_value' => $model->{$prop_key},
                 'operation' => 'set',
                 'form_key' => $form['key'],
+            ];
+        }
+
+        /*
+         * Dejar al artículo SIN proveedor (misión asistente-diario-20261206, U3): sólo lo manda el asistente, con
+         * `vaciar: true`. La pantalla nunca lo manda, y sin esa marca un valor vacío o 0 sigue sin cambiar nada (rama de abajo).
+         */
+        if (
+            $form['type'] == 'search'
+            && $form['key'] === 'provider_id'
+            && !empty($form['vaciar'])
+        ) {
+            $old_value = $model->provider_id;
+            $model->provider_id = null;
+            $model->save();
+
+            if (is_null($old_value)) {
+                return null;
+            }
+
+            return [
+                'prop_key' => 'provider_id',
+                'old_value' => $old_value,
+                'new_value' => null,
+                'operation' => 'set',
+                'form_key' => 'provider_id',
             ];
         }
 
@@ -1547,6 +1905,9 @@ class MasiveUpdateHelper
 
             $revert_changes = [];
 
+            // Listas cuyo pivote ya se restauró en ESTE artículo (ver la rama de abajo).
+            $listas_restauradas = [];
+
             foreach ($changes as $prop_key => $change) {
                 /*
                  * array_key_exists y no isset (tanda correctivos 2408, ítem 6): isset da false
@@ -1576,12 +1937,46 @@ class MasiveUpdateHelper
                 }
 
                 /*
+                 * Espejo de la rama por lista de apply_form_change() (misión precios-masivos-listas):
+                 * se restaura el `pivot_anterior` de la fila. Con margen Y precio manual de la MISMA lista
+                 * en una masiva, vale el del PRIMER cambio registrado (el estado de antes de la masiva) y
+                 * los demás de esa lista se saltean, o quedaría el estado intermedio.
+                 */
+                if (PrecioPorListaEnMasivaHelper::es_prop_key($prop_key)) {
+                    $lista_id = PrecioPorListaEnMasivaHelper::lista_del_prop_key($prop_key);
+
+                    if (!isset($listas_restauradas[$lista_id])) {
+                        $listas_restauradas[$lista_id] = true;
+                        $revertido = PrecioPorListaEnMasivaHelper::revertir_en_masiva($model, $prop_key, $change, $user_del_comercio, $memoria_de_la_corrida);
+
+                        if (!is_null($revertido)) {
+                            $revert_changes[$prop_key] = $revertido;
+                        }
+                    }
+                    continue;
+                }
+
+                /*
                  * Espejo de la rama del mínimo / máximo por sucursal de apply_form_change() (misión
                  * agente-mejoras-uso-real, E2): vuelve a escribir en el pivote el `old` exacto (NULL
                  * vuelve a NULL). Sin esta rama, la asignación genérica de abajo reventaría el save().
                  */
                 if (StockMinimoMaximoEnMasivaHelper::es_clave_de_masiva($prop_key)) {
                     $revertido = StockMinimoMaximoEnMasivaHelper::revertir_en_masiva($model, $prop_key, $change['old'], $user_del_comercio, $memoria_de_la_corrida);
+
+                    if (!is_null($revertido)) {
+                        $revert_changes[$prop_key] = $revertido;
+                    }
+                    continue;
+                }
+
+                /*
+                 * Espejo de la rama del código de proveedor de apply_form_change() (misión asistente-diario-20261202,
+                 * P2): devuelve el código del artículo y el de su fila de `article_provider` (`pivot_anterior`), esta
+                 * última sólo si hoy vale lo que dejó la masiva. Detalle en CodigoDeProveedorEnMasivaHelper::revertir().
+                 */
+                if (\App\Http\Controllers\Helpers\article\CodigoDeProveedorEnMasivaHelper::es_cambio_de_la_masiva($change)) {
+                    $revertido = \App\Http\Controllers\Helpers\article\CodigoDeProveedorEnMasivaHelper::revertir($model, $change);
 
                     if (!is_null($revertido)) {
                         $revert_changes[$prop_key] = $revertido;
@@ -1622,6 +2017,8 @@ class MasiveUpdateHelper
                 }
 
                 $model->{$prop_key} = $change['old'];
+                // Si ese cambio de precio vació el margen del artículo, vuelve también el margen.
+                PrecioPorListaEnMasivaHelper::restaurar_margen_anterior($model, $prop_key, $change);
                 $revert_changes[$prop_key] = [
                     'old' => $old_before_revert,
                     'new' => $change['old'],
@@ -1660,7 +2057,15 @@ class MasiveUpdateHelper
 
                 $provider_id_de_la_masiva = $revert_changes['provider_id']['old'];
 
-                if (!is_null($model->provider_id)) {
+                if (!is_null($model->provider_id) && is_null($provider_id_de_la_masiva)) {
+
+                    /*
+                     * Reversión de una masiva que QUITÓ el proveedor (misión asistente-diario-20261206, revisión 1): la ida dejó
+                     * provider_id en null y no tocó los descuentos (la guarda «sin proveedor nuevo» de
+                     * aplicar_al_asignar_proveedor), así que el artículo nunca los perdió. Volver a materializarlos los duplicaba
+                     * y bajaba costo y precio. No hay nada que rehacer.
+                     */
+                } elseif (!is_null($model->provider_id)) {
 
                     ArticleProviderDiscountHelper::aplicar_al_asignar_proveedor(
                         $model,
@@ -2031,6 +2436,13 @@ class MasiveUpdateHelper
                 $parrafos[] = ($es_de_articulos ? 'Artículos' : 'Registros') . ' alcanzados: ' . $alcanzados;
             }
 
+            // Lo que la masiva intentó y no pudo aplicar, con qué hacer (ticket #204).
+            if (!$is_revert) {
+                foreach (self::parrafos_de_avisos($masive_update) as $parrafo_de_aviso) {
+                    $parrafos[] = $parrafo_de_aviso;
+                }
+            }
+
             $parrafos[] = 'Registros afectados: ' . (int) $masive_update->affected_count;
             $parrafos[] = 'Cambios aplicados: ' . (int) $masive_update->changes_count;
 
@@ -2040,6 +2452,22 @@ class MasiveUpdateHelper
                     'parrafos' => $parrafos,
                 ],
             ];
+
+            /*
+             * Qué cambió y en cuáles artículos (misión precios-masivos-listas): sólo en la actualización
+             * de artículos; "Resultado" queda como está. Si falla armarlo, el aviso sale igual.
+             */
+            if ($es_de_articulos && !$is_revert) {
+                try {
+                    $secciones = $sin_cambios
+                        ? PrecioPorListaEnMasivaHelper::seccion_de_lo_que_se_pidio($masive_update)
+                        : PrecioPorListaEnMasivaHelper::secciones_de_lo_que_cambio($masive_update);
+
+                    $info_to_show = array_merge($info_to_show, $secciones);
+                } catch (\Throwable $e) {
+                    Log::warning('MasiveUpdateHelper: no se pudo armar el detalle del aviso de la masiva ' . $masive_update->id . ': ' . $e->getMessage());
+                }
+            }
 
             $entendido_button = [
                 'btn_text' => 'Entendido',
@@ -2136,5 +2564,41 @@ class MasiveUpdateHelper
         }
 
         return 'Alcanzó a ' . $alcanzados . ' ' . $plural . ', pero ninguno cambió: ya tenían esos valores o el cambio no se les aplica.';
+    }
+
+    /**
+     * Los párrafos del modal «Resultado» para los avisos que dejó la corrida en `criteria_json['avisos']`:
+     * qué pasó y qué puede hacer la persona (misión soporte-t204-m53, ticket #204).
+     *
+     * @param \App\Models\MasiveUpdate $masive_update
+     * @return array Lista de textos (vacía si no hubo avisos).
+     */
+    protected static function parrafos_de_avisos(MasiveUpdate $masive_update)
+    {
+        $criteria = json_decode($masive_update->criteria_json, true);
+
+        if (!is_array($criteria) || empty($criteria['avisos']) || !is_array($criteria['avisos'])) {
+            return [];
+        }
+
+        $avisos = $criteria['avisos'];
+        $parrafos = [];
+
+        $descartados = isset($avisos['precio_manual_descartado']) ? (int) $avisos['precio_manual_descartado'] : 0;
+        $sin_efecto = isset($avisos['precio_manual_sin_efecto_en_listas']) ? (int) $avisos['precio_manual_sin_efecto_en_listas'] : 0;
+
+        if ($descartados > 0) {
+            $parrafos[] = 'El Precio manual no se aplicó a ' . $descartados . ($descartados === 1 ? ' artículo' : ' artículos')
+                . ': su precio se calcula con el margen de ganancia o con las listas de precio, y ese cálculo reemplaza al precio manual. '
+                . 'Para cambiarles el precio usá «Precio final», o ajustá el margen, el costo o la lista de precio desde el Listado.';
+        }
+
+        if ($sin_efecto > 0) {
+            $parrafos[] = 'En ' . $sin_efecto . ($sin_efecto === 1 ? ' artículo' : ' artículos')
+                . ' se guardó el Precio manual, pero tu comercio trabaja con listas de precio y ese precio no modifica ninguna lista: '
+                . 'las listas siguen con los mismos valores. Para cambiar lo que cobrás en cada lista, ajustá el costo o el porcentaje de la lista desde el Listado.';
+        }
+
+        return $parrafos;
     }
 }

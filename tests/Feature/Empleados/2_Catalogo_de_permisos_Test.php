@@ -190,6 +190,28 @@ class Catalogo_de_permisos_Test extends EmpresaTestCase
         'whatsapp.see_other_users_chats',
         'support.see_owner_chats',
         'support.see_other_users_chats',
+        // Mision lotes-formulas-remitos (a1): permiso nuevo de la extension de lotes y vencimientos.
+        'lotes.index',
+        // Mision contabilidad-nucleo (b1): permisos nuevos de la extension de contabilidad.
+        'contabilidad.index',
+        'contabilidad.editar',
+        // Mision remitos-entregas (a3a): permiso nuevo para emitir remitos de muestra.
+        'remitos.muestras',
+        // Mision bienes-de-uso (d2): permisos nuevos de la extension de bienes de uso y amortizaciones.
+        'bienes_uso.index',
+        'bienes_uso.editar',
+        // Mision centros-de-costo (d1): permiso nuevo de la extension de centros de costo.
+        'centros_de_costo.index',
+        // Mision importaciones-despachos (d3): permisos nuevos de la extension de importaciones.
+        'importaciones.index',
+        'importaciones.editar',
+        // Mision unidades-de-negocio (c1): permisos nuevos de la extension multiempresa.
+        'unidades_negocio.index',
+        'unidades_negocio.editar',
+        // Mision transferencias-entre-unidades (c2): permisos nuevos de las transferencias entre unidades (detras de multiempresa).
+        'unidades_transferencias.index',
+        'unidades_transferencias.enviar',
+        'unidades_transferencias.recibir',
     ];
 
     protected function setUp(): void

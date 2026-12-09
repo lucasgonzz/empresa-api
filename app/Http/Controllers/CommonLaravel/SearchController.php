@@ -17,6 +17,7 @@ use App\Http\Controllers\Helpers\VenderSearchHelper;
 use App\Http\Controllers\Helpers\caja\CajaVisibilidadHelper;
 use App\Models\Caja;
 use App\Http\Controllers\Helpers\client\AcopioPendienteClientesHelper;
+use App\Models\Article;
 use App\Models\CurrentAcount;
 use App\Models\Provider;
 use App\Services\Compras\CodigosDeProveedor;
@@ -392,7 +393,12 @@ class SearchController extends Controller
         // comportamiento es el de siempre.
         $pidio_props = count((array) $request->props_to_filter) > 0;
 
-        $models = $models->where(function ($query) use ($request, $props_validas, $pidio_props) {
+        // El código completo sólo suma coincidencias si no se desactivó esa columna.
+        $normalized_code = $model_name === Article::class
+            ? CodigosDeProveedor::normalized_query_for_props($props_validas, (string) $request->query_value)
+            : '';
+
+        $models = $models->where(function ($query) use ($request, $props_validas, $pidio_props, $normalized_code) {
 
             if ($pidio_props && !count($props_validas)) {
                 $query->whereRaw('1 = 0');
@@ -415,6 +421,12 @@ class SearchController extends Controller
                     }
                 });
 
+            }
+
+            if ($normalized_code !== '') {
+                $query->orWhere(function ($sub) use ($normalized_code) {
+                    CodigosDeProveedor::filter_normalized($sub, $normalized_code, $this->userId());
+                });
             }
 
         });
@@ -709,11 +721,19 @@ class SearchController extends Controller
             },
         ] : [];
 
+        // Alternativa por código completo, después de las coincidencias históricas por palabra.
+        $normalized_code = $model_name === Article::class
+            ? CodigosDeProveedor::normalized_query_for_props((array) $props, $query_value)
+            : '';
+        $complete_criterion_condition = $normalized_code === '' ? null : function ($sub) use ($normalized_code, $provider_id_compra) {
+            CodigosDeProveedor::filter_normalized($sub, $normalized_code, $this->userId(), $provider_id_compra);
+        };
+
         // Grupo de coincidencia de texto (props + relaciones, con su keyword_mode y el conector),
         // delegado en GlobalSearchQueryHelper. Reemplaza el armado inline que antes mezclaba OR de
         // props con AND de palabras adentro de cada una (ver PHPDoc del helper para la lógica de
         // los dos modos y su combinación).
-        $models = GlobalSearchQueryHelper::apply($models, $query_value, $props, $relation_props, $conector, $table, $model_instance, $extra_text_conditions, $name_extension_condition, $property_conditions);
+        $models = GlobalSearchQueryHelper::apply($models, $query_value, $props, $relation_props, $conector, $table, $model_instance, $extra_text_conditions, $name_extension_condition, $property_conditions, $complete_criterion_condition);
 
         // AND de filtros extra, fuera del closure del grupo OR para que sean condiciones AND reales.
         // Delegado en ExtraFiltersHelper::apply (whitelist de operadores genéricos: '=', 'like',
@@ -877,13 +897,19 @@ class SearchController extends Controller
                 $light_query->with(['article_variants' => function ($variant_query) {
                     $variant_query->select('id', 'article_id', 'bar_code', 'oculta', 'variant_description');
                 }]);
+
+                // La expansión decide sobre los mismos códigos del SQL. El dueño sólo se
+                // necesita en esta fase si hay una coincidencia normalizada habilitada.
+                if ($normalized_code !== '') {
+                    $light_query->addSelect($table . '.user_id')->with('providers');
+                }
             }
 
-            // Con un criterio de hasta 3 caracteres el total se cuenta con tope (ver
+            // Con un criterio de cualquier largo el total se cuenta con tope (ver
             // VenderSearchHelper::pagina_sql_con_total_acotado); `total_es_minimo` le avisa al
             // frontend que ese número es un piso. Con la extensión de variantes devuelve null y
             // el total sigue siendo exacto (camino de expansión).
-            $pagina_acotada = VenderSearchHelper::pagina_sql_con_total_acotado($light_query, $per_page, $page_actual, $query_value);
+            $pagina_acotada = VenderSearchHelper::pagina_sql_con_total_acotado($light_query, $per_page, $page_actual);
             $pagina_sql = $pagina_acotada ? $pagina_acotada['paginador'] : null;
             $total_es_minimo = $pagina_acotada ? $pagina_acotada['total_es_minimo'] : false;
             $light_articles = $pagina_sql ? $pagina_sql->getCollection() : $light_query->get();
@@ -895,7 +921,7 @@ class SearchController extends Controller
                 }
             }
 
-            $descriptors = VenderSearchHelper::match_descriptors($light_articles, $query_value);
+            $descriptors = VenderSearchHelper::match_descriptors($light_articles, $query_value, $normalized_code, $provider_id_compra);
 
             // Misma página que usa el camino normal de abajo: sale del query string, no de
             // resolveCurrentPage() (ver la nota larga donde se calcula $page_actual).

@@ -96,6 +96,16 @@ class Acciones_service_y_job_Test extends TestCase
         'consultar_rendimiento_de_compras',
         // asistente-diario-20261117 (parte B, A2): lo que el asistente ejecutó de verdad, al final.
         'consultar_lo_que_hizo_el_asistente',
+        // asistente-diario-20261204 (U1, E1): qué falta de un proveedor en un depósito, al final de las de lectura.
+        'consultar_faltantes',
+        // asistente-diario-20261206 (U1, G1+G5): qué le cambió a un artículo, cuándo y desde dónde, al final de las de lectura.
+        'consultar_historial_de_articulo',
+        // asistente-diario-20261208 (U264/U268/U269, I1+I10, I4, I5): los movimientos de stock que cierran, el Excel de ventas y los permisos de los empleados, al final de las de lectura y en este orden.
+        'consultar_movimientos_de_stock',
+        'exportar_ventas_excel',
+        'consultar_permisos_de_empleados',
+        // asistente-diario-20261209 (J3): verificar cómo quedó una actualización masiva, al final de las de lectura.
+        'consultar_actualizacion_masiva',
     ];
 
     /**
@@ -799,7 +809,9 @@ class Acciones_service_y_job_Test extends TestCase
         // asistente-mejoras-4-dias (P6, 16/11/2026) agrega quitar_foto_articulo al final.
         // asistente-diario-20261116 (rama B, 30/10 #2) agrega proponer_ajuste_de_stock_por_lote al final.
         // asistente-diario-20261119 (rama C, A4 y M3) agrega proponer_renombre_masivo y ajustar_foto_a_medida al final.
-        $this->assertCount(51, HerramientasDeCarga::definiciones());
+        // asistente-diario-20261121 agrega proponer_destacado_articulo al final (recuperación 27/11: censo al día, 51 -> 52).
+        // asistente-diario-20261204 (U4, D2) agrega proponer_cambios_en_presupuesto al final: 52 -> 53.
+        $this->assertCount(53, HerramientasDeCarga::definiciones());
 
         // Y cada misión va al FINAL de lo que había, en su orden: el array es el prefijo del caché
         // de prompt. Las siete de asistente-masivas-imagenes-y-remito...
@@ -896,6 +908,10 @@ class Acciones_service_y_job_Test extends TestCase
                 // asistente-diario-20261119 (rama C, A4 y M3), al final de todo.
                 'proponer_renombre_masivo',
                 'ajustar_foto_a_medida',
+                // asistente-diario-20261121, al final de todo.
+                'proponer_destacado_articulo',
+                // asistente-diario-20261204 (U4, D2), al final de todo.
+                'proponer_cambios_en_presupuesto',
             ],
             array_slice(HerramientasDeCarga::nombres(), 39)
         );

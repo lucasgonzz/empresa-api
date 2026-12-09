@@ -465,6 +465,25 @@ class EjecutorAccionDePantallaIaHelper
         }
 
         /*
+         * J4 (asistente-diario-20261209): el alta de una promo de vinoteca viaja en la tarjeta con el cuerpo del asistente. Se vuelve a
+         * validar acá (la tarjeta se puede forjar o el stock cambiar) y se traduce al cuerpo que lee PromocionVinotecaController@store.
+         */
+        $previa = Catalogo::declaracion($metodo, $uri);
+        $es_alta_de_promo = $previa && $previa['accion'] === AltaPromocionVinotecaIaHelper::ACCION;
+
+        if ($es_alta_de_promo) {
+
+            $validada = AltaPromocionVinotecaIaHelper::validar($contexto->owner_id, $cuerpo);
+
+            if (RespuestaDeCargaIa::es_negativa($validada)) {
+
+                throw new AccionIaException(422, $validada['error'] ? $validada['error'] : 'Faltan datos de la promo: '.implode('; ', $validada['faltan']).'.');
+            }
+
+            $cuerpo = AltaPromocionVinotecaIaHelper::cuerpo_del_controlador($validada);
+        }
+
+        /*
          * 🔴 La declaración que manda es la de la ruta que el router RESUELVE, y la tenencia se mira
          * sobre los valores que ESA ruta liga (ver resolver() y el docblock de la clase). Si la
          * ruta que atiende la URI no está en el catálogo —o no hay ninguna—, no se corre nada.
@@ -541,7 +560,10 @@ class EjecutorAccionDePantallaIaHelper
             // controllers reciben ids, pero se resuelve igual por si acaso).
             ImplicitRouteBinding::resolveForRoute(app(), $ruta);
 
-            $respuesta = $ruta->run();
+            // El alta de una promo descuenta stock de varios artículos y el controller no tiene transacción: todo o nada.
+            $respuesta = $es_alta_de_promo ? DB::transaction(function () use ($ruta) {
+                return $ruta->run();
+            }) : $ruta->run();
 
         } catch (\Illuminate\Database\Eloquent\ModelNotFoundException $e) {
 

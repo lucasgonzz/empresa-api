@@ -3,8 +3,13 @@
 namespace App\Http\Controllers\Helpers;
 
 use App\Http\Controllers\Helpers\ChequeHelper;
+use App\Http\Controllers\Helpers\sale\CambioDeCuentaDeVentaHelper;
+use App\Models\Caja;
+use App\Models\CurrentAcount;
 use App\Models\CurrentAcountPaymentMethod;
+use App\Models\PaymentPlan;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Los metodos de pago de una venta: el reparto en varios (`attach_payment_methods()`, que ya
@@ -35,8 +40,9 @@ use Illuminate\Support\Facades\Log;
  * nada, y una venta que no adjunta nada es la venta sin caja de arriba: por eso se rechaza en vez
  * de dejarla pasar.
  *
- * ⚠️ SOLO SE OPINA SI EL REQUEST HABLA DEL COBRO: un `current_acount_payment_method_id` con valor
- * (0 incluido) o un `selected_payment_methods` que sea array. La SPA manda las dos claves SIEMPRE,
+ * ⚠️ En altas y ediciones del modo anterior sólo se opina si el request habla del cobro:
+ * un `current_acount_payment_method_id` con valor (0 incluido) o un `selected_payment_methods`
+ * que sea array. La SPA manda las dos claves SIEMPRE,
  * en el alta y en la edicion (`store/vender/vender.js`, `previus_sales.js`, el payload offline),
  * asi que para VENDER la regla es total. Un request que no trae ninguna de las dos —una
  * integracion, un script, un test que mide otra cosa— no esta cobrando con un placeholder: no esta
@@ -137,16 +143,21 @@ class PaymentMethodHelper {
 	}
 
 	/**
-	 * El 422 de una venta NUEVA de contado que llega sin metodo de pago, o null si la venta puede
-	 * seguir. La regla completa esta en el docblock de la clase. Sin query cuando no hay nada que
-	 * mirar (venta a cuenta corriente, o request que no habla del cobro).
+	 * Devuelve un 422 si falta el medio de contado o si la nueva opción de cuenta corriente
+	 * llega combinada con un cobro. Null deja continuar la venta.
 	 *
 	 * @param  \Illuminate\Http\Request  $request
-	 * @return array|null  El cuerpo del 422 (`message` + `sin_metodo_de_pago`), o null.
+	 * @param  bool $account_as_payment El dueño usa cuenta corriente como opción exclusiva.
+	 * @return array|null Motivo de rechazo, o null si la venta puede continuar.
 	 */
-	static function validar_venta_nueva($request) {
+	static function validar_venta_nueva($request, bool $account_as_payment = false) {
 
+		// Una venta con cliente y sin omisión expresa la elección de cuenta corriente.
 		$es_de_contado = is_null($request->client_id) || $request->omitir_en_cuenta_corriente;
+
+		if ($account_as_payment && !$es_de_contado) {
+			return self::motivo_cobro_incompatible_con_cuenta_corriente($request);
+		}
 
 		return self::motivo_sin_metodo_de_pago($request, $es_de_contado);
 	}
@@ -164,18 +175,148 @@ class PaymentMethodHelper {
 	 * arqueo que descuadrar, pero la venta igual queda sin metodo.
 	 *
 	 * @param  \Illuminate\Http\Request  $request
-	 * @param  \App\Models\Sale          $sale     La venta guardada, antes del update.
+	 * @param  \App\Models\Sale          $sale La venta guardada, antes del update.
+	 * @param  bool $account_as_payment El dueño usa cuenta corriente como opción exclusiva.
 	 * @return array|null
 	 */
-	static function validar_venta_actualizada($request, $sale) {
+	static function validar_venta_actualizada($request, $sale, bool $account_as_payment = false) {
 
-		$omitir = $request->exists('omitir_en_cuenta_corriente')
-					? $request->omitir_en_cuenta_corriente
-					: $sale->omitir_en_cuenta_corriente;
+		// El resultado del PUT incluye la decisión guardada cuando la solicitud no la modifica.
+		$es_de_contado = self::edit_result_is_cash($request, $sale);
 
-		$es_de_contado = is_null($request->client_id) || $omitir;
+		if ($account_as_payment && !$es_de_contado) {
+			return self::motivo_cobro_incompatible_con_cuenta_corriente($request);
+		}
 
-		return self::motivo_sin_metodo_de_pago($request, $es_de_contado);
+		// Con el selector nuevo, también un PUT parcial de contado rehace el cobro.
+		return self::motivo_sin_metodo_de_pago($request, $es_de_contado, $account_as_payment);
+	}
+
+	/**
+	 * Impide una conversión que no puede conciliar los cobros o el débito que ya existen.
+	 * Se ejecuta con los candados de venta y cuenta tomados, antes de modificar cualquiera.
+	 *
+	 * @param \Illuminate\Http\Request $request Estado de cobro y revisión del PUT.
+	 * @param \App\Models\Sale $sale Venta guardada y bloqueada.
+	 * @return array|null Motivo del rechazo, o null si puede continuar.
+	 */
+	static function validar_conversion_de_cuenta_corriente($request, $sale) {
+
+		// No se consulta la cuenta al editar renglones de una venta que mantiene el modo de cobro.
+		$was_cash = !$sale->client_id || (bool) $sale->omitir_en_cuenta_corriente;
+		$will_be_cash = is_null(CambioDeCuentaDeVentaHelper::client_id_que_queda($request))
+			|| self::edit_result_is_cash($request, $sale);
+		if ($was_cash === $will_be_cash) {
+			return null;
+		}
+
+		// El PUT no concilia el débito mientras la venta queda para revisar o revisada.
+		$leaves_in_review = $request->to_check || $request->checked;
+		if ($was_cash) {
+			if ($leaves_in_review && $sale->current_acount_payment_methods()->exists()) {
+				return [
+					'message' => 'Terminá la revisión antes de pasar a cuenta corriente una venta que ya tiene un cobro.',
+					'cambio_de_medio_de_pago_en_revision' => true,
+				];
+			}
+
+			return null;
+		}
+
+		// Si ya existe un débito, convertir la venta en revisión dejaría deuda y cobro a la vez.
+		$debit = $sale->current_acounts()->whereNull('haber')->whereNotNull('debe')->first();
+		if ($leaves_in_review && $debit) {
+			return [
+				'message' => 'Terminá la revisión antes de cambiar el medio de pago de una venta que está en cuenta corriente.',
+				'cambio_de_medio_de_pago_en_revision' => true,
+			];
+		}
+
+		if (
+			($debit && self::debit_has_payments($debit))
+			|| $sale->current_acounts()->whereNotNull('haber')->whereNotNull('credit_account_id')->exists()
+			|| PaymentPlan::where('sale_id', $sale->id)->exists()
+		) {
+			return [
+				'message' => 'La venta tiene cobros, notas de crédito o un plan de pago en la cuenta corriente. Conservá Cuenta corriente como medio de pago.',
+				'venta_con_movimientos_en_cuenta_corriente' => true,
+			];
+		}
+
+		if (Caja::where('user_id', $sale->user_id)->exists()) {
+			// El PUT no registra movimientos de caja. La deuda debe cobrarse desde la cuenta.
+			return [
+				'message' => 'El comercio tiene cajas configuradas. Registrá el cobro desde la cuenta corriente del cliente.',
+				'cobro_en_caja_desde_cuenta_corriente' => true,
+			];
+		}
+
+		return null;
+	}
+
+	/**
+	 * Determina la condición de contado que quedará guardada en la variante de edición.
+	 *
+	 * @param \Illuminate\Http\Request $request Datos del PUT.
+	 * @param \App\Models\Sale $sale Estado persistido previo al PUT.
+	 * @return bool
+	 */
+	private static function edit_result_is_cash($request, $sale): bool {
+
+		// Un PUT que omite la clave conserva la decisión que está guardada.
+		$omit_account = $request->exists('omitir_en_cuenta_corriente')
+			? $request->omitir_en_cuenta_corriente
+			: $sale->omitir_en_cuenta_corriente;
+
+		return is_null($request->client_id) || (bool) $omit_account;
+	}
+
+	/**
+	 * Detecta cobros asentados, imputados o dirigidos al débito de la venta.
+	 *
+	 * @param \App\Models\CurrentAcount $debit Débito de la venta.
+	 * @return bool
+	 */
+	private static function debit_has_payments($debit): bool {
+
+		// El sistema anterior también asentaba el estado de pagado sin una imputación.
+		if (
+			$debit->status === 'pagado' || (float) $debit->pagandose > 0
+			|| $debit->pagado_por()->reorder()->exists()
+			|| CurrentAcount::where('to_pay_id', $debit->id)->exists()
+		) {
+			return true;
+		}
+
+		// Un cobro a varios movimientos puede incluir este débito antes de estar imputado.
+		return Schema::hasColumn('current_acounts', 'to_pay_ids')
+			&& CurrentAcount::where('credit_account_id', $debit->credit_account_id)
+				->whereJsonContains('to_pay_ids', (int) $debit->id)
+				->exists();
+	}
+
+	/**
+	 * Impide usar un medio real junto con la opción de cuenta corriente.
+	 *
+	 * @param \Illuminate\Http\Request $request Datos de cobro de Vender.
+	 * @return array|null Motivo del rechazo, o null si no se está cobrando.
+	 */
+	protected static function motivo_cobro_incompatible_con_cuenta_corriente($request) {
+
+		// Cero y null representan la ausencia de medio real en el selector.
+		$payment_method_id = $request->current_acount_payment_method_id;
+
+		if (
+			(is_numeric($payment_method_id) && (int) $payment_method_id > 0)
+			|| self::reparto_tiene_un_metodo_valido($request->selected_payment_methods)
+		) {
+			return [
+				'message' => 'Elegí Cuenta corriente o un medio de pago. No se pueden combinar en la misma venta.',
+				'medios_incompatibles_con_cuenta_corriente' => true,
+			];
+		}
+
+		return null;
 	}
 
 	/**
@@ -183,9 +324,10 @@ class PaymentMethodHelper {
 	 *
 	 * @param  \Illuminate\Http\Request  $request
 	 * @param  bool                      $es_de_contado
+	 * @param  bool $require_explicit_payment Si el PUT de contado debe traer un medio aun cuando es parcial.
 	 * @return array|null
 	 */
-	protected static function motivo_sin_metodo_de_pago($request, $es_de_contado) {
+	protected static function motivo_sin_metodo_de_pago($request, $es_de_contado, bool $require_explicit_payment = false) {
 
 		if (!$es_de_contado) {
 			return null;
@@ -194,11 +336,11 @@ class PaymentMethodHelper {
 		$habla_del_cobro = !is_null($request->current_acount_payment_method_id)
 							|| is_array($request->selected_payment_methods);
 
-		if (!$habla_del_cobro) {
+		if (!$require_explicit_payment && !$habla_del_cobro) {
 			return null;
 		}
 
-		if (!CurrentAcountPaymentMethod::query()->exists()) {
+		if (!$require_explicit_payment && !CurrentAcountPaymentMethod::query()->exists()) {
 			return null;
 		}
 

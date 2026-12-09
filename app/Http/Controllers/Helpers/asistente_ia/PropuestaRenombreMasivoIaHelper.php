@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Helpers\asistente_ia;
 
 use App\Http\Controllers\Helpers\MasiveUpdateHelper;
 use App\Http\Controllers\Helpers\article\RenombreEnMasivaHelper;
+use App\Http\Controllers\Helpers\masivas\EjecucionPorTandasHelper;
 use App\Models\AiMessage;
 use App\Models\AiMessageAction;
 
@@ -32,7 +33,7 @@ use App\Models\AiMessageAction;
  * antes en el historial: revertir desde el historial devuelve cada nombre como estaba.
  *
  * 🔴 NUNCA SE AUTO-CONFIRMA (HerramientasDeCarga::NUNCA_AUTO_CONFIRMABLES): reescribe el nombre de
- * hasta TOPE artículos de un saque, que es lo que se ve en el ticket, en la tienda y en las búsquedas.
+ * hasta TOPE artículos (50.000) de un saque, que es lo que se ve en el ticket, en la tienda y en las búsquedas.
  *
  * 🔴 EN ejecutar() SOLO ENTRAN LOS QUE LA PERSONA VIO. La tarjeta guarda los ids alcanzados al
  * proponer; al confirmar se vuelve a armar el conjunto con el mismo criterio y se encolan solo los que
@@ -47,10 +48,13 @@ class PropuestaRenombreMasivoIaHelper
     const PERMISO = 'article.update';
 
     /**
-     * Tope de artículos de un renombre. Más bajo que el de la masiva (3000) a propósito: el nombre es
-     * lo que más se ve, y 2000 ya es un catálogo de proveedor entero. Para más, se acota el filtro.
+     * Tope de artículos de un renombre: el MISMO techo del motor de masivas
+     * (EjecucionPorTandasHelper::MAXIMO_ARTICULOS, 50.000), sin repetir el número, para que un
+     * proveedor entero sea UNA tarjeta y la tarjeta aceptada nunca rebote al encolarse. Antes era 2000
+     * "a propósito"; ese motivo no resiste el caso de un proveedor de decenas de miles. Sigue siempre
+     * con tarjeta y ejemplos «antes → después». Para más, se acota el filtro.
      */
-    const TOPE = 2000;
+    const TOPE = EjecucionPorTandasHelper::MAXIMO_ARTICULOS;
 
     /** Cuántos ejemplos «antes → después» van en la tarjeta y en la respuesta. */
     const MAX_EJEMPLOS = 5;
@@ -367,7 +371,8 @@ class PropuestaRenombreMasivoIaHelper
         if ($candidatos > self::TOPE) {
 
             return RespuestaDeCargaIa::error(
-                'Son ' . $candidatos . ' artículos con «' . $criterio['buscar'] . '» en el nombre y el tope de un renombre masivo es ' . self::TOPE . ': acotá con un filtro (proveedor, categoría, marca).'
+                'Son ' . number_format($candidatos, 0, ',', '.') . ' artículos con «' . $criterio['buscar'] . '» en el nombre y un renombre masivo alcanza hasta '
+                . number_format(self::TOPE, 0, ',', '.') . '. Dividilo con un filtro más angosto (por ejemplo por categoría o por marca).'
             );
         }
 
@@ -382,7 +387,13 @@ class PropuestaRenombreMasivoIaHelper
         $dentro_de_otra_palabra = 0;
         $ejemplo_dentro = null;
 
-        foreach ($query->orderBy('articles.id')->get(['articles.id', 'articles.name']) as $articulo) {
+        /*
+         * Por tandas de 1000 ordenadas por id (lazyById): con el techo de 50.000 no se cargan todos los
+         * modelos de una vez en el request. reorder() descarta cualquier orden que traiga el filtro.
+         */
+        $articulos_lazy = $query->reorder()->select(['articles.id', 'articles.name'])->lazyById(1000, 'articles.id', 'id');
+
+        foreach ($articulos_lazy as $articulo) {
 
             $antes = (string) $articulo->name;
             $despues = RenombreEnMasivaHelper::reemplazar($antes, $criterio['buscar'], $criterio['reemplazo']);

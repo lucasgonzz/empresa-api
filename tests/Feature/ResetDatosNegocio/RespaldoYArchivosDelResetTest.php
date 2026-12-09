@@ -185,6 +185,7 @@ class RespaldoYArchivosDelResetTest extends TestCase
             'provider_order_scans/500/escaneo.pdf' => 'escaneo-' . $pid,
             'asistente_imagenes/500/3/foto.jpg' => 'asistente-' . $pid,
             'whatsapp/5/audio.ogg' => 'whatsapp-' . $pid,
+            'vehicle-compatibility-imports/planilla.xlsx' => 'planilla-vehiculos-' . $pid,
         ];
         foreach ($contenidos as $ruta => $contenido) {
             $this->escribir_archivo_del_storage('app/' . $ruta, $contenido);

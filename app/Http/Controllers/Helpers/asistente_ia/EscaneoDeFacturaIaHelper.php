@@ -142,11 +142,51 @@ class EscaneoDeFacturaIaHelper
     {
         $desde = Carbon::now()->subHours(self::HORAS_ULTIMO_ESCANEO);
 
+        // Primero el último escaneo cuya compra existe: un escaneo huérfano (su compra se borró) no figura «cargado».
+        $con_compra_viva = self::ultimo_escaneo_que_cumple($owner_id, $conversation, $desde, true);
+
+        if (!is_null($con_compra_viva)) {
+
+            return $con_compra_viva;
+        }
+
+        // Si no hay ninguno con compra viva, el último a secas: detalle() dice que la compra se borró.
+        return self::ultimo_escaneo_que_cumple($owner_id, $conversation, $desde, false);
+    }
+
+    /**
+     * El último escaneo de la conversación en la ventana y, si no hay, el último del dueño; con
+     * `$solo_con_compra_viva` se saltean los que quedaron sin compra (la compra se borró).
+     *
+     * @param  int  $owner_id
+     * @param  \App\Models\AiConversation|null  $conversation
+     * @param  \Carbon\Carbon  $desde  Inicio de la ventana.
+     * @param  bool  $solo_con_compra_viva
+     * @return \App\Models\ProviderOrderScan|null
+     */
+    protected static function ultimo_escaneo_que_cumple($owner_id, $conversation, $desde, $solo_con_compra_viva)
+    {
+        // Restricción común: sin compra asociada (nunca tuvo) o con la compra existente en la tabla.
+        $filtro_de_compra = function ($consulta) use ($solo_con_compra_viva) {
+
+            if ($solo_con_compra_viva) {
+
+                $consulta->where(function ($viva) {
+                    $viva->whereNull('provider_order_id')
+                        ->orWhereIn('provider_order_id', function ($compras) {
+                            $compras->select('id')->from('provider_orders');
+                        });
+                });
+            }
+
+            return $consulta;
+        };
+
         if (!is_null($conversation)) {
 
-            $de_la_charla = ProviderOrderScan::where('user_id', $owner_id)
+            $de_la_charla = $filtro_de_compra(ProviderOrderScan::where('user_id', $owner_id)
                                                 ->where('ai_conversation_id', (int) $conversation->id)
-                                                ->where('created_at', '>=', $desde)
+                                                ->where('created_at', '>=', $desde))
                                                 ->orderBy('id', 'DESC')
                                                 ->first();
 
@@ -156,8 +196,8 @@ class EscaneoDeFacturaIaHelper
             }
         }
 
-        return ProviderOrderScan::where('user_id', $owner_id)
-                                    ->where('created_at', '>=', $desde)
+        return $filtro_de_compra(ProviderOrderScan::where('user_id', $owner_id)
+                                    ->where('created_at', '>=', $desde))
                                     ->orderBy('id', 'DESC')
                                     ->first();
     }
@@ -190,7 +230,25 @@ class EscaneoDeFacturaIaHelper
              * .env) no hay link, y el modelo no tiene que armar uno por su cuenta.
              */
             'url'                => is_null($base) ? null : $base . $ruta,
+            /*
+             * Lo que la compra TIENE de verdad (CA3, A4 del informe del 27/11): un escaneo «revisado» no dice
+             * cuántos renglones quedaron en la compra, y «quedaron cargados» a ciegas hizo creer que una compra
+             * vacía tenía stock por recibir. El estado de la compra va por NOMBRE (nunca por id).
+             */
+            'compra_estado'          => (is_null($compra) || is_null($compra->provider_order_status)) ? null : $compra->provider_order_status->name,
+            'articulos_en_la_compra' => is_null($compra) ? null : (int) $compra->articles()->count(),
+            // Lo que el confirmar de la revisión asentó (agregados / creados / omitidos), o null si no hay registro.
+            'aplicado'               => is_array($scan->aplicado) ? $scan->aplicado : null,
         ];
+
+        // La compra de este escaneo se borró (borrado duro): la factura NO está cargada, aunque el escaneo diga «listo».
+        if (!is_null($scan->provider_order_id) && is_null($compra)) {
+
+            $datos['estado'] = 'compra_borrada';
+            $datos['mensaje'] = 'La compra de esta factura se borró: la factura NO está cargada. Si la quieren cargar, se arma de nuevo.';
+
+            return $datos;
+        }
 
         if ($estado === self::ESTADO_EN_PROCESO) {
 
@@ -237,7 +295,7 @@ class EscaneoDeFacturaIaHelper
          */
         if ($estado === self::ESTADO_REVISADO) {
 
-            $datos['mensaje'] = 'Este escaneo ya fue revisado y confirmado en la compra: los renglones son los que quedaron cargados.';
+            $datos['mensaje'] = self::mensaje_de_revisado($datos);
 
         } elseif ($estado === self::ESTADO_DESCARTADO) {
 
@@ -249,6 +307,56 @@ class EscaneoDeFacturaIaHelper
         }
 
         return $datos;
+    }
+
+    /**
+     * Lo que se le dice al modelo de un escaneo ya revisado y confirmado, SIN afirmar que quedó cargado lo que
+     * no se cargó (CA3, A4 del informe de la semana).
+     *
+     * Confirmar un escaneo saltea en silencio cada renglón sin artículo asociado y sin alta (decisión 3 de Lucas) y
+     * aun así lo marca confirmado: puede haber cargado 0. Por eso el mensaje sale de lo que se asentó de verdad
+     * (`aplicado`) y de lo que la compra tiene hoy (`articulos_en_la_compra`), no del estado del escaneo.
+     *
+     * @param  array  $datos  Lo que `detalle()` lleva armado hasta acá (aplicado y articulos_en_la_compra).
+     * @return string
+     */
+    protected static function mensaje_de_revisado(array $datos): string
+    {
+        $aplicado = isset($datos['aplicado']) && is_array($datos['aplicado']) ? $datos['aplicado'] : null;
+
+        $en_la_compra = isset($datos['articulos_en_la_compra']) ? (int) $datos['articulos_en_la_compra'] : null;
+
+        // Renglones que el confirmar cargó (agregados a la compra o dados de alta); null si no quedó el registro.
+        $cargados = is_null($aplicado) ? null : (int) (isset($aplicado['articulos_agregados']) ? $aplicado['articulos_agregados'] : 0) + (int) (isset($aplicado['articulos_creados']) ? $aplicado['articulos_creados'] : 0);
+
+        $omitidos = is_null($aplicado) || !isset($aplicado['articulos_omitidos']) ? 0 : (int) $aplicado['articulos_omitidos'];
+
+        if ($en_la_compra === 0 || $cargados === 0) {
+
+            $mensaje = 'Este escaneo ya fue revisado y confirmado, pero se cerró SIN cargar ningún renglón en la compra'
+                . ($omitidos > 0 ? ' (' . $omitidos . ' renglones omitidos: no tenían artículo asociado ni alta)' : '');
+
+            if ($en_la_compra === 0) {
+
+                return $mensaje . '. La compra no tiene artículos: pasarla a «Recibido» no carga stock. No le digas a la persona que quedó cargado ni que la pase a Recibido: '
+                    . 'decile que está vacía y ofrecé cargar el stock con las herramientas de stock.';
+            }
+
+            // La compra ya traía artículos de antes: lo leído no se sumó, pero la compra no está vacía.
+            return $mensaje . '. Lo que se leyó no se sumó a la compra: no digas que quedó cargado. La compra tiene hoy '
+                . (is_null($en_la_compra) ? 'una cantidad de artículos que no se pudo leer' : $en_la_compra . ' artículos') . '.';
+        }
+
+        if (!is_null($cargados)) {
+
+            return 'Este escaneo ya fue revisado y confirmado: se cargaron ' . $cargados . ' renglones en la compra'
+                . ($omitidos > 0 ? ' y ' . $omitidos . ' quedaron afuera (sin artículo asociado ni alta)' : '')
+                . '. La compra tiene hoy ' . $en_la_compra . ' artículos.';
+        }
+
+        // Un escaneo viejo, sin registro de lo asentado: sólo se afirma lo que se ve en la compra.
+        return 'Este escaneo ya fue revisado y confirmado en la compra, que tiene hoy ' . (is_null($en_la_compra) ? 'una cantidad de artículos que no se pudo leer' : $en_la_compra . ' artículos')
+            . '. Los renglones de abajo son los que dejó la revisión, no una prueba de lo que quedó cargado: confirmalo con la compra.';
     }
 
     /**
@@ -473,11 +581,55 @@ class EscaneoDeFacturaIaHelper
                 'articulo_del_negocio' => self::valor($match, 'nombre_en_catalogo'),
                 'campos_dudosos'       => isset($articulo['campos_dudosos']) && is_array($articulo['campos_dudosos']) ? array_values($articulo['campos_dudosos']) : [],
             ];
+
+            /*
+             * Los candidatos de un renglón sin coincidencia (CA4, A5): nombre y código de hasta tres artículos del negocio,
+             * para que el modelo diga «hay uno con código A9548 6» en vez de «ninguno coincide». Nunca vienen
+             * asociados: la decisión es de la persona en la revisión.
+             */
+            $candidatos = self::candidatos_del_match($match);
+
+            if (count($candidatos)) {
+
+                $renglones[count($renglones) - 1]['candidatos'] = $candidatos;
+            }
         }
 
         $omitidos = count($articulos) > self::TOPE_RENGLONES ? count($articulos) - self::TOPE_RENGLONES : 0;
 
         return [$renglones, $omitidos];
+    }
+
+    /**
+     * Los candidatos de un renglón sin match, con la forma corta que se le da al modelo (hasta tres).
+     *
+     * @param  array  $match  El bloque `match` del renglón.
+     * @return array<int, array{nombre: mixed, provider_code: mixed, motivo: mixed}>
+     */
+    protected static function candidatos_del_match(array $match): array
+    {
+        if (!isset($match['candidatos']) || !is_array($match['candidatos'])) {
+
+            return [];
+        }
+
+        $candidatos = [];
+
+        foreach (array_slice($match['candidatos'], 0, 3) as $candidato) {
+
+            if (!is_array($candidato)) {
+
+                continue;
+            }
+
+            $candidatos[] = [
+                'nombre'        => self::valor($candidato, 'nombre'),
+                'provider_code' => self::valor($candidato, 'provider_code'),
+                'motivo'        => self::valor($candidato, 'motivo'),
+            ];
+        }
+
+        return $candidatos;
     }
 
     /**
