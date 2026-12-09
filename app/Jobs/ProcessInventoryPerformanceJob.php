@@ -5,6 +5,7 @@ namespace App\Jobs;
 use App\Events\InventoryPerformanceGenerated;
 use App\Http\Controllers\Helpers\BackgroundProcessHelper;
 use App\Http\Controllers\Helpers\inventoryPerformance\InventoryPerformanceHelper;
+use App\Http\Controllers\Helpers\inventoryPerformance\StockMinimoAlertaHelper;
 use Exception;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -116,6 +117,10 @@ class ProcessInventoryPerformanceJob implements ShouldQueue
 
             // Se libera el candado siempre, para que un futuro request pueda volver a encolar.
             Cache::forget('inventory_performance_generating_'.$this->user_id);
+
+            // Y se cierra la lista de artículos editados durante el recorrido (si el recorrido falló
+            // quedó abierta; si se publicó, ya la cerró la publicación).
+            StockMinimoAlertaHelper::cerrar_generacion($this->user_id);
         }
     }
 
@@ -135,6 +140,7 @@ class ProcessInventoryPerformanceJob implements ShouldQueue
     public function failed(\Throwable $e)
     {
         Cache::forget('inventory_performance_generating_'.$this->user_id);
+        StockMinimoAlertaHelper::cerrar_generacion($this->user_id);
 
         /*
          * Sólo si alguien lo pidió: el scheduler no registra nada, así que no hay fila que
