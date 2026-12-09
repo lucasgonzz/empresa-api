@@ -4,7 +4,8 @@ namespace App\Http\Controllers\Pdf\CurrentAcount;
 
 use App\Http\Controllers\Helpers\Numbers;
 use App\Http\Controllers\CommonLaravel\Helpers\PdfHelper;
-use App\Http\Controllers\Helpers\UserHelper;
+use App\Http\Controllers\Helpers\PdfLinkHelper;
+use App\Models\User;
 use App\Http\Controllers\Helpers\currentAcount\ComprobanteImputadoHelper;
 use App\Http\Controllers\Pdf\Afip\AfipPdfHelper;
 use fpdf;
@@ -30,7 +31,14 @@ class NewPagoPdf extends fpdf {
             $titulo = 'Orden de Pago';
         }
 
-        $this->user = UserHelper::user();
+        // El emisor es siempre el dueño del movimiento (mismos fallbacks que el enlace firmado), con o
+        // sin sesión: una sesión de otro comercio que abre un token válido no ve su comercio como emisor.
+        $duenios = PdfLinkHelper::duenios_del_recurso('current_acount', $model->id);
+        $this->user = is_null($duenios) ? null : User::find($duenios[0]);
+
+        if (is_null($this->user)) {
+            abort(404);
+        }
 
         $localidad_cliente = null;
 

@@ -646,6 +646,9 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
     Route::post('client/excel/import', 'ClientController@import');
     Route::get('client/get-afip-information-by-cuit/{cuit}', 'ClientController@get_afip_information_by_cuit');
     Route::patch('client/{id}/phone', 'ClientController@update_phone');
+    // Números extra de WhatsApp del cliente (misión whatsapp-numeros-del-cliente).
+    Route::get('client/{client_id}/whatsapp-numbers', 'ClientWhatsappNumberController@index');
+    Route::post('client/{client_id}/whatsapp-numbers', 'ClientWhatsappNumberController@store');
 
     Route::resource('seller', 'SellerController');
     // Los números del modal "Sincronizar artículos" del margen de una lista (la sincronización
