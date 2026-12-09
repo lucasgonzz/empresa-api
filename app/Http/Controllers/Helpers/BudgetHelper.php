@@ -654,8 +654,9 @@ class BudgetHelper {
 		if (!is_null($sale)) {
 			Log::info(Auth()->user()->name.' va a eliminar la venta N° '.$sale->num.' por actualizar el presupuesto N° '.$budget->num);
 			$ct = new SaleController();
-			// Se pasa un Request vacío porque la venta se regenera por el update del presupuesto,
-			// no es una eliminación del usuario, así que compensar_caja debe quedar en false.
+			// Se pasa un Request vacío porque la venta se regenera por el update del presupuesto.
+			// Desde el 9/12/2026 destroy() compensa la caja por defecto: si la venta movió plata se
+			// saca de la caja, y si no movió nada (el caso normal acá) no hace nada.
 			$respuesta = $ct->destroy(new Request(), $sale->id);
 
 			/*

@@ -41,6 +41,14 @@ class RestoreSaleFromPapeleraHelper {
             ], 422));
         }
 
+        /*
+         * 🔴 La plata vuelve a entrar en caja: si la baja la había sacado (egresos concepto 7 con el
+         * `sale_id` de la venta), se re-ingresa. Va ANTES de tocar el stock porque rechaza con 422 si
+         * alguna caja está cerrada, y el rechazo tiene que dejar la venta intacta (la transacción de la
+         * papelera revierte todo). Si la baja fue sin compensar, no hace nada. Idempotente.
+         */
+        SaleCajaReversionHelper::reingresar_al_restaurar($sale);
+
         // Relaciones usadas por stock, compras de artículos, comisiones y reglas de negocio.
         $sale->load([
             'articles',
