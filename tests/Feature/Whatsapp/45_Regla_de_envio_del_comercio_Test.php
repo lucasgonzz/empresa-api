@@ -432,7 +432,7 @@ class Regla_de_envio_del_comercio_Test extends TestCase
 
             // ENMIENDA 2: COTIZACION_RULE de develop más UNA línea que pide la marca de consulta de envío.
             $this->assertStringStartsWith($base . "\n\n" . $this->cotizacion_rule(), $system, $caso . ': prompt de develop con COTIZACION_RULE.');
-            $this->assertStringNotContainsString('Córdoba capital', $system, $caso . ': el texto de la regla no va al modelo.');
+            $this->assertStringContainsString('Córdoba capital', $system, $caso . ': la regla con importes SÍ viaja al modelo (J5, misión asistente-diario-20261209).');
             $this->assertStringNotContainsString('Regla de envío del negocio', $system, $caso . ': ni una capa de la regla.');
         }
     }
