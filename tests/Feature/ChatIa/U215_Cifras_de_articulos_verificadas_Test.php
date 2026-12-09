@@ -280,7 +280,7 @@ class U215_Cifras_de_articulos_verificadas_Test extends TestCase
 
         $prompt = (new AsistenteIaService())->build_system_prompt($conversation, $this->comercio, true, false, false);
 
-        $this->assertStringContainsString('decí que el dato anterior estaba mal y dá el verificado', $prompt);
+        $this->assertStringContainsString('SOLO si ese otro número se lo diste en un mensaje anterior de esta conversación', $prompt);
         $this->assertStringContainsString('que el sistema cambió entre una consulta y otra', $prompt);
     }
 }

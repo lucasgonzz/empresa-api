@@ -1158,7 +1158,60 @@ class FiltroDeArticulosIaHelper
             $respuesta['nota_por_lista'] = 'por_lista dice, para cada lista, cuántos artículos cumplen el filtro en ESA lista, cuántos tienen stock (con_stock) y en cuántos el precio de esa lista está fijado a mano (con_precio_fijo: el margen no lo mueve). Contestá con esos números, por lista: nunca con uno solo de la muestra. muestra_por_lista son los primeros ' . self::TAMANO_DE_MUESTRA_POR_LISTA . ' (los que tienen stock primero), con su margen, su precio y si es fijo en cada lista.';
         }
 
+        /*
+         * 🔴 Misión asistente-diario-20261209 (J1): un filtro de stock «en cero» (igual 0, menor que 1 o en blanco) deja afuera los
+         * negativos y los que no tienen el stock cargado, y el Excel de «sin stock» sí los trae. El desglose da las tres partes
+         * para que el asistente conteste una sola cifra («599 sin stock: 463 en cero, ...») y no dos que no cierran.
+         */
+        if (self::es_filtro_de_sin_stock($parametros['filtros'])) {
+
+            $desglose = ValorizacionDeStockIaHelper::desglose_para_filtros($owner_id, $parametros['filtros']);
+
+            if (!is_null($desglose)) {
+
+                $respuesta['desglose_sin_stock'] = $desglose;
+                $respuesta['nota_sin_stock'] = 'total cuenta sólo lo que pidió el filtro de stock. «Sin stock» para la persona es total_sin_stock del desglose_sin_stock (en cero + negativos + sin stock cargado, con los demás filtros): contestá con esa suma y decí los tres números si no coinciden con total.';
+            }
+        }
+
         return $respuesta;
+    }
+
+    /**
+     * true si algún filtro habla del stock «en cero»: stock igual 0, stock menor que 0 o 1, o stock en blanco.
+     *
+     * @param  array  $filtros  {campo, operador, valor}.
+     * @return bool
+     */
+    protected static function es_filtro_de_sin_stock(array $filtros)
+    {
+        foreach ($filtros as $filtro) {
+
+            if (!is_array($filtro) || mb_strtolower(EntradaDeCargaIa::texto($filtro, 'campo')) !== 'stock') {
+
+                continue;
+            }
+
+            $operador = mb_strtolower(EntradaDeCargaIa::texto($filtro, 'operador'));
+            $valor = EntradaDeCargaIa::valor($filtro, 'valor');
+
+            if ($operador === 'en_blanco') {
+
+                return true;
+            }
+
+            if ($operador === 'igual' && is_numeric($valor) && (float) $valor == 0.0) {
+
+                return true;
+            }
+
+            if ($operador === 'menor' && is_numeric($valor) && (float) $valor <= 1.0) {
+
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

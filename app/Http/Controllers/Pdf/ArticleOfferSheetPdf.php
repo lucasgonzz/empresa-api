@@ -385,7 +385,9 @@ class ArticleOfferSheetPdf extends fpdf
         $box_w = 95;
         $box_h = 44;
         // Colores del formato: azul marino (textos), rojo (borde y precio), amarillo (fondo).
-        $navy = [20, 40, 140];
+        // Con la opción `texto_negro` de la plantilla (ticket 221) el color de los textos pasa a negro.
+        // Sólo cambia este arreglo: el rojo del precio del recuadro, el amarillo y los bordes quedan igual.
+        $navy = $this->template->texto_negro ? [0, 0, 0] : [20, 40, 140];
         $red = [220, 0, 0];
         $yellow = [255, 230, 0];
 

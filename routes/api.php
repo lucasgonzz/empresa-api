@@ -807,6 +807,10 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
     // Posición fiscal: IVA, IIBB y pagos a cuenta de Ganancias (Grupo 225 · Prompt 02). Aditivo,
     // no reemplaza ningún reporte existente.
     Route::get('reportes/posicion-fiscal', 'PosicionFiscalController@index');
+    // Lista de puntos de venta de ARCA del negocio (barra de la pantalla) y exportación a Excel con los
+    // mismos parámetros (misión iva-posicion-fiscal-pv). Dentro del grupo autenticado.
+    Route::get('reportes/posicion-fiscal/puntos-de-venta', 'PosicionFiscalController@puntos_de_venta');
+    Route::get('reportes/posicion-fiscal/exportar', 'PosicionFiscalController@exportar');
 
     // Flujo de Caja percibido: ingresos/egresos por caja y método de pago + plata en tránsito
     // (Grupo 226 · Prompt 01). Aditivo, no reemplaza ningún reporte existente.

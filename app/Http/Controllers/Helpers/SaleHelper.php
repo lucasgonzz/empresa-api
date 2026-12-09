@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Helpers;
 
 use App\Http\Controllers\Helpers\sale\CotizacionPorArticuloHelper;
+use App\Http\Controllers\Helpers\sale\DescuentoAutomaticoDelTicketHelper;
 
 use App\Http\Controllers\AfipWsController;
 use App\Http\Controllers\ClientController;
@@ -770,6 +771,8 @@ class SaleHelper extends Controller {
                 && count($request->selected_payment_methods) >= 1
             ) {
                 PaymentMethodHelper::attach_payment_methods($sale, $request->selected_payment_methods);
+                // Conserva, sólo como dato informativo del ticket, el descuento automático de cada fila del reparto.
+                DescuentoAutomaticoDelTicketHelper::conservar_descuentos_del_reparto($sale, $request->selected_payment_methods);
                 // foreach ($request->selected_payment_methods as $payment_method) {
 
                 //     if (!is_null($payment_method['amount'])) {

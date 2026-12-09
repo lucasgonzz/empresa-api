@@ -272,7 +272,33 @@ class PropuestaVentaIaHelper
         }
 
         // ------------------------------------------------------------------ descuento de venta
-        $descuento = self::resolver_descuento($contexto, $cliente, EntradaDeCargaIa::valor($input, 'descuento_porcentaje'));
+        /*
+         * D3 (asistente-diario-20261209): «dejalo en $639.000» o un porcentaje que no está cargado. El total final se convierte en el
+         * porcentaje que lleva el subtotal a ese número (6 decimales, así el total cierra al peso) y, igual que un porcentaje
+         * libre, se aplica con el descuento técnico «Descuento acordado».
+         */
+        $porcentaje_pedido = EntradaDeCargaIa::valor($input, 'descuento_porcentaje');
+        $total_final = EntradaDeCargaIa::valor($input, 'total_final');
+        $decimales_del_descuento = 2;
+
+        if (!EntradaDeCargaIa::vacio($total_final)) {
+
+            if (!EntradaDeCargaIa::vacio($porcentaje_pedido)) {
+
+                return RespuestaDeCargaIa::error('Pasame total_final o descuento_porcentaje, uno u otro: no los dos juntos. Decile a la persona con cuál de los dos lo querés armar.');
+            }
+
+            $porcentaje_pedido = self::porcentaje_de_total_final($contexto, $total_final, self::totales($renglones, null, $promos)['sub_total']);
+
+            if (RespuestaDeCargaIa::es_negativa($porcentaje_pedido)) {
+
+                return $porcentaje_pedido;
+            }
+
+            $decimales_del_descuento = self::DECIMALES_DEL_DESCUENTO_ACORDADO;
+        }
+
+        $descuento = self::resolver_descuento($contexto, $cliente, $porcentaje_pedido, true, $decimales_del_descuento);
 
         if (RespuestaDeCargaIa::es_negativa($descuento)) {
 
@@ -1695,7 +1721,7 @@ class PropuestaVentaIaHelper
      * @param  mixed  $valor
      * @return \App\Models\Discount|null|array
      */
-    public static function resolver_descuento(ContextoDeCargaIa $contexto, $cliente, $valor)
+    public static function resolver_descuento(ContextoDeCargaIa $contexto, $cliente, $valor, $permitir_libre = false, $decimales = 2)
     {
         if (EntradaDeCargaIa::vacio($valor)) {
 
@@ -1707,7 +1733,7 @@ class PropuestaVentaIaHelper
             return RespuestaDeCargaIa::error('El descuento tiene que ser un porcentaje entre 0 y 100.');
         }
 
-        $porcentaje = round((float) $valor, 2);
+        $porcentaje = round((float) $valor, $decimales);
 
         if ($porcentaje == 0) {
 
@@ -1732,9 +1758,12 @@ class PropuestaVentaIaHelper
 
         $elegido = null;
 
+        // Con más de dos decimales (el que sale de un total final) sólo vale uno cargado con ese porcentaje exacto.
+        $tolerancia = $decimales > 2 ? 0.0000005 : 0.005;
+
         foreach ($descuentos as $descuento) {
 
-            if (abs((float) $descuento->percentage - $porcentaje) < 0.005) {
+            if (abs((float) $descuento->percentage - $porcentaje) < $tolerancia) {
 
                 /* Con dos del mismo porcentaje gana el del cliente (es el que la pantalla lista primero). */
                 if (is_null($elegido) || (!is_null($cliente) && (int) $descuento->client_id === (int) $cliente->id)) {
@@ -1746,6 +1775,17 @@ class PropuestaVentaIaHelper
         if (!is_null($elegido)) {
 
             return $elegido;
+        }
+
+        // D3: sin uno cargado con ese porcentaje, el «Descuento acordado» del dueño lleva el porcentaje real.
+        if ($permitir_libre) {
+
+            if ($porcentaje >= 100) {
+
+                return RespuestaDeCargaIa::error('Un descuento del 100 % o más no se puede acordar así: la venta quedaría en cero. Revisá el porcentaje o el total con la persona.');
+            }
+
+            return self::descuento_acordado($contexto, $porcentaje);
         }
 
         $opciones = [];
@@ -1761,6 +1801,85 @@ class PropuestaVentaIaHelper
                 . ' Pedime la venta con uno de esos, o cargalo desde Vender > Descuentos y volvé a pedírmela.',
             ['descuentos_de_venta' => $opciones]
         );
+    }
+
+    /** Nombre del descuento técnico del dueño: el que lleva el porcentaje real de un descuento acordado en la venta. */
+    const NOMBRE_DEL_DESCUENTO_ACORDADO = 'Descuento acordado';
+
+    /** Decimales del porcentaje que sale de un total final: con seis el total de la venta cierra al peso. */
+    const DECIMALES_DEL_DESCUENTO_ACORDADO = 6;
+
+    /**
+     * D3 (asistente-diario-20261209). El descuento técnico «Descuento acordado» del dueño, con el porcentaje real puesto en memoria.
+     *
+     * 🔴 POR QUÉ UN DESCUENTO TÉCNICO. El 03/12 el dueño arregló con el cliente «dejalo en $639.000» y el asistente contestó «cargalo
+     * desde Vender > Descuentos». El total de la venta y la cuenta corriente leen el porcentaje del PIVOTE `discount_sale.percentage`
+     * (SaleHelper::attachDiscounts lo toma del payload), no el del descuento: con uno solo por dueño, al 0 %, y el porcentaje real en
+     * el pivote, el total cierra sin crear un descuento nuevo por cada acuerdo (que ensuciaría Vender > Descuentos) y sin migración.
+     * Se crea la primera vez y se reutiliza. El porcentaje real se asigna sólo en memoria: el registro queda siempre al 0 %.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  float  $porcentaje  El porcentaje real del descuento de esta venta.
+     * @return \App\Models\Discount
+     */
+    protected static function descuento_acordado(ContextoDeCargaIa $contexto, $porcentaje)
+    {
+        $tecnico = Discount::where('user_id', $contexto->owner_id)
+            ->where('name', self::NOMBRE_DEL_DESCUENTO_ACORDADO)
+            ->whereNull('client_id')
+            ->orderBy('id')
+            ->first();
+
+        if (is_null($tecnico)) {
+
+            $tecnico = Discount::create([
+                'user_id'    => $contexto->owner_id,
+                'name'       => self::NOMBRE_DEL_DESCUENTO_ACORDADO,
+                'percentage' => 0,
+            ]);
+        }
+
+        $tecnico->percentage = (float) $porcentaje;
+
+        return $tecnico;
+    }
+
+    /**
+     * D3. El porcentaje que lleva el subtotal al `total_final` pedido, con seis decimales, o la respuesta negativa si no se puede.
+     * Exige el permiso de aplicar descuentos (el mismo que el panel) antes de mirar el número.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  mixed  $total_final  Lo que mandó el modelo.
+     * @param  float  $sub_total  La suma de los renglones antes del descuento de venta.
+     * @return float|array|null
+     */
+    protected static function porcentaje_de_total_final(ContextoDeCargaIa $contexto, $total_final, $sub_total)
+    {
+        if (!PermisosIaHelper::puede($contexto->persona, self::PERMISO_DESCUENTOS)) {
+
+            return RespuestaDeCargaIa::error('No tenés permiso para aplicar descuentos de venta desde tu usuario.');
+        }
+
+        if (!is_numeric($total_final) || (float) $total_final <= 0) {
+
+            return RespuestaDeCargaIa::error('El total final de la venta tiene que ser un número mayor a cero.');
+        }
+
+        // Sin renglones todavía (el faltante se pregunta después) no hay con qué comparar.
+        if ($sub_total <= 0) {
+
+            return null;
+        }
+
+        if ((float) $total_final >= $sub_total) {
+
+            return RespuestaDeCargaIa::error(
+                'El total final (' . FormatoIaHelper::monto((float) $total_final) . ') tiene que ser menor al total de la venta (' . FormatoIaHelper::monto($sub_total)
+                . '): un descuento lo baja, no lo sube. Revisá el número con la persona.'
+            );
+        }
+
+        return round((1 - (float) $total_final / $sub_total) * 100, self::DECIMALES_DEL_DESCUENTO_ACORDADO);
     }
 
     /**

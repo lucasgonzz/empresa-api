@@ -32,6 +32,15 @@ class AfipWsfeHelper extends Controller
     public $errors;
     public $observations;
     public $afip_fecha_emision;
+
+    /**
+     * Fecha (`Y-m-d`) que `solicitar_cae()` mandó a ARCA como `CbteFch` en el último pedido. Si ARCA
+     * autoriza y no repite `CbteFch` en la respuesta, `update_afip_ticket()` guarda ésta (la que de
+     * verdad se envió) y no la del momento de la respuesta, que puede ser otro día.
+     *
+     * @var string|null
+     */
+    protected $fecha_enviada_a_arca;
     public $monto_minimo_para_factura_de_credito = 1357480;
 
     /**
@@ -241,6 +250,18 @@ class AfipWsfeHelper extends Controller
                                 'request'           => $result['request'],
                                 'response'          => $result['response'],
                             ];
+
+                            /*
+                             * Misión iva-posicion-fiscal-pv: el comprobante que ARCA devuelve trae su
+                             * fecha de emisión (`CbteFch`, Ymd). Si el ticket no tenía `afip_fecha_emision`
+                             * se la guarda; si ya tenía una (la que eligió el usuario) NO se toca: la
+                             * firma fiscal del intento la incluye y la conciliación compara contra ella.
+                             */
+                            $fecha_consultada = $this->fecha_de_cbte_fch(isset($data->CbteFch) ? $data->CbteFch : null);
+
+                            if (is_null($this->afip_ticket->afip_fecha_emision) && !is_null($fecha_consultada)) {
+                                $campos['afip_fecha_emision'] = $fecha_consultada;
+                            }
 
                             $importe_iva = $this->importe_iva_de_la_consulta($data);
 
@@ -870,6 +891,9 @@ class AfipWsfeHelper extends Controller
 
         $afip_fecha_emision = !is_null($this->afip_ticket->afip_fecha_emision) ? Carbon::parse($this->afip_ticket->afip_fecha_emision)->format('Ymd') : date('Ymd');
 
+        // Se recuerda la fecha enviada (Y-m-d) para `update_afip_ticket()`, por si la respuesta no trae `CbteFch`.
+        $this->fecha_enviada_a_arca = Carbon::createFromFormat('Ymd', $afip_fecha_emision)->format('Y-m-d');
+
         Log::info('afip_fecha_emision');
         Log::info($afip_fecha_emision);
 
@@ -1231,7 +1255,7 @@ class AfipWsfeHelper extends Controller
         }
 
         if (isset($afip_result->FECAESolicitarResult->FeCabResp) && $afip_result->FECAESolicitarResult->FeCabResp->Resultado == 'A') {
-            $this->afip_ticket->update([
+            $campos_autorizados = [
                 'cbte_letra'        => AfipWsHelper::getTipoLetra($afip_result->FECAESolicitarResult->FeCabResp->CbteTipo),
                 'importe_total'     => $importes['total'],
                 'moneda_id'         => $moneda_id,
@@ -1243,10 +1267,55 @@ class AfipWsfeHelper extends Controller
                 'importe_iva'       => $importes['iva'],
                 'request'           => $result['request'],
                 'response'          => $result['response'],
-            ]);
+            ];
+
+            /*
+             * Misión iva-posicion-fiscal-pv: a ARCA se le mandó `CbteFch` (la fecha elegida o, si el
+             * ticket no tenía, la de hoy) pero la rama `A` nunca la guardaba: un ticket que llegaba sin
+             * `afip_fecha_emision` quedaba NULL para siempre. Se escribe SOLO si falta (la fecha que
+             * eligió el usuario manda y la conciliación del intento la compara) y SOLO en la rama `A`
+             * (un rechazo no autoriza nada). Sale de la respuesta de ARCA y, si no vino, de la fecha
+             * que se envió en `solicitar_cae()` (`$this->fecha_enviada_a_arca`; sólo si ese método no corrió en
+     * este objeto, la de hoy).
+             */
+            if (is_null($this->afip_ticket->afip_fecha_emision)) {
+
+                $fecha_respondida = $this->fecha_de_cbte_fch(
+                    isset($afip_result->FECAESolicitarResult->FeDetResp->FECAEDetResponse->CbteFch)
+                        ? $afip_result->FECAESolicitarResult->FeDetResp->FECAEDetResponse->CbteFch
+                        : null
+                );
+
+                $campos_autorizados['afip_fecha_emision'] = !is_null($fecha_respondida)
+                    ? $fecha_respondida
+                    : (!is_null($this->fecha_enviada_a_arca) ? $this->fecha_enviada_a_arca : date('Y-m-d'));
+            }
+
+            $this->afip_ticket->update($campos_autorizados);
         } 
     }
 
+
+    /**
+     * Convierte la `CbteFch` de ARCA (`Ymd`, p. ej. `20310315`) a `Y-m-d` para guardarla en
+     * `afip_tickets.afip_fecha_emision`.
+     *
+     * Devuelve null si el valor no viene o no es una fecha real, para que quien llama NO escriba
+     * nada (mejor un ticket sin fecha, que se fecha por su creación, que una fecha inventada).
+     *
+     * @param  mixed $cbte_fch Valor crudo de `CbteFch` (string u objeto SOAP).
+     * @return string|null `Y-m-d` o null.
+     */
+    private function fecha_de_cbte_fch($cbte_fch)
+    {
+        $texto = is_scalar($cbte_fch) ? trim((string) $cbte_fch) : '';
+
+        if (!preg_match('/^(\d{4})(\d{2})(\d{2})$/', $texto, $partes) || !checkdate((int) $partes[2], (int) $partes[3], (int) $partes[1])) {
+            return null;
+        }
+
+        return $partes[1].'-'.$partes[2].'-'.$partes[3];
+    }
 
     /**
      * ⚠️ CODIGO MUERTO: nadie llama a este metodo (verificado el 17/9/2026 con un barrido de

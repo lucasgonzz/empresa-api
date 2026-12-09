@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Http\Controllers\Helpers\contabilidad\ContabilidadRepository;
 use App\Http\Controllers\Helpers\contabilidad\FlujoCajaHelper;
+use App\Http\Controllers\Helpers\contabilidad\PosicionFiscalHelper;
 use App\Http\Controllers\Helpers\RangoFechasReporteHelper;
 use Illuminate\Http\Request;
 
@@ -62,7 +63,12 @@ class ReporteDetalleController extends Controller
      *                           cotización combinada), `page` (default 1), `per_page` (default 50,
      *                           tope 500), y los filtros específicos opcionales `address_id`,
      *                           `employee_id`, `caja_id`, `categoria` (id de `expense_concept`, solo
-     *                           aplica al concepto `gastos`).
+     *                           aplica al concepto `gastos`). Los conceptos de IVA de la Posición Fiscal
+     *                           (`iva_debito`, `iva_notas_credito`, `iva_credito`, `percepciones_iva` y
+     *                           `retenciones`) leen `moneda` con el criterio de la pantalla (ausente o
+     *                           `consolidado` = todas las operaciones, `pesos`/`dolares` = las de esa moneda)
+     *                           y, `iva_debito` e `iva_notas_credito`, además `punto_venta` y `cuit`, para
+     *                           que el detalle cierre con el número de la tarjeta (misión iva-posicion-fiscal-pv).
      * @return \Illuminate\Http\JsonResponse
      */
     public function index(Request $request)
@@ -115,6 +121,30 @@ class ReporteDetalleController extends Controller
             $filtros['expense_concept_id'] = $request->input('categoria');
         }
 
+        // Conceptos de IVA de la Posición Fiscal: usan los mismos filtros fiscales que la tarjeta
+        // (moneda de la operación, punto de venta y CUIT) para que el total del detalle cierre con ella.
+        // `consolidado` acá es "todas las operaciones", no "pesos" como en los demás conceptos.
+        $filtros_fiscales = [];
+
+        if (in_array($concepto, ['iva_debito', 'iva_notas_credito', 'iva_credito', 'percepciones_iva', 'retenciones'], true)) {
+
+            $resolucion = PosicionFiscalHelper::resolver_filtros_fiscales(
+                $request->input('moneda'),
+                $request->input('punto_venta'),
+                $request->input('cuit')
+            );
+
+            if (!is_null($resolucion['error'])) {
+
+                return response()->json([
+                    'message' => $resolucion['error']['mensaje'],
+                    'errors'  => [$resolucion['error']['campo'] => [$resolucion['error']['mensaje']]],
+                ], 422);
+            }
+
+            $filtros_fiscales = $resolucion['filtros_fiscales'];
+        }
+
         switch ($concepto) {
 
             case 'ventas_brutas':
@@ -149,27 +179,29 @@ class ReporteDetalleController extends Controller
                 break;
 
             case 'iva_debito':
-                // Sin dimensión de moneda (global, ya en pesos — mismo criterio que PosicionFiscalHelper).
-                $total = ContabilidadRepository::iva_debito($user_id, $desde, $hasta);
-                $detalle = ContabilidadRepository::iva_debito_detalle($user_id, $desde, $hasta, $page, $per_page);
+                // Mismos filtros fiscales que la tarjeta (moneda de la operación y punto de venta); los
+                // importes ya vienen en pesos (mismo criterio que PosicionFiscalHelper).
+                $total = ContabilidadRepository::iva_debito($user_id, $desde, $hasta, $filtros_fiscales);
+                $detalle = ContabilidadRepository::iva_debito_detalle($user_id, $desde, $hasta, $page, $per_page, $filtros_fiscales);
                 break;
 
             case 'iva_notas_credito':
-                // Sin dimensión de moneda, igual que iva_debito: los impuestos se liquidan en
-                // pesos sobre toda la operación (ver PHPDoc de clase de PosicionFiscalHelper).
-                $total = ContabilidadRepository::iva_notas_credito($user_id, $desde, $hasta);
-                $detalle = ContabilidadRepository::iva_notas_credito_detalle($user_id, $desde, $hasta, $page, $per_page);
+                // Mismos filtros fiscales que iva_debito (los impuestos se liquidan en pesos: ver PHPDoc
+                // de clase de PosicionFiscalHelper).
+                $total = ContabilidadRepository::iva_notas_credito($user_id, $desde, $hasta, $filtros_fiscales);
+                $detalle = ContabilidadRepository::iva_notas_credito_detalle($user_id, $desde, $hasta, $page, $per_page, $filtros_fiscales);
                 break;
 
             case 'iva_credito':
-                $total = ContabilidadRepository::iva_credito($user_id, $desde, $hasta);
-                $detalle = ContabilidadRepository::iva_credito_detalle($user_id, $desde, $hasta, $page, $per_page);
+                // Compras y gastos no tienen punto de venta: solo se les aplica la moneda.
+                $total = ContabilidadRepository::iva_credito($user_id, $desde, $hasta, $filtros_fiscales);
+                $detalle = ContabilidadRepository::iva_credito_detalle($user_id, $desde, $hasta, $page, $per_page, $filtros_fiscales);
                 break;
 
             case 'percepciones_iva':
-                $percepciones = ContabilidadRepository::percepciones_sufridas($user_id, $desde, $hasta);
+                $percepciones = ContabilidadRepository::percepciones_sufridas($user_id, $desde, $hasta, $filtros_fiscales);
                 $total = $percepciones['iva'];
-                $detalle = ContabilidadRepository::percepciones_iva_detalle($user_id, $desde, $hasta, $page, $per_page);
+                $detalle = ContabilidadRepository::percepciones_iva_detalle($user_id, $desde, $hasta, $page, $per_page, $filtros_fiscales);
                 break;
 
             case 'percepciones_iibb':
@@ -185,9 +217,11 @@ class ReporteDetalleController extends Controller
                 // por impuesto, así que el total y el detalle salen combinados de la misma fuente.
                 // El detalle lista TODOS los certificados, así que el total tiene que sumarlos
                 // todos: sin `otros` el total y la suma de sus filas no coincidirían.
-                $retenciones = ContabilidadRepository::retenciones_sufridas($user_id, $desde, $hasta);
+                // Solo se les aplica la moneda (las retenciones no tienen punto de venta), tanto al total
+                // como al detalle, para que sigan cerrando.
+                $retenciones = ContabilidadRepository::retenciones_sufridas($user_id, $desde, $hasta, $filtros_fiscales);
                 $total = (float) $retenciones['iva'] + (float) $retenciones['iibb'] + (float) $retenciones['ganancias'] + (float) $retenciones['otros'];
-                $detalle = ContabilidadRepository::retenciones_sufridas_detalle($user_id, $desde, $hasta, $page, $per_page);
+                $detalle = ContabilidadRepository::retenciones_sufridas_detalle($user_id, $desde, $hasta, $page, $per_page, $filtros_fiscales);
                 break;
 
             case 'cobranzas':
