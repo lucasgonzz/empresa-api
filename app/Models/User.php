@@ -58,6 +58,8 @@ class User extends Authenticatable
         'current_acount_consulta' => 'array',
         'vender_exigir_eleccion_medio_pago' => 'boolean',
         'recargos_en_precios_personalizados' => 'boolean',
+        // Opción del negocio: línea informativa del descuento por medio de pago en el ticket de venta.
+        'sale_ticket_show_payment_discount' => 'boolean',
         'cuenta_corriente_como_medio_de_pago' => 'boolean',
         // Id del artículo cuyos precios escritos en Personalizado reciben el descuento del medio de pago (null = apagada).
         'custom_price_payment_discount_article_id' => 'integer',

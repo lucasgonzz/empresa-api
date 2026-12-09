@@ -423,6 +423,21 @@ class UserController extends Controller
         }
 
         /**
+         * Opción del negocio: mostrar en el ticket de venta una línea informativa con el descuento
+         * automático por medio de pago. Es del dueño y sólo la cambia el dueño.
+         *
+         * 🔴 Mismo criterio que `fechar_ventas_por_fecha_de_entrega`: `ModelForm` postea el modelo
+         * entero, campos ocultos incluidos, y la columna propia de un empleado vale 0 (nadie se la
+         * escribe ni se la copia `set_employee_props`). Sin `is_null($model->owner_id)`, un empleado
+         * que entra a Configuración a cambiarse la contraseña le apagaría la opción al dueño sin
+         * ningún error. Un request sin la clave tampoco la cambia.
+         */
+        if ($owner_user && is_null($model->owner_id) && $request->has('sale_ticket_show_payment_discount')) {
+            $owner_user->sale_ticket_show_payment_discount = $request->boolean('sale_ticket_show_payment_discount');
+            $owner_user->save();
+        }
+
+        /**
          * Preferencia del comercio sobre por qué fecha se fechan las ventas en el listado y en los
          * reportes (`Sale::scopeEnRangoDeFechas`).
          *
