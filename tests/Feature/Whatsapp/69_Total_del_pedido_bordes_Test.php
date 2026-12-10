@@ -188,6 +188,23 @@ class Total_del_pedido_bordes_Test extends TestCase
     }
 
     /**
+     * Cuerpos de los requests que salieron al modelo, en orden.
+     *
+     * @return array<int,array>
+     */
+    protected function requests_al_modelo()
+    {
+        $salida = [];
+        foreach (Http::recorded() as $par) {
+            if (strpos($par[0]->url(), 'api.deepseek.com') !== false) {
+                $salida[] = $par[0]->data();
+            }
+        }
+
+        return $salida;
+    }
+
+    /**
      * Le da al comercio una extensión (la crea si la base no la tiene).
      *
      * @param  string  $slug

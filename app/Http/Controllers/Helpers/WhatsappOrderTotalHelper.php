@@ -121,12 +121,19 @@ class WhatsappOrderTotalHelper
      * @param  array<int,array{id: int, cantidad: int}>  $lines  Renglones de `extract_marker()`.
      * @param  int  $owner_id  Dueño del catálogo.
      * @param  int  $unreadable  Renglones de la marca que no se pudieron leer (cuentan como no cotizables).
+     * @param  array<int,string>  $boxes  id del artículo => unidades de la caja, de los artículos cuyo precio es el de la CAJA
+     *                                    (el catálogo del modelo los muestra «Precio por: caja de N»): su renglón lo dice y la
+     *                                    cantidad se lee en cajas.
+     * @param  bool  $has_promo  true si el pedido menciona una promo o combo: no tienen Ref, así que el subtotal quedaría sin ellas
+     *                           y se trata como incompleto.
      * @return array{block: string, article_ids: array<int,int>, incompleto: bool}
      *         `block` es el texto a agregar (nunca vacío si hubo marca); `article_ids` los artículos cotizados, en orden.
      */
-    public static function build_block(array $lines, int $owner_id, int $unreadable = 0): array
+    public static function build_block(array $lines, int $owner_id, int $unreadable = 0, array $boxes = [], bool $has_promo = false): array
     {
-        $lines = array_slice($lines, 0, self::LINES_MAX);
+        // Recortar renglones es perder renglones: el subtotal deja de ser confiable (se marca incompleto más abajo).
+        $was_cut = count($lines) > self::LINES_MAX;
+        $lines   = array_slice($lines, 0, self::LINES_MAX);
 
         $ids  = array_map(function ($line) {
             return (int) $line['id'];
@@ -150,7 +157,7 @@ class WhatsappOrderTotalHelper
         $detail_lines = [];
         $article_ids  = [];
         $subtotal     = 0.0;
-        $incomplete   = $unreadable > 0;
+        $incomplete   = $unreadable > 0 || $was_cut || $has_promo;
 
         foreach ($lines as $line) {
             $row = isset($rows[$line['id']]) ? $rows[$line['id']] : null;
@@ -166,13 +173,22 @@ class WhatsappOrderTotalHelper
             $line_total = round($unit_price * $quantity, 2);
             $subtotal  += $line_total;
 
-            $detail = '• ' . $quantity . ' × ' . trim((string) $row->name) . ' — ' . self::money($unit_price);
+            // Artículo por caja: el precio es el de la caja (el mismo que le mostró el catálogo al modelo) y la cantidad va en cajas.
+            $box_units = isset($boxes[(int) $row->id]) ? (string) $boxes[(int) $row->id] : '';
+            $unit_text = $box_units !== '' ? ($quantity === 1 ? '1 caja de ' : $quantity . ' cajas de ') . $box_units : (string) $quantity;
+
+            $detail = '• ' . $unit_text . ' × ' . trim((string) $row->name) . ' — ' . self::money($unit_price);
             if ($quantity > 1) {
                 $detail .= ' c/u = ' . self::money($line_total);
             }
 
             $detail_lines[] = $detail;
             $article_ids[]  = (int) $row->id;
+        }
+
+        // Una marca sin ningún renglón cotizable (vacía, ilegible o toda ajena) nunca da un subtotal de $0.
+        if (empty($detail_lines)) {
+            $incomplete = true;
         }
 
         $out = [];
@@ -264,7 +280,7 @@ class WhatsappOrderTotalHelper
         // Renglones del bloque: cantidad y nombre (hasta « — $»).
         $body_after_header = substr((string) $last_block_message->body, strpos((string) $last_block_message->body, self::BLOCK_HEADER));
 
-        if (! preg_match_all('/^•\s*(\d+)\s*×\s*(.+?)\s+—\s+\$/mu', $body_after_header, $matches, PREG_SET_ORDER)) {
+        if (! preg_match_all('/^•\s*(\d+)\s*(?:cajas?\s+de\s+[\d.,]+\s*)?×\s*(.+?)\s+—\s+\$/mu', $body_after_header, $matches, PREG_SET_ORDER)) {
             return '';
         }
 

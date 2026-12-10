@@ -453,7 +453,7 @@ SUMMARY;
      * productos con los precios del catálogo (`WhatsappOrderTotalHelper`). Va en la parte fija, junto a las marcas, por el mismo
      * motivo que la de J6: una capa al final movería el cierre del prompt de todos los negocios.
      */
-    private const ORDER_TOTAL_RULE = 'Si el cliente pide el total o un presupuesto, o armás un pedido con productos del catálogo de abajo, no escribas la lista de productos ni sumes vos: escribí una frase corta y terminá con una línea [TOTAL:art<Ref>x<cantidad>, art<Ref>x<cantidad>, ...] con TODOS los productos que lleva el pedido hasta ahora (no sólo los de este mensaje), usando la Ref de cada producto del catálogo. El sistema agrega debajo el detalle con los precios y el subtotal de productos, aunque el envío todavía no esté definido: no escribas ningún total ni subtotal vos. Si el cliente dice que falta algo o cambia una cantidad, volvé a mandar la marca con el pedido completo. Es una marca interna: se saca del mensaje, no la menciones.';
+    private const ORDER_TOTAL_RULE = 'Si el cliente pide el total o un presupuesto, o armás un pedido con productos del catálogo de abajo, no escribas la lista de productos ni sumes vos: escribí una frase corta y terminá con una línea [TOTAL:art<Ref>x<cantidad>, art<Ref>x<cantidad>, ...] con TODOS los productos que lleva el pedido hasta ahora (no sólo los de este mensaje), usando la Ref de cada producto del catálogo. El sistema agrega debajo el detalle con los precios y el subtotal de productos, aunque el envío todavía no esté definido: no escribas ningún total ni subtotal vos. En los productos que dicen «Precio por: caja de N» la cantidad de la marca es en CAJAS; si el cliente pidió unidades sueltas de un producto que sólo se vende por caja, no lo pongas en la marca y dejá esa consulta marcada con [CONSULTA:...]. Si el pedido incluye una promo o un combo, no uses la marca: dejá la cotización marcada con [CONSULTA:cotizar promo o combo]. Si el cliente dice que falta algo o cambia una cantidad, volvé a mandar la marca con el pedido completo. Es una marca interna: se saca del mensaje, no la menciones.';
 
     /** La marca [BUSCAR:<producto>] con la tolerancia de las otras marcas (letras separadas, markdown, cierre faltante). Grupo 1 = lo que se busca. */
     private const SEARCH_MARKER_PATTERN = '/\s*[*_`]*\[\s*B\s*U\s*S\s*C\s*A\s*R\s*:([^\[\]\n]*)\]*[*_`]*/iu';
@@ -839,7 +839,7 @@ RULE;
 
             // K1: el detalle y el subtotal del pedido, escritos por el sistema DESPUÉS del filtro (no se filtran).
             if ($total_del_pedido['hubo_marca']) {
-                $resultado = $this->agregar_total_del_pedido($resultado, $total_del_pedido, (int) $chat->user_id);
+                $resultado = $this->agregar_total_del_pedido($resultado, $total_del_pedido, (int) $chat->user_id, $owner_user, (string) $promos_layer['block'] . "\n" . $pending_customer_messages . "\n" . $texto_del_modelo);
             }
 
             if ($resultado['body'] === '') {
@@ -1995,12 +1995,20 @@ RULE;
      * @param array $resultado Resultado de `generar_respuesta()` hasta acá (body, follow_up, follow_up_note, catalog_article_ids...).
      * @param array $marca Lo que devolvió `WhatsappOrderTotalHelper::extract_marker()`.
      * @param int $owner_id Dueño del catálogo.
+     * @param \App\Models\User|null $owner_user Dueño del bot (para saber qué artículos se venden por caja).
+     * @param string $context_text Bloque de promos del turno, mensajes del cliente y texto del modelo: de ahí se detecta si el pedido menciona una promo o combo.
      *
      * @return array El mismo resultado con el bloque agregado.
      */
-    private function agregar_total_del_pedido(array $resultado, array $marca, int $owner_id): array
+    private function agregar_total_del_pedido(array $resultado, array $marca, int $owner_id, $owner_user = null, string $context_text = ''): array
     {
-        $pedido = WhatsappOrderTotalHelper::build_block($marca['renglones'], $owner_id, (int) $marca['ilegibles']);
+        // Artículos por caja (su renglón lo dice) y promos o combos (no tienen Ref: el subtotal quedaría sin ellas).
+        $boxes     = $this->box_presentations_for_catalog(array_map(function ($line) {
+            return ['id' => $line['id']];
+        }, $marca['renglones']), $owner_user);
+        $has_promo = (bool) preg_match('/\bpromo(?:s|ci[oó]n|ciones)?\b|\bcombos?\b|\bmix(?:es)?\b|^- (?:Promo|Combo):/imu', $context_text);
+
+        $pedido = WhatsappOrderTotalHelper::build_block($marca['renglones'], $owner_id, (int) $marca['ilegibles'], $boxes, $has_promo);
 
         $resultado['body'] = trim($resultado['body']) === '' ? $pedido['block'] : rtrim($resultado['body']) . "\n\n" . $pedido['block'];
 
