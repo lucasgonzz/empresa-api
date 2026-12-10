@@ -181,12 +181,17 @@ class ExportacionDelSistemaIaHelper
             CupoDeExcelIaHelper::soltar_candado($candado);
         }
 
+        // estado_exportacion existe sólo en el canal MCP: en el chat y en WhatsApp la entrega es la notificación con el botón Descargar.
+        $es_mcp = !is_null($conversation) && $conversation->origen === AiConversation::ORIGEN_MCP;
+
         return [
             'ok'             => true,
             'export_id'      => (int) $historial->id,
             'estado'         => 'pendiente',
             'articulos'      => $cantidad,
-            'siguiente_paso' => 'La exportación se prepara en segundo plano. Consultá estado_exportacion con este export_id cada 1 minuto o más hasta que diga "lista": ahí trae el link para bajar el Excel.',
+            'siguiente_paso' => $es_mcp
+                ? 'La exportación se prepara en segundo plano. Consultá estado_exportacion con este export_id cada 1 minuto o más hasta que diga "lista": ahí trae el link para bajar el Excel.'
+                : 'La exportación se prepara en segundo plano. Cuando termina, a la persona le llega la notificación "El excel de artículos ya está listo" con el botón Descargar: avisale que la espere ahí.',
             'aviso'          => 'Cuando termina, el sistema también le deja a la persona la notificación "El excel de artículos ya está listo".',
         ];
     }
