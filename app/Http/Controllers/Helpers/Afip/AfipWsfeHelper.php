@@ -617,7 +617,8 @@ class AfipWsfeHelper extends Controller
     {
         if ($from_sale && isset($data->DocNro) && isset($data->DocTipo) && $this->afip_ticket->sale) {
 
-            $esperado = AfipSolicitarCaeHelper::get_doc_client($this->afip_ticket->sale);
+            // Con un tercero, ARCA tiene registrado el documento del tercero (foto del ticket), no el del cliente.
+            $esperado = InvoiceRecipientHelper::document_for($this->afip_ticket, $this->afip_ticket->sale);
 
             $doc_nro_esperado = $esperado['doc_client'] == 'NR' ? '0' : $this->solo_digitos($esperado['doc_client']);
             $doc_nro_arca     = $this->solo_digitos($data->DocNro);
@@ -845,7 +846,8 @@ class AfipWsfeHelper extends Controller
         Log::info('solicitar_cae');
 
 
-        $res = AfipSolicitarCaeHelper::get_doc_client($this->afip_ticket->sale);
+        // Receptor: el tercero de la foto del ticket si se facturó a un tercero; si no, el cliente (get_doc_client).
+        $res = InvoiceRecipientHelper::document_for($this->afip_ticket, $this->afip_ticket->sale);
 
         $this->doc_client   = $res['doc_client'];
         $this->doc_type     = $res['doc_type'];
@@ -887,7 +889,7 @@ class AfipWsfeHelper extends Controller
          * afip_tipo_comprobante_id: ese es el id de la tabla afip_tipo_comprobantes, no el codigo de
          * ARCA.
          */
-        $iva_receptor = CondicionIvaReceptorHelper::get_iva_receptor($this->afip_ticket->sale, $this->comprobante_tipo);
+        $iva_receptor = InvoiceRecipientHelper::iva_receptor_for($this->afip_ticket, $this->afip_ticket->sale, $this->comprobante_tipo);
 
         $afip_fecha_emision = !is_null($this->afip_ticket->afip_fecha_emision) ? Carbon::parse($this->afip_ticket->afip_fecha_emision)->format('Ymd') : date('Ymd');
 

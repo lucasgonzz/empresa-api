@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Pdf;
 use App\Http\Controllers\CommonLaravel\Helpers\Numbers;
 use App\Http\Controllers\Helpers\GeneralHelper;
 use App\Http\Controllers\Helpers\Afip\AfipImportesResolver;
+use App\Http\Controllers\Helpers\Afip\InvoiceRecipientHelper;
 use App\Http\Controllers\Helpers\Afip\LeyendaIsibCabaHelper;
 use App\Http\Controllers\Helpers\AfipHelper;
 use App\Http\Controllers\Helpers\SaleHelper;
@@ -225,8 +226,13 @@ class SaleTicketPdf extends fpdf {
 
 	function clientInfo() {
 
+		// Receptor del comprobante: el tercero de la foto del ticket si se facturó a un tercero (misión
+		// facturar-a-terceros) o, si no, el cliente de la venta como siempre.
+		$client = InvoiceRecipientHelper::printable_client($this->afip_ticket, $this->sale);
+		$es_tercero = InvoiceRecipientHelper::has_third_party($this->afip_ticket);
+
 		// Sin cliente y sin factura no hay nada que mostrar en esta seccion (comportamiento historico).
-		if (!$this->sale->client && !$this->afip_ticket) {
+		if (!$client && !$this->afip_ticket) {
 			return;
 		}
 
@@ -234,21 +240,22 @@ class SaleTicketPdf extends fpdf {
 		$this->SetFont('Arial', 'B', 8);
 		$this->Cell($this->cell_ancho, 4, 'CLIENTE', $this->b, 1, 'L');
 
-		if ($this->sale->client) {
+		if ($client) {
 			$this->x = $this->x_incial;
 			$this->SetFont('Arial', '', 10);
-			$this->Cell($this->cell_ancho, 5, $this->sale->client->name, $this->b, 1, 'L');
+			$this->Cell($this->cell_ancho, 5, $client->name, $this->b, 1, 'L');
 
-			if (!is_null($this->sale->client->address)) {
+			if (!is_null($client->address)) {
 				$this->x = $this->x_incial;
 				$this->SetFont('Arial', '', 9);
-				$this->MultiCell($this->cell_ancho, 5, $this->sale->client->address, $this->b, 'L', 0);
+				$this->MultiCell($this->cell_ancho, 5, $client->address, $this->b, 'L', 0);
 			}
 
-			if (!is_null($this->sale->client->phone) && $this->sale->client->phone != '') {
+			// El tercero no tiene teléfono: sólo se imprime el del cliente de la venta.
+			if (!$es_tercero && !is_null($client->phone) && $client->phone != '') {
 				$this->x = $this->x_incial;
 				$this->SetFont('Arial', '', 9);
-				$this->Cell($this->cell_ancho, 5, 'Tel: '.$this->sale->client->phone, $this->b, 1, 'L');
+				$this->Cell($this->cell_ancho, 5, 'Tel: '.$client->phone, $this->b, 1, 'L');
 			}
 
 			if (

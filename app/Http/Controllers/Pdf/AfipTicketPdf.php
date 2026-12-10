@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Pdf;
 use App\Http\Controllers\CommonLaravel\Helpers\GeneralHelper;
 use App\Http\Controllers\CommonLaravel\Helpers\StringHelper;
 use App\Http\Controllers\Helpers\Afip\AfipImportesResolver;
+use App\Http\Controllers\Helpers\Afip\InvoiceRecipientHelper;
 use App\Http\Controllers\Helpers\AfipHelper;
 use App\Http\Controllers\Helpers\ArticleHelper;
 use App\Http\Controllers\Helpers\Numbers;
@@ -415,24 +416,30 @@ class AfipTicketPdf extends fpdf {
 		$this->SetFont('Arial', '', 8);
 		$this->Cell(50, 5,  $this->getPaymentMethod(), 0, 1, 'L');
 
+		// Receptor: si la factura se emitió a un tercero, la NC copió su foto (misión facturar-a-terceros) y se
+		// imprime al tercero; si no, el cliente de la nota de crédito, como siempre.
+		$client = InvoiceRecipientHelper::has_third_party($this->model->afip_ticket)
+			? InvoiceRecipientHelper::printable_client($this->model->afip_ticket, null)
+			: $this->model->client;
+
 		// Razon social
-		if (!is_null($this->model->client)) {
+		if (!is_null($client)) {
 			$this->SetY(43);
 			$this->SetX(80);
 			$this->SetFont('Arial', 'B', 8);
 			$this->Cell(47, 5, 'Apellido y Nombre / Razón Social:', 0, 0, 'L');
 			$this->SetFont('Arial', '', 8);
 
-			$name = $this->model->client->name;
-			if ($this->model->client->razon_social) {
-				$name = $this->model->client->razon_social;
+			$name = $client->name;
+			if ($client->razon_social) {
+				$name = $client->razon_social;
 			}
 			$this->Cell(60, 5, $name, 0, 1, 'L');
 			$this->SetX(97);
 			$this->SetFont('Arial', 'B', 8);
 			$this->Cell(30, 5, 'Domicilio Comercial:', 0, 0, 'L');
 			$this->SetFont('Arial', '', 8);
-			$this->Cell(60, 5, $this->model->client->address, 0, 1, 'L');
+			$this->Cell(60, 5, $client->address, 0, 1, 'L');
 		}
 		$this->printClientLines();
 	}
