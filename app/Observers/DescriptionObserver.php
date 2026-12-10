@@ -2,6 +2,7 @@
 
 namespace App\Observers;
 
+use App\Http\Controllers\Helpers\ArticleChannelDescriptionHelper;
 use App\Services\ArticleEmbeddingDispatcher;
 use App\Models\Article;
 use App\Models\Description;
@@ -81,6 +82,7 @@ class DescriptionObserver
      */
     public function created(Description $description): void
     {
+        $this->proyectar_en_categoria($description->article_id);
         $this->encolar_para_articulo($description->article_id);
     }
 
@@ -100,6 +102,7 @@ class DescriptionObserver
             return;
         }
 
+        $this->proyectar_en_categoria($description->article_id);
         $this->encolar_para_articulo($description->article_id);
 
         // Si la descripción se mudó de artículo, el que la perdió también quedó con el
@@ -108,6 +111,7 @@ class DescriptionObserver
         $article_id_anterior = $description->getOriginal('article_id');
 
         if ((int) $article_id_anterior !== (int) $description->article_id) {
+            $this->proyectar_en_categoria($article_id_anterior);
             $this->encolar_para_articulo($article_id_anterior);
         }
     }
@@ -121,7 +125,26 @@ class DescriptionObserver
      */
     public function deleted(Description $description): void
     {
+        $this->proyectar_en_categoria($description->article_id);
         $this->encolar_para_articulo($description->article_id);
+    }
+
+    /**
+     * Mantiene al día el HTML de Categoría de un artículo unificado ('rows') cuando cambia una de sus
+     * filas (misión descripcion-articulo-por-canal). Los escritores de filas (ABM, IA, importaciones)
+     * siguen funcionando igual y la ficha pública no se desfasa.
+     *
+     * No hace nada si el artículo es legado (se lee de las filas) o si Categoría se editó a mano
+     * ('manual'): una edición, incluso en blanco, no se pisa ni resucita filas. Escribe con Query
+     * Builder: no dispara observers ni jobs ni mueve `articles.updated_at`.
+     *
+     * @param int|string|null $article_id Artículo dueño de la fila.
+     *
+     * @return void
+     */
+    private function proyectar_en_categoria($article_id): void
+    {
+        ArticleChannelDescriptionHelper::refresh_rows_projection($article_id);
     }
 
     /**
