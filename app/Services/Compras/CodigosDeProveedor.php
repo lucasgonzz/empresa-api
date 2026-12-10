@@ -2,6 +2,7 @@
 
 namespace App\Services\Compras;
 
+use App\Http\Controllers\Helpers\ArticleEquivalenceHelper;
 use App\Models\Article;
 use App\Models\Provider;
 use Illuminate\Support\Facades\DB;
@@ -63,11 +64,18 @@ class CodigosDeProveedor
             return $query;
         }
 
-        return self::where_searchable_codes($query, $provider_id, function ($sub, $column) use ($normalized_query) {
-            // LOCATE trata %, _ y otros caracteres como texto. La comparación binaria
-            // distingue acentos tras bajar mayúsculas, igual que la comparación PHP.
-            $sub->whereRaw("LOCATE(BINARY ?, BINARY LOWER(REPLACE(REPLACE($column, ' ', ''), '-', ''))) > 0", [$normalized_query]);
-        }, $owner_id);
+        return $query->where(function ($codes) use ($normalized_query, $owner_id, $provider_id) {
+            self::where_searchable_codes($codes, $provider_id, function ($sub, $column) use ($normalized_query) {
+                // LOCATE trata %, _ y otros caracteres como texto. La comparación binaria
+                // distingue acentos tras bajar mayúsculas, igual que la comparación PHP.
+                $sub->whereRaw("LOCATE(BINARY ?, BINARY LOWER(REPLACE(REPLACE($column, ' ', ''), '-', ''))) > 0", [$normalized_query]);
+            }, $owner_id);
+
+            // Autopartes: también los códigos de referencia (equivalencias). Compras con proveedor elegido no cambia.
+            if (!$provider_id) {
+                ArticleEquivalenceHelper::or_where_reference_code($codes, $normalized_query, $owner_id);
+            }
+        });
     }
 
     /**

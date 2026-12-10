@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Helpers;
 
 use App\Http\Controllers\Helpers\asistente_ia\PermisosIaHelper;
+use App\Imports\ArticleReferenceCodeImport;
 use App\Imports\VehicleCompatibilityImport as Workbook;
 use App\Jobs\ImportVehicleCompatibility;
 use App\Models\Article;
@@ -340,12 +341,17 @@ class VehicleCompatibilityHelper
      * @param Request $request
      * @param int $owner_id
      * @param int $auth_user_id
+     * @param string $kind compatibilities | reference_codes
      * @return VehicleCompatibilityImport
      */
-    public static function queue_import(Request $request, int $owner_id, int $auth_user_id): VehicleCompatibilityImport
+    public static function queue_import(Request $request, int $owner_id, int $auth_user_id, string $kind = 'compatibilities'): VehicleCompatibilityImport
     {
-        Validator::make($request->all(), ['file' => 'required|file|mimes:xlsx|max:10240'], [
+        Validator::make($request->all(), [
+            'file' => 'required|file|mimes:xlsx|max:10240',
+            'mode' => 'nullable|in:add,replace',
+        ], [
             'file.*' => 'Subí un archivo Excel (.xlsx) de hasta 10 MB.',
+            'mode.*' => 'El modo de importación tiene que ser agregar o reemplazar.',
         ])->validate();
 
         $path = $request->file('file')->store('vehicle-compatibility-imports', 'local');
@@ -360,6 +366,8 @@ class VehicleCompatibilityHelper
                 'file_path' => $path,
                 'status' => 'queued',
                 'errors' => [],
+                'kind' => $kind,
+                'mode' => $request->input('mode') ?: 'add',
             ]);
         } catch (Throwable $error) {
             Storage::disk('local')->delete($path);
@@ -412,7 +420,8 @@ class VehicleCompatibilityHelper
         $next_position = $already_processed;
         $batch = [];
         try {
-            foreach ((new Workbook())->rows(Storage::disk('local')->path($file_path)) as $row_number => $row) {
+            $reader = $import->kind === 'reference_codes' ? new ArticleReferenceCodeImport() : new Workbook();
+            foreach ($reader->rows(Storage::disk('local')->path($file_path)) as $row_number => $row) {
                 if ($already_processed > 0) {
                     $already_processed--;
                     continue;
@@ -467,9 +476,14 @@ class VehicleCompatibilityHelper
 
             foreach ($batch as $row_number => $row) {
                 try {
-                    $data = self::validated_row($row);
-                    $article = Workbook::article_for_codes($import->user_id, $row);
-                    self::upsert_row($article, $data);
+                    if ($import->kind === 'reference_codes') {
+                        // Importador de equivalencias: la fila trae el artículo y sus referencias.
+                        ArticleEquivalenceHelper::import_row($import, $row);
+                    } else {
+                        $data = self::validated_row($row);
+                        $article = Workbook::article_for_codes($import->user_id, $row);
+                        self::upsert_row($article, $data);
+                    }
                     $successful++;
                 } catch (InvalidArgumentException $error) {
                     $errors[] = ['row' => $row_number, 'message' => $error->getMessage()];
