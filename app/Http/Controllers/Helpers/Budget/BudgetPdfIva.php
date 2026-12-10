@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers\Helpers\Budget;
 
-use App\Http\Controllers\Helpers\BudgetHelper;
 use App\Http\Controllers\Helpers\Numbers;
 use App\Http\Controllers\Helpers\SaleHelper;
 use App\Models\Article;
@@ -91,14 +90,14 @@ class BudgetPdfIva
                 $incoming = self::incoming_lines($relation, self::rows($payload[$relation] ?? null));
                 foreach ($stored as $key => $count) {
                     $old = $snapshot[$key] ?? null;
-                    $old_rate = $old && $old['count'] === $count ? self::normalize_rate($old['rate']) : null;
+                    $old = $old && $old['count'] === $count ? $old : null;
                     $input = $incoming[$key] ?? [];
 
                     // Sólo se puede etiquetar un grupo de filas idénticas con evidencia consistente.
                     // Sin filas comparables se permite recuperar la foto por identidad ya guardada.
-                    $rate = ! $input ? $old_rate : self::group_rate($input, $count, $old_rate);
-                    if ($rate !== null) {
-                        $lines[$key] = ['rate' => $rate, 'count' => $count];
+                    $evidence = $input ? self::group_evidence($input, $count, $old) : $old;
+                    if ($evidence !== null) {
+                        $lines[$key] = $evidence;
                     }
                 }
             }
@@ -198,42 +197,51 @@ class BudgetPdfIva
                 ? ($row['article_variant_id'] ?? $price_row['article_variant_id'] ?? null)
                 : null;
             $price = $price_row['price'] ?? null;
-            if (! is_numeric($price) || ! isset($row['id'])) {
+            if (! is_numeric($price) || ! is_finite((float) $price) || ! isset($row['id'])) {
                 continue;
             }
 
             $key = self::key($relation, $row['id'], $variant, $price);
-            $grouped[$key][] = array_intersect_key($row, ['pdf_iva_rate' => true]);
+            $grouped[$key][] = ['unit_price' => (float) $price] + array_intersect_key($row, ['pdf_iva_rate' => true]);
         }
 
         return $grouped;
     }
 
     /**
-     * Resuelve la alícuota sólo si todas las filas del grupo tienen la misma evidencia.
+     * Resuelve la alícuota si es común a todas las filas del grupo. Guarda el precio enviado antes
+     * del redondeo del pivot sólo cuando también es inequívoco en ese grupo.
      *
      * @param array $input Datos enviados para esa identidad.
      * @param int $count Cantidad de filas persistidas con esa identidad.
-     * @param float|null $old_rate Evidencia preservable de las filas originales.
-     * @return float|null
+     * @param array|null $old Evidencia preservable de las filas originales.
+     * @return array|null
      */
-    private static function group_rate(array $input, int $count, ?float $old_rate): ?float
+    private static function group_evidence(array $input, int $count, ?array $old): ?array
     {
         if (count($input) !== $count) {
             return null;
         }
 
         $group_rate = null;
+        $group_unit_price = null;
+        $old_rate = self::normalize_rate($old['rate'] ?? null);
+        $old_unit_price = $old['unit_price'] ?? null;
         foreach ($input as $row) {
-            $rate = array_key_exists('pdf_iva_rate', $row) ? self::normalize_rate($row['pdf_iva_rate']) : $old_rate;
+            $declared = array_key_exists('pdf_iva_rate', $row);
+            $rate = $declared ? self::normalize_rate($row['pdf_iva_rate']) : $old_rate;
+            $unit_price = $declared ? $row['unit_price'] : $old_unit_price;
+            $unit_price = $unit_price === null ? null : (float) $unit_price;
             if ($rate === null || ($group_rate !== null && $rate !== $group_rate)) {
                 return null;
             }
 
+            // Con precios distintos que llegaron al mismo pivot redondeado, ninguno identifica una fila.
+            $group_unit_price = $group_rate === null || $group_unit_price === $unit_price ? $unit_price : null;
             $group_rate = $rate;
         }
 
-        return $group_rate;
+        return ['rate' => $group_rate, 'count' => $count, 'unit_price' => $group_unit_price];
     }
 
     /**
@@ -255,14 +263,15 @@ class BudgetPdfIva
      * Firma de un renglón efectivamente guardado.
      *
      * @param object $line Modelo del renglón con pivot.
+     * @param float|null $price Precio utilizado para cotejar una cotización anterior.
      * @return string
      */
-    private static function stored_key($line): string
+    private static function stored_key($line, ?float $price = null): string
     {
         $relation = self::RELATIONS[get_class($line)];
         $variant = $line instanceof Article ? $line->pivot->article_variant_id : null;
 
-        return self::key($relation, $line->id, $variant, $line->pivot->price);
+        return self::key($relation, $line->id, $variant, $price ?? $line->pivot->price);
     }
 
     /**
@@ -296,6 +305,9 @@ class BudgetPdfIva
         $saved_total = self::cents($budget->total);
         $prices = [];
         $groups = [];
+        $original_groups = [];
+        $original_prices = [];
+        $has_original_prices = true;
         $snapshot = self::compatible_snapshot($budget);
         $includes_iva = self::includes_iva($budget);
         $counts = [];
@@ -326,27 +338,54 @@ class BudgetPdfIva
             if ($rate === null && $unit_price != 0.0) {
                 return null;
             }
+            // El precio original sólo es utilizable si redondea al precio que conserva este pivot.
+            $original_unit_price = $entry['unit_price'] ?? null;
+            if ($rate === null && $unit_price == 0.0) {
+                $original_unit_price = 0.0;
+            }
+            if (! is_numeric($original_unit_price) || ! is_finite((float) $original_unit_price)
+                || self::stored_key($item, (float) $original_unit_price) !== $key) {
+                $has_original_prices = false;
+                $original_unit_price = $unit_price;
+            }
+
             $rate = $rate ?? 0.0;
-            $prices[spl_object_id($item)] = $unit_price / (1 + $rate / 100);
+            $iva_factor = 1 + $rate / 100;
+            $object_id = spl_object_id($item);
+            $prices[$object_id] = $unit_price / $iva_factor;
+            $original_prices[$object_id] = $original_unit_price / $iva_factor;
 
             // Coincide con BudgetHelper::getTotal: bonificación, porcentajes por línea y flags de servicios.
-            $gross = BudgetHelper::totalArticle($item);
+            $adjusted_quantity = (float) $item->pivot->amount * (1 - (float) $item->pivot->bonus / 100);
             if (! ($item instanceof Service) || $budget->discounts_in_services) {
-                $gross *= $discount_factor;
+                $adjusted_quantity *= $discount_factor;
             }
             if (! ($item instanceof Service) || $budget->surchages_in_services) {
-                $gross *= $surcharge_factor;
+                $adjusted_quantity *= $surcharge_factor;
             }
             $rate_label = (string) $rate;
-            $groups[$rate_label] = ($groups[$rate_label] ?? 0.0) + $gross;
+            $groups[$rate_label] = ($groups[$rate_label] ?? 0.0) + $unit_price * $adjusted_quantity;
+            $original_groups[$rate_label] = ($original_groups[$rate_label] ?? 0.0) + $original_unit_price * $adjusted_quantity;
         }
 
         $base = array_sum($groups);
-        $after_payment = $base + BudgetCobroHelper::ajuste_por_metodos_de_pago($budget);
-        $adjusted_total = SaleHelper::aplicar_forzar_total_monto($budget, $after_payment);
-        // Una discrepancia material no se puede asignar a una alícuota. Un centavo sí puede ser redondeo.
-        if (abs(self::cents($adjusted_total) - $saved_total) > 1
-            || ($base == 0.0 && ($adjusted_total != 0.0 || $saved_total !== 0))) {
+        $payment_adjustment = BudgetCobroHelper::ajuste_por_metodos_de_pago($budget);
+        $adjusted_total = SaleHelper::aplicar_forzar_total_monto($budget, $base + $payment_adjustment);
+
+        // El pivot manda si reconcilia. Sólo se usa más precisión si toda la evidencia reconcilia el acumulado.
+        if (abs(self::cents($adjusted_total) - $saved_total) > 1) {
+            $original_base = array_sum($original_groups);
+            $original_total = SaleHelper::aplicar_forzar_total_monto($budget, $original_base + $payment_adjustment);
+            if (! $has_original_prices || self::cents($original_total) !== $saved_total) {
+                return null;
+            }
+
+            $base = $original_base;
+            $adjusted_total = $original_total;
+            $groups = $original_groups;
+            $prices = $original_prices;
+        }
+        if ($base == 0.0 && ($adjusted_total != 0.0 || $saved_total !== 0)) {
             return null;
         }
 
