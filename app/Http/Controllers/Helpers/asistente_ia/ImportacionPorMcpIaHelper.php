@@ -59,6 +59,9 @@ class ImportacionPorMcpIaHelper
     /** Las claves que identifican un artículo: sin ninguna, el Excel no se sabe a qué artículos corresponde. */
     const CLAVES_DE_IDENTIFICACION = ['numero', 'codigo_de_barras', 'sku', 'codigo_de_proveedor', 'nombre'];
 
+    /** Las claves que identifican al artículo: por MCP nunca van a blank_flags (un blanco las dejaría en 0). */
+    const CLAVES_QUE_NUNCA_SE_VACIAN = ['numero', 'codigo_de_barras', 'sku', 'codigo_de_proveedor'];
+
     /** Cómo se llama cada estado del historial en la respuesta del MCP. */
     const ESTADOS = [
         'en_preparacion' => 'pendiente',
@@ -742,12 +745,23 @@ class ImportacionPorMcpIaHelper
                 continue;
             }
 
-            // Se marca igual que la pantalla; el aviso dice si el motor la vacía.
+            // Las que IDENTIFICAN al artículo no se marcan nunca: con el flag, ProcessRow deja un código numérico en 0
+            // (get_modified_fields: is_numeric(old) ? 0 : null) y un código en 0 repetido rompe la identificación de las próximas importaciones.
+            if (in_array($clave, self::CLAVES_QUE_NUNCA_SE_VACIAN, true)) {
+
+                $advertencias[] = 'La columna «' . $clave . '» identifica al artículo: por MCP una celda vacía no la borra.';
+
+                continue;
+            }
+
+            // El resto se marca igual que la pantalla; el aviso dice lo que hace el motor.
             $flags[$clave] = true;
 
             if (!in_array($clave, $vaciables, true)) {
 
-                $advertencias[] = 'La columna «' . $clave . '» no se vacía: en ella una celda vacía no borra el dato (igual que en la pantalla). Las que se vacían (las numéricas pasan a 0) son: ' . implode(', ', self::etiquetas_de_vaciables($vaciables)) . '.';
+                // get_modified_fields con blanco forzado: «is_numeric(old) ? 0 : null», y ActualizarBBDD descarta el null.
+                $advertencias[] = 'En «' . $clave . '» una celda vacía no borra un texto; si el dato actual es un número, queda en 0 (igual que en la pantalla). '
+                    . 'La columna «' . $clave . '» no se vacía del todo; las que sí se vacían (las numéricas pasan a 0) son: ' . implode(', ', self::etiquetas_de_vaciables($vaciables)) . '.';
             }
         }
 
@@ -763,7 +777,8 @@ class ImportacionPorMcpIaHelper
      *  - recargos, recargos_montos: ProcessRow:6846, :6860;
      *  - costo, u_individuales, medida: las numéricas pasan a 0 (get_modified_fields, «Campos numéricos pasan a 0»; medido con el motor real).
      *    OJO: precio y margen_de_ganancia NO (Misión 44 descarta un cero ahí).
-     * El resto (nombre, descripción, marca, contenido…) llega al motor con NULL y ActualizarBBDD lo descarta.
+     * El resto (nombre, descripción, marca, contenido…): con texto en el dato actual se conserva (el NULL lo descarta ActualizarBBDD); con un
+     * dato numérico queda en 0 (get_modified_fields). Por eso no figuran acá y su aviso lo dice.
      *
      * @param  int|null  $owner_id  El negocio (para los depósitos). Sin él, sólo las claves fijas.
      * @return array<int, string>

@@ -128,7 +128,13 @@ class DescargadorDeExcelMcp extends BusquedaPorCodigoDeBarrasService
                     ->get($actual);
             } catch (\Throwable $e) {
                 // Un corte por tiempo o por tamaño deja su motivo; cualquier otra falla de red queda como "no respondió".
+                // Guzzle envuelve la excepción de on_headers en una RequestException: el motivo propio está en getPrevious().
                 $mensaje = $e->getMessage();
+
+                for ($previa = $e->getPrevious(); !is_null($previa); $previa = $previa->getPrevious()) {
+
+                    $mensaje .= ' | ' . $previa->getMessage();
+                }
 
                 if (strpos($mensaje, 'Content-Encoding comprimido') !== false) {
 
