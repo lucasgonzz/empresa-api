@@ -468,6 +468,10 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
     Route::get('/article/providers-history/{article_id}', 'ArticleController@providersHistory');
 
     Route::put('/article/reset-stock/to-0', 'ArticleController@resetStock');
+    // Reseteo a cero de TODOS los artículos del filtro del listado (misión stock-compras-y-reset-filtrados).
+    // Viven bajo article/reset-stock/ para que el catálogo del asistente de IA las siga excluyendo.
+    Route::post('/article/reset-stock/to-0/filtrados/contar', 'ArticleStockResetController@count_filtered');
+    Route::post('/article/reset-stock/to-0/filtrados', 'ArticleStockResetController@reset_filtered');
 
     Route::get('/article-ticket-info', 'ArticleTicketInfoController@index');
 
