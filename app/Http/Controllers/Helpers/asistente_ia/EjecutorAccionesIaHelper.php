@@ -112,6 +112,12 @@ class EjecutorAccionesIaHelper {
         AiMessageAction::TIPO_ENVIO_COMPROBANTE,
         AiMessageAction::TIPO_RECORDATORIOS_COBRO,
         AiMessageAction::TIPO_PROMOCION_WHATSAPP,
+        /*
+         * Publicar en Facebook o Instagram (misión meta-conexion-clientes, 10/12/2026): también SALE DEL SISTEMA (habla con
+         * Graph). Con la transacción del ejecutor abierta, un rollback no despublica un posteo: la reserva corta y la
+         * ejecución después, igual que los envíos.
+         */
+        AiMessageAction::TIPO_PUBLICACION_META,
     ];
 
     /**
@@ -836,6 +842,13 @@ class EjecutorAccionesIaHelper {
              */
             case AiMessageAction::TIPO_DESTACADO_ARTICULO:
                 return PropuestaDestacadoArticuloIaHelper::ejecutar($contexto, $accion);
+
+            /*
+             * Misión meta-conexion-clientes (10/12/2026): publicar (o programar) en Facebook e Instagram. Ver
+             * PropuestaPublicacionMetaIaHelper.
+             */
+            case AiMessageAction::TIPO_PUBLICACION_META:
+                return PropuestaPublicacionMetaIaHelper::ejecutar($contexto, $accion);
         }
 
         throw new AccionIaException(422, 'Esta tarjeta no se puede confirmar.');

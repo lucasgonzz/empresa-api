@@ -6,6 +6,7 @@ use App\Models\OauthState;
 use App\Models\Platform;
 use App\Models\PlatformConnector;
 use App\Models\SyncToMeliArticle;
+use App\Http\Controllers\Helpers\SyncToMeliArticleHelper;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -287,24 +288,14 @@ class MercadoLibreConexionService
     }
 
     /**
-     * Artículos cuya ÚLTIMA sincronización terminó en error (un error viejo que después salió bien
-     * no cuenta).
+     * Publicaciones con error sin corregir. Mismo criterio (y mismo número) que la tarjeta de
+     * Publicaciones (salientes): ver `SyncToMeliArticleHelper`.
      *
      * @param int $user_id
      * @return int
      */
     protected function errores_vigentes($user_id)
     {
-        $ultimos_ids = SyncToMeliArticle::where('user_id', $user_id)
-            ->selectRaw('MAX(id) as id')
-            ->groupBy('article_id')
-            ->pluck('id')
-            ->all();
-
-        if (count($ultimos_ids) === 0) {
-            return 0;
-        }
-
-        return SyncToMeliArticle::whereIn('id', $ultimos_ids)->where('status', 'error')->count();
+        return SyncToMeliArticleHelper::contar_errores_vigentes($user_id);
     }
 }

@@ -73,6 +73,7 @@ class Ninguna_ruta_publica_sin_saberlo_Test extends RutasPublicasTestCase
 
         // --- Callbacks OAuth y webhooks de plataformas externas ------------------------------------
         'GET platform-connector/mercadolibre/callback' => 'Callback OAuth de Mercado Libre: lo llama ML con el `code`. Ojo (preexistente): además del state aleatorio de un solo uso, acepta como `state` el id numérico del conector (formato viejo, el que ML manda hoy; PlatformConnectorOAuthService::resolver_conector_del_state).',
+        'GET platform-connector/meta/callback' => 'Callback de la conexión con Meta (Facebook e Instagram): lo abre el navegador del dueño al volver del admin con `state` (64 caracteres, aleatorio, de un solo uso, 15 minutos) y `ticket`; sin un state válido no hace nada y el token nunca viaja por la URL (se canjea servidor a servidor, MetaConexionService::procesar_callback).',
         'GET platform-connector/tiendanube/callback'   => 'Callback OAuth de Tienda Nube: lo llama TN con el `code`. Ojo (preexistente): además del state aleatorio de un solo uso, acepta como `state` el id numérico del conector (formato viejo, el que TN manda hoy; PlatformConnectorOAuthService::resolver_conector_del_state).',
         'POST mercadolibre/webhook'                    => 'Webhook viejo de ML: apunta a un método que no existe y el CSRF le da 419 antes. Las notificaciones reales entran por api/meli/notifications.',
         'POST tiendanube/webhook/store_redact'         => 'Webhook obligatorio de privacidad de Tienda Nube: responde {status: ok} y no hace nada.',

@@ -3,12 +3,14 @@
 namespace App\Http\Controllers\Helpers\PdfDocument;
 
 use App\Http\Controllers\Helpers\Budget\BudgetCobroHelper;
+use App\Http\Controllers\Helpers\Budget\BudgetPdfIva;
 use App\Http\Controllers\Helpers\Budget\ComboEsquemaHelper;
 use App\Http\Controllers\Helpers\BudgetHelper;
 use App\Http\Controllers\Helpers\GeneralHelper;
 use App\Http\Controllers\Helpers\Numbers;
 use App\Http\Controllers\Helpers\SaleHelper;
 use App\Models\Article;
+use App\Models\PdfColumnProfile;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 
 /**
@@ -28,6 +30,15 @@ class BudgetPdfDocument implements PdfDocumentSource
      * @var \App\Models\Budget
      */
     private $budget;
+
+    /** @var bool El perfil pide la presentación y el receptor es responsable inscripto. */
+    private $iva_enabled = false;
+
+    /** @var bool Indica si ya se intentó resolver el desglose. */
+    private $iva_resolved = false;
+
+    /** @var array|null Desglose resuelto a partir del presupuesto; null si falta evidencia. */
+    private $iva_breakdown;
 
     /**
      * Renglones ya armados (memoizados: `items()` se llama varias veces por PDF).
@@ -204,6 +215,83 @@ class BudgetPdfDocument implements PdfDocumentSource
     }
 
     /**
+     * Selecciona la presentación de IVA según el perfil y la condición del receptor.
+     *
+     * @param PdfColumnProfile $profile Diseño elegido para este PDF.
+     * @return void
+     */
+    public function configure_iva(PdfColumnProfile $profile): void
+    {
+        $this->iva_enabled = $profile->model_name === 'budget' && $profile->show_budget_iva_breakdown
+            && data_get($this->budget->client, 'iva_condition.name') === 'Responsable inscripto';
+        $this->iva_resolved = false;
+        $this->iva_breakdown = null;
+    }
+
+    /**
+     * Calcula una vez para la columna y para el pie, que también se puede repetir en cada hoja.
+     * @return array|null
+     */
+    private function iva_breakdown(): ?array
+    {
+        if ($this->iva_enabled && ! $this->iva_resolved) {
+            $this->iva_breakdown = BudgetPdfIva::breakdown($this->budget, $this->items());
+            $this->iva_resolved = true;
+        }
+
+        return $this->iva_breakdown;
+    }
+
+    /**
+     * La columna se rotula como neta sólo si toda la evidencia permite el desglose.
+     * @return bool
+     */
+    public function shows_net_unit_price(): bool
+    {
+        return $this->iva_breakdown() !== null;
+    }
+
+    /**
+     * Importe formateado de la columna de precio en el diseño activo.
+     *
+     * @param object $item Renglón del presupuesto.
+     * @return string|null null delega al precio original del perfil.
+     */
+    public function net_unit_price($item): ?string
+    {
+        $price = $this->iva_breakdown()['prices'][spl_object_id($item)] ?? null;
+
+        return $price === null ? null : '$'.Numbers::price($price);
+    }
+
+    /**
+     * Renglones comunes del total con la opción prendida en ambos modos de página.
+     * Si no hay evidencia no se presenta ningún importe como IVA.
+     *
+     * @return array|null null conserva la presentación de siempre.
+     */
+    public function iva_totals_lines(): ?array
+    {
+        if (! $this->iva_enabled) {
+            return null;
+        }
+
+        $breakdown = $this->iva_breakdown();
+        $saved_total = '$'.Numbers::price($this->budget->total);
+        if ($breakdown === null) {
+            return ['Desglose de IVA no disponible', 'Total: '.$saved_total];
+        }
+
+        $rows = ['Subtotal neto: $'.Numbers::price($breakdown['net'] / 100)];
+        foreach ($breakdown['tax'] as $rate => $amount) {
+            $rows[] = 'IVA '.str_replace('.', ',', (string) $rate).'%: $'.Numbers::price($amount / 100);
+        }
+        $rows[] = ($breakdown['tax'] ? 'Total con IVA: ' : 'Total: ').$saved_total;
+
+        return $rows;
+    }
+
+    /**
      * @return string|null
      */
     public function observations()
@@ -281,7 +369,17 @@ class BudgetPdfDocument implements PdfDocumentSource
             ];
         }
 
-        /** El Total sale de getTotal() (fuente de verdad), nunca de un acumulado propio. */
+        // Con el desglose se usa el total guardado. En el diseño anterior sigue saliendo de getTotal().
+        $iva_lines = $this->iva_totals_lines();
+        if ($iva_lines !== null) {
+            $last = count($iva_lines) - 1;
+            foreach ($iva_lines as $index => $line) {
+                $rows[] = ['text' => $line, 'bold' => $index === $last];
+            }
+
+            return $rows;
+        }
+
         $rows[] = [
             'text' => 'Total: '.$this->texto_total(),
             'bold' => true,

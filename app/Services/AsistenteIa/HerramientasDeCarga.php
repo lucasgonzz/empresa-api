@@ -305,6 +305,12 @@ class HerramientasDeCarga
          * La persona ve cuál es y confirma ella, también en modo directo.
          */
         AiMessageAction::TIPO_DESTACADO_ARTICULO,
+        /*
+         * 🔴 Publicar en Facebook o Instagram (misión meta-conexion-clientes, 10/12/2026): es contenido PÚBLICO con la
+         * marca del cliente y sale del sistema hacia Meta. El dueño ve el texto, la imagen y el destino y confirma él,
+         * también en modo directo.
+         */
+        AiMessageAction::TIPO_PUBLICACION_META,
     ];
 
     /**

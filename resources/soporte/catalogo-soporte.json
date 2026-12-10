@@ -666,6 +666,18 @@
 			]
 		},
 		{
+			"clave": "abm.solapa.integraciones.facebook_e_instagram",
+			"tipo": "solapa",
+			"grupo": "Integraciones",
+			"texto": "Facebook e Instagram",
+			"view": "integraciones",
+			"sub_view": "facebook-e-instagram",
+			"sub_view_inicial": "conectores-de-plataforma",
+			"extenciones": [
+				"agentes_ia"
+			]
+		},
+		{
 			"clave": "abm.grupo.autopartes",
 			"tipo": "grupo",
 			"texto": "Autopartes",

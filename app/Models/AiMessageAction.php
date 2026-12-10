@@ -270,6 +270,13 @@ class AiMessageAction extends Model
      */
     const TIPO_DESTACADO_ARTICULO = 'destacado_articulo';
 
+    /**
+     * Misión meta-conexion-clientes (10/12/2026): PUBLICAR (o programar) un posteo en la Página de Facebook y/o
+     * en Instagram del comercio. Es contenido público con la marca del cliente y sale del sistema (Graph), así
+     * que 🔴 nunca se auto-confirma, ni en modo directo. Ver PropuestaPublicacionMetaIaHelper.
+     */
+    const TIPO_PUBLICACION_META = 'publicacion_meta';
+
     protected $guarded = [];
 
     /**

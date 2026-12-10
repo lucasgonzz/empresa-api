@@ -6,6 +6,7 @@ use App\Http\Controllers\Helpers\AiTokenUsageHelper;
 use App\Http\Controllers\Helpers\CotizacionEnvioGuardHelper;
 use App\Http\Controllers\Helpers\WhatsappAgentPromosHelper;
 use App\Http\Controllers\Helpers\WhatsappMultiItemSearchHelper;
+use App\Http\Controllers\Helpers\WhatsappOrderRetentionHelper;
 use App\Http\Controllers\Helpers\WhatsappOrderTotalHelper;
 use App\Http\Controllers\Helpers\WhatsappTurnCatalogHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ModelosIaHelper;
@@ -135,7 +136,7 @@ de personalidad de arriba. Estas reglas siempre ganan:
 - No afirmes que el negocio hace envíos a domicilio, reserva productos, toma pedidos, acepta una forma de pago, cuotas o tarjetas, da garantía o hace factura si eso no está escrito en estas instrucciones. Si te lo preguntan, decí que lo consultás y le confirmás.
 - Decir que el negocio hace algo, o que NO lo hace, es afirmar algo que no sabés si no está escrito: si en estas instrucciones no se dice si el negocio hace envíos, si reserva o guarda productos, si toma pedidos, si acepta una forma de pago, cuotas o tarjetas, si da garantía o si hace factura, no le digas al cliente ni que sí ni que no ni se lo prometas; decile que lo consultás y le confirmás. Si estas instrucciones lo dicen, contestá eso, que sí o que no.
 - Texto plano, sin markdown, sin asteriscos ni listas con guiones.
-- Si un producto del catálogo de abajo trae un Link, podés pasárselo al cliente tal cual, sin modificarlo. Nunca armes ni inventes un link que no esté en el catálogo o en estas instrucciones.
+- Si un producto del catálogo de abajo trae un Link, podés pasárselo al cliente tal cual, sin modificarlo. Nunca armes ni inventes un link que no esté en el catálogo o en estas instrucciones. Pasalo sólo si el cliente pide el link o pregunta dónde ver o comprar el producto; mientras armás o aclarás un pedido, no.
 RULES;
 
     /**
@@ -453,7 +454,7 @@ SUMMARY;
      * productos con los precios del catálogo (`WhatsappOrderTotalHelper`). Va en la parte fija, junto a las marcas, por el mismo
      * motivo que la de J6: una capa al final movería el cierre del prompt de todos los negocios.
      */
-    private const ORDER_TOTAL_RULE = 'Si el cliente pide el total o un presupuesto, o armás un pedido con productos del catálogo de abajo, no escribas la lista de productos ni sumes vos: escribí una frase corta y terminá con una línea [TOTAL:art<Ref>x<cantidad>, art<Ref>x<cantidad>, ...] con TODOS los productos que lleva el pedido hasta ahora (no sólo los de este mensaje), usando la Ref de cada producto del catálogo. El sistema agrega debajo el detalle con los precios y el subtotal de productos, aunque el envío todavía no esté definido: no escribas ningún total ni subtotal vos. En los productos que dicen «Precio por: caja de N» la cantidad de la marca es en CAJAS; si el cliente pidió unidades sueltas de un producto que sólo se vende por caja, no lo pongas en la marca y dejá esa consulta marcada con [CONSULTA:...]. Si el pedido incluye una promo o un combo, no uses la marca: dejá la cotización marcada con [CONSULTA:cotizar promo o combo]. Si el cliente dice que falta algo o cambia una cantidad, volvé a mandar la marca con el pedido completo. Es una marca interna: se saca del mensaje, no la menciones.';
+    private const ORDER_TOTAL_RULE = 'Si el cliente pide el total o un presupuesto, o armás un pedido con productos del catálogo de abajo, no escribas la lista de productos ni sumes vos: escribí una frase corta y terminá con una línea [TOTAL:art<Ref>x<cantidad>, art<Ref>x<cantidad>, ...] con TODOS los productos que lleva el pedido hasta ahora (no sólo los de este mensaje), usando la Ref de cada producto del catálogo. El sistema agrega debajo el detalle con los precios y el subtotal de productos, aunque el envío todavía no esté definido: no escribas ningún total ni subtotal vos. En los productos que dicen «Precio por: caja de N» la cantidad de la marca es en CAJAS; si el cliente pidió unidades sueltas de un producto que sólo se vende por caja, no lo pongas en la marca y dejá esa consulta marcada con [CONSULTA:...]. Si el pedido incluye una promo o un combo, no uses la marca: dejá la cotización marcada con [CONSULTA:cotizar promo o combo]. Si el cliente dice que falta algo o cambia una cantidad, volvé a mandar la marca con el pedido completo. Si un producto del pedido todavía no está definido (por ejemplo falta elegir la variante), no lo inventes ni lo saques: ponelo en la marca como ?<lo que pidió el cliente> y preguntá. Es una marca interna: se saca del mensaje, no la menciones.';
 
     /** La marca [BUSCAR:<producto>] con la tolerancia de las otras marcas (letras separadas, markdown, cierre faltante). Grupo 1 = lo que se busca. */
     private const SEARCH_MARKER_PATTERN = '/\s*[*_`]*\[\s*B\s*U\s*S\s*C\s*A\s*R\s*:([^\[\]\n]*)\]*[*_`]*/iu';
@@ -788,6 +789,8 @@ RULE;
             $total_del_pedido = WhatsappOrderTotalHelper::extract_marker($texto_del_modelo);
             if ($total_del_pedido['hubo_marca']) {
                 $texto_del_modelo = WhatsappOrderTotalHelper::strip_model_totals($total_del_pedido['texto']);
+                // Armando un pedido los enlaces del catálogo sobran: salen salvo que el cliente haya pedido el link (soporte-t190-m64).
+                $texto_del_modelo = WhatsappOrderRetentionHelper::strip_unrequested_links($texto_del_modelo, (string) $pending_customer_messages);
             }
 
             // Regla de venta (misión agente-regla-de-venta): con regla cargada el sistema saca del texto la marca
@@ -829,9 +832,14 @@ RULE;
                 $resultado = $this->derivar_cotizacion($resultado, $chat, self::human_replies_texts($history), $this->shipping_rule_text($config));
             }
 
+            // La derivación deja sus frases en una clave interna: se consume acá para decidir si se habló de envío y no sale del método.
+            $frases_derivadas = isset($resultado['frases_derivadas']) ? (array) $resultado['frases_derivadas'] : [];
+            unset($resultado['frases_derivadas']);
+            $se_hablo_de_envio = WhatsappOrderRetentionHelper::talks_about_shipping($frases_derivadas, (string) $pending_customer_messages);
+
             // Regla de envío del comercio (misión asistente-diario-20261128-envio): la agrega el SISTEMA, literal y
             // DESPUÉS del filtro (así no se filtra), cuando el cliente pregunta por envío. El modelo no habla de costos.
-            $resultado = $this->agregar_regla_de_envio($resultado, $config, $history, $modelo_marco_envio, $chat);
+            $resultado = $this->agregar_regla_de_envio($resultado, $config, $history, $modelo_marco_envio, $chat, $se_hablo_de_envio);
 
             // Regla de venta del comercio (misión agente-regla-de-venta): la agrega el SISTEMA, literal, después del
             // bloque de envío, cuando el modelo marcó que el cliente preguntó cómo se vende.
@@ -839,7 +847,7 @@ RULE;
 
             // K1: el detalle y el subtotal del pedido, escritos por el sistema DESPUÉS del filtro (no se filtran).
             if ($total_del_pedido['hubo_marca']) {
-                $resultado = $this->agregar_total_del_pedido($resultado, $total_del_pedido, (int) $chat->user_id, $owner_user, (string) $promos_layer['block'] . "\n" . $pending_customer_messages . "\n" . $texto_del_modelo);
+                $resultado = $this->agregar_total_del_pedido($resultado, $total_del_pedido, (int) $chat->user_id, $owner_user, (string) $promos_layer['block'] . "\n" . $pending_customer_messages . "\n" . $texto_del_modelo, $history, (int) $chat->id);
             }
 
             if ($resultado['body'] === '') {
@@ -1054,6 +1062,15 @@ RULE;
             'chat_id' => $chat->id,
             'frases'  => $revision['frases'],
         ]);
+
+        // Clave interna: las oraciones que el filtro sacó (las del cuerpo original que ya no están en el nuevo) las consume
+        // `generar_respuesta` para decidir si el bloque de envío corresponde, y se quita. `revisar()` sólo informa CUÁNTAS sacó.
+        $resultado['frases_derivadas'] = [];
+        foreach (preg_split('/(?<=[.!?])\s+|\R/u', (string) $resultado['body'], -1, PREG_SPLIT_NO_EMPTY) as $oracion) {
+            if (mb_strpos((string) $revision['body'], trim($oracion)) === false) {
+                $resultado['frases_derivadas'][] = trim($oracion);
+            }
+        }
 
         $resultado['body'] = $revision['body'];
 
@@ -1954,10 +1971,12 @@ RULE;
      * @param \Illuminate\Support\Collection<int, WhatsappChatMessage> $history Historial del turno.
      * @param bool $modelo_marco_envio true si el texto del modelo traía `[CONSULTA:cotizar envío…]` (aunque un
      *                                 `[PEDIDO:…]` haya ganado el seguimiento).
+     * @param bool $se_hablo_de_envio Sólo para el camino (ii) (el filtro derivó): false si ni las frases derivadas ni el cliente hablaron
+     *                                de envío (una frase de total no es una pregunta por el envío). Por defecto true: comportamiento de siempre.
      *
      * @return array{body: string, bar_code: string, follow_up: string, follow_up_note: string}
      */
-    private function agregar_regla_de_envio(array $resultado, WhatsappBotConfig $config, $history, bool $modelo_marco_envio = false, $chat = null): array
+    private function agregar_regla_de_envio(array $resultado, WhatsappBotConfig $config, $history, bool $modelo_marco_envio = false, $chat = null, bool $se_hablo_de_envio = true): array
     {
         $regla = $this->shipping_rule_text($config);
 
@@ -1968,7 +1987,7 @@ RULE;
         // (i) y (ii): el modelo marcó la consulta de cotizar envío, o el filtro derivó (deja «cotizar envío y total» en
         // la nota, sea cual sea el seguimiento: consulta, o pedido con la nota sumada).
         $consulta_de_envio = $modelo_marco_envio
-            || (bool) preg_match('/cotizar\s+env[ií]o/iu', (string) $resultado['follow_up_note']);
+            || ($se_hablo_de_envio && (bool) preg_match('/cotizar\s+env[ií]o/iu', (string) $resultado['follow_up_note']));
 
         if (! $consulta_de_envio) {
             return $resultado;
@@ -1997,18 +2016,44 @@ RULE;
      * @param int $owner_id Dueño del catálogo.
      * @param \App\Models\User|null $owner_user Dueño del bot (para saber qué artículos se venden por caja).
      * @param string $context_text Bloque de promos del turno, mensajes del cliente y texto del modelo: de ahí se detecta si el pedido menciona una promo o combo.
+     * @param \Illuminate\Support\Collection<int, WhatsappChatMessage>|null $history Historial del turno: de ahí salen el detalle anterior y lo que pidió el cliente (soporte-t190-m64). Sin historial no hay fusión.
+     * @param int $chat_id Chat del turno (sólo para el log).
      *
      * @return array El mismo resultado con el bloque agregado.
      */
-    private function agregar_total_del_pedido(array $resultado, array $marca, int $owner_id, $owner_user = null, string $context_text = ''): array
+    private function agregar_total_del_pedido(array $resultado, array $marca, int $owner_id, $owner_user = null, string $context_text = '', $history = null, int $chat_id = 0): array
     {
+        // Renglones y pendientes tal cual los marcó el modelo; si la fusión falla, el bloque sale así pero marcado incompleto.
+        $renglones = $marca['renglones'];
+        $pendientes = isset($marca['pendientes']) ? (array) $marca['pendientes'] : [];
+        $sin_declarar = [];
+        $fallo_la_fusion = false;
+
+        // soporte-t190-m64: el detalle anterior es el estado del pedido. Se fusiona con la marca y se cruza con lo que pidió el cliente
+        // (lógica en WhatsappOrderRetentionHelper). Nunca puede dejar la respuesta vacía: ante cualquier falla, bloque incompleto.
+        if ($history !== null) {
+            try {
+                $conciliado      = WhatsappOrderRetentionHelper::reconcile($renglones, $pendientes, $history, $owner_id, $chat_id);
+                $renglones       = $conciliado['lines'];
+                $pendientes      = $conciliado['pending'];
+                $sin_declarar    = $conciliado['undeclared'];
+            } catch (\Throwable $exception) {
+                $fallo_la_fusion = true;
+                Log::channel('daily')->error('WhatsappBotAiService: falló la fusión del pedido con el detalle anterior.', [
+                    'chat_id' => $chat_id,
+                    'error'   => $exception->getMessage(),
+                ]);
+            }
+        }
+
         // Artículos por caja (su renglón lo dice) y promos o combos (no tienen Ref: el subtotal quedaría sin ellas).
         $boxes     = $this->box_presentations_for_catalog(array_map(function ($line) {
             return ['id' => $line['id']];
-        }, $marca['renglones']), $owner_user);
+        }, $renglones), $owner_user);
         $has_promo = (bool) preg_match('/\bpromo(?:s|ci[oó]n|ciones)?\b|\bcombos?\b|\bmix(?:es)?\b|^- (?:Promo|Combo):/imu', $context_text);
 
-        $pedido = WhatsappOrderTotalHelper::build_block($marca['renglones'], $owner_id, (int) $marca['ilegibles'], $boxes, $has_promo);
+        // Con la fusión caída el subtotal no es confiable: se fuerza incompleto (sin subtotal) por el mismo camino que una promo.
+        $pedido = WhatsappOrderTotalHelper::build_block($renglones, $owner_id, (int) $marca['ilegibles'], $boxes, $has_promo || $fallo_la_fusion, $pendientes);
 
         $resultado['body'] = trim($resultado['body']) === '' ? $pedido['block'] : rtrim($resultado['body']) . "\n\n" . $pedido['block'];
 
@@ -2020,6 +2065,11 @@ RULE;
 
         if ($pedido['incompleto']) {
             list($resultado['follow_up'], $resultado['follow_up_note']) = WhatsappOrderTotalHelper::follow_up_for_incomplete($resultado['follow_up'], $resultado['follow_up_note'], self::FOLLOW_UP_NOTE_LIMIT);
+        }
+
+        // Un renglón que el cliente pidió y el modelo no declaró lo tiene que mirar una persona; uno declarado (variante a elegir) no: el agente ya está preguntando.
+        if (! empty($sin_declarar)) {
+            list($resultado['follow_up'], $resultado['follow_up_note']) = WhatsappOrderTotalHelper::follow_up_with_note($resultado['follow_up'], $resultado['follow_up_note'], self::FOLLOW_UP_NOTE_LIMIT, WhatsappOrderTotalHelper::PENDING_FOLLOW_UP_NOTE);
         }
 
         return $resultado;

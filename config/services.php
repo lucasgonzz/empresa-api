@@ -799,4 +799,31 @@ return [
         'url' => env('CENTRO_RECURSOS_URL') ?: 'https://recursos.comerciocity.com',
     ],
 
+    /**
+     * Conexión de la cuenta de Meta del comercio (Facebook, Instagram y anuncios), misión
+     * meta-conexion-clientes (10/12/2026).
+     *
+     * 🔴 Esta empresa NO conoce el app_id, el config_id ni el secret de la app de Meta: el diálogo lo arma
+     * y el code lo canjea el admin (api-admin), que entrega el token con un ticket de un solo uso. Acá sólo
+     * viven el interruptor, a dónde mandar al dueño, la versión de Graph y el timeout.
+     *
+     * - `disponible` (META_CONEXION_DISPONIBLE): APAGADO por defecto hasta que Meta apruebe la app (en modo
+     *   desarrollo sólo conectan los que tienen un rol en la app). Apagado: la solapa dice "Disponible muy
+     *   pronto", el connect responde 409 y el agente no ofrece las herramientas.
+     * - `relay_url` (META_OAUTH_RELAY_URL): base de los pasos del admin (`<relay>/conectar?state=...`).
+     * - `admin_url` (META_ADMIN_URL): origen del admin al que sale el canje del ticket (`/api/inbound/meta/canje`).
+     * - `graph_version` (META_GRAPH_VERSION): versión fija de Graph (cambiarla es sólo .env).
+     * - `timeout` : segundos de espera de cada pedido a Graph.
+     */
+    'meta' => [
+        'disponible'    => filter_var(env('META_CONEXION_DISPONIBLE', false), FILTER_VALIDATE_BOOLEAN),
+        'relay_url'     => env('META_OAUTH_RELAY_URL') ?: 'https://api-admin.comerciocity.com/api/meta',
+        'admin_url'     => env('META_ADMIN_URL') ?: 'https://api-admin.comerciocity.com',
+        'graph_version' => env('META_GRAPH_VERSION') ?: 'v24.0',
+        'timeout'       => 20,
+        // Espera a que Instagram procese la imagen del contenedor antes de publicarlo: consultas y pausa entre ellas.
+        'contenedor_intentos'  => 5,
+        'contenedor_espera_ms' => 2000,
+    ],
+
 ];
