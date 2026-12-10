@@ -87,6 +87,8 @@ class Sale extends Model
         // Bitácora detallada de auditoría enviada desde el módulo vender.
         'log' => 'array',
         'ajustes_consolidados_en_renglones' => 'boolean',
+        // Venta creada por una subida desde el equipo (modo offline): la usa el distintivo "Offline" del listado.
+        'guardada_offline' => 'boolean',
     ];
 
     public function attributesToArray()
