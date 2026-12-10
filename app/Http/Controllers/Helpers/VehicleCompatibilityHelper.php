@@ -11,6 +11,7 @@ use App\Models\User;
 use App\Models\VehicleBrand;
 use App\Models\VehicleCompatibilityImport;
 use App\Models\VehicleModel;
+use App\Models\VehicleVersion;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
@@ -68,14 +69,19 @@ class VehicleCompatibilityHelper
                 $join->on('m.id', '=', 'c.vehicle_model_id')->on('m.user_id', '=', 'c.user_id');
             })->join('vehicle_brands as b', function ($join) {
                 $join->on('b.id', '=', 'm.vehicle_brand_id')->on('b.user_id', '=', 'm.user_id');
+            })->leftJoin('vehicle_versions as v', function ($join) {
+                // El 0 (todas las versiones) nunca coincide con un id de versión: queda `version` en null.
+                $join->on('v.id', '=', 'c.vehicle_version_id')->on('v.user_id', '=', 'c.user_id');
             })->where('c.user_id', $owner_id)->where('c.article_id', $article_id)
             ->orderBy('c.id')
-            ->get(['b.name as brand', 'm.name as model', 'c.vehicle_model_id', 'c.year_from', 'c.year_to', 'c.observation'])
-            ->toArray();
+            ->get([
+                'b.name as brand', 'm.name as model', 'v.name as version', 'c.vehicle_model_id', 'c.vehicle_version_id',
+                'c.year_from', 'c.year_to', 'c.observation',
+            ])->toArray();
 
         $revision = self::revision($rows);
         foreach ($rows as &$row) {
-            unset($row['vehicle_model_id']);
+            unset($row['vehicle_model_id'], $row['vehicle_version_id']);
         }
         unset($row);
 
@@ -92,9 +98,15 @@ class VehicleCompatibilityHelper
     {
         $content = [];
         foreach ($rows as $row) {
-            $content[] = [
+            $item = [
                 (int) $row['vehicle_model_id'], (int) $row['year_from'], (int) $row['year_to'], $row['observation'],
             ];
+            // La versión suma al final sólo si es concreta: las revisiones de artículos sin versiones no cambian
+            // (una ficha abierta antes del deploy no da 409 al guardar).
+            if ((int) ($row['vehicle_version_id'] ?? 0) !== 0) {
+                $item[] = (int) $row['vehicle_version_id'];
+            }
+            $content[] = $item;
         }
         sort($content, SORT_REGULAR);
 
@@ -110,7 +122,7 @@ class VehicleCompatibilityHelper
     {
         $rows = ArticleVehicleCompatibility::where('user_id', $article->user_id)
             ->where('article_id', $article->id)->lockForUpdate()
-            ->get(['vehicle_model_id', 'year_from', 'year_to', 'observation'])->toArray();
+            ->get(['vehicle_model_id', 'vehicle_version_id', 'year_from', 'year_to', 'observation'])->toArray();
 
         return self::revision($rows);
     }
@@ -169,6 +181,7 @@ class VehicleCompatibilityHelper
             // Las filas equivalentes comparten clave. Un orden fijo reduce bloqueos cruzados entre fichas.
             $key = implode("\0", [
                 self::normalize_name($clean['brand']), self::normalize_name($clean['model']),
+                $clean['version'] === null ? '' : self::normalize_name($clean['version']),
                 $clean['year_from'], $clean['year_to'],
             ]);
             $rows[$key] = $clean;
@@ -185,21 +198,31 @@ class VehicleCompatibilityHelper
      */
     public static function validated_row(array $row): array
     {
-        foreach (['brand', 'model'] as $key) {
+        // Un Excel entrega «1.4» como número: se trata como texto.
+        if (isset($row['version']) && (is_int($row['version']) || is_float($row['version']))) {
+            $row['version'] = (string) $row['version'];
+        }
+        foreach (['brand', 'model', 'version'] as $key) {
             if (isset($row[$key]) && is_string($row[$key])) {
                 $row[$key] = self::clean_name($row[$key]);
             }
+        }
+        // La versión es opcional: vacía o sólo espacios significa «todas las versiones».
+        if (!isset($row['version']) || $row['version'] === '') {
+            $row['version'] = null;
         }
         $latest_year = now()->year + 1;
         $validator = Validator::make($row, [
             'brand' => 'required|string|max:80',
             'model' => 'required|string|max:80',
+            'version' => 'nullable|string|max:80',
             'year_from' => "required|integer|min:1886|max:{$latest_year}",
             'year_to' => "required|integer|min:1886|max:{$latest_year}|gte:year_from",
             'observation' => 'nullable|string|max:255',
         ], [
             'brand.*' => 'Ingresá una marca de hasta 80 caracteres.',
             'model.*' => 'Ingresá un modelo de hasta 80 caracteres.',
+            'version.*' => 'Ingresá una versión de hasta 80 caracteres.',
             'year_from.*' => "Ingresá un año desde válido entre 1886 y {$latest_year}.",
             'year_to.gte' => 'El año hasta debe ser igual o posterior al año desde.',
             'year_to.*' => "Ingresá un año hasta válido entre 1886 y {$latest_year}.",
@@ -216,10 +239,14 @@ class VehicleCompatibilityHelper
                 throw new InvalidArgumentException("Ingresá un nombre de {$label} válido.");
             }
         }
+        if ($row['version'] !== null && (self::normalize_name($row['version']) === '' || strlen(self::normalize_name($row['version'])) > 80)) {
+            throw new InvalidArgumentException('Ingresá una versión válida.');
+        }
         $observation = trim($row['observation'] ?? '');
         return [
             'brand' => $row['brand'],
             'model' => $row['model'],
+            'version' => $row['version'],
             'year_from' => (int) $row['year_from'],
             'year_to' => (int) $row['year_to'],
             'observation' => $observation === '' ? null : $observation,
@@ -270,10 +297,21 @@ class VehicleCompatibilityHelper
         ];
         $model_id = self::catalog_id(new VehicleModel(), $model_key, $row['model']);
 
+        // Sin versión el valor es 0 («todas»): la base garantiza la unicidad (un NULL no la garantizaría).
+        $version_id = 0;
+        if (($row['version'] ?? null) !== null) {
+            $version_id = self::catalog_id(new VehicleVersion(), [
+                'user_id' => $owner_id,
+                'vehicle_model_id' => $model_id,
+                'normalized_name' => self::normalize_name($row['version']),
+            ], $row['version']);
+        }
+
         ArticleVehicleCompatibility::updateOrCreate([
             'user_id' => $owner_id,
             'article_id' => $article->id,
             'vehicle_model_id' => $model_id,
+            'vehicle_version_id' => $version_id,
             'year_from' => $row['year_from'],
             'year_to' => $row['year_to'],
         ], ['observation' => $row['observation']]);
@@ -281,7 +319,7 @@ class VehicleCompatibilityHelper
 
     /**
      * Obtiene el ID del nombre canónico de forma atómica con importaciones concurrentes.
-     * @param VehicleBrand|VehicleModel $model
+     * @param VehicleBrand|VehicleModel|VehicleVersion $model
      * @param array $key
      * @param string $name
      * @return int

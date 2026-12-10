@@ -438,6 +438,16 @@ class UserController extends Controller
         }
 
         /**
+         * Autopartes: herencia de vehículos por equivalencias. Es del dueño y sólo la cambia el dueño (mismo criterio
+         * que la opción anterior: un empleado postea el modelo entero con la columna propia sin tocar). Además el
+         * perfil que se guarda (`$id`) tiene que ser el del propio dueño autenticado.
+         */
+        if ($owner_user && is_null($model->owner_id) && (int) $id === (int) $model->id && $request->has('equivalences_share_vehicles')) {
+            $owner_user->equivalences_share_vehicles = $request->boolean('equivalences_share_vehicles');
+            $owner_user->save();
+        }
+
+        /**
          * Preferencia del comercio sobre por qué fecha se fechan las ventas en el listado y en los
          * reportes (`Sale::scopeEnRangoDeFechas`).
          *
