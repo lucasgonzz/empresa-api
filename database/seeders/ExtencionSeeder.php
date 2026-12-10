@@ -342,7 +342,7 @@ class ExtencionSeeder extends Seeder
             ],
             [
                 // 61
-                'name' => 'autopartes',
+                'name' => 'Autopartes: campos técnicos',
                 'slug' => 'autopartes',
             ],
             [

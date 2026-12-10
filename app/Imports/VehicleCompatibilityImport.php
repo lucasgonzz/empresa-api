@@ -20,6 +20,8 @@ class VehicleCompatibilityImport
         'codigo_proveedor' => 'provider_code',
         'marca' => 'brand',
         'modelo' => 'model',
+        'version' => 'version',
+        'motor' => 'version',
         'anio_desde' => 'year_from',
         'ano_desde' => 'year_from',
         'anio_hasta' => 'year_to',
@@ -100,7 +102,7 @@ class VehicleCompatibilityImport
      * @param array $cells
      * @return array
      */
-    private function columns(array $cells): array
+    protected function columns(array $cells): array
     {
         $columns = [];
         foreach ($cells as $position => $cell) {
@@ -110,23 +112,39 @@ class VehicleCompatibilityImport
             }
             $name = Str::slug($value, '_');
             $name = $name === 'codigo_de_proveedor' ? 'codigo_proveedor' : $name;
-            if (!isset(self::HEADINGS[$name])) {
+            if (!isset(static::HEADINGS[$name])) {
                 continue;
             }
-            $key = self::HEADINGS[$name];
+            $key = static::HEADINGS[$name];
             if (in_array($key, $columns, true)) {
                 throw new InvalidArgumentException("El encabezado {$name} aparece más de una vez.");
             }
             $columns[$position] = $key;
         }
 
-        if (array_diff(['brand', 'model', 'year_from', 'year_to'], $columns)
+        if (array_diff($this->required_columns(), $columns)
             || !array_intersect(['internal_code', 'provider_code'], $columns)) {
-            throw new InvalidArgumentException(
-                'La primera fila debe incluir marca, modelo, año desde, año hasta y al menos un encabezado de código.'
-            );
+            throw new InvalidArgumentException($this->missing_columns_message());
         }
         return $columns;
+    }
+
+    /**
+     * Claves que la primera fila tiene que traer (además de un encabezado de código).
+     * @return array
+     */
+    protected function required_columns(): array
+    {
+        return ['brand', 'model', 'year_from', 'year_to'];
+    }
+
+    /**
+     * Mensaje cuando faltan encabezados obligatorios.
+     * @return string
+     */
+    protected function missing_columns_message(): string
+    {
+        return 'La primera fila debe incluir marca, modelo, año desde, año hasta y al menos un encabezado de código.';
     }
 
     /**

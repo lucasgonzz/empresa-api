@@ -75,13 +75,15 @@ class CatalogoDeTablasDelResetHelper
         'article_price_ranges', 'article_price_type', 'article_price_type_monedas', 'article_prices', 'article_prices_list',
         'article_promocion_vinoteca', 'article_properties', 'article_property_article_property_value', 'article_property_value_article_variant',
         'article_provider', 'article_provider_order', 'article_purchases', 'article_recipe', 'article_recipe_route',
+        // Autopartes: códigos de referencia (equivalencias) de los artículos.
+        'article_reference_codes',
         'article_sale', 'article_sale_modification_antes_de_actualizar', 'article_sale_modification_despues_de_actualizar',
         'article_sale_tax', 'article_size', 'article_surchage_blancos', 'article_surchages', 'article_tag',
         'article_tienda_nube_order', 'article_variants', 'article_vehicle_compatibilities', 'articles', 'articles_pre_imports', 'audit_logs',
         'background_processes', 'bodegas', 'brands', 'budget_combo', 'budget_discount', 'budget_observations',
         'budget_order_production_status', 'budget_product_article_stocks', 'budget_product_deliveries',
         'budget_products', 'budget_promocion_vinoteca', 'budget_service', 'budget_surchage', 'budgets',
-        'buyer_addresses', 'buyer_messages', 'buyer_tracking_daily', 'buyer_tracking_events', 'buyers',
+        'buyer_addresses', 'buyer_messages', 'buyer_tracking_daily', 'buyer_tracking_events', 'buyer_vehicles', 'buyers',
         'caja_caja_resumen', 'calls', 'cart_combo', 'cart_cupon', 'cart_promocion_vinoteca', 'carts',
         'categories', 'category_inventory_linkage', 'category_price_type', 'category_price_type_ranges',
         'category_proposal_items', 'category_proposal_nodes', 'category_proposal_runs', 'category_proposals',
@@ -134,7 +136,7 @@ class CatalogoDeTablasDelResetHelper
         // quedaría con ids colgados, así que se vacía. Lo único que apunta a ella es el asistente de IA (lectura).
         // La columna demanda_no_satisfecha_* de purchase_suggestion_articles no necesita ajuste: la tabla ya se vacía.
         'unmet_demands',
-        'vehicle_models', 'vehicle_brands',
+        'vehicle_versions', 'vehicle_models', 'vehicle_brands',
         'views',
         'whatsapp_chat_messages', 'whatsapp_chats',
     ];

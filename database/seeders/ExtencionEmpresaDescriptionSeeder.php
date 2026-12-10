@@ -524,7 +524,7 @@ class ExtencionEmpresaDescriptionSeeder extends Seeder
                 'slug'        => 'autopartes',
                 'modulo'      => 'Articulos y listado',
                 'en_desuso'   => false,
-                'description' => 'Encendida, el articulo pasa a tener el grupo de campos \'Autopartes\' en su formulario (espesor, modelo, pastilla, diametro, litros, contenido, cm3, calipers y juego), esas mismas 9 columnas se agregan a la plantilla del modal de importacion, se insertan en el Excel de exportacion justo despues de \'U individuales\' y el importador las lee y las graba en el articulo. Apagada, el grupo no se renderiza, el Excel exportado no lleva esas columnas y el importador ni siquiera mira esas celdas (el bloque data_autopartes no se arma). Se ve en el listado de articulos: modal de edicion, modal de importacion y exportacion a Excel.',
+                'description' => 'Encendida, el articulo pasa a tener el grupo de campos \'Campos tecnicos de autopartes\' en su formulario (espesor, modelo, pastilla, diametro, litros, contenido, cm3, calipers y juego), esas mismas 9 columnas se agregan a la plantilla del modal de importacion, se insertan en el Excel de exportacion justo despues de \'U individuales\' y el importador las lee y las graba en el articulo. Apagada, el grupo no se renderiza, el Excel exportado no lleva esas columnas y el importador ni siquiera mira esas celdas (el bloque data_autopartes no se arma). Se ve en el listado de articulos: modal de edicion, modal de importacion y exportacion a Excel.',
             ],
             [
                 'slug'        => 'vinoteca',
