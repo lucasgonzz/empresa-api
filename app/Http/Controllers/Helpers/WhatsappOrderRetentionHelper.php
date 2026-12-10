@@ -71,10 +71,16 @@ class WhatsappOrderRetentionHelper
      * Frases de quitar sin verbo de quitar (ronda 8): «no hace falta», «no me hace falta», «dejalo afuera», «no lo pongas», «no me mandes».
      * Mismo formato que REMOVE_PATTERN (sin tildes, tokens unidos por espacio).
      */
-    const REMOVE_PHRASE_PATTERN = '/\bno hacen? falta\b|\bno (?:me|te|nos|le|les) hacen? falta\b|\bdeja\w* (?:afuera|fuera)\b|\bno (?:lo |la |los |las )?pong(?:as|ues)\b|\bno (?:me |nos )?mandes\b/u';
+    const REMOVE_PHRASE_PATTERN = '/\b(?:' . self::NEGATORS . ') (?:(?:me|te|nos|le|les) )?hacen? falta\b|\bdeja\w* (?:afuera|fuera)\b|\bno (?:lo |la |los |las )?pong(?:as|ues)\b|\bno (?:me |nos )?mandes\b/u';
 
-    /** «falt…» negado («no hace falta», «no me falta», «ni falta»): no es un recordatorio de que se olvidó algo. */
-    const NEGATED_MISSING_PATTERN = '/\b(?:no|ni)\b(?: \w+){0,2}? falt\w*/u';
+    /**
+     * Negadores que dan vuelta un «hace falta» / «falt…» (ronda 9): «no», «ni», «tampoco», «nunca», «nada» («ya no» queda cubierto por «no»).
+     * Única fuente de la lista: la usan REMOVE_PHRASE_PATTERN y NEGATED_MISSING_PATTERN.
+     */
+    const NEGATORS = 'no|ni|tampoco|nunca|nada';
+
+    /** «falt…» negado («no hace falta», «tampoco me falta», «ni falta»): no es un recordatorio de que se olvidó algo. */
+    const NEGATED_MISSING_PATTERN = '/\b(?:' . self::NEGATORS . ')\b(?: \w+){0,2}? falt\w*/u';
 
     /**
      * Señales DÉBILES de quitar (ronda 5): «sin gin», «mejor sin gin», «el gin no», «el gin no va», «ni el fernet». Valen para decidir si el
