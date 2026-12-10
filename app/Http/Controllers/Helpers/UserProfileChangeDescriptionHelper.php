@@ -38,6 +38,7 @@ class UserProfileChangeDescriptionHelper
         'vender_exigir_eleccion_medio_pago',
         'recargos_en_precios_personalizados',
         'sale_ticket_show_payment_discount',
+        'provider_order_total_from_afip_tickets_default',
         'equivalences_share_vehicles',
         'cuenta_corriente_como_medio_de_pago',
         'custom_price_payment_discount_article_id',
@@ -110,6 +111,7 @@ class UserProfileChangeDescriptionHelper
         'vender_exigir_eleccion_medio_pago' => 'Elegir el medio de pago en cada venta',
         'recargos_en_precios_personalizados' => 'Aplicar recargos y descuentos de la venta también a los precios personalizados',
         'sale_ticket_show_payment_discount' => 'Mostrar en el ticket el descuento por medio de pago',
+        'provider_order_total_from_afip_tickets_default' => 'Compras nuevas con "Total de las facturas" activado',
         'equivalences_share_vehicles' => 'Las equivalencias comparten los vehículos compatibles',
         'cuenta_corriente_como_medio_de_pago' => 'Elegir la cuenta corriente como un medio de pago',
         'custom_price_payment_discount_article_id' => 'Artículo cuyo precio personalizado recibe el descuento del medio de pago',
@@ -363,6 +365,7 @@ class UserProfileChangeDescriptionHelper
             'siempre_omitir_en_cuenta_corriente',
             'recargos_en_precios_personalizados',
             'sale_ticket_show_payment_discount',
+            'provider_order_total_from_afip_tickets_default',
             'equivalences_share_vehicles',
             'cuenta_corriente_como_medio_de_pago',
             // Tarea 4: siguen siendo boolish (por si se muestran sueltas en otro contexto), y se
