@@ -57,4 +57,35 @@ class PuntoFiscalDelMedioDePagoHelper
 
         return ['valido' => true, 'valor' => $punto_id, 'motivo' => null];
     }
+
+    /**
+     * Normaliza el valor recibido al EDITAR un medio de pago que ya tiene un punto guardado.
+     *
+     * Si el valor enviado es igual (comparación laxa: mismo entero, o ambos vacíos) al que el medio
+     * ya tiene guardado, no es un cambio: se conserva la columna tal cual SIN validar. Esto evita
+     * el 422 cuando el punto guardado fue borrado (AfipInformationController@destroy no limpia la
+     * columna) y el formulario del SPA reenvía el id viejo. Si el valor cambia, se valida con
+     * normalizar() (un id inexistente o ajeno sigue dando inválido; null/0/'' limpian).
+     *
+     * @param  mixed     $valor     Valor crudo del request.
+     * @param  int|null  $guardado  Valor que el medio tiene hoy en la columna.
+     * @param  int       $owner_id  Id del dueño del negocio.
+     * @return array  ['valido' => bool, 'valor' => int|null, 'motivo' => string|null]
+     */
+    public static function normalizar_al_editar($valor, $guardado, $owner_id)
+    {
+        // Valor enviado y guardado llevados a entero (vacío = 0) para comparar sin importar el tipo.
+        $enviado_comparable  = is_numeric($valor) ? (int) $valor : 0;
+        $guardado_comparable = is_numeric($guardado) ? (int) $guardado : 0;
+
+        // Sólo se conserva sin validar si lo enviado es numérico o vacío (no texto basura) y coincide.
+        $es_vacio_o_numerico = is_null($valor) || $valor === '' || is_numeric($valor);
+
+        if ($es_vacio_o_numerico && $enviado_comparable === $guardado_comparable && (!is_numeric($valor) || (float) $valor == (int) $valor)) {
+            // Sin cambio: la columna queda como está (null si no había nada).
+            return ['valido' => true, 'valor' => $guardado_comparable > 0 ? $guardado_comparable : null, 'motivo' => null];
+        }
+
+        return self::normalizar($valor, $owner_id);
+    }
 }

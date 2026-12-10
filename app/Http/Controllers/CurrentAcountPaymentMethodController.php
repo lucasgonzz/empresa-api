@@ -57,8 +57,9 @@ class CurrentAcountPaymentMethodController extends Controller
         $model = CurrentAcountPaymentMethod::find($id);
 
         if ($request->has('afip_information_id')) {
-            // Resultado de validar el punto de venta elegido (antes de asignar cualquier campo).
-            $punto = PuntoFiscalDelMedioDePagoHelper::normalizar($request->afip_information_id, $this->userId());
+            // Resultado de validar el punto de venta elegido (antes de asignar cualquier campo). Si no
+            // cambia respecto del guardado (aunque ese punto ya esté borrado) no se valida.
+            $punto = PuntoFiscalDelMedioDePagoHelper::normalizar_al_editar($request->afip_information_id, $model->afip_information_id, $this->userId());
             if (!$punto['valido']) {
                 return response()->json(['message' => $punto['motivo']], 422);
             }
