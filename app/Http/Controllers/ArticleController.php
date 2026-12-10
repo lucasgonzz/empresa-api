@@ -8,6 +8,7 @@ use App\Http\Controllers\CommonLaravel\Helpers\GeneralHelper;
 use App\Http\Controllers\CommonLaravel\Helpers\ImportHelper;
 use App\Http\Controllers\CommonLaravel\ImageController;
 use App\Http\Controllers\CommonLaravel\SearchController;
+use App\Http\Controllers\Helpers\ArticleChannelDescriptionHelper;
 use App\Http\Controllers\Helpers\ArticleHelper;
 use App\Http\Controllers\Helpers\PruebaHitosHelper;
 use App\Http\Controllers\Helpers\ArticleImportHelper;
@@ -120,8 +121,14 @@ class ArticleController extends Controller
                             ->withAll()
                             ->paginate($per_page);
 
-        // `models` queda idéntico; `sincronizado_hasta` es una clave nueva que la SPA vieja ignora.
-        return response()->json(['models' => $models, 'sincronizado_hasta' => $sincronizado_hasta], 200);
+        // `models` queda idéntico; `sincronizado_hasta` y `description_channels_available` son claves nuevas que la
+        // SPA vieja ignora. La segunda le avisa a la SPA nueva que el servidor ya maneja las descripciones por
+        // canal, también cuando la página viene sin filas (alta con base vacía).
+        return response()->json([
+            'models'                         => $models,
+            'sincronizado_hasta'             => $sincronizado_hasta,
+            'description_channels_available' => true,
+        ], 200);
     }
 
     /**
@@ -410,7 +417,10 @@ class ArticleController extends Controller
         $model->pastilla                        = $request->pastilla;
         $model->diametro                        = $request->diametro;
         $model->litros                          = $request->litros;
-        $model->descripcion                     = $request->descripcion;
+        // Descripciones por canal (Categoría, Tienda online, Mercado Libre) y texto plano de búsqueda
+        // (`descripcion`, `meli_descripcion`): sólo se tocan las claves que vienen en el request, una clave
+        // omitida no limpia el valor guardado (misión descripcion-articulo-por-canal).
+        ArticleChannelDescriptionHelper::apply_request($model, $request);
         $model->contenido                       = $request->contenido;
         $model->cm3                             = $request->cm3;
         $model->calipers                        = $request->calipers;
@@ -450,9 +460,8 @@ class ArticleController extends Controller
         $model->meli_listing_type_id                = $request->meli_listing_type_id;
         $model->meli_buying_mode_id                 = $request->meli_buying_mode_id;
         $model->meli_item_condition_id              = $request->meli_item_condition_id;
-        $model->meli_descripcion                    = $request->meli_descripcion;
 
-        $model->plu                                 = $request->plu;
+        $model->plu                                = $request->plu;
         $model->es_insumo                           = $request->es_insumo;
 
         $model->user_id                           = $this->userId();
@@ -664,7 +673,6 @@ class ArticleController extends Controller
         $model->meli_listing_type_id                = $request->meli_listing_type_id;
         $model->meli_buying_mode_id                 = $request->meli_buying_mode_id;
         $model->meli_item_condition_id              = $request->meli_item_condition_id;
-        $model->meli_descripcion                    = $request->meli_descripcion;
 
 
 
@@ -676,7 +684,10 @@ class ArticleController extends Controller
         $model->pastilla                        = $request->pastilla;
         $model->diametro                        = $request->diametro;
         $model->litros                          = $request->litros;
-        $model->descripcion                     = $request->descripcion;
+        // Descripciones por canal (Categoría, Tienda online, Mercado Libre) y texto plano de búsqueda
+        // (`descripcion`, `meli_descripcion`): sólo se tocan las claves que vienen en el request, una clave
+        // omitida no limpia el valor guardado (misión descripcion-articulo-por-canal).
+        ArticleChannelDescriptionHelper::apply_request($model, $request);
         $model->contenido                       = $request->contenido;
         $model->cm3                             = $request->cm3;
         $model->calipers                        = $request->calipers;
