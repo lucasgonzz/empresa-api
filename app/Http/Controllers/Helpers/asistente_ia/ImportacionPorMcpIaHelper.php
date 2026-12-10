@@ -793,8 +793,19 @@ class ImportacionPorMcpIaHelper
                 continue;
             }
 
-            // (5) Todo lo demás: el flag no las toca y no hay cero que prometer.
-            $advertencias[] = 'En «' . $clave . '» una celda vacía no borra el dato. '
+            // (5a) Precio y margen: el flag las toca pero conservan el dato (la Misión 44 descarta el cero).
+            if (in_array($clave, self::CLAVES_SIN_EFECTO, true)) {
+
+                $advertencias[] = 'En «' . $clave . '» una celda vacía no borra el dato. '
+                    . 'La columna «' . $clave . '» no se vacía; las que sí se vacían (las numéricas pasan a 0) son: ' . implode(', ', self::etiquetas_de_vaciables($vaciables)) . '.';
+
+                continue;
+            }
+
+            // (5b) Todo lo demás (implícito): el flag no las toca. El importador trata la celda vacía igual que sin la opción; en iva,
+            // aplicar_iva, moneda y las columnas sí/no esa celda toma el valor por defecto (ProcessRow:4744 y :1341-1360), como en la pantalla.
+            $advertencias[] = 'En «' . $clave . '» la opción no cambia nada: el importador trata la celda vacía igual que sin la opción '
+                . '(en iva, aplicar_iva, moneda y las columnas sí/no, una celda vacía toma el valor por defecto, como en la pantalla). '
                 . 'La columna «' . $clave . '» no se vacía; las que sí se vacían (las numéricas pasan a 0) son: ' . implode(', ', self::etiquetas_de_vaciables($vaciables)) . '.';
         }
 
