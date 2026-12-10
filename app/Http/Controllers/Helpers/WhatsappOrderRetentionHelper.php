@@ -45,6 +45,9 @@ class WhatsappOrderRetentionHelper
     /** Palabras cortas (3 letras) que nunca nombran un producto aunque estén en su nombre («con», «los», «sin»). */
     const SHORT_STOP_WORDS = ['con', 'sin', 'los', 'las', 'del', 'por', 'para', 'una', 'uno', 'mas', 'muy'];
 
+    /** Palabras genéricas de nombre de artículo que no nombran un producto concreto. */
+    const RAW_GENERIC_WORDS = ['vino', 'vinos', 'tinto', 'blanco', 'rosado', 'litro', 'litros', 'cc'];
+
     /** Verbos de pedido (sin tildes): una palabra de esta lista marca el mensaje como un pedido de productos. */
     const ORDER_VERBS = [
         'quiero', 'queria', 'quisiera', 'mandame', 'anotame', 'agregame', 'agrega', 'suma', 'sumame', 'sumale', 'pasame', 'dame',
@@ -77,6 +80,9 @@ class WhatsappOrderRetentionHelper
 
     /** Sufijo del pendiente cuando no se sabe si el producto nuevo va además o en lugar del renglón anterior. */
     const DOUBT_PENDING_SUFFIX = '(confirmá si va además o en lugar del nuevo)';
+
+    /** Sufijo del pendiente cuando el cliente pidió quitar algo sin decir qué y se omitió este renglón: no se sabe si es el que quiso quitar. */
+    const REMOVAL_PENDING_SUFFIX = '(confirmá si sigue en el pedido)';
 
     /** Palabras que se sacan del principio de una pieza antes de mostrarla como pendiente («quiero una caja de Rutini» → «una caja de Rutini»). */
     const LEADING_WORDS = [
@@ -267,10 +273,35 @@ class WhatsappOrderRetentionHelper
         }
 
         // Segmentos que piden quitar o cambiar algo (sólo esos pueden justificar una omisión), ya tokenizados.
-        $order_messages = [];
+        $order_messages  = [];
+        // Segmentos que piden QUITAR: ahí cualquier palabra cruda del nombre del renglón cuenta como «lo nombró» (sin filtro de rareza).
+        $remove_messages = [];
         foreach ($signal_messages as $signals) {
             if ($signals['change']) {
                 $order_messages[] = $signals['tokens'];
+            }
+            if ($signals['remove']) {
+                $remove_messages[] = $signals['tokens'];
+            }
+        }
+
+        // Palabras crudas de todo lo que el pedido conoce (renglones anteriores, pendientes anteriores y renglones nuevos de la marca):
+        // un segmento de quitar que no toca ninguna de ellas («sacá eso») no se puede atribuir a un renglón.
+        $known_words = [];
+        foreach ($previous['lines'] as $previous_line) {
+            $known_words = array_merge($known_words, self::raw_name_tokens((string) $previous_line['name']));
+        }
+        foreach ($previous['pending'] as $previous_pending) {
+            $known_words = array_merge($known_words, self::raw_name_tokens((string) $previous_pending));
+        }
+        foreach ($new_names as $new_name) {
+            $known_words = array_merge($known_words, self::raw_name_tokens((string) $new_name));
+        }
+        $unattributed_removal = false;
+        foreach ($remove_messages as $remove_tokens) {
+            if (! self::covered_by_any($known_words, $remove_tokens)) {
+                $unattributed_removal = true;
+                break;
             }
         }
 
@@ -344,7 +375,24 @@ class WhatsappOrderRetentionHelper
                     break;
                 }
             }
+            // (b') Con señal de QUITAR en el mismo segmento, vale cualquier palabra cruda del nombre («gin» aunque haya cuatro gin).
+            if (! $ordered_by_customer) {
+                $raw_words = self::raw_name_tokens((string) $previous_line['name']);
+                foreach ($remove_messages as $message_tokens) {
+                    if (self::covered_by_any($raw_words, $message_tokens)) {
+                        $ordered_by_customer = true;
+                        break;
+                    }
+                }
+            }
             if ($ordered_by_customer) {
+                continue;
+            }
+
+            // Salvaguarda: el cliente pidió quitar algo que no se pudo atribuir a ningún renglón. No se re-agrega con un total
+            // completo: este renglón omitido va a pendientes para confirmar si sigue.
+            if ($unattributed_removal) {
+                $doubtful[] = self::doubt_pending_text((string) $previous_line['name'], self::REMOVAL_PENDING_SUFFIX);
                 continue;
             }
 
@@ -370,14 +418,15 @@ class WhatsappOrderRetentionHelper
      * la nicasia» no cuente también como «agregar».
      *
      * @param  string  $body  Mensaje del cliente.
-     * @return array{tokens: array<int,string>, change: bool, add: bool, quantity: bool}
+     * @return array{tokens: array<int,string>, change: bool, remove: bool, add: bool, quantity: bool}
      */
     protected static function message_signals(string $body): array
     {
         $tokens = BusquedaHibridaDeArticulosHelper::tokens($body);
         $joined = implode(' ', $tokens);
 
-        $change = (bool) preg_match(self::REMOVE_PATTERN, $joined) || (bool) preg_match(self::CHANGE_PATTERN, $joined);
+        $remove = (bool) preg_match(self::REMOVE_PATTERN, $joined);
+        $change = $remove || (bool) preg_match(self::CHANGE_PATTERN, $joined);
 
         // Sin las órdenes de quitar: lo que queda decide si hay un verbo de pedido o de agregar.
         $without_removal = trim(preg_replace('/\bno quiero\b|\bya no\b|\bmejor no\b/u', ' ', $joined));
@@ -393,7 +442,7 @@ class WhatsappOrderRetentionHelper
             }
         }
 
-        return ['tokens' => $tokens, 'change' => $change, 'add' => $add, 'quantity' => $quantity];
+        return ['tokens' => $tokens, 'change' => $change, 'remove' => $remove, 'add' => $add, 'quantity' => $quantity];
     }
 
     /**
@@ -487,6 +536,32 @@ class WhatsappOrderRetentionHelper
     }
 
     /**
+     * Tokens crudos del nombre de un artículo con los que un cliente lo puede nombrar: letras solamente, 3 o más, sin palabras
+     * genéricas (envase, unidad, pedido, «vino»), sin conectores cortos y sin medidas. Sin filtro de rareza: se usan sólo junto con
+     * una señal explícita de quitar en el mismo segmento.
+     *
+     * @param  string  $name  Nombre del artículo (o texto de un pendiente).
+     * @return array<int,string>
+     */
+    protected static function raw_name_tokens(string $name): array
+    {
+        $words = [];
+
+        foreach (BusquedaHibridaDeArticulosHelper::tokens($name) as $token) {
+            if (strlen($token) >= 3
+                && BusquedaHibridaDeArticulosHelper::es_de_letras($token)
+                && ! in_array($token, self::SHORT_STOP_WORDS, true)
+                && ! in_array($token, self::RAW_GENERIC_WORDS, true)
+                && ! in_array($token, WhatsappMultiItemSearchHelper::UNIT_WORDS, true)
+                && ! in_array($token, self::GENERIC_WORDS, true)) {
+                $words[] = $token;
+            }
+        }
+
+        return array_values(array_unique($words));
+    }
+
+    /**
      * Palabras con las que un cliente NOMBRA un renglón: las que lo identifican más los tokens crudos cortos de su nombre (3 letras:
      * «gin», «ron») que `palabras_de_producto` descarta por tener menos de 4. Se excluyen las genéricas (envase, unidad, pedido) y
      * las que no están en el catálogo con ese sentido (sin artículos con esa palabra no se agregan). Una palabra corta común a
@@ -532,11 +607,12 @@ class WhatsappOrderRetentionHelper
      * 60 caracteres: se recorta el nombre (por palabras) para que entre el aviso completo.
      *
      * @param  string  $name  Nombre del artículo del renglón viejo.
+     * @param  string  $suffix_text  Aviso que se pega al nombre (por defecto «va además o en lugar del nuevo»).
      * @return string
      */
-    protected static function doubt_pending_text(string $name): string
+    protected static function doubt_pending_text(string $name, string $suffix_text = self::DOUBT_PENDING_SUFFIX): string
     {
-        $suffix = ' ' . self::DOUBT_PENDING_SUFFIX;
+        $suffix = ' ' . $suffix_text;
         $room   = self::DOUBT_PENDING_MAX_LENGTH - mb_strlen($suffix);
         $name   = trim($name);
 
