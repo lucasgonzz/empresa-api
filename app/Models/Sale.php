@@ -134,8 +134,8 @@ class Sale extends Model
     }
 
     function scopeWithAll($query) {
-        $query->with('client.iva_condition', 'client.price_type', 'client.credit_accounts', 'client.location.provincia', 'buyer.comercio_city_client', 'articles.article_variants', 'articles.price_types', 'articles.addresses', 'impressions', 'discounts', 'surchages', 'afip_tickets.afip_errors', 'afip_tickets.afip_observations', 'nota_credito_afip_tickets', 'afip_tickets.nota_credito_afip.afip_errors', 'combos.articles', 'order.cupon', 'services', 'employee', 'budget.articles', 'budget.client', 'budget.discounts', 'budget.surchages', 'current_acount_payment_method', 'order_production.client', 'order_production.articles', 'afip_errors', 'afip_observations', 'current_acount', 'current_acount_payment_methods', 'price_type', 'sale_modifications', 'sale_delivery_info', 'sale_sender_info', 'seller_commissions', 'promocion_vinotecas.articles', 'afip_information.iva_condition', 'meli_order')
-        ->withCount('sale_modifications');
+        $query->with('client.iva_condition', 'client.price_type', 'client.credit_accounts', 'client.location.provincia', 'buyer.comercio_city_client', 'articles.article_variants', 'articles.price_types', 'articles.addresses', 'impressions', 'discounts', 'surchages', 'afip_tickets.afip_errors', 'afip_tickets.afip_observations', 'nota_credito_afip_tickets', 'afip_tickets.nota_credito_afip.afip_errors', 'combos.articles', 'order.cupon', 'services', 'employee', 'budget.articles', 'budget.client', 'budget.discounts', 'budget.surchages', 'current_acount_payment_method', 'order_production.client', 'order_production.articles', 'afip_errors', 'afip_observations', 'current_acount', 'current_acount_payment_methods', 'price_type', 'sale_modifications', 'sale_deletion_records', 'sale_delivery_info', 'sale_sender_info', 'seller_commissions', 'promocion_vinotecas.articles', 'afip_information.iva_condition', 'meli_order')
+        ->withCount(['sale_modifications', 'devoluciones']);
     }
 
     /**
@@ -152,6 +152,53 @@ class Sale extends Model
 
     function sale_modifications() {
         return $this->hasMany(SaleModification::class);
+    }
+
+    /**
+     * Devoluciones de la venta: las notas de crédito (`current_acounts.status = 'nota_credito'`) que tienen
+     * artículos devueltos. Una nota de monto libre (sin renglones) no es una devolución de mercadería.
+     *
+     * 🔴 La condición va como `whereRaw` con LITERALES, sin bindings: esta relación se cuenta con
+     * `withCount` en `scopeWithAll()`, y un binding dentro de un subselect del SELECT se corre de lugar en
+     * cualquier `->pluck()` / `->get([columnas])` / `->first([columnas])` posterior (Laravel cambia las
+     * columnas pero conserva los bindings de select). Con literales no hay binding que correr.
+     *
+     * El EXISTS usa `cc_sale_id_idx` (current_acounts.sale_id) y `aca_current_acount_idx`
+     * (article_current_acount.current_acount_id).
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\HasMany
+     */
+    public function devoluciones() {
+        return $this->hasMany(CurrentAcount::class)
+            ->whereRaw("current_acounts.status = 'nota_credito'")
+            ->whereRaw('EXISTS (SELECT 1 FROM article_current_acount WHERE article_current_acount.current_acount_id = current_acounts.id)');
+    }
+
+    /**
+     * Motivo elegido de la lista al eliminar la venta (aunque el motivo se haya borrado de la lista después).
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\BelongsTo
+     */
+    public function sale_deletion_reason() {
+        return $this->belongsTo(SaleDeletionReason::class)->withTrashed();
+    }
+
+    /**
+     * Usuario que eliminó la venta.
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\BelongsTo
+     */
+    public function deleted_by() {
+        return $this->belongsTo(User::class, 'deleted_by_user_id');
+    }
+
+    /**
+     * Historial de bajas (y restauraciones) de la venta, de la más vieja a la más nueva.
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\HasMany
+     */
+    public function sale_deletion_records() {
+        return $this->hasMany(SaleDeletionRecord::class)->orderBy('id');
     }
 
     /**

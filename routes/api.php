@@ -507,6 +507,8 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
     Route::post('sale/{sale_id}/send-client-mail', 'SaleController@send_client_mail');
     Route::post('sale/send-client-mail-bulk', 'SaleController@send_client_mail_bulk');
     Route::put('sale/{sale_id}/etiqueta-sender', 'SaleController@update_etiqueta_sender');
+    // Devoluciones de la venta (misión ventas-eliminadas-y-devoluciones): notas de crédito con artículos.
+    Route::get('sale/{sale_id}/devoluciones', 'DevolucionesDeVentaController@index');
     Route::resource('sale-sender-info', 'SaleSenderInfoController')->except(['create', 'edit']);
     Route::resource('sale', 'SaleController');
     Route::get('sale/from-date/{modulo}/{from_date?}/{until_date?}', 'SaleController@index');
@@ -840,6 +842,10 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
     // Posición Fiscal, Flujo de Caja) — Grupo 226 · Prompt 02. Un solo endpoint parametrizado por
     // `concepto` en vez de veinte endpoints específicos.
     Route::get('reportes/detalle', 'ReporteDetalleController@index');
+
+    // Ventas eliminadas (misión ventas-eliminadas-y-devoluciones): tarjeta, lista con motivo y venta abierta.
+    Route::get('reportes/ventas-eliminadas', 'VentasEliminadasController@index');
+    Route::get('reportes/ventas-eliminadas/{id}', 'VentasEliminadasController@show');
 
     // Article Purchase
     Route::post('article-purchase', 'ArticlePurchaseController@index');
@@ -1333,6 +1339,9 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
 
 
     Route::resource('sale-status', 'SaleStatusController');
+
+    // Motivos de eliminación de ventas (misión ventas-eliminadas-y-devoluciones): ABM -> Ventas y modal de eliminar.
+    Route::resource('sale-deletion-reason', 'SaleDeletionReasonController')->except(['create', 'edit']);
 
     // Diseños de Vender (misión diseno-vender-configurable, 28/9/2026): ABM -> Ventas -> "Diseños de Vender".
     // Sin create/edit: no hay vistas de servidor, y así `vender-layout/create` cae en show() y da 404.
