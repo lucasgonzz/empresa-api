@@ -381,11 +381,17 @@ class ValorizacionDeStockIaHelper
      * @param  int  $owner_id
      * @param  AiConversation|null  $conversation
      * @param  \App\Models\AiMessage|null  $assistant_message
-     * @param  array  $input  filtros, deposito, solo, columnas, titulo, nombre_archivo
+     * @param  array  $input  filtros, deposito, solo, columnas, titulo, nombre_archivo, formato (resumen | sistema)
      * @return array<string, mixed>
      */
     public static function exportar_excel($owner_id, $conversation, $assistant_message, array $input): array
     {
+        // Misión mcp-listas-excel: con formato "sistema" es el Excel del botón Exportar del Listado, en segundo plano.
+        if (isset($input['formato']) && (string) $input['formato'] === 'sistema') {
+
+            return ExportacionDelSistemaIaHelper::pedir($owner_id, $conversation, $input);
+        }
+
         $preparado = self::preparar((int) $owner_id, $conversation, $input);
 
         if (isset($preparado['ok']) && $preparado['ok'] === false) {

@@ -134,6 +134,15 @@ class Tools_Test extends McpTestCase
             $esperados[] = $nombre;
         }
 
+        // Misión mcp-listas-excel (10/12/2026, CA10): las dos tools de ESTADO de las listas en Excel (leen el estado de
+        // una exportación o de una importación y no escriben nada) van AL FINAL y las ve cualquier clave. La de
+        // IMPORTAR (`importar_articulos_excel`) sólo se ofrece a una clave con el permiso «Puede importar Excel»: esta
+        // clave no lo tiene, así que no está (lo prueba 8_Importar_lista_en_Excel_Test). No es un ajuste para que pase:
+        // sigue exigiendo igualdad exacta y el prefijo existente no cambia ni de lugar ni de contenido.
+        foreach (['estado_exportacion', 'estado_importacion'] as $nombre) {
+            $esperados[] = $nombre;
+        }
+
         $this->assertSame($esperados, array_column($tools, 'name'), 'Las mismas tools que el asistente, en el mismo orden, sin la de fotos.');
         $this->assertSame($esperados, McpHerramientasHelper::nombres());
         $this->assertNotContains('proponer_compra_con_factura', array_column($tools, 'name'), 'Necesita las fotos de WhatsApp: acá no hay.');

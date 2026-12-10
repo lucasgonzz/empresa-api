@@ -1054,9 +1054,7 @@ class BusquedaPorCodigoDeBarrasService
             }
 
             $tipo_de_contenido = strtolower((string) $respuesta->header('Content-Type'));
-            $es_del_tipo = $tipo === 'imagen'
-                ? strpos($tipo_de_contenido, 'image/') === 0
-                : (strpos($tipo_de_contenido, 'text/html') === 0 || strpos($tipo_de_contenido, 'application/xhtml+xml') === 0);
+            $es_del_tipo = $this->es_del_tipo($tipo_de_contenido, $tipo);
 
             if (! $es_del_tipo) {
                 $this->descartes[] = $actual . ': Content-Type "' . $tipo_de_contenido . '" no es ' . $tipo;
@@ -1071,6 +1069,21 @@ class BusquedaPorCodigoDeBarrasService
         $this->descartes[] = (string) $url . ': demasiadas redirecciones';
 
         return null;
+    }
+
+    /**
+     * true si el Content-Type (en minúsculas) es el de lo que se quiere bajar. Extraído de descargar() sin cambiar nada
+     * (misión mcp-listas-excel): DescargadorDeExcelMcp lo sobreescribe para aceptar un .xlsx.
+     *
+     * @param  string  $tipo_de_contenido
+     * @param  string  $tipo  'imagen' o 'pagina' (y los que sumen los hijos).
+     * @return bool
+     */
+    protected function es_del_tipo($tipo_de_contenido, $tipo)
+    {
+        return $tipo === 'imagen'
+            ? strpos($tipo_de_contenido, 'image/') === 0
+            : (strpos($tipo_de_contenido, 'text/html') === 0 || strpos($tipo_de_contenido, 'application/xhtml+xml') === 0);
     }
 
     /**

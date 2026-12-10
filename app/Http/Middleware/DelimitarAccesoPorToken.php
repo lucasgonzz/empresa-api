@@ -35,7 +35,16 @@ class DelimitarAccesoPorToken
 
         $habilidades = is_array($token->abilities) ? array_values($token->abilities) : [];
 
-        if ($habilidades === ['mcp']) {
+        /*
+         * Una clave del MCP son exactamente `['mcp']` o, con el permiso «Puede importar Excel» prendido (misión
+         * mcp-listas-excel), `['mcp','mcp:importar_excel']` en cualquier orden. Cualquier otra combinación (el permiso suelto,
+         * mezclado con otra habilidad o con `*`) NO es una clave del MCP y cae al rechazo de más abajo: el permiso nuevo no abre
+         * nada más que lo que ya abría `mcp`, y a eso sólo en el transporte exacto.
+         */
+        $es_clave_mcp = $habilidades === ['mcp']
+            || (count($habilidades) === 2 && in_array('mcp', $habilidades, true) && in_array('mcp:importar_excel', $habilidades, true));
+
+        if ($es_clave_mcp) {
             $acciones = [
                 'App\\Http\\Controllers\\McpController@post' => 'POST',
                 'App\\Http\\Controllers\\McpController@get' => 'GET',
