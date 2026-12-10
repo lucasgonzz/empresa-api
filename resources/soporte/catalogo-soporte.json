@@ -246,6 +246,16 @@
 			"extenciones": []
 		},
 		{
+			"clave": "abm.solapa.ventas.motivos_de_eliminacion_de_ventas",
+			"tipo": "solapa",
+			"grupo": "Ventas",
+			"texto": "Motivos de eliminación de ventas",
+			"view": "ventas",
+			"sub_view": "motivos-de-eliminación-de-ventas",
+			"sub_view_inicial": "estados-de-venta",
+			"extenciones": []
+		},
+		{
 			"clave": "abm.solapa.ventas.disenos_de_vender",
 			"tipo": "solapa",
 			"grupo": "Ventas",

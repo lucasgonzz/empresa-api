@@ -1650,6 +1650,22 @@ class SaleController extends Controller
         }
 
         /**
+         * Motivo de la eliminación (misión ventas-eliminadas-y-devoluciones). Lo manda el modal de Ventas con
+         * `exigir_motivo=1`: sin motivo válido se rechaza ANTES de tocar nada. Las bajas que no pasan por la
+         * pantalla (asistente, borrado masivo, presupuesto, semillas) no mandan el flag y se registran sin
+         * motivo, con quién y cuándo. El registro en sí lo hace DeleteSaleHelper adentro de la transacción de
+         * la baja, así que una baja rechazada (factura, caja cerrada) no deja motivo ni historial.
+         *
+         * Ojo: `$motivo` de arriba es el mensaje fiscal; acá se usa otro nombre.
+         */
+        $motivo_de_eliminacion = \App\Http\Controllers\Helpers\sale\SaleDeletionReasonHelper::motivo_desde_request($request, $this->userId());
+        $motivo_faltante = \App\Http\Controllers\Helpers\sale\SaleDeletionReasonHelper::motivo_faltante($request, $motivo_de_eliminacion);
+
+        if (!is_null($motivo_faltante)) {
+            return response()->json(['message' => $motivo_faltante, 'error_motivo_eliminacion' => true], 422);
+        }
+
+        /**
          * 🔴 Compensar la caja es el DEFAULT (misión anular-venta-revierte-caja, 9/12/2026): si el request no
          * trae `compensar_caja` (el asistente, el borrado masivo, el presupuesto, una llamada directa) se
          * compensa. Sólo un `compensar_caja=0` explícito (el checkbox destildado de Ventas) lo saltea.
@@ -1681,7 +1697,7 @@ class SaleController extends Controller
          * hacer exactamente lo mismo. Con el cuerpo duplicado, la proxima correccion entra en un
          * solo lado y los dos caminos empiezan a diferir sin que nada lo denuncie.
          */
-        DeleteSaleHelper::eliminar_venta($model, $this, $compensar_caja);
+        DeleteSaleHelper::eliminar_venta($model, $this, $compensar_caja, $motivo_de_eliminacion);
 
         return response(null);
         });

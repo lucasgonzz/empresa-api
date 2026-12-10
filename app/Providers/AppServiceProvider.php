@@ -19,6 +19,7 @@ use App\Observers\DescriptionObserver;
 use App\Observers\PriceTypeObserver;
 use App\Observers\SubCategoryObserver;
 use App\Observers\UserEtiquetaMedidaObserver;
+use App\Observers\UserSaleDeletionReasonObserver;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -92,6 +93,8 @@ class AppServiceProvider extends ServiceProvider
         Category::observe(CategoryObserver::class);
         SubCategory::observe(SubCategoryObserver::class);
         User::observe(UserEtiquetaMedidaObserver::class);
+        /* Dueño nuevo -> sus tres motivos de eliminación de ventas por defecto (sólo owner_id null). */
+        User::observe(UserSaleDeletionReasonObserver::class);
         /* Lista de precios nueva -> su diseño de etiquetas de góndola, venga del camino que venga. */
         PriceType::observe(PriceTypeObserver::class);
 
