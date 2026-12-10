@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\CommonLaravel\ImageController;
+use App\Http\Controllers\Helpers\Afip\PuntoFiscalDelMedioDePagoHelper;
 use App\Models\CurrentAcountPaymentMethod;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -17,16 +18,54 @@ class CurrentAcountPaymentMethodController extends Controller
         return response()->json(['models' => $models], 200);
     }
 
+    /**
+     * Crea un medio de pago. Si el request trae `afip_information_id` lo valida contra los
+     * puntos de venta del dueño (inválido: 422 y no se crea nada); sin la clave queda null.
+     *
+     * @param  \Illuminate\Http\Request  $request
+     * @return \Illuminate\Http\JsonResponse
+     */
     function store(Request $request) {
-        $model = CurrentAcountPaymentMethod::create([
+        // Atributos del medio nuevo.
+        $attributes = [
             'name'                          => $request->name,
             'c_a_payment_method_type_id'    => $request->c_a_payment_method_type_id,
-        ]);
+        ];
+
+        if ($request->has('afip_information_id')) {
+            // Resultado de validar el punto de venta elegido.
+            $punto = PuntoFiscalDelMedioDePagoHelper::normalizar($request->afip_information_id, $this->userId());
+            if (!$punto['valido']) {
+                return response()->json(['message' => $punto['motivo']], 422);
+            }
+            $attributes['afip_information_id'] = $punto['valor'];
+        }
+
+        $model = CurrentAcountPaymentMethod::create($attributes);
         return response()->json(['model' => $model], 201);
     }
 
+    /**
+     * Actualiza un medio de pago. `afip_information_id` sólo se toca si el request trae la clave
+     * (SPA vieja compatible); un punto inválido da 422 sin guardar nada (ni el nombre).
+     *
+     * @param  \Illuminate\Http\Request  $request
+     * @param  int  $id
+     * @return \Illuminate\Http\JsonResponse
+     */
     public function update(Request $request, $id) {
         $model = CurrentAcountPaymentMethod::find($id);
+
+        if ($request->has('afip_information_id')) {
+            // Resultado de validar el punto de venta elegido (antes de asignar cualquier campo). Si no
+            // cambia respecto del guardado (aunque ese punto ya esté borrado) no se valida.
+            $punto = PuntoFiscalDelMedioDePagoHelper::normalizar_al_editar($request->afip_information_id, $model->afip_information_id, $this->userId());
+            if (!$punto['valido']) {
+                return response()->json(['message' => $punto['motivo']], 422);
+            }
+            $model->afip_information_id = $punto['valor'];
+        }
+
         $model->name                            = $request->name;
         $model->c_a_payment_method_type_id      = $request->c_a_payment_method_type_id;
         $model->save();
