@@ -821,6 +821,9 @@ return [
         'admin_url'     => env('META_ADMIN_URL') ?: 'https://api-admin.comerciocity.com',
         'graph_version' => env('META_GRAPH_VERSION') ?: 'v24.0',
         'timeout'       => 20,
+        // Espera a que Instagram procese la imagen del contenedor antes de publicarlo: consultas y pausa entre ellas.
+        'contenedor_intentos'  => 5,
+        'contenedor_espera_ms' => 2000,
     ],
 
 ];

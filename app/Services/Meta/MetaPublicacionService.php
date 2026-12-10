@@ -294,6 +294,7 @@ class MetaPublicacionService
         $errores = [];
         $token_invalido = false;
         $contenedor_no_listo = false;
+        $sin_respuesta = false;
 
         try {
 
@@ -338,6 +339,14 @@ class MetaPublicacionService
             if ($e->es_token_invalido()) {
 
                 $token_invalido = true;
+            }
+        }
+
+        foreach ($errores as $e) {
+
+            if ($e instanceof MetaEscrituraSinRespuestaException) {
+
+                $sin_respuesta = true;
             }
         }
 
@@ -393,6 +402,12 @@ class MetaPublicacionService
         }
 
         // No salió nada.
+        if ($sin_respuesta) {
+
+            // Pudo haber salido igual: se cierra sin reintento automático (se duplicaría el posteo).
+            return $this->cerrar_fallida($fila, $texto_del_error, MetaPublicacion::MAX_INTENTOS);
+        }
+
         if ($token_invalido || !$es_programada) {
 
             return $this->cerrar_fallida($fila, $texto_del_error, 1);
@@ -440,7 +455,7 @@ class MetaPublicacionService
                 $datos['published'] = false;
             }
 
-            $respuesta = $de_pagina->post($pagina_id . '/photos', $datos);
+            $respuesta = $this->escribir($de_pagina, $pagina_id . '/photos', $datos);
 
             // `post_id` es el id del posteo en el muro (`<página>_<n>`); `id` es el de la foto.
             return (string) (!empty($respuesta['post_id']) ? $respuesta['post_id'] : (isset($respuesta['id']) ? $respuesta['id'] : ''));
@@ -453,7 +468,7 @@ class MetaPublicacionService
             $datos['published'] = false;
         }
 
-        $respuesta = $de_pagina->post($pagina_id . '/feed', $datos);
+        $respuesta = $this->escribir($de_pagina, $pagina_id . '/feed', $datos);
 
         return (string) (isset($respuesta['id']) ? $respuesta['id'] : '');
     }
@@ -479,9 +494,102 @@ class MetaPublicacionService
             throw new MetaGraphException('Instagram no armó la publicación.', 0);
         }
 
-        $publicado = $cliente->post($instagram_id . '/media_publish', ['creation_id' => (string) $contenedor['id']]);
+        // Instagram procesa la imagen del contenedor aparte: publicarlo antes de que termine falla o sale a medias.
+        $this->esperar_contenedor($cliente, (string) $contenedor['id']);
+
+        $publicado = $this->escribir($cliente, $instagram_id . '/media_publish', ['creation_id' => (string) $contenedor['id']]);
 
         return (string) (isset($publicado['id']) ? $publicado['id'] : '');
+    }
+
+    /**
+     * Hace una escritura a Graph. Si no hubo respuesta (timeout o conexión cortada) NO se sabe si Meta la procesó:
+     * se la distingue con una excepción propia para que nadie la reintente a ciegas.
+     *
+     * @param  \App\Services\Meta\MetaGraphClient  $cliente
+     * @param  string  $ruta
+     * @param  array  $datos
+     * @return array
+     *
+     * @throws MetaEscrituraSinRespuestaException  Sin respuesta de Meta.
+     * @throws MetaGraphException  Con respuesta de error de Graph.
+     */
+    protected function escribir(MetaGraphClient $cliente, $ruta, array $datos)
+    {
+        try {
+
+            return $cliente->post($ruta, $datos);
+
+        } catch (MetaEscrituraSinRespuestaException $e) {
+
+            throw $e;
+
+        } catch (MetaGraphException $e) {
+
+            if ($e->status() === 0 && is_null($e->meta_code())) {
+
+                throw new MetaEscrituraSinRespuestaException($e->getMessage(), 0);
+            }
+
+            throw $e;
+        }
+    }
+
+    /**
+     * Espera a que Instagram termine de procesar el contenedor (`GET {contenedor}?fields=status_code` hasta FINISHED).
+     *
+     * Tope: `services.meta.contenedor_intentos` consultas (5) con `services.meta.contenedor_espera_ms` entre una y
+     * otra (2000). ERROR o EXPIRED es un fallo claro; si se agotan los intentos sin FINISHED se lanza el código 9007
+     * (contenedor no listo) y NO se publica: la programada vuelve a pendiente, la inmediata avisa con honestidad.
+     * Si la consulta de estado misma falla (no es un token vencido) se sigue: Meta rechaza la publicación con 9007
+     * si de verdad no estaba listo, y eso ya se maneja igual.
+     *
+     * @param  \App\Services\Meta\MetaGraphClient  $cliente
+     * @param  string  $contenedor_id
+     * @return void
+     *
+     * @throws MetaGraphException
+     */
+    protected function esperar_contenedor(MetaGraphClient $cliente, $contenedor_id)
+    {
+        $intentos = max(1, (int) config('services.meta.contenedor_intentos', 5));
+        $espera_ms = max(0, (int) config('services.meta.contenedor_espera_ms', 2000));
+
+        for ($i = 1; $i <= $intentos; $i++) {
+
+            try {
+
+                $estado = $cliente->get($contenedor_id, ['fields' => 'status_code']);
+
+            } catch (MetaGraphException $e) {
+
+                if ($e->es_token_invalido()) {
+
+                    throw $e;
+                }
+
+                return;
+            }
+
+            $codigo = isset($estado['status_code']) ? strtoupper((string) $estado['status_code']) : '';
+
+            if ($codigo === 'FINISHED' || $codigo === 'PUBLISHED' || $codigo === '') {
+
+                return;
+            }
+
+            if ($codigo === 'ERROR' || $codigo === 'EXPIRED') {
+
+                throw new MetaGraphException('Instagram no pudo procesar la imagen (' . $codigo . '): revisá que sea una foto https pública en JPG y probá de nuevo.', 0, 0);
+            }
+
+            if ($i < $intentos && $espera_ms > 0) {
+
+                usleep($espera_ms * 1000);
+            }
+        }
+
+        throw new MetaGraphException('Instagram todavía está procesando la imagen.', 0, self::CODIGO_CONTENEDOR_NO_LISTO);
     }
 
     /**
@@ -498,9 +606,11 @@ class MetaPublicacionService
 
             $motivo = $e->es_token_invalido()
                 ? 'la conexión con Meta venció, hay que volver a conectar'
-                : ($e->meta_code() === self::CODIGO_CONTENEDOR_NO_LISTO
-                    ? 'todavía está procesando la imagen, reintentá en un minuto'
-                    : $e->getMessage());
+                : ($e instanceof MetaEscrituraSinRespuestaException
+                    ? 'Meta no respondió: revisá en tu ' . ($destino === 'instagram' ? 'cuenta de Instagram' : 'Página de Facebook') . ' si salió antes de volver a intentar'
+                    : ($e->meta_code() === self::CODIGO_CONTENEDOR_NO_LISTO
+                        ? 'todavía estaba procesando la imagen y no se publicó; volvé a pedirlo en un minuto'
+                        : $e->getMessage()));
 
             $partes[] = ($destino === 'instagram' ? 'Instagram' : 'Facebook') . ': ' . $motivo;
         }

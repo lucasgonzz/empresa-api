@@ -188,7 +188,7 @@ class PropuestaPublicacionMetaIaHelper
 
             case MetaPublicacion::ESTADO_PARCIAL:
 
-                return ['texto' => 'Se publicó en parte: salió en Facebook, pero en Instagram no (' . (string) $fila->error . ').'];
+                return ['texto' => 'Se publicó en parte: salió en ' . (!empty($fila->facebook_post_id) ? 'Facebook, pero en Instagram no' : 'Instagram, pero en Facebook no') . ' (' . (string) $fila->error . '). Esta tarjeta no se vuelve a ejecutar: si querés completar el otro destino, pedime una publicación nueva sólo para ese.'];
 
             case MetaPublicacion::ESTADO_PUBLICANDO:
 
