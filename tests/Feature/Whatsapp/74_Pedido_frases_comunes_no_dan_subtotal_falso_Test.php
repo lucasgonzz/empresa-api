@@ -488,8 +488,8 @@ class Pedido_frases_comunes_no_dan_subtotal_falso_Test extends TestCase
         $mensaje = $this->turno($frase, ['E' => 1, 'N' => 1, 'L' => 1, 'F' => 2, 'RM' => 1]);
         $this->assertStringNotContainsString('GIN BOMBAY', $mensaje->body);
         $this->assertStringContainsString('RUTINI CABERNET MALBEC 750', $mensaje->body);
-        $this->assertStringContainsString('Subtotal de productos: $525.000', $mensaje->body, '436.000 con el Rutini Malbec + la caja de 89.000.');
-        $this->assertSame(7, substr_count($mensaje->body, '×'));
+        $this->assertStringContainsString('Subtotal de productos: $436.000', $mensaje->body, 'La caja vuelve: mismo total que si el modelo la hubiera conservado.');
+        $this->assertSame(6, substr_count($mensaje->body, '×'));
     }
 
     /**

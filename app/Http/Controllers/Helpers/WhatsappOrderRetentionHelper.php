@@ -42,6 +42,9 @@ class WhatsappOrderRetentionHelper
         'presupuesto', 'cambiame', 'sacame', 'sacalo', 'mejor', 'sean',
     ];
 
+    /** Palabras cortas (3 letras) que nunca nombran un producto aunque estén en su nombre («con», «los», «sin»). */
+    const SHORT_STOP_WORDS = ['con', 'sin', 'los', 'las', 'del', 'por', 'para', 'una', 'uno', 'mas', 'muy'];
+
     /** Verbos de pedido (sin tildes): una palabra de esta lista marca el mensaje como un pedido de productos. */
     const ORDER_VERBS = [
         'quiero', 'queria', 'quisiera', 'mandame', 'anotame', 'agregame', 'agrega', 'suma', 'sumame', 'sumale', 'pasame', 'dame',
@@ -62,8 +65,9 @@ class WhatsappOrderRetentionHelper
 
     /**
      * Señales de que el cliente SUMA algo al pedido (mismo formato que REMOVE_PATTERN: sin tildes, tokens unidos por espacio):
-     * «sumame también un Rutini Malbec», «agregá otro», «y dos gin», «más fernet». Se completan con ORDER_VERBS (quiero, mandame,
-     * dame, necesito, llevo...), que también son un pedido nuevo. Sirven para distinguir «sumé una variante parecida» (el renglón
+     * «sumame también un Rutini Malbec», «agregá otro», «y dos gin», «más fernet». OJO: los verbos de pedido (ORDER_VERBS: quiero,
+     * dame, mandame, necesito, llevo...) NO son señal de sumar: «quiero la de malbec» o «dame la nicasia malbec» suelen ser el cliente
+     * eligiendo una variante, no pidiendo algo extra (revisión 3). Sirven para distinguir «sumé una variante parecida» (el renglón
      * anterior se queda) de «cambié de variante» (el renglón anterior se reemplaza).
      */
     const ADD_PATTERN = '/\b(?:suma|sumame|sumale|agrega|agregame|agregale|anotame|tambien|ademas|otro|otra|otros|otras|mas)\b|\by (?:un|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|media|docena|\d+)\b/u';
@@ -208,6 +212,10 @@ class WhatsappOrderRetentionHelper
      *      mensaje pide quitarlo o cambiarlo (sacá el fernet, cambiame la nicasia, mejor sin el gin). Una mención sin esa señal
      *      («el fernet es branca?») es una pregunta o un comentario: no es una orden y el renglón se re-agrega.
      *
+     * Ronda 4 (revisión 3): las señales se evalúan por SEGMENTO del mensaje (coma, «;», salto de línea, « y »), los verbos de pedido
+     * (quiero, dame, mandame) no cuentan como «sumar», el renglón se nombra también con tokens de 3 letras («gin») y un «dale» o
+     * «si, ese» que no nombra al renglón nuevo NO es un reemplazo (va a pendientes). Todo camino no clasificado termina en pendiente.
+     *
      * Si el id está en los dos, gana la cantidad de la marca (es la más nueva). Orden: primero los del detalle anterior en su
      * orden, después los nuevos en el orden de la marca (los que reemplazaron a uno viejo quedan igual entre los nuevos).
      *
@@ -249,11 +257,20 @@ class WhatsappOrderRetentionHelper
             $new_tokens[$new_id] = BusquedaHibridaDeArticulosHelper::tokens($new_name);
         }
 
-        // Mensajes del cliente que piden quitar o cambiar algo (sólo esos pueden justificar una omisión), ya tokenizados.
-        $order_messages = [];
+        // Todos los SEGMENTOS de los mensajes del cliente posteriores al detalle, con sus señales. Cada mensaje se parte en segmentos
+        // («sacá el gin» / «y sumame un rutini malbec»): la señal de quitar, cambiar o sumar sólo vale para lo que nombra el MISMO segmento.
+        $signal_messages = [];
         foreach ($customer_messages_after as $body) {
-            if (self::asks_to_remove((string) $body) || self::asks_to_change((string) $body)) {
-                $order_messages[] = BusquedaHibridaDeArticulosHelper::tokens((string) $body);
+            foreach (self::split_message_segments((string) $body) as $segment) {
+                $signal_messages[] = self::message_signals($segment);
+            }
+        }
+
+        // Segmentos que piden quitar o cambiar algo (sólo esos pueden justificar una omisión), ya tokenizados.
+        $order_messages = [];
+        foreach ($signal_messages as $signals) {
+            if ($signals['change']) {
+                $order_messages[] = $signals['tokens'];
             }
         }
 
@@ -262,12 +279,6 @@ class WhatsappOrderRetentionHelper
         $word_cache = [];
         foreach ($new_names as $new_id => $new_name) {
             $new_words[$new_id] = self::distinctive_words_cached($new_name, $owner_id, $word_cache);
-        }
-
-        // Todos los mensajes del cliente posteriores al detalle con sus señales (cambiar/quitar, agregar, cantidad), cada uno por separado.
-        $signal_messages = [];
-        foreach ($customer_messages_after as $body) {
-            $signal_messages[] = self::message_signals((string) $body);
         }
 
         $cache    = [];
@@ -290,6 +301,9 @@ class WhatsappOrderRetentionHelper
 
             $identifying = self::identifying_words((string) $previous_line['name'], $owner_id, $cache);
 
+            // Palabras con las que el cliente puede NOMBRAR el renglón: las que lo identifican más los tokens cortos («gin», «ron»).
+            $naming = self::naming_words((string) $previous_line['name'], $identifying, $owner_id, $cache);
+
             // (a) Un renglón nuevo de la marca con la misma palabra identificadora es el reemplazo de este (cambio de variante).
             $replacement = 0;
             foreach ($new_tokens as $new_id => $tokens) {
@@ -299,7 +313,7 @@ class WhatsappOrderRetentionHelper
                 }
             }
             if ($replacement > 0) {
-                $decision = self::decide_shared_word_line($identifying, isset($new_words[$replacement]) ? $new_words[$replacement] : [], $signal_messages);
+                $decision = self::decide_shared_word_line($naming, isset($new_words[$replacement]) ? $new_words[$replacement] : [], $signal_messages);
 
                 Log::channel('daily')->info('WhatsappOrderRetentionHelper: renglón omitido que comparte palabra con uno nuevo de la marca.', [
                     'omitido'  => $id,
@@ -325,7 +339,7 @@ class WhatsappOrderRetentionHelper
             // (b) El cliente lo nombró en un mensaje que pide quitar o cambiar: es decisión suya (o del modelo con su aval).
             $ordered_by_customer = false;
             foreach ($order_messages as $message_tokens) {
-                if (self::covered_by_any($identifying, $message_tokens)) {
+                if (self::covered_by_any($naming, $message_tokens)) {
                     $ordered_by_customer = true;
                     break;
                 }
@@ -374,9 +388,6 @@ class WhatsappOrderRetentionHelper
             if ($token === '') {
                 continue;
             }
-            if (in_array($token, self::ORDER_VERBS, true)) {
-                $add = true;
-            }
             if (preg_match('/^\d/', $token) || in_array($token, self::NUMBER_WORDS, true)) {
                 $quantity = true;
             }
@@ -387,32 +398,40 @@ class WhatsappOrderRetentionHelper
 
     /**
      * Decide qué pasa con un renglón del detalle anterior que el modelo omitió y que comparte una palabra identificadora con un
-     * renglón NUEVO de la marca. Sólo cuentan los mensajes del cliente que nombran al renglón viejo o al nuevo (uno que habla de
-     * otra cosa no dice nada de este caso), cada uno por separado:
+     * renglón NUEVO de la marca. Sólo cuentan los SEGMENTOS del cliente (posteriores al detalle) que nombran al renglón viejo o al
+     * nuevo (uno que habla de otra cosa no dice nada de este caso), cada uno por separado:
      *
-     *  1. alguno pide cambiar o quitar (y no suma en el mismo mensaje) -> 'replace': el cliente cambió de variante;
-     *  2. si no, alguno pide agregar -> 'keep': el cliente sumó, el renglón viejo se re-agrega con su cantidad anterior;
-     *  3. si no, alguno mezcla cambiar y sumar en el mismo mensaje -> 'doubt' (no se sabe qué quiso);
+     *  1. alguno pide cambiar o quitar (y no suma en el mismo segmento) -> 'replace': el cliente cambió de variante;
+     *  2. si no, alguno pide agregar de forma EXPLÍCITA (sumame, también, otro, «y un»...; no vale «quiero» ni «dame») -> 'keep':
+     *     el cliente sumó, el renglón viejo se re-agrega con su cantidad anterior;
+     *  3. si no, alguno mezcla cambiar y sumar -> 'doubt' (no se sabe qué quiso);
      *  4. si no, alguno trae cantidad sin verbo de agregar ni de cambiar («una rutini malbec») -> 'doubt';
-     *  5. si no (la respuesta corta de variante, «la de malbec», o ningún mensaje que los nombre) -> 'replace', como antes.
+     *  5. si no, 'replace' SÓLO si algún segmento nombra una palabra del renglón NUEVO («la de malbec», «quiero la nicasia malbec»):
+     *     es la respuesta corta que elige la variante;
+     *  6. todo lo demás («dale», «si, ese», ningún segmento nombra al renglón nuevo) -> 'doubt'. Salvaguarda general: un camino que
+     *     no se pudo clasificar con claridad NUNCA reemplaza ni re-agrega; va a pendientes con subtotal parcial.
      *
      * Los 'doubt' van a pendientes («confirmá si va además o en lugar del nuevo»): subtotal parcial, nunca un total completo que
      * oculte un renglón que el cliente quizá quiere.
      *
-     * @param  array<int,string>  $old_identifying  Palabras que identifican al renglón omitido.
+     * @param  array<int,string>  $old_naming  Palabras con las que el cliente nombra al renglón omitido.
      * @param  array<int,string>  $new_words  Palabras de producto del renglón nuevo.
-     * @param  array<int,array{tokens: array<int,string>, change: bool, add: bool, quantity: bool}>  $messages  Señales de cada mensaje posterior al detalle.
+     * @param  array<int,array{tokens: array<int,string>, change: bool, add: bool, quantity: bool}>  $messages  Señales de cada segmento posterior al detalle.
      * @return string  'replace' | 'keep' | 'doubt'
      */
-    protected static function decide_shared_word_line(array $old_identifying, array $new_words, array $messages): string
+    protected static function decide_shared_word_line(array $old_naming, array $new_words, array $messages): string
     {
         $pure_change = false;
         $pure_add    = false;
         $mixed       = false;
         $quantity    = false;
+        $names_new   = false;
 
         foreach ($messages as $message) {
-            if (! self::covered_by_any($old_identifying, $message['tokens']) && ! self::covered_by_any($new_words, $message['tokens'])) {
+            $names_old = self::covered_by_any($old_naming, $message['tokens']);
+            $names_new_here = self::covered_by_any($new_words, $message['tokens']);
+
+            if (! $names_old && ! $names_new_here) {
                 continue;
             }
 
@@ -424,6 +443,9 @@ class WhatsappOrderRetentionHelper
                 $pure_add = true;
             } elseif ($message['quantity']) {
                 $quantity = true;
+            } elseif ($names_new_here) {
+                // Respuesta corta sin cantidad ni verbo de sumar que nombra al renglón nuevo.
+                $names_new = true;
             }
         }
 
@@ -436,8 +458,73 @@ class WhatsappOrderRetentionHelper
         if ($mixed || $quantity) {
             return 'doubt';
         }
+        if ($names_new) {
+            return 'replace';
+        }
 
-        return 'replace';
+        return 'doubt';
+    }
+
+    /**
+     * Parte un mensaje del cliente en segmentos para evaluar las señales (quitar, cambiar, sumar) por separado: por salto de línea,
+     * coma, punto y coma y antes de « y » (la «y» queda al principio del segmento siguiente, porque «y un gin» es señal de sumar).
+     *
+     * @param  string  $body  Mensaje del cliente.
+     * @return array<int,string>  Segmentos no vacíos (el mensaje entero si no hay separadores).
+     */
+    protected static function split_message_segments(string $body): array
+    {
+        $segments = [];
+
+        foreach (preg_split('/[\n;,]+|\s+(?=[yY]\s)/u', $body, -1, PREG_SPLIT_NO_EMPTY) as $segment) {
+            $segment = trim($segment);
+            if ($segment !== '') {
+                $segments[] = $segment;
+            }
+        }
+
+        return empty($segments) ? [$body] : $segments;
+    }
+
+    /**
+     * Palabras con las que un cliente NOMBRA un renglón: las que lo identifican más los tokens crudos cortos de su nombre (3 letras:
+     * «gin», «ron») que `palabras_de_producto` descarta por tener menos de 4. Se excluyen las genéricas (envase, unidad, pedido) y
+     * las que no están en el catálogo con ese sentido (sin artículos con esa palabra no se agregan). Una palabra corta común a
+     * muchos artículos queda fuera igual que en `identifying_words` (mismo límite de «poco comunes»).
+     *
+     * @param  string  $name  Nombre del artículo.
+     * @param  array<int,string>  $identifying  Palabras identificadoras ya calculadas (`identifying_words`).
+     * @param  int  $owner_id  Dueño del catálogo.
+     * @param  array<string,int>  $cache  Caché de la llamada.
+     * @return array<int,string>
+     */
+    protected static function naming_words(string $name, array $identifying, int $owner_id, array &$cache): array
+    {
+        $words  = $identifying;
+        $counts = [];
+
+        foreach (BusquedaHibridaDeArticulosHelper::tokens($name) as $token) {
+            if (strlen($token) === 3
+                && BusquedaHibridaDeArticulosHelper::es_de_letras($token)
+                && ! in_array($token, self::SHORT_STOP_WORDS, true)
+                && ! in_array($token, WhatsappMultiItemSearchHelper::UNIT_WORDS, true)
+                && ! in_array($token, self::GENERIC_WORDS, true)) {
+                $counts[$token] = true;
+            }
+        }
+
+        foreach (array_keys($counts) as $token) {
+            if (in_array($token, $words, true)) {
+                continue;
+            }
+            $count = self::article_count($token, $owner_id, $cache);
+            // Una palabra de 3 letras que está en pocos artículos (como mucho 2) identifica al renglón.
+            if ($count > 0 && $count <= 2) {
+                $words[] = $token;
+            }
+        }
+
+        return $words;
     }
 
     /**
