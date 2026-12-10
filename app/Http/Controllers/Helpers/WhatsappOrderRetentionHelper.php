@@ -1,0 +1,702 @@
+<?php
+
+namespace App\Http\Controllers\Helpers;
+
+use App\Http\Controllers\Helpers\asistente_ia\BusquedaHibridaDeArticulosHelper;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+
+/**
+ * El pedido del agente de clientes de WhatsApp CONSERVA sus renglones entre turnos (misión soporte-t190-m64, ticket #190, Truvari).
+ *
+ * 🔴 POR QUÉ EXISTE. K1 (`WhatsappOrderTotalHelper`) calcula el subtotal desde la marca `[TOTAL:...]`, pero confía en que el modelo
+ * repita TODOS los renglones del pedido en cada turno. En el caso real el cliente pidió seis cosas; tras aclarar la variante de
+ * Nicasia el modelo marcó cuatro y el sistema mostró un subtotal que parecía completo sin Rutini ni Fernet; con «te faltó el rutini»
+ * el modelo acusó recibo y volvió a omitirlo. Ahora el SISTEMA es el dueño del estado del pedido:
+ *
+ *  - El último «Detalle del pedido» que escribió el sistema es el estado anterior (`previous_order_lines`).
+ *  - `merge_with_previous` FUSIONA: lo que la marca omite del detalle anterior se re-agrega con su cantidad anterior, salvo que el
+ *    cliente haya nombrado ese producto después (sacá / cambiame): ahí manda el cliente.
+ *  - `uncovered_requests` CRUZA lo que el cliente pidió contra los renglones finales: lo pedido que no quedó cubierto pasa a ser un
+ *    renglón pendiente («Falta confirmar») en vez de desaparecer en silencio.
+ *
+ * Todo es determinista (sin IA) y sin migraciones: el estado ya está persistido en el cuerpo del saliente y en
+ * `ai_catalog_article_ids`. Cada re-agregado y cada pendiente detectado se loguea para que el análisis diario mida falsos positivos.
+ *
+ * Además concentra dos compuertas del mismo turno de armado de pedido: los enlaces que el cliente no pidió y el bloque de envío que
+ * nadie preguntó.
+ *
+ * PHP 7.4 (empresa-api en producción): sin match, str_contains, nullsafe, argumentos nombrados ni union types.
+ */
+class WhatsappOrderRetentionHelper
+{
+    /**
+     * Palabras (ya sin tildes y en minúsculas, como las devuelve `tokens()`) que describen el envase o el acto de pedir y no
+     * identifican un producto: «una caja de Rutini» se distingue por «rutini», no por «caja». Se suman a las unidades de
+     * `WhatsappMultiItemSearchHelper::UNIT_WORDS`.
+     */
+    const GENERIC_WORDS = [
+        'caja', 'cajas', 'botella', 'botellas', 'bot', 'pack', 'packs', 'paquete', 'paquetes', 'bolsa', 'bolsas', 'lata', 'latas',
+        'quiero', 'queria', 'quisiera', 'sumame', 'sumale', 'suma', 'agregame', 'agrega', 'anotame', 'mandame', 'pasame', 'dame',
+        'necesito', 'llevo', 'falto', 'falta', 'faltaron', 'faltan', 'tambien', 'ademas', 'pedido', 'total', 'subtotal',
+        'presupuesto', 'cambiame', 'sacame', 'sacalo', 'mejor', 'sean',
+    ];
+
+    /** Verbos de pedido (sin tildes): una palabra de esta lista marca el mensaje como un pedido de productos. */
+    const ORDER_VERBS = [
+        'quiero', 'queria', 'quisiera', 'mandame', 'anotame', 'agregame', 'agrega', 'suma', 'sumame', 'sumale', 'pasame', 'dame',
+        'necesito', 'llevo',
+    ];
+
+    /** Cantidades escritas con letras (sin tildes): «una caja», «dos botellas». */
+    const NUMBER_WORDS = ['un', 'una', 'uno', 'dos', 'tres', 'cuatro', 'cinco', 'seis', 'siete', 'ocho', 'nueve', 'diez', 'docena', 'media'];
+
+    /** Señales de que el cliente quiere QUITAR algo (sobre el texto ya sin tildes y con los tokens unidos por espacio). */
+    const REMOVE_PATTERN = '/\b(?:saca|sacar|sacalo|sacame|saque|quita|quitar|quitalo|quitame|borra|borrar|borralo|elimina|eliminar|cancela|cancelar)\b|\bya no\b|\bno quiero\b|\bmejor no\b|\bsin (?:el|la|los|las)\b/u';
+
+    /** Palabras que se sacan del principio de una pieza antes de mostrarla como pendiente («quiero una caja de Rutini» → «una caja de Rutini»). */
+    const LEADING_WORDS = [
+        'quiero', 'queria', 'quisiera', 'me', 'te', 'falto', 'falta', 'faltaron', 'faltan', 'el', 'la', 'los', 'las', 'y', 'e',
+        'tambien', 'ademas', 'sumame', 'sumale', 'agregame', 'anotame', 'mandame', 'pasame', 'dame', 'necesito', 'llevo', 'tambien',
+    ];
+
+    /** El cliente pidió ver un enlace: entonces los links del texto del modelo se conservan. */
+    const LINK_REQUEST_PATTERN = '/\b(?:links?|enlaces?|p[aá]ginas?|web|tienda\s+online|comprar\s+online|d[oó]nde\s+(?:lo\s+)?veo)\b/iu';
+
+    /** Oraciones que traen un enlace. */
+    const LINK_PATTERN = '/https?:\/\//iu';
+
+    /** Habla de envío (frases derivadas por el filtro o mensajes del cliente). */
+    const SHIPPING_PATTERN = '/\benv[ií]o|\benviar\b|\bflete\b|\bdomicilio\b|\bdelivery\b|\breparto\b/iu';
+
+    /** Forma de preguntar por el envío sin nombrarlo: «¿me lo llevan a La Calera?». Sólo se mira en lo que escribió el cliente. */
+    const SHIPPING_CUSTOMER_PATTERN = '/\bllev(?:ar|an|[aá]s)\s+a\b|\bllega(?:n)?\s+a\b/iu';
+
+    /**
+     * Reconcilia la marca del modelo con el estado que el sistema ya tenía del pedido y con lo que el cliente pidió.
+     *
+     * Orquesta `merge_with_previous` y `uncovered_requests` y arma la lista final de pendientes: primero los que declaró el modelo,
+     * después los del detalle anterior que nada cubrió, los productos dados de baja y, al final, los pedidos que nadie cubrió.
+     *
+     * @param  array<int,array{id: int, cantidad: int}>  $marker_lines  Renglones de la marca (`extract_marker`).
+     * @param  array<int,string>  $marker_pending  Pendientes declarados por el modelo (`?texto`).
+     * @param  \Illuminate\Support\Collection<int, \App\Models\WhatsappChatMessage>  $history  Historial en orden cronológico.
+     * @param  int  $owner_id  Dueño del catálogo.
+     * @param  int  $chat_id  Chat (sólo para el log).
+     * @return array{lines: array<int,array{id: int, cantidad: int}>, pending: array<int,string>, undeclared: array<int,string>, kept: array<int,int>}
+     *         `lines` renglones finales; `pending` todos los pendientes; `undeclared` los que detectó el sistema y el modelo no
+     *         declaró (piden una consulta para una persona); `kept` ids re-agregados desde el detalle anterior.
+     */
+    public static function reconcile(array $marker_lines, array $marker_pending, $history, int $owner_id, int $chat_id): array
+    {
+        // Estado anterior del pedido: el último detalle que escribió el sistema.
+        $previous = WhatsappOrderTotalHelper::previous_order_lines($history, $owner_id);
+
+        // Lo que el cliente escribió DESPUÉS de ese detalle: si nombró un producto, manda su pedido y no se re-agrega.
+        $customer_text_after_block = self::customer_text_after($history, (int) $previous['index']);
+
+        $merged = self::merge_with_previous($marker_lines, $previous, $customer_text_after_block, $owner_id);
+        $lines  = $merged['lines'];
+
+        // Pendientes que ya están declarados: los de la marca primero (son los más nuevos).
+        $pending = array_values($marker_pending);
+
+        // Tokens de lo que ya cubre el pedido (nombres de los renglones finales y textos de los pendientes de la marca).
+        $names_by_id   = self::names_by_id(array_map(function ($line) {
+            return (int) $line['id'];
+        }, $lines), $owner_id);
+        $cache         = [];
+        $covering      = self::tokens_of(array_merge(array_values($names_by_id), $pending));
+
+        // Pendientes del detalle anterior: siguen mientras nada los cubra (un renglón nuevo, por ejemplo la variante elegida, los resuelve).
+        foreach ($previous['pending'] as $previous_pending) {
+            $words = self::distinctive_words_cached($previous_pending, $owner_id, $cache);
+            if (! empty($words) && self::covered($words, $covering)) {
+                continue;
+            }
+            if (! self::contains_text($pending, $previous_pending)) {
+                $pending[] = $previous_pending;
+            }
+        }
+
+        // Productos del detalle anterior que ya no están disponibles: se avisan en vez de descartarse en silencio.
+        foreach ($previous['unavailable'] as $unavailable_name) {
+            $text = $unavailable_name . ' (no está disponible ahora)';
+            if (! self::contains_text($pending, $text)) {
+                $pending[] = $text;
+            }
+        }
+
+        // Lo que el cliente pidió y ningún renglón ni pendiente cubre.
+        $undeclared = self::uncovered_requests($history, $previous, $lines, $pending, $owner_id);
+        foreach ($undeclared as $text) {
+            $pending[] = $text;
+        }
+
+        if (! empty($merged['kept'])) {
+            Log::channel('daily')->info('WhatsappOrderRetentionHelper: renglones re-agregados desde el detalle anterior.', [
+                'chat_id' => $chat_id,
+                'ids'     => $merged['kept'],
+            ]);
+        }
+
+        if (! empty($undeclared)) {
+            Log::channel('daily')->info('WhatsappOrderRetentionHelper: pedidos del cliente sin cubrir pasan a pendientes.', [
+                'chat_id'    => $chat_id,
+                'pendientes' => $undeclared,
+            ]);
+        }
+
+        return ['lines' => $lines, 'pending' => $pending, 'undeclared' => $undeclared, 'kept' => $merged['kept']];
+    }
+
+    /**
+     * Fusiona los renglones de la marca con los del detalle anterior.
+     *
+     * Regla: un renglón del detalle anterior que la marca OMITE se re-agrega con su cantidad anterior, salvo que el cliente lo haya
+     * nombrado después del detalle (sacá el fernet, cambiame la nicasia): ahí se respeta lo que hizo el modelo. Si el id está en
+     * los dos, gana la cantidad de la marca (es la más nueva). Orden: primero los del detalle anterior en su orden, después los
+     * nuevos en el orden de la marca.
+     *
+     * «Nombrado» = alguna de las palabras que IDENTIFICAN al renglón (las poco comunes en el catálogo: «rutini», «enemigo»; no
+     * «malbec», que está en muchos nombres) aparece en lo que escribió el cliente. Sin esto «la de malbec» impediría re-agregar
+     * tres vinos que sólo comparten esa palabra.
+     *
+     * @param  array<int,array{id: int, cantidad: int}>  $marker_lines  Renglones de la marca.
+     * @param  array  $previous  Salida de `WhatsappOrderTotalHelper::previous_order_lines()`.
+     * @param  string  $customer_text_after_block  Mensajes del cliente posteriores al detalle anterior, unidos por salto de línea.
+     * @param  int  $owner_id  Dueño del catálogo.
+     * @return array{lines: array<int,array{id: int, cantidad: int}>, kept: array<int,int>}
+     */
+    public static function merge_with_previous(array $marker_lines, array $previous, string $customer_text_after_block, int $owner_id): array
+    {
+        // Cantidad de cada Ref de la marca, por id.
+        $marker_quantities = [];
+        foreach ($marker_lines as $line) {
+            $marker_quantities[(int) $line['id']] = (int) $line['cantidad'];
+        }
+
+        $customer_tokens = BusquedaHibridaDeArticulosHelper::tokens($customer_text_after_block);
+        $cache           = [];
+
+        $lines = [];
+        $kept  = [];
+        $seen  = [];
+
+        foreach ($previous['lines'] as $previous_line) {
+            $id = (int) $previous_line['id'];
+
+            if (isset($marker_quantities[$id])) {
+                // Está en los dos: gana la cantidad de la marca.
+                $lines[] = ['id' => $id, 'cantidad' => $marker_quantities[$id]];
+                $seen[$id] = true;
+                continue;
+            }
+
+            // La marca lo omite. Si el cliente lo nombró después del detalle, es una decisión suya (o del modelo con su aval).
+            $identifying = self::identifying_words((string) $previous_line['name'], $owner_id, $cache);
+            if (self::covered_by_any($identifying, $customer_tokens)) {
+                continue;
+            }
+
+            $lines[]   = ['id' => $id, 'cantidad' => (int) $previous_line['cantidad']];
+            $kept[]    = $id;
+            $seen[$id] = true;
+        }
+
+        // Renglones nuevos de la marca, en su orden.
+        foreach ($marker_lines as $line) {
+            if (! isset($seen[(int) $line['id']])) {
+                $lines[] = ['id' => (int) $line['id'], 'cantidad' => (int) $line['cantidad']];
+            }
+        }
+
+        return ['lines' => $lines, 'kept' => $kept];
+    }
+
+    /**
+     * Cruza lo que el cliente pidió contra los renglones finales y los pendientes: lo que ninguno cubre es un pendiente nuevo.
+     *
+     * Ventana: si hay detalle anterior, los mensajes del cliente POSTERIORES a él (lo anterior ya lo cubrió ese detalle); si no,
+     * todos los del historial. Sólo cuentan los mensajes con intención de pedido (varias piezas de catálogo, una cantidad, un
+     * verbo de pedido o «falt…»): una consulta suelta («¿tenés rutini?») no es un renglón. Cada mensaje se parte en piezas con
+     * `WhatsappMultiItemSearchHelper::split_segments` y una pieza está cubierta si TODAS sus palabras distintivas aparecen en el
+     * nombre de algún renglón o en el texto de algún pendiente. Se descarta la pieza si su mensaje, o un mensaje posterior que
+     * nombra sus palabras, pide quitarla.
+     *
+     * El texto del pendiente es la pieza MÁS VIEJA del historial con las mismas palabras distintivas, para conservar la cantidad
+     * original («una caja de Rutini») aunque el cliente la haya recordado con «te faltó el rutini».
+     *
+     * @param  \Illuminate\Support\Collection<int, \App\Models\WhatsappChatMessage>  $history  Historial en orden cronológico.
+     * @param  array  $previous  Salida de `previous_order_lines()`.
+     * @param  array<int,array{id: int, cantidad: int}>  $final_lines  Renglones finales (ya fusionados).
+     * @param  array<int,string>  $pending  Pendientes ya conocidos (marca, detalle anterior, bajas).
+     * @param  int  $owner_id  Dueño del catálogo.
+     * @return array<int,string>  Textos de los pendientes nuevos, sin repetidos.
+     */
+    public static function uncovered_requests($history, array $previous, array $final_lines, array $pending, int $owner_id): array
+    {
+        $cache = [];
+
+        // Lo que ya cubre el pedido: nombres de los renglones finales y textos de los pendientes.
+        $names_by_id = self::names_by_id(array_map(function ($line) {
+            return (int) $line['id'];
+        }, $final_lines), $owner_id);
+        $covering    = self::tokens_of(array_merge(array_values($names_by_id), $pending));
+
+        // Mensajes del cliente con su posición, en orden.
+        $inbound = [];
+        for ($index = 0; $index < $history->count(); $index++) {
+            $message = $history->get($index);
+            if ($message->direction === 'in') {
+                $inbound[] = ['index' => $index, 'body' => (string) $message->body];
+            }
+        }
+
+        $window_start = (int) $previous['index'] >= 0 ? (int) $previous['index'] + 1 : 0;
+        $result       = [];
+
+        foreach ($inbound as $position => $item) {
+            if ($item['index'] < $window_start) {
+                continue;
+            }
+
+            $pieces = WhatsappMultiItemSearchHelper::split_segments($item['body']);
+
+            // Palabras distintivas de cada pieza (vacío = la pieza no habla de productos del catálogo).
+            $pieces_words = [];
+            foreach ($pieces as $piece) {
+                $pieces_words[] = self::distinctive_words_cached($piece, $owner_id, $cache);
+            }
+
+            if (! self::has_order_intent($item['body'], $pieces_words)) {
+                continue;
+            }
+
+            // Pide quitar algo en este mismo mensaje: no se le suma un pendiente.
+            if (self::asks_to_remove($item['body'])) {
+                continue;
+            }
+
+            foreach ($pieces as $piece_index => $piece) {
+                $words = $pieces_words[$piece_index];
+
+                if (empty($words) || self::covered($words, $covering)) {
+                    continue;
+                }
+
+                if (self::removed_later($words, $inbound, $position)) {
+                    continue;
+                }
+
+                $text = self::oldest_piece_text($words, $inbound, $owner_id, $cache, $piece);
+                if ($text !== '' && ! self::contains_text($result, $text) && ! self::contains_text($pending, $text)) {
+                    $result[] = $text;
+                }
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * Palabras de producto de un texto que tienen al menos un artículo activo del dueño con esa palabra, sin las de envase, de
+     * pedido ni de unidad.
+     *
+     * @param  string  $text  Pieza o frase del cliente.
+     * @param  int  $owner_id  Dueño del catálogo.
+     * @return array<int,string>  Palabras, en orden, sin repetidos.
+     */
+    public static function distinctive_words(string $text, int $owner_id): array
+    {
+        $cache = [];
+
+        return self::distinctive_words_cached($text, $owner_id, $cache);
+    }
+
+    /**
+     * Saca del texto del modelo las oraciones que traen un enlace, salvo que el cliente haya pedido el link o dónde ver el producto.
+     *
+     * 🔴 Mientras se arma o se aclara un pedido, los enlaces del catálogo son ruido (Truvari recibió links mientras elegía la
+     * variante de Nicasia). Se corta por oraciones, como `WhatsappOrderTotalHelper::strip_model_totals`, para no llevarse el resto.
+     *
+     * @param  string  $text  Texto del modelo, ya sin la marca.
+     * @param  string  $customer_text  Mensajes pendientes del cliente.
+     * @return string  El texto sin las oraciones con enlace (igual si el cliente pidió links).
+     */
+    public static function strip_unrequested_links(string $text, string $customer_text): string
+    {
+        if (preg_match(self::LINK_REQUEST_PATTERN, $customer_text) || ! preg_match(self::LINK_PATTERN, $text)) {
+            return $text;
+        }
+
+        $kept_lines = [];
+
+        foreach (preg_split('/\R/u', $text) as $line) {
+            // Oraciones: se corta en el espacio que sigue a un signo de cierre, no en los puntos de una URL.
+            $kept = [];
+            foreach (preg_split('/(?<=[.!?])\s+/u', $line) as $sentence) {
+                if (! preg_match(self::LINK_PATTERN, $sentence)) {
+                    $kept[] = $sentence;
+                }
+            }
+
+            $kept_lines[] = trim(implode(' ', $kept));
+        }
+
+        return trim((string) preg_replace("/\n{3,}/", "\n\n", implode("\n", $kept_lines)));
+    }
+
+    /**
+     * ¿Se habló de envío en este turno? Decide si el bloque «Nuestra regla de envío:» se agrega cuando lo disparó el filtro de
+     * cotizaciones: una frase de total («con eso el total te queda $421.000») deriva, pero eso no es una pregunta por el envío.
+     *
+     * @param  array<int,string>  $derived_phrases  Frases que el filtro derivó al equipo.
+     * @param  string  $customer_text  Mensajes pendientes del cliente.
+     * @return bool  true si alguna frase derivada o algún mensaje del cliente habla de envío.
+     */
+    public static function talks_about_shipping(array $derived_phrases, string $customer_text): bool
+    {
+        if (preg_match(self::SHIPPING_PATTERN, implode("\n", $derived_phrases))) {
+            return true;
+        }
+
+        return (bool) (preg_match(self::SHIPPING_PATTERN, $customer_text) || preg_match(self::SHIPPING_CUSTOMER_PATTERN, $customer_text));
+    }
+
+    /**
+     * Texto de los mensajes del cliente posteriores a una posición del historial.
+     *
+     * @param  \Illuminate\Support\Collection<int, \App\Models\WhatsappChatMessage>  $history  Historial en orden cronológico.
+     * @param  int  $after_index  Posición del detalle anterior (-1 = todo el historial).
+     * @return string  Cuerpos unidos por salto de línea.
+     */
+    protected static function customer_text_after($history, int $after_index): string
+    {
+        $bodies = [];
+
+        for ($index = $after_index + 1; $index < $history->count(); $index++) {
+            $message = $history->get($index);
+            if ($message->direction === 'in') {
+                $bodies[] = (string) $message->body;
+            }
+        }
+
+        return implode("\n", $bodies);
+    }
+
+    /**
+     * Nombres de los artículos activos del dueño, por id.
+     *
+     * @param  array<int,int>  $ids  Ids de artículos.
+     * @param  int  $owner_id  Dueño del catálogo.
+     * @return array<int,string>  id => nombre (los inactivos o ajenos no aparecen).
+     */
+    protected static function names_by_id(array $ids, int $owner_id): array
+    {
+        if (empty($ids)) {
+            return [];
+        }
+
+        $names = [];
+        $rows  = DB::table('articles')
+            ->select('id', 'name')
+            ->where('user_id', $owner_id)
+            ->where('status', 'active')
+            ->whereNull('deleted_at')
+            ->whereIn('id', $ids)
+            ->get();
+
+        foreach ($rows as $row) {
+            $names[(int) $row->id] = (string) $row->name;
+        }
+
+        return $names;
+    }
+
+    /**
+     * Tokens (minúsculas, sin tildes) de varios textos juntos.
+     *
+     * @param  array<int,string>  $texts  Textos.
+     * @return array<int,string>
+     */
+    protected static function tokens_of(array $texts): array
+    {
+        return BusquedaHibridaDeArticulosHelper::tokens(implode(' ', $texts));
+    }
+
+    /**
+     * ¿Todas las palabras aparecen (misma palabra, singular o plural) entre los tokens?
+     *
+     * @param  array<int,string>  $words  Palabras de producto.
+     * @param  array<int,string>  $tokens  Tokens contra los que se compara.
+     * @return bool  false si `$words` está vacío.
+     */
+    protected static function covered(array $words, array $tokens): bool
+    {
+        if (empty($words)) {
+            return false;
+        }
+
+        foreach ($words as $word) {
+            if (! self::word_in_tokens($word, $tokens)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * ¿Alguna de las palabras aparece entre los tokens?
+     *
+     * @param  array<int,string>  $words  Palabras de producto.
+     * @param  array<int,string>  $tokens  Tokens contra los que se compara.
+     * @return bool
+     */
+    protected static function covered_by_any(array $words, array $tokens): bool
+    {
+        foreach ($words as $word) {
+            if (self::word_in_tokens($word, $tokens)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * ¿La palabra está entre los tokens, con equivalencia singular/plural?
+     *
+     * @param  string  $word  Palabra.
+     * @param  array<int,string>  $tokens  Tokens.
+     * @return bool
+     */
+    protected static function word_in_tokens(string $word, array $tokens): bool
+    {
+        foreach ($tokens as $token) {
+            if (BusquedaHibridaDeArticulosHelper::misma_palabra($word, $token)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * ¿La lista ya tiene ese texto (sin distinguir mayúsculas)?
+     *
+     * @param  array<int,string>  $list  Textos.
+     * @param  string  $text  Texto a buscar.
+     * @return bool
+     */
+    protected static function contains_text(array $list, string $text): bool
+    {
+        $needle = mb_strtolower(trim($text), 'UTF-8');
+
+        foreach ($list as $item) {
+            if (mb_strtolower(trim($item), 'UTF-8') === $needle) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Cuántos artículos activos del dueño tienen la palabra en su nombre (palabra entera, singular o plural). Una consulta por
+     * palabra y por llamada: `$cache` evita repetirla.
+     *
+     * @param  string  $word  Palabra de letras.
+     * @param  int  $owner_id  Dueño del catálogo.
+     * @param  array<string,int>  $cache  Caché de la llamada (palabra => cantidad).
+     * @return int
+     */
+    protected static function article_count(string $word, int $owner_id, array &$cache): int
+    {
+        if (isset($cache[$word])) {
+            return $cache[$word];
+        }
+
+        $count = 0;
+        foreach (BusquedaHibridaDeArticulosHelper::candidatos($owner_id, [$word]) as $row) {
+            if (self::word_in_tokens($word, BusquedaHibridaDeArticulosHelper::tokens((string) $row->name))) {
+                $count++;
+            }
+        }
+
+        $cache[$word] = $count;
+
+        return $count;
+    }
+
+    /**
+     * Implementación de `distinctive_words()` con la caché de la llamada.
+     *
+     * @param  string  $text  Pieza o frase.
+     * @param  int  $owner_id  Dueño del catálogo.
+     * @param  array<string,int>  $cache  Caché de la llamada.
+     * @return array<int,string>
+     */
+    protected static function distinctive_words_cached(string $text, int $owner_id, array &$cache): array
+    {
+        $words = [];
+
+        foreach (BusquedaHibridaDeArticulosHelper::palabras_de_producto($text) as $word) {
+            if (! BusquedaHibridaDeArticulosHelper::es_de_letras($word)
+                || in_array($word, WhatsappMultiItemSearchHelper::UNIT_WORDS, true)
+                || in_array($word, self::GENERIC_WORDS, true)) {
+                continue;
+            }
+
+            if (self::article_count($word, $owner_id, $cache) > 0) {
+                $words[] = $word;
+            }
+        }
+
+        return $words;
+    }
+
+    /**
+     * Palabras que IDENTIFICAN a un renglón: las de su nombre que están en pocos artículos. Se toma el mínimo de artículos por
+     * palabra y se aceptan las que no pasan el doble de ese mínimo: «NICASIA RED BLEND» → nicasia (2) y blend (1); «RUTINI CABERNET
+     * MALBEC» → rutini y cabernet, no «malbec», que está en muchos nombres.
+     *
+     * @param  string  $name  Nombre del artículo.
+     * @param  int  $owner_id  Dueño del catálogo.
+     * @param  array<string,int>  $cache  Caché de la llamada.
+     * @return array<int,string>
+     */
+    protected static function identifying_words(string $name, int $owner_id, array &$cache): array
+    {
+        $counts = [];
+        foreach (self::distinctive_words_cached($name, $owner_id, $cache) as $word) {
+            $counts[$word] = self::article_count($word, $owner_id, $cache);
+        }
+
+        if (empty($counts)) {
+            return [];
+        }
+
+        $limit = min($counts) * 2;
+
+        return array_values(array_keys(array_filter($counts, function ($count) use ($limit) {
+            return $count <= $limit;
+        })));
+    }
+
+    /**
+     * ¿El mensaje tiene intención de pedir productos? Dos o más piezas con productos del catálogo, una cantidad (dígito o en
+     * letras), un verbo de pedido o «falt…» («te faltó el rutini»).
+     *
+     * @param  string  $body  Mensaje del cliente.
+     * @param  array<int,array<int,string>>  $pieces_words  Palabras distintivas de cada pieza.
+     * @return bool
+     */
+    protected static function has_order_intent(string $body, array $pieces_words): bool
+    {
+        $with_products = 0;
+        foreach ($pieces_words as $words) {
+            if (! empty($words)) {
+                $with_products++;
+            }
+        }
+
+        if ($with_products >= 2) {
+            return true;
+        }
+
+        foreach (BusquedaHibridaDeArticulosHelper::tokens($body) as $token) {
+            if (preg_match('/^\d/', $token)
+                || in_array($token, self::NUMBER_WORDS, true)
+                || in_array($token, self::ORDER_VERBS, true)
+                || strpos($token, 'falt') === 0) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * ¿El mensaje pide quitar algo (sacá, quitá, ya no, sin el...)?
+     *
+     * @param  string  $body  Mensaje del cliente.
+     * @return bool
+     */
+    protected static function asks_to_remove(string $body): bool
+    {
+        return (bool) preg_match(self::REMOVE_PATTERN, implode(' ', BusquedaHibridaDeArticulosHelper::tokens($body)));
+    }
+
+    /**
+     * ¿Un mensaje posterior del cliente nombra estas palabras y pide quitarlas?
+     *
+     * @param  array<int,string>  $words  Palabras distintivas de la pieza.
+     * @param  array<int,array{index: int, body: string}>  $inbound  Mensajes del cliente en orden.
+     * @param  int  $position  Posición (dentro de `$inbound`) del mensaje de la pieza.
+     * @return bool
+     */
+    protected static function removed_later(array $words, array $inbound, int $position): bool
+    {
+        for ($next = $position + 1; $next < count($inbound); $next++) {
+            if (self::asks_to_remove($inbound[$next]['body'])
+                && self::covered($words, BusquedaHibridaDeArticulosHelper::tokens($inbound[$next]['body']))) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Texto con el que se muestra un pendiente: la pieza más vieja del historial con las mismas palabras distintivas, limpia.
+     *
+     * @param  array<int,string>  $words  Palabras distintivas del pendiente.
+     * @param  array<int,array{index: int, body: string}>  $inbound  Mensajes del cliente en orden.
+     * @param  int  $owner_id  Dueño del catálogo.
+     * @param  array<string,int>  $cache  Caché de la llamada.
+     * @param  string  $fallback  Pieza actual, si ninguna otra coincide.
+     * @return string  Texto limpio (hasta `PENDING_TEXT_MAX` caracteres).
+     */
+    protected static function oldest_piece_text(array $words, array $inbound, int $owner_id, array &$cache, string $fallback): string
+    {
+        foreach ($inbound as $item) {
+            foreach (WhatsappMultiItemSearchHelper::split_segments($item['body']) as $piece) {
+                $piece_words = self::distinctive_words_cached($piece, $owner_id, $cache);
+
+                // Mismas palabras distintivas, en los dos sentidos.
+                if (! empty($piece_words) && self::covered($words, $piece_words) && self::covered($piece_words, $words)) {
+                    return self::clean_piece($piece);
+                }
+            }
+        }
+
+        return self::clean_piece($fallback);
+    }
+
+    /**
+     * Limpia una pieza del cliente para mostrarla como pendiente: sin las palabras de pedido del principio, sin puntuación de los
+     * bordes y con tope de largo.
+     *
+     * @param  string  $piece  Pieza del cliente.
+     * @return string
+     */
+    protected static function clean_piece(string $piece): string
+    {
+        $words = preg_split('/\s+/u', trim($piece), -1, PREG_SPLIT_NO_EMPTY);
+
+        while (count($words) > 1) {
+            $tokens = BusquedaHibridaDeArticulosHelper::tokens($words[0]);
+            if (count($tokens) === 1 && in_array($tokens[0], self::LEADING_WORDS, true)) {
+                array_shift($words);
+                continue;
+            }
+            break;
+        }
+
+        $text = trim((string) preg_replace('/^[\s.,;:!?¿¡]+|[\s.,;:!?¿¡]+$/u', '', implode(' ', $words)));
+
+        return WhatsappOrderTotalHelper::clean_pending_text($text);
+    }
+}
