@@ -3652,7 +3652,8 @@ class ContabilidadRepository
                 'sales.num as venta_num',
                 'sales.moneda_id as venta_moneda_id',
                 'sales.valor_dolar as venta_valor_dolar',
-                'clients.name as cliente',
+                // Facturar a terceros: si el comprobante es a un tercero, manda la razón social de su foto.
+                DB::raw('COALESCE(afip_tickets.receptor_name, clients.name) as cliente'),
                 'afip_tickets.cuit_cliente',
                 'afip_tickets.iva_cliente',
                 'afip_tickets.imp_neto_enviado',
@@ -3726,7 +3727,8 @@ class ContabilidadRepository
                 'current_acounts.num_receipt as nota_credito_num',
                 'current_acounts.id as nota_credito_id',
                 DB::raw('COALESCE(current_acounts.moneda_id, credit_accounts.moneda_id) as nota_moneda_id'),
-                'clients.name as cliente',
+                // Facturar a terceros: si el comprobante es a un tercero, manda la razón social de su foto.
+                DB::raw('COALESCE(afip_tickets.receptor_name, clients.name) as cliente'),
                 'afip_tickets.cuit_cliente',
                 'afip_tickets.iva_cliente',
                 'afip_tickets.imp_neto_enviado',
