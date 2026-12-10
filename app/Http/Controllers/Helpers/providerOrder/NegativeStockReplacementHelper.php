@@ -28,8 +28,7 @@ use Illuminate\Support\Facades\Log;
  *    de ESTA compra y ESTE artículo, las siguientes suman normal.
  *  - Si falta el concepto en la base, no reemplaza (suma normal y deja un warning): nunca un movimiento sin concepto.
  *
- * IMPORTANTE (PHP 7.4): sin match, str_contains, nullsafe, argumentos nombrados, union types, promoción de
- * constructor, readonly, enum ni atributos.
+ * IMPORTANTE (PHP 7.4): sólo sintaxis de PHP 7.4.
  */
 class NegativeStockReplacementHelper
 {

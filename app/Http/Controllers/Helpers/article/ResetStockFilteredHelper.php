@@ -20,8 +20,7 @@ use Illuminate\Support\Facades\Log;
  * pone cada artículo en 0 con el motor de siempre (`ResetStockHelper`, un movimiento "Reseteo de stock" por
  * pieza). Con 30.000 artículos son ~300 tandas encadenadas: cada job queda corto y un corte deja hecho lo hecho.
  *
- * IMPORTANTE (PHP 7.4): sin match, str_contains, nullsafe, argumentos nombrados, union types, promoción de
- * constructor, readonly, enum ni atributos.
+ * IMPORTANTE (PHP 7.4): sólo sintaxis de PHP 7.4.
  */
 class ResetStockFilteredHelper
 {
