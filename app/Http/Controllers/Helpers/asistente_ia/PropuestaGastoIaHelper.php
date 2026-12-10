@@ -178,7 +178,8 @@ class PropuestaGastoIaHelper {
         }
 
         // 30/10 #3: con el criterio de caja de la pantalla de Gastos (ver PagosIaHelper::validar()).
-        $pagos = PagosIaHelper::validar($contexto, EntradaDeCargaIa::valor($input, 'pagos'), $monto, $moneda_id, true);
+        // K2 (asistente-diario-20261210): se pasa también lo último que escribió la persona, para respetar la caja que nombró.
+        $pagos = PagosIaHelper::validar($contexto, EntradaDeCargaIa::valor($input, 'pagos'), $monto, $moneda_id, true, self::ultimo_texto_de_la_persona($mensaje));
 
         if (RespuestaDeCargaIa::es_negativa($pagos)) {
 
@@ -255,6 +256,25 @@ class PropuestaGastoIaHelper {
          * sigue como siempre.
          */
         return AccionesIaHelper::respuesta_de_propuesta($creada, $resumen, is_null($alta) ? [] : ['requiere_confirmacion' => true]);
+    }
+
+    /**
+     * El último mensaje de la persona de la conversación, anterior a la respuesta del asistente que está proponiendo (K2,
+     * asistente-diario-20261210). Es donde la persona dice «la caja MOSTRADOR 1 GALICIA TRANSFERENCIA»; PagosIaHelper lo usa
+     * para no cambiarle la caja en silencio.
+     *
+     * @param  \App\Models\AiMessage  $mensaje  El assistant que propone.
+     * @return string  El texto, o '' si no hay.
+     */
+    protected static function ultimo_texto_de_la_persona(AiMessage $mensaje) {
+
+        $ultimo = AiMessage::where('ai_conversation_id', $mensaje->ai_conversation_id)
+                            ->where('rol', 'user')
+                            ->where('id', '<', $mensaje->id)
+                            ->orderBy('id', 'DESC')
+                            ->first();
+
+        return is_null($ultimo) ? '' : (string) $ultimo->contenido;
     }
 
     /**
