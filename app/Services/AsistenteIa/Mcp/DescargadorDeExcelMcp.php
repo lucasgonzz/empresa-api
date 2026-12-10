@@ -77,6 +77,140 @@ class DescargadorDeExcelMcp extends BusquedaPorCodigoDeBarrasService
     }
 
     /**
+     * La descarga con el handler de CURL (nunca el de streams de PHP) y con tope TOTAL de tiempo y de bytes.
+     *
+     * Reemplaza a BusquedaPorCodigoDeBarrasService::descargar() sólo para este descargador (el padre queda como estaba), por dos
+     * defectos que la revisión 1 midió:
+     *  - Con `stream => true` y allow_url_fopen=1, Guzzle usa su StreamHandler, que IGNORA CURLOPT_RESOLVE: la conexión real
+     *    volvía a resolver el DNS y un host que rota de IP (DNS rebinding) llegaba a una IP interna aunque la validada fuera pública.
+     *    Acá no se pide stream: Guzzle elige CURL y la IP validada se fija en CADA salto con CURLOPT_RESOLVE.
+     *  - El timeout de streams es por lectura, no total: un servidor que manda un byte cada tanto retenía el proceso sin límite.
+     *    Acá cada salto lleva un CURLOPT_TIMEOUT total (conexión + cuerpo) recortado a lo que queda del reloj de la descarga
+     *    (segundos_descarga, vence_en), y un callback de progreso corta apenas se pasa del tope de bytes o del reloj.
+     *
+     * @param  string  $url
+     * @param  string  $tipo  'excel'.
+     * @param  int  $timeout_maximo  Segundos máximos por salto, antes de recortarlo a lo que queda del reloj.
+     * @return string|null  El cuerpo, o null (el motivo queda en $this->descartes).
+     */
+    protected function descargar($url, $tipo, $timeout_maximo)
+    {
+        $actual = (string) $url;
+
+        for ($salto = 0; $salto <= self::MAX_REDIRECCIONES; $salto++) {
+
+            // La URL que se pide lleva el MISMO host que se valida y se fija (sin punto final).
+            $actual = $this->sin_punto_final_en_el_host($actual);
+
+            $ip = $this->url_permitida($actual);
+
+            if (is_null($ip)) {
+                $this->descartes[] = $actual . ': destino no permitido';
+
+                return null;
+            }
+
+            $timeout = $this->timeout_para($timeout_maximo);
+
+            if (is_null($timeout)) {
+                $this->descartes[] = $actual . ': sin presupuesto de tiempo';
+
+                return null;
+            }
+
+            try {
+                $respuesta = $this->google_http()
+                    ->withOptions($this->opciones_del_pedido($actual, $ip, $timeout, $this->tope_de_bytes($tipo)))
+                    ->withHeaders([
+                        'User-Agent'      => self::USER_AGENT_NAVEGADOR,
+                        'Accept-Language' => 'es-AR,es;q=0.9,en;q=0.5',
+                    ])
+                    ->get($actual);
+            } catch (\Throwable $e) {
+                // Un corte por tiempo o por tamaño deja su motivo; cualquier otra falla de red queda como "no respondió".
+                $this->descartes[] = $actual . ': ' . (strpos($e->getMessage(), 'pesa más') !== false
+                    ? 'pesa más del tope'
+                    : 'sin presupuesto de tiempo o sin respuesta');
+
+                return null;
+            }
+
+            $estado = (int) $respuesta->status();
+
+            if (in_array($estado, [301, 302, 303, 307, 308], true)) {
+                $destino = trim((string) $respuesta->header('Location'));
+
+                $actual = $destino === '' ? null : $this->url_absoluta($destino, $actual);
+
+                if (is_null($actual)) {
+                    return null;
+                }
+
+                continue;
+            }
+
+            if (! $respuesta->successful()) {
+                return null;
+            }
+
+            $tipo_de_contenido = strtolower((string) $respuesta->header('Content-Type'));
+
+            if (! $this->es_del_tipo($tipo_de_contenido, $tipo)) {
+                $this->descartes[] = $actual . ': Content-Type "' . $tipo_de_contenido . '" no es ' . $tipo;
+
+                return null;
+            }
+
+            $cuerpo = (string) $respuesta->body();
+
+            if (strlen($cuerpo) > $this->tope_de_bytes($tipo)) {
+                $this->descartes[] = $actual . ': pesa más de ' . $this->tope_de_bytes($tipo) . ' bytes';
+
+                return null;
+            }
+
+            return $cuerpo === '' ? null : $cuerpo;
+        }
+
+        $this->descartes[] = (string) $url . ': demasiadas redirecciones';
+
+        return null;
+    }
+
+    /**
+     * Las opciones de Guzzle de UN salto de la descarga (público para que los tests midan las opciones que llegan a CURL).
+     *
+     * @param  string  $url  La URL de este salto (con el host sin punto final).
+     * @param  string  $ip  La IP pública validada para ese host.
+     * @param  int  $timeout  Segundos TOTALES de este salto (conexión + cuerpo).
+     * @param  int  $max_bytes  Tope del cuerpo.
+     * @return array
+     */
+    public function opciones_del_pedido($url, $ip, $timeout, $max_bytes)
+    {
+        $vence_en = $this->vence_en;
+
+        return [
+            'allow_redirects' => false,
+            // Sin 'stream': con stream Guzzle usaría el handler de streams, que ignora CURLOPT_RESOLVE.
+            'timeout'         => $timeout,
+            'connect_timeout' => min(10, $timeout),
+            'curl'            => [CURLOPT_RESOLVE => [$this->regla_de_resolucion($url, $ip)]],
+            // Corta durante la lectura: por tamaño (aunque no venga Content-Length) y por el reloj total de la descarga.
+            'progress'        => function ($descarga_total, $descargado) use ($max_bytes, $vence_en) {
+
+                if ((int) $descargado > $max_bytes) {
+                    throw new \RuntimeException('pesa más de ' . $max_bytes . ' bytes');
+                }
+
+                if (microtime(true) > $vence_en) {
+                    throw new \RuntimeException('se acabó el tiempo de la descarga');
+                }
+            },
+        ];
+    }
+
+    /**
      * Sólo https a un host público (ver la clase). Sobreescribe la regla heredada, que también deja pasar http y el puerto 80.
      * Se aplica en el primer pedido y en cada redirección.
      *
