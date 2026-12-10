@@ -288,8 +288,11 @@ class Importar_lista_en_Excel_Test extends McpTestCase
     }
 
     /**
-     * 🔴 CA6 (d): `permitir_valores_en_blanco: ["descripcion"]` deja vacía la descripción cuando la celda del Excel
-     * viene vacía; sin la opción, la descripción que ya tenía el artículo se conserva.
+     * 🔴 CA6 (d) (enmienda del Coordinador, 10/12): el motor compartido sólo vacía el stock mínimo
+     * (`ActualizarBBDD::COLUMNAS_QUE_ACEPTAN_NULL`), igual que la pantalla con la casilla prendida.
+     * (1) Sin la opción, una celda vacía de «Stock minimo» conserva el mínimo del artículo.
+     * (2) Con `permitir_valores_en_blanco: ["stock_minimo"]` lo deja en null.
+     * (3) Guarda: con `["descripcion"]` la descripción queda como la deja la pantalla con `vaciar_valores_en_blanco`.
      *
      * @test
      */
@@ -297,8 +300,12 @@ class Importar_lista_en_Excel_Test extends McpTestCase
     {
         $sesion = $this->inicializar($this->token_con_permiso);
 
-        $encabezados = ['Codigo de proveedor', 'Descripcion', 'Costo'];
+        // Los dos artículos arrancan con un mínimo general cargado.
+        Article::whereIn('id', [$this->articulos_bulonera[0]->id, $this->articulos_bulonera[1]->id])->update(['stock_min' => 5]);
 
+        $encabezados = ['Codigo de proveedor', 'Stock minimo', 'Costo'];
+
+        // (1) Sin la opción: el costo se actualiza y el mínimo se conserva.
         $sin_opcion = $this->estructurado($this->importar($sesion, [$encabezados, ['BUL-1', '', 101]]));
 
         $this->assertArrayHasKey('import_id', $sin_opcion, json_encode($sin_opcion));
@@ -306,16 +313,73 @@ class Importar_lista_en_Excel_Test extends McpTestCase
         $conservado = Article::find($this->articulos_bulonera[0]->id);
 
         $this->assertEquals(101, (float) $conservado->cost, 'El costo sí se actualizó.');
-        $this->assertSame('Descripción original 1', $conservado->descripcion, 'Sin la opción, una celda vacía no borra la descripción.');
+        $this->assertEquals(5, (float) $conservado->stock_min, 'Sin la opción, una celda vacía no borra el stock mínimo.');
 
-        $con_opcion = $this->estructurado($this->importar($sesion, [$encabezados, ['BUL-2', '', 102]], ['permitir_valores_en_blanco' => ['descripcion']]));
+        // (2) Con la opción: el costo se actualiza y el mínimo queda en null.
+        $con_opcion = $this->estructurado($this->importar($sesion, [$encabezados, ['BUL-2', '', 102]], ['permitir_valores_en_blanco' => ['stock_minimo']]));
 
         $this->assertArrayHasKey('import_id', $con_opcion, json_encode($con_opcion));
 
         $vaciado = Article::find($this->articulos_bulonera[1]->id);
 
         $this->assertEquals(102, (float) $vaciado->cost);
-        $this->assertTrue(in_array($vaciado->descripcion, [null, ''], true), 'Con la opción, la celda vacía deja vacía la descripción.');
+        $this->assertNull($vaciado->stock_min, 'Con la opción, la celda vacía deja el stock mínimo en null.');
+
+        // (3) Guarda con la descripción: lo que deja MCP es lo mismo que deja la pantalla con la casilla prendida.
+        $articulo_id = $this->articulos_bulonera[2]->id;
+        $original = Article::find($articulo_id)->descripcion;
+
+        $encabezados_descripcion = ['Codigo de proveedor', 'Descripcion', 'Costo'];
+        $filas = [$encabezados_descripcion, ['BUL-3', '', 103]];
+
+        $por_mcp = $this->estructurado($this->importar($sesion, $filas, ['permitir_valores_en_blanco' => ['descripcion']]));
+
+        $this->assertArrayHasKey('import_id', $por_mcp, json_encode($por_mcp));
+
+        $descripcion_por_mcp = Article::find($articulo_id)->descripcion;
+
+        // El artículo vuelve a su estado inicial y se importa el MISMO archivo por la pantalla, con la casilla prendida.
+        Article::where('id', $articulo_id)->update(['descripcion' => $original, 'cost' => 100]);
+
+        Cache::flush();
+        ArticleIndexCache::reset_runtime_de_tests();
+
+        $ruta = $this->xlsx_en_disco($filas);
+        $relativa = 'imported_files/pantalla_' . uniqid() . '.xlsx';
+
+        if (!is_dir(storage_path('app/imported_files'))) {
+            mkdir(storage_path('app/imported_files'), 0777, true);
+        }
+
+        copy($ruta, storage_path('app/' . $relativa));
+
+        $this->app['auth']->forgetGuards();
+
+        $this->actingAs($this->dueno, 'web');
+
+        $this->postJson('/api/ai-excel-import/import', [
+            'excel_path'                  => $relativa,
+            'model'                       => 'article',
+            'columns'                     => $this->columnas_por_encabezado($encabezados_descripcion),
+            'start_row'                   => 2,
+            'finish_row'                  => 1000000,
+            'provider_id'                 => $this->bulonera->id,
+            'create_and_edit'             => false,
+            'vaciar_valores_en_blanco'    => true,
+            'registrar_art_cre'           => true,
+            'registrar_art_act'           => true,
+            'actualizar_por_provider_code' => true,
+            'actualizar_proveedor'        => false,
+            'permitir_provider_code_repetido'                    => false,
+            'permitir_provider_code_repetido_en_multi_providers' => false,
+            'actualizar_articulos_de_otro_proveedor'             => false,
+        ])->assertStatus(200);
+
+        $this->assertSame(
+            Article::find($articulo_id)->descripcion,
+            $descripcion_por_mcp,
+            'MCP y pantalla dejan la misma descripción.'
+        );
     }
 
     /**
