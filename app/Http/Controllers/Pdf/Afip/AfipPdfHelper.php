@@ -6,6 +6,7 @@ use App\Http\Controllers\CommonLaravel\Helpers\GeneralHelper;
 use App\Http\Controllers\CommonLaravel\Helpers\PdfHelper;
 use App\Http\Controllers\Pdf\AfipQrPdf;
 use App\Http\Controllers\Helpers\Afip\AfipImportesResolver;
+use App\Http\Controllers\Helpers\Afip\InvoiceRecipientHelper;
 use App\Http\Controllers\Helpers\Afip\LeyendaIsibCabaHelper;
 use App\Http\Controllers\Helpers\Numbers;
 use App\Http\Controllers\Helpers\PdfLayout\SucursalesDelEncabezadoPdf;
@@ -330,9 +331,9 @@ class AfipPdfHelper
          * remito negro (ver header_comercial() / print_receptor_block_comercial()).
          * Con 'sin_receptor' lo dibuja el diseño con cajas (bloque fijo afip_receptor).
          */
-        if (!is_null($sale->client) && empty($options['sin_receptor'])) {
+        if (!is_null(InvoiceRecipientHelper::printable_client($afip_ticket, $sale)) && empty($options['sin_receptor'])) {
             $pdf->y += 2;
-            self::print_receptor_block($pdf, $sale);
+            self::print_receptor_block($pdf, $sale, null, $afip_ticket);
             $pdf->y += 2;
         }
     }
@@ -345,15 +346,18 @@ class AfipPdfHelper
      *
      * @param mixed $pdf
      * @param mixed $sale
+     * @param float|null $alto_minimo Alto mínimo del recuadro (diseño con cajas).
+     * @param mixed $afip_ticket Comprobante que se imprime (opcional): si se facturó a un tercero, el bloque
+     *     dibuja a ese tercero (foto del ticket) en vez del cliente de la venta.
      * @return void
      */
-    public static function receptor_fiscal($pdf, $sale, $alto_minimo = null): void
+    public static function receptor_fiscal($pdf, $sale, $alto_minimo = null, $afip_ticket = null): void
     {
-        if (is_null($sale->client)) {
+        if (is_null(InvoiceRecipientHelper::printable_client($afip_ticket, $sale))) {
             return;
         }
 
-        self::print_receptor_block($pdf, $sale, $alto_minimo);
+        self::print_receptor_block($pdf, $sale, $alto_minimo, $afip_ticket);
     }
 
     /**
@@ -364,11 +368,12 @@ class AfipPdfHelper
      *
      * @param mixed $pdf
      * @param mixed $sale
+     * @param mixed $afip_ticket Comprobante que se imprime (opcional): con tercero se mide al tercero.
      * @return float 0 si la venta no tiene cliente (no se dibuja nada).
      */
-    public static function estimate_receptor_height($pdf, $sale): float
+    public static function estimate_receptor_height($pdf, $sale, $afip_ticket = null): float
     {
-        $client = $sale->client;
+        $client = InvoiceRecipientHelper::printable_client($afip_ticket, $sale);
 
         if (is_null($client)) {
             return 0;
@@ -1896,11 +1901,14 @@ class AfipPdfHelper
      *
      * @param mixed $pdf
      * @param mixed $sale
+     * @param float|null $alto_minimo Alto mínimo del recuadro (diseño con cajas).
+     * @param mixed $afip_ticket Comprobante que se imprime (opcional): con tercero el receptor es la foto del
+     *     ticket; sin tercero (o sin ticket) es el cliente de la venta, como siempre.
      * @return void
      */
-    protected static function print_receptor_block($pdf, $sale, $alto_minimo = null): void
+    protected static function print_receptor_block($pdf, $sale, $alto_minimo = null, $afip_ticket = null): void
     {
-        $client = $sale->client;
+        $client = InvoiceRecipientHelper::printable_client($afip_ticket, $sale);
         $start_y = $pdf->y;
 
         /**
