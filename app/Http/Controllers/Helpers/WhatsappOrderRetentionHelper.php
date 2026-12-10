@@ -288,7 +288,13 @@ class WhatsappOrderRetentionHelper
         $strong_remove_messages = [];
         // Segmentos que mencionan sin ninguna señal (ni quitar, cambiar o agregar), no son pregunta ni recordatorio: salvaguarda de mención.
         $mention_messages = [];
+        // Segmentos que piden SUMAR (propio, heredado o por conector «también/además») sin quitar ni cambiar, no son pregunta ni recordatorio.
+        // Si nombran un renglón que el modelo omitió, es contradictorio (el cliente pide sumar algo que ya estaba): salvaguarda final.
+        $add_messages = [];
         foreach ($signal_messages as $signals) {
+            if ($signals['add'] && ! $signals['remove'] && ! $signals['change'] && ! $signals['question'] && ! $signals['reminder']) {
+                $add_messages[] = $signals['tokens'];
+            }
             if ($signals['change']) {
                 $order_messages[] = $signals['tokens'];
             }
@@ -409,7 +415,10 @@ class WhatsappOrderRetentionHelper
             // Salvaguarda de mención (ronda 5): el cliente nombró este renglón en un segmento sin señal (ni quitar, ni cambiar, ni agregar)
             // y que no es pregunta («el gin dejalo, gracias»). Puede ser un «déjalo» (quitar) o un «dejalo» (mantener): no se sabe, va a
             // pendientes en vez de re-agregarse con un total completo. Una palabra compartida con otro renglón («malbec») no identifica.
-            if (self::is_silently_mentioned((string) $previous_line['name'], $id, $previous['lines'], $new_names, $mention_messages)) {
+            // Ronda 7: lo mismo si el cliente lo nombró en un segmento que pide SUMAR («y el gin también») y el modelo lo omitió: el pedido
+            // es contradictorio, no se re-agrega como completo; lo resuelve una persona. Cuenta sólo la palabra propia del renglón (no la que
+            // comparte con otro del pedido), así «sumame un Rutini Malbec» no toca al Rutini Cabernet omitido.
+            if (self::is_silently_mentioned((string) $previous_line['name'], $id, $previous['lines'], $new_names, array_merge($mention_messages, $add_messages))) {
                 $doubtful[] = self::doubt_pending_text((string) $previous_line['name'], self::REMOVAL_PENDING_SUFFIX);
                 continue;
             }
