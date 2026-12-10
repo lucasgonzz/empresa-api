@@ -152,6 +152,13 @@ class ConceptoStockMovementSeeder extends Seeder
                 'name'  => 'Devolucion de envio a otra unidad',
             ],
 
+            // Misión stock-compras-y-reset-filtrados: lo que lleva un stock negativo a lo recibido cuando la compra
+            // tiene tildada «Sobrescribir stock de los negativos» (NegativeStockReplacementHelper), y su reverso.
+            // Para bases de producción existentes está ConceptoStockMovementReemplazoNegativoSeeder.
+            [
+                'name'  => 'Reemplazo de stock negativo',
+            ],
+
         ];
 
         foreach ($models as $model) {
