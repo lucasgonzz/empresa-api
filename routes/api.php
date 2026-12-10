@@ -1616,6 +1616,8 @@ Route::middleware(['auth:sanctum', 'check_extencion_empresa:agentes_ia'])->group
             Route::get('mcp/conexion', 'McpConexionController@estado');
             Route::post('mcp/conexion', 'McpConexionController@crear');
             Route::delete('mcp/conexion', 'McpConexionController@revocar');
+            // Misión mcp-listas-excel: el permiso «Puede importar Excel» de la clave (sólo desde el sistema).
+            Route::put('mcp/conexion/permisos', 'McpConexionController@permisos');
         });
 
         /*

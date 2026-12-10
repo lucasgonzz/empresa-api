@@ -123,7 +123,8 @@ class McpController extends Controller
             }
         }
 
-        $servidor = new McpServidor();
+        // Misión mcp-listas-excel: la clave con la que entró (para el permiso «Puede importar Excel»).
+        $servidor = (new McpServidor())->con_clave($this->clave_del_request($request));
 
         $sesion_abierta = null;
 
@@ -273,6 +274,36 @@ class McpController extends Controller
         }
 
         return response('', 204);
+    }
+
+    /**
+     * La clave con la que entró el request: su id y si tiene el permiso «Puede importar Excel» (la habilidad `mcp:importar_excel`).
+     *
+     * 🔴 SE LEE LA LISTA DE HABILIDADES DEL TOKEN Y NO tokenCan(): tokenCan() da true con `*` y con la cookie del SPA
+     * (TransientToken), y ninguna de las dos es una clave con el permiso prendido. Sólo cuenta un PersonalAccessToken de nombre
+     * `mcp` que traiga la habilidad escrita.
+     *
+     * @param  \Illuminate\Http\Request  $request
+     * @return array{id: int|null, puede_importar_excel: bool}
+     */
+    protected function clave_del_request(Request $request): array
+    {
+        $autenticado = $request->user();
+
+        $token = is_null($autenticado) || !method_exists($autenticado, 'currentAccessToken') ? null : $autenticado->currentAccessToken();
+
+        if (!($token instanceof \Laravel\Sanctum\PersonalAccessToken)) {
+
+            return ['id' => null, 'puede_importar_excel' => false];
+        }
+
+        $habilidades = is_array($token->abilities) ? $token->abilities : [];
+
+        return [
+            'id'                   => (int) $token->id,
+            'puede_importar_excel' => $token->name === McpConexionController::NOMBRE
+                && in_array(McpConexionController::HABILIDAD_IMPORTAR_EXCEL, $habilidades, true),
+        ];
     }
 
     /**

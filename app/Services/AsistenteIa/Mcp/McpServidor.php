@@ -89,6 +89,30 @@ class McpServidor
     const OTRAS_QUE_SIEMPRE_CONFIRMAN = ['facturar (emitir un comprobante ante ARCA)'];
 
     /**
+     * La clave con la que habla esta conexión (misión mcp-listas-excel): `id` del token y `puede_importar_excel`, el permiso
+     * que prende el dueño desde la pantalla. Sin `con_clave()` no hay permiso: el default es el más restrictivo.
+     *
+     * @var array{id: int|null, puede_importar_excel: bool}
+     */
+    protected $clave = ['id' => null, 'puede_importar_excel' => false];
+
+    /**
+     * Le dice al servidor con qué clave habla (lo arma McpController desde el token del request).
+     *
+     * @param  array  $clave  {id, puede_importar_excel}
+     * @return $this
+     */
+    public function con_clave(array $clave)
+    {
+        $this->clave = [
+            'id'                   => isset($clave['id']) ? $clave['id'] : null,
+            'puede_importar_excel' => !empty($clave['puede_importar_excel']),
+        ];
+
+        return $this;
+    }
+
+    /**
      * true si es una de las versiones de VERSIONES.
      *
      * @param  mixed  $version
@@ -204,7 +228,8 @@ class McpServidor
      */
     public function tools_list(array $params, User $persona, User $dueno, $conversation): array
     {
-        return ['tools' => McpHerramientasHelper::definiciones()];
+        // Misión mcp-listas-excel: sin el permiso «Puede importar Excel» la lista es un prefijo exacto de la que lo tiene.
+        return ['tools' => McpHerramientasHelper::definiciones($this->clave['puede_importar_excel'])];
     }
 
     /**
@@ -222,7 +247,13 @@ class McpServidor
     {
         $name = isset($params['name']) ? (string) $params['name'] : '';
 
-        if (!McpHerramientasHelper::existe($name)) {
+        // Misión mcp-listas-excel: importar escribe en el catálogo y exige el permiso de la clave. Se rechaza ANTES de reservar presupuesto.
+        if ($name === McpHerramientasDeExcel::IMPORTAR && !$this->clave['puede_importar_excel']) {
+
+            throw new McpError(-32602, 'Esta clave no tiene el permiso «Puede importar Excel». Lo prende el dueño en Configuración del asistente → Conectá tu asistente a Claude.');
+        }
+
+        if (!McpHerramientasHelper::existe($name, $this->clave['puede_importar_excel'])) {
 
             throw new McpError(-32602, 'Tool desconocida: ' . $name);
         }
@@ -254,6 +285,12 @@ class McpServidor
 
 
         try {
+        // Misión mcp-listas-excel: las tres tools de Excel son sólo del MCP; no pasan por execute_tool_calls ni dejan mensajes.
+        if (McpHerramientasDeExcel::maneja($name)) {
+
+            return self::resultado_de_tool(McpHerramientasDeExcel::ejecutar($name, $arguments, $persona, $dueno, $conversation, $this->clave));
+        }
+
         if (!HerramientasDeCarga::maneja($name)) {
 
             // Una lectura del registro de AsistenteIaService: sin mensaje, y no escribe nada.
