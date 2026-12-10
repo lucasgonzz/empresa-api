@@ -128,9 +128,25 @@ class DescargadorDeExcelMcp extends BusquedaPorCodigoDeBarrasService
                     ->get($actual);
             } catch (\Throwable $e) {
                 // Un corte por tiempo o por tamaño deja su motivo; cualquier otra falla de red queda como "no respondió".
-                $this->descartes[] = $actual . ': ' . (strpos($e->getMessage(), 'pesa más') !== false
-                    ? 'pesa más del tope'
-                    : 'sin presupuesto de tiempo o sin respuesta');
+                $mensaje = $e->getMessage();
+
+                if (strpos($mensaje, 'Content-Encoding comprimido') !== false) {
+
+                    $this->descartes[] = $actual . ': Content-Encoding comprimido';
+
+                } elseif (strpos($mensaje, 'pesa más') !== false) {
+
+                    $this->descartes[] = $actual . ': pesa más del tope';
+
+                } elseif (stripos($mensaje, 'timed out') !== false || strpos($mensaje, 'cURL error 28') !== false || strpos($mensaje, 'se acabó el tiempo') !== false) {
+
+                    // Sólo una demora real se dice como demora.
+                    $this->descartes[] = $actual . ': sin presupuesto de tiempo';
+
+                } else {
+
+                    $this->descartes[] = $actual . ': no respondió (conexión rechazada o cortada)';
+                }
 
                 return null;
             }
@@ -150,6 +166,15 @@ class DescargadorDeExcelMcp extends BusquedaPorCodigoDeBarrasService
             }
 
             if (! $respuesta->successful()) {
+                return null;
+            }
+
+            $codificacion = strtolower(trim((string) $respuesta->header('Content-Encoding')));
+
+            if ($codificacion !== '' && $codificacion !== 'identity') {
+
+                $this->descartes[] = $actual . ': Content-Encoding comprimido';
+
                 return null;
             }
 
@@ -192,6 +217,19 @@ class DescargadorDeExcelMcp extends BusquedaPorCodigoDeBarrasService
 
         return [
             'allow_redirects' => false,
+            // Sin compresión: el tope de bytes cuenta lo que se infla. Se pide identity y Guzzle no descomprime por su cuenta; si el
+            // servidor manda Content-Encoding igual, se corta apenas llegan los encabezados (on_headers) y nunca se infla nada.
+            'decode_content'  => false,
+            'headers'         => ['Accept-Encoding' => 'identity'],
+            'on_headers'      => function ($respuesta) {
+
+                $codificacion = strtolower(trim((string) $respuesta->getHeaderLine('Content-Encoding')));
+
+                if ($codificacion !== '' && $codificacion !== 'identity') {
+
+                    throw new \RuntimeException('Content-Encoding comprimido: ' . $codificacion);
+                }
+            },
             // Sin 'stream': con stream Guzzle usaría el handler de streams, que ignora CURLOPT_RESOLVE.
             'timeout'         => $timeout,
             'connect_timeout' => min(10, $timeout),
@@ -309,6 +347,11 @@ class DescargadorDeExcelMcp extends BusquedaPorCodigoDeBarrasService
         if (strpos($ultimo, 'Content-Type') !== false) {
 
             return 'La URL no devuelve un Excel (.xlsx). Si es un link de Google Drive, usá el de descarga directa; si no, mandá el archivo en archivo_base64.';
+        }
+
+        if (strpos($ultimo, 'Content-Encoding') !== false) {
+
+            return 'El servidor mandó el archivo comprimido (Content-Encoding) y no se acepta: servilo sin compresión, o mandá el archivo en archivo_base64.';
         }
 
         if (strpos($ultimo, 'sin presupuesto') !== false) {
