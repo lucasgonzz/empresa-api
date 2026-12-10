@@ -960,6 +960,17 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
     // routes/web.php (`/platform-connector/mercadolibre/callback`), que es a donde reenvía el admin.
     Route::get('integraciones/mercadolibre/connect', 'MercadoLibreConexionController@connect');
     Route::post('integraciones/mercadolibre/disconnect', 'MercadoLibreConexionController@disconnect');
+
+    // Facebook, Instagram y anuncios de Meta (misión meta-conexion-clientes, 10/12/2026, contrato C1): el dueño conecta
+    // su cuenta, elige Página y cuenta publicitaria y desconecta. Sólo con Agentes de IA y sólo el dueño (403 si no).
+    // El callback es público y está en routes/web.php (`/platform-connector/meta/callback`): es a donde vuelve el admin.
+    Route::middleware(['check_extencion_empresa:agentes_ia', 'solo_el_dueno_ia'])->group(function () {
+        Route::get('integraciones/meta', 'MetaConexionController@show');
+        Route::get('integraciones/meta/connect', 'MetaConexionController@connect');
+        Route::get('integraciones/meta/activos', 'MetaConexionController@activos');
+        Route::put('integraciones/meta/seleccion', 'MetaConexionController@seleccion');
+        Route::post('integraciones/meta/disconnect', 'MetaConexionController@disconnect');
+    });
     // Solapa "Cuenta" del módulo: conexión, reputación, si puede publicar y la cola.
     Route::get('mercado-libre/cuenta', 'MercadoLibreConexionController@cuenta');
     // Estado de la publicación de un artículo y "Sincronizar ahora" (formulario del artículo).
@@ -1970,6 +1981,11 @@ Route::middleware('admin.api.key:siempre')
         // La respuesta nunca incluye los secretos. 409 sin dueño resoluble; un cliente viejo sin la ruta responde 404/405.
         Route::get('whatsapp-bot/conexion', 'AdminSync\\WhatsappBotConexionController@show');
         Route::put('whatsapp-bot/conexion', 'AdminSync\\WhatsappBotConexionController@update');
+        // Conexión de Meta (misión meta-conexion-clientes, 10/12/2026, contrato C6): el admin ordena borrar el token y la
+        // selección del usuario de Meta que quitó la app o pidió borrar sus datos, y cancelar lo pendiente. `siempre`:
+        // BORRA un secreto. 200 {ok, borrada, publicaciones_canceladas} · 422 falta_meta_user_id. Un cliente viejo
+        // sin la ruta responde 404/405 y el admin reintenta.
+        Route::delete('meta/conexion', 'AdminSync\\MetaConexionController@destroy');
         // Acceso de soporte de un solo uso (misión acceso-soporte-firmado, 30/10/2026): el admin pide un token que
         // se canjea por una sesión del dueño en `acceso-soporte/canjear` (pública, más arriba). `siempre` es lo
         // que firma el pedido: esta ruta ABRE LA PUERTA de un comercio, así que una instancia sin

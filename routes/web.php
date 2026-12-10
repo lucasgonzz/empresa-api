@@ -16,6 +16,13 @@ Route::get('/platform-connector/mercadolibre/callback', function (\Illuminate\Ht
     return $service->handle_mercado_libre_callback($request);
 });
 
+/**
+ * Callback de la conexión de Meta (misión meta-conexion-clientes, 10/12/2026, contrato C3): a acá vuelve el navegador
+ * del dueño desde el admin con `?state&ticket` (o `?state&error`). Canjea el ticket contra el admin y guarda el
+ * token cifrado; responde una página corta que nunca imprime el token.
+ */
+Route::get('/platform-connector/meta/callback', 'MetaConexionController@callback');
+
 // Para recibir notificaciones desde MercadoLibre
 Route::post('/mercadolibre/webhook', 'MercadoPagoController@webhook');
 
