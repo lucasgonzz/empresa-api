@@ -72,7 +72,8 @@ class AfipNotaCreditoHelper
         $cuit_negocio = $this->afip_ticket->afip_information->cuit;
 
 
-        $res = AfipSolicitarCaeHelper::get_doc_client($this->sale);
+        // Receptor: el de la FOTO de la factura que se anula (tercero) o, sin tercero, el cliente de la venta.
+        $res = InvoiceRecipientHelper::document_for($this->afip_ticket, $this->sale);
         $doc_client   = $res['doc_client'];
         $doc_type     = $res['doc_type'];
 
@@ -302,13 +303,29 @@ class AfipNotaCreditoHelper
 
     }
 
-    function interno($punto_venta, $cuit_negocio, $doc_client, $doc_type, $cbte_tipo) {
+    /**
+     * Cliente del webservice de facturación (WSFE) con el que se emite la nota de crédito: autentica en WSAA y
+     * deja listo el ticket de acceso. Está separado de `interno()` para poder reemplazarlo en los tests (punto de
+     * inyección: sin él no hay forma de probar el comprobante sin salir a ARCA). El comportamiento es el mismo
+     * de siempre.
+     *
+     * @param string $cuit_negocio CUIT del emisor (representada).
+     * @return \App\Models\Afip\WSFE
+     */
+    protected function wsfe_para_nota_de_credito($cuit_negocio) {
 
         $afip_wsaa = new AfipWSAAHelper($this->testing, 'wsfe');
         $afip_wsaa->checkWsaa();
 
         $wsfe = new WSFE(['testing'=> $this->testing, 'cuit_representada' => $cuit_negocio]);
         $wsfe->setXmlTa(file_get_contents(TA_file));
+
+        return $wsfe;
+    }
+
+    function interno($punto_venta, $cuit_negocio, $doc_client, $doc_type, $cbte_tipo) {
+
+        $wsfe = $this->wsfe_para_nota_de_credito($cuit_negocio);
 
         $cbte_nro = AfipHelper::getNumeroComprobante($wsfe, $punto_venta, $cbte_tipo);
 
@@ -349,7 +366,7 @@ class AfipNotaCreditoHelper
          * factura original ($this->afip_ticket->cbte_tipo). Es la clase de ESTE comprobante la que
          * ARCA valida contra la condicion IVA del receptor (error 10243, excluyente).
          */
-        $iva_receptor = CondicionIvaReceptorHelper::get_iva_receptor($this->sale, $cbte_tipo);
+        $iva_receptor = InvoiceRecipientHelper::iva_receptor_for($this->afip_ticket, $this->sale, $cbte_tipo);
         $invoice = array(
             'FeCAEReq' => array(
                 'FeCabReq' => array(
@@ -642,6 +659,12 @@ class AfipNotaCreditoHelper
             'sale_nota_credito_id'              => $this->sale->id,
             'sale_afip_ticket_id'               => $this->afip_ticket->id,
         ];
+
+        // Facturar a terceros: la NC lleva la MISMA foto del receptor que la factura que anula (aunque el tercero se
+        // haya editado o borrado), para su PDF, el libro IVA y la reimpresión. Sin tercero no se suma nada.
+        if (InvoiceRecipientHelper::has_third_party($this->afip_ticket)) {
+            $datos = array_merge($datos, InvoiceRecipientHelper::snapshot_from_invoice($this->afip_ticket));
+        }
 
         /*
          * Una NC que ya tuvo un intento que no llego a ARCA (ticket sin CAE ni numero, tipico de un

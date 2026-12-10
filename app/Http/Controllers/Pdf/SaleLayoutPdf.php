@@ -679,7 +679,7 @@ class SaleLayoutPdf extends fpdf
 
                 return $this->en_la_celda($x, $ancho, function () use ($pdf, $alto) {
                     $y = $pdf->y;
-                    AfipPdfHelper::receptor_fiscal($pdf, $this->sale, $alto);
+                    AfipPdfHelper::receptor_fiscal($pdf, $this->sale, $alto, $this->afip_ticket);
 
                     return $pdf->y - $y;
                 });
@@ -718,7 +718,7 @@ class SaleLayoutPdf extends fpdf
     {
         if ($pdf !== $this || $this->state !== 2) {
             return $this->en_la_celda($x, $ancho, function () use ($pdf) {
-                return AfipPdfHelper::estimate_receptor_height($pdf, $this->sale);
+                return AfipPdfHelper::estimate_receptor_height($pdf, $this->sale, $this->afip_ticket);
             });
         }
 
@@ -726,7 +726,7 @@ class SaleLayoutPdf extends fpdf
 
         return $copia->en_la_celda($x, $ancho, function () use ($copia) {
             $y = $copia->y;
-            AfipPdfHelper::receptor_fiscal($copia, $copia->sale);
+            AfipPdfHelper::receptor_fiscal($copia, $copia->sale, null, $copia->afip_ticket);
 
             return $copia->y - $y;
         });

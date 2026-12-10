@@ -6,6 +6,7 @@ use App\Http\Controllers\CommonLaravel\Helpers\StringHelper;
 use App\Http\Controllers\Helpers\AfipHelper;
 use App\Http\Controllers\Helpers\Afip\AfipImportesResolver;
 use App\Http\Controllers\Helpers\Afip\AfipSolicitarCaeHelper;
+use App\Http\Controllers\Helpers\Afip\InvoiceRecipientHelper;
 use App\Http\Controllers\Helpers\Numbers;
 use App\Http\Controllers\Pdf\Afip\LibroIvaCompraPdf;
 use App\Http\Controllers\Pdf\Afip\LibroIvaVentaPdf;
@@ -76,7 +77,9 @@ class AfipController extends Controller
             $nro_cbte_hasta = $nro_cbte; // mismo que el anterior si es un solo comprobante
 
 
-            $res = AfipSolicitarCaeHelper::get_doc_client($sale);
+            // Receptor: el tercero de la foto del comprobante (misión facturar-a-terceros) o, sin tercero, el cliente
+            // de la venta (get_doc_client, como siempre).
+            $res = InvoiceRecipientHelper::document_for($afip_ticket, $sale);
             $codigo_doc = str_pad($res['doc_type'], 2, '0', STR_PAD_LEFT); // 96 = DNI
 
             $nro_doc = $res['doc_client'];
@@ -86,8 +89,9 @@ class AfipController extends Controller
             $nro_doc = str_pad($nro_doc, 20, '0', STR_PAD_LEFT);
 
             $client_name = "SINNOMBRE";
-            if ($sale->client) {
-                $client_name = $sale->client->name;
+            $client_del_receptor = InvoiceRecipientHelper::printable_client($afip_ticket, $sale);
+            if ($client_del_receptor) {
+                $client_name = $client_del_receptor->name;
             }
             $comprador = str_pad(substr($client_name, 0, 30), 30, ' ');
 
@@ -512,7 +516,8 @@ class AfipController extends Controller
                 continue;
             }
 
-            $client = $sale->client;
+            // Receptor: el tercero de la foto del comprobante (misión facturar-a-terceros) o el cliente de la venta.
+            $client = InvoiceRecipientHelper::printable_client($afip_ticket, $sale);
             $client_name = $client ? $client->name : 'SIN NOMBRE';
 
             $iva_slug = '';
@@ -522,7 +527,7 @@ class AfipController extends Controller
                 $iva_slug = $afip_ticket->iva_cliente;
             }
 
-            $doc_res = AfipSolicitarCaeHelper::get_doc_client($sale);
+            $doc_res = InvoiceRecipientHelper::document_for($afip_ticket, $sale);
             $cuit = $doc_res['doc_client'] != 'NR' ? $doc_res['doc_client'] : '';
 
             $neto = (float) $importes['gravado'] * $sign;
