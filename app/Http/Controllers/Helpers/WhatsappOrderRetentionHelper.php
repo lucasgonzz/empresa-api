@@ -54,6 +54,12 @@ class WhatsappOrderRetentionHelper
     /** Señales de que el cliente quiere QUITAR algo (sobre el texto ya sin tildes y con los tokens unidos por espacio). */
     const REMOVE_PATTERN = '/\b(?:saca|sacar|sacalo|sacame|saque|quita|quitar|quitalo|quitame|borra|borrar|borralo|elimina|eliminar|cancela|cancelar)\b|\bya no\b|\bno quiero\b|\bmejor no\b|\bsin (?:el|la|los|las)\b/u';
 
+    /**
+     * Señales de que el cliente quiere CAMBIAR algo (mismo formato que REMOVE_PATTERN: texto sin tildes, tokens unidos por espacio).
+     * Junto con REMOVE_PATTERN decide si una mención de un producto es una orden (quitar/cambiar) o sólo un comentario.
+     */
+    const CHANGE_PATTERN = '/\bcambi\w*|\ben vez de\b|\ben lugar de\b|\breemplaz\w*|\bmejor (?:no|sin|la|el|los|las)\b/u';
+
     /** Palabras que se sacan del principio de una pieza antes de mostrarla como pendiente («quiero una caja de Rutini» → «una caja de Rutini»). */
     const LEADING_WORDS = [
         'quiero', 'queria', 'quisiera', 'me', 'te', 'falto', 'falta', 'faltaron', 'faltan', 'el', 'la', 'los', 'las', 'y', 'e',
@@ -92,10 +98,10 @@ class WhatsappOrderRetentionHelper
         // Estado anterior del pedido: el último detalle que escribió el sistema.
         $previous = WhatsappOrderTotalHelper::previous_order_lines($history, $owner_id);
 
-        // Lo que el cliente escribió DESPUÉS de ese detalle: si nombró un producto, manda su pedido y no se re-agrega.
-        $customer_text_after_block = self::customer_text_after($history, (int) $previous['index']);
+        // Lo que el cliente escribió DESPUÉS de ese detalle, mensaje por mensaje: si pidió quitar o cambiar un producto, manda su pedido.
+        $customer_messages_after_block = self::customer_messages_after($history, (int) $previous['index']);
 
-        $merged = self::merge_with_previous($marker_lines, $previous, $customer_text_after_block, $owner_id);
+        $merged = self::merge_with_previous($marker_lines, $previous, $customer_messages_after_block, $owner_id);
         $lines  = $merged['lines'];
 
         // Pendientes que ya están declarados: los de la marca primero (son los más nuevos).
@@ -140,6 +146,13 @@ class WhatsappOrderRetentionHelper
             ]);
         }
 
+        if (! empty($merged['replaced'])) {
+            Log::channel('daily')->info('WhatsappOrderRetentionHelper: renglones del detalle anterior reemplazados por una variante nueva de la marca.', [
+                'chat_id'   => $chat_id,
+                'reemplazo' => $merged['replaced'],
+            ]);
+        }
+
         if (! empty($undeclared)) {
             Log::channel('daily')->info('WhatsappOrderRetentionHelper: pedidos del cliente sin cubrir pasan a pendientes.', [
                 'chat_id'    => $chat_id,
@@ -153,22 +166,29 @@ class WhatsappOrderRetentionHelper
     /**
      * Fusiona los renglones de la marca con los del detalle anterior.
      *
-     * Regla: un renglón del detalle anterior que la marca OMITE se re-agrega con su cantidad anterior, salvo que el cliente lo haya
-     * nombrado después del detalle (sacá el fernet, cambiame la nicasia): ahí se respeta lo que hizo el modelo. Si el id está en
-     * los dos, gana la cantidad de la marca (es la más nueva). Orden: primero los del detalle anterior en su orden, después los
-     * nuevos en el orden de la marca.
+     * Regla: un renglón del detalle anterior que la marca OMITE se re-agrega con su cantidad anterior, salvo dos excepciones:
+     *
+     *  (a) REEMPLAZO: la marca trae un renglón NUEVO (un id que no estaba en el detalle anterior) que comparte con el omitido una
+     *      palabra que lo identifica («nicasia»). Es un cambio de variante decidido en la conversación («la de malbec»: el cliente
+     *      sólo nombra la variante, no el producto) y el renglón viejo no vuelve. Cada renglón nuevo reemplaza a lo sumo uno.
+     *  (b) OMISIÓN RESPETADA SÓLO CON SEÑAL: algún mensaje del cliente posterior al detalle nombra el producto Y en ese mismo
+     *      mensaje pide quitarlo o cambiarlo (sacá el fernet, cambiame la nicasia, mejor sin el gin). Una mención sin esa señal
+     *      («el fernet es branca?») es una pregunta o un comentario: no es una orden y el renglón se re-agrega.
+     *
+     * Si el id está en los dos, gana la cantidad de la marca (es la más nueva). Orden: primero los del detalle anterior en su
+     * orden, después los nuevos en el orden de la marca (los que reemplazaron a uno viejo quedan igual entre los nuevos).
      *
      * «Nombrado» = alguna de las palabras que IDENTIFICAN al renglón (las poco comunes en el catálogo: «rutini», «enemigo»; no
-     * «malbec», que está en muchos nombres) aparece en lo que escribió el cliente. Sin esto «la de malbec» impediría re-agregar
-     * tres vinos que sólo comparten esa palabra.
+     * «malbec», que está en muchos nombres) aparece en el mensaje. Sin esto «la de malbec» impediría re-agregar tres vinos que
+     * sólo comparten esa palabra.
      *
      * @param  array<int,array{id: int, cantidad: int}>  $marker_lines  Renglones de la marca.
      * @param  array  $previous  Salida de `WhatsappOrderTotalHelper::previous_order_lines()`.
-     * @param  string  $customer_text_after_block  Mensajes del cliente posteriores al detalle anterior, unidos por salto de línea.
+     * @param  array<int,string>  $customer_messages_after  Mensajes del cliente posteriores al detalle anterior, uno por elemento.
      * @param  int  $owner_id  Dueño del catálogo.
-     * @return array{lines: array<int,array{id: int, cantidad: int}>, kept: array<int,int>}
+     * @return array{lines: array<int,array{id: int, cantidad: int}>, kept: array<int,int>, replaced: array<int,array{old: int, new: int}>}
      */
-    public static function merge_with_previous(array $marker_lines, array $previous, string $customer_text_after_block, int $owner_id): array
+    public static function merge_with_previous(array $marker_lines, array $previous, array $customer_messages_after, int $owner_id): array
     {
         // Cantidad de cada Ref de la marca, por id.
         $marker_quantities = [];
@@ -176,12 +196,40 @@ class WhatsappOrderRetentionHelper
             $marker_quantities[(int) $line['id']] = (int) $line['cantidad'];
         }
 
-        $customer_tokens = BusquedaHibridaDeArticulosHelper::tokens($customer_text_after_block);
-        $cache           = [];
+        // Ids que ya estaban en el detalle anterior: lo que la marca trae fuera de ellos es un renglón nuevo (candidato a reemplazo).
+        $previous_ids = [];
+        foreach ($previous['lines'] as $previous_line) {
+            $previous_ids[(int) $previous_line['id']] = true;
+        }
 
-        $lines = [];
-        $kept  = [];
-        $seen  = [];
+        $new_ids = [];
+        foreach ($marker_lines as $line) {
+            if (! isset($previous_ids[(int) $line['id']])) {
+                $new_ids[] = (int) $line['id'];
+            }
+        }
+
+        // Tokens del nombre de cada renglón nuevo, para buscar la palabra compartida con un renglón omitido.
+        $new_names = self::names_by_id($new_ids, $owner_id);
+        $new_tokens = [];
+        foreach ($new_names as $new_id => $new_name) {
+            $new_tokens[$new_id] = BusquedaHibridaDeArticulosHelper::tokens($new_name);
+        }
+
+        // Mensajes del cliente que piden quitar o cambiar algo (sólo esos pueden justificar una omisión), ya tokenizados.
+        $order_messages = [];
+        foreach ($customer_messages_after as $body) {
+            if (self::asks_to_remove((string) $body) || self::asks_to_change((string) $body)) {
+                $order_messages[] = BusquedaHibridaDeArticulosHelper::tokens((string) $body);
+            }
+        }
+
+        $cache    = [];
+        $lines    = [];
+        $kept     = [];
+        $replaced = [];
+        $seen     = [];
+        $consumed = [];
 
         foreach ($previous['lines'] as $previous_line) {
             $id = (int) $previous_line['id'];
@@ -193,9 +241,31 @@ class WhatsappOrderRetentionHelper
                 continue;
             }
 
-            // La marca lo omite. Si el cliente lo nombró después del detalle, es una decisión suya (o del modelo con su aval).
             $identifying = self::identifying_words((string) $previous_line['name'], $owner_id, $cache);
-            if (self::covered_by_any($identifying, $customer_tokens)) {
+
+            // (a) Un renglón nuevo de la marca con la misma palabra identificadora es el reemplazo de este (cambio de variante).
+            $replacement = 0;
+            foreach ($new_tokens as $new_id => $tokens) {
+                if (! isset($consumed[$new_id]) && self::covered_by_any($identifying, $tokens)) {
+                    $replacement = (int) $new_id;
+                    break;
+                }
+            }
+            if ($replacement > 0) {
+                $consumed[$replacement] = true;
+                $replaced[] = ['old' => $id, 'new' => $replacement];
+                continue;
+            }
+
+            // (b) El cliente lo nombró en un mensaje que pide quitar o cambiar: es decisión suya (o del modelo con su aval).
+            $ordered_by_customer = false;
+            foreach ($order_messages as $message_tokens) {
+                if (self::covered_by_any($identifying, $message_tokens)) {
+                    $ordered_by_customer = true;
+                    break;
+                }
+            }
+            if ($ordered_by_customer) {
                 continue;
             }
 
@@ -211,7 +281,7 @@ class WhatsappOrderRetentionHelper
             }
         }
 
-        return ['lines' => $lines, 'kept' => $kept];
+        return ['lines' => $lines, 'kept' => $kept, 'replaced' => $replaced];
     }
 
     /**
@@ -365,13 +435,14 @@ class WhatsappOrderRetentionHelper
     }
 
     /**
-     * Texto de los mensajes del cliente posteriores a una posición del historial.
+     * Mensajes del cliente posteriores a una posición del historial, uno por elemento (hace falta mirar cada mensaje por separado:
+     * la señal de quitar o cambiar sólo vale si viene en el mismo mensaje que nombra el producto).
      *
      * @param  \Illuminate\Support\Collection<int, \App\Models\WhatsappChatMessage>  $history  Historial en orden cronológico.
      * @param  int  $after_index  Posición del detalle anterior (-1 = todo el historial).
-     * @return string  Cuerpos unidos por salto de línea.
+     * @return array<int,string>  Cuerpos de los mensajes entrantes.
      */
-    protected static function customer_text_after($history, int $after_index): string
+    protected static function customer_messages_after($history, int $after_index): array
     {
         $bodies = [];
 
@@ -382,7 +453,7 @@ class WhatsappOrderRetentionHelper
             }
         }
 
-        return implode("\n", $bodies);
+        return $bodies;
     }
 
     /**
@@ -627,6 +698,17 @@ class WhatsappOrderRetentionHelper
     protected static function asks_to_remove(string $body): bool
     {
         return (bool) preg_match(self::REMOVE_PATTERN, implode(' ', BusquedaHibridaDeArticulosHelper::tokens($body)));
+    }
+
+    /**
+     * ¿El mensaje pide cambiar algo (cambiame, en vez de, reemplazá, mejor la/el...)?
+     *
+     * @param  string  $body  Mensaje del cliente.
+     * @return bool
+     */
+    protected static function asks_to_change(string $body): bool
+    {
+        return (bool) preg_match(self::CHANGE_PATTERN, implode(' ', BusquedaHibridaDeArticulosHelper::tokens($body)));
     }
 
     /**
