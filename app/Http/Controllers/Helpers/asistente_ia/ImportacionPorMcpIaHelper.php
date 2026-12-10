@@ -59,8 +59,29 @@ class ImportacionPorMcpIaHelper
     /** Las claves que identifican un artículo: sin ninguna, el Excel no se sabe a qué artículos corresponde. */
     const CLAVES_DE_IDENTIFICACION = ['numero', 'codigo_de_barras', 'sku', 'codigo_de_proveedor', 'nombre'];
 
-    /** Las claves que identifican al artículo: por MCP nunca van a blank_flags (un blanco las dejaría en 0). */
-    const CLAVES_QUE_NUNCA_SE_VACIAN = ['numero', 'codigo_de_barras', 'sku', 'codigo_de_proveedor'];
+    /**
+     * CLASIFICACIÓN de `permitir_valores_en_blanco` (misión mcp-listas-excel, ronda 5), leída del motor: ProcessRow::$props_to_add
+     * (las columnas que lee la fila), la regla de la Misión 44 (un 0 en precio o margen se descarta), get_modified_fields (blanco forzado:
+     * is_numeric(old) ? 0 : null) y los consumidores de permite_valores_en_blanco (stock_minimo, min_<depósito>, descuentos, recargos).
+     * Cada columna del motor cae en UN conjunto; el test guardián (Importar_clasificacion_de_blancos_Test) falla si una columna nueva del
+     * motor no está acá. Lo que no figura en ningún conjunto (marca, categoría, proveedor, iva, columnas de depósito que no son el mínimo,
+     * etc.) no pasa por el flag: es el conjunto (5) implícito.
+     */
+
+    /** (1) Identifican al artículo: NUNCA van a blank_flags (un blanco dejaría un código numérico en 0 y rompería la identificación). */
+    const CLAVES_QUE_IDENTIFICAN = ['numero', 'codigo_de_barras', 'sku', 'codigo_de_proveedor'];
+
+    /** (2) Se vacían de verdad con el flag (min_<depósito> se suma por negocio). */
+    const CLAVES_QUE_SE_VACIAN = ['stock_minimo', 'descuentos', 'descuentos_montos', 'recargos', 'recargos_montos'];
+
+    /** (3) Con el flag quedan en 0 (get_modified_fields: «campos numéricos pasan a 0»). */
+    const CLAVES_QUE_QUEDAN_EN_CERO = ['costo', 'u_individuales', 'medida'];
+
+    /** (4) Llegan a get_modified_fields con el flag: un texto se conserva (el NULL se descarta) y un número queda en 0. */
+    const CLAVES_TEXTO_O_CERO = ['nombre', 'descripcion', 'contenido'];
+
+    /** (5) Columnas del motor que el flag NO toca (precio y margen: la Misión 44 descarta el cero y conservan el dato). */
+    const CLAVES_SIN_EFECTO = ['precio', 'margen_de_ganancia'];
 
     /** Cómo se llama cada estado del historial en la respuesta del MCP. */
     const ESTADOS = [
@@ -745,24 +766,36 @@ class ImportacionPorMcpIaHelper
                 continue;
             }
 
-            // Las que IDENTIFICAN al artículo no se marcan nunca: con el flag, ProcessRow deja un código numérico en 0
-            // (get_modified_fields: is_numeric(old) ? 0 : null) y un código en 0 repetido rompe la identificación de las próximas importaciones.
-            if (in_array($clave, self::CLAVES_QUE_NUNCA_SE_VACIAN, true)) {
+            // (1) Identifican al artículo: nunca van a blank_flags.
+            if (in_array($clave, self::CLAVES_QUE_IDENTIFICAN, true)) {
 
                 $advertencias[] = 'La columna «' . $clave . '» identifica al artículo: por MCP una celda vacía no la borra.';
 
                 continue;
             }
 
-            // El resto se marca igual que la pantalla; el aviso dice lo que hace el motor.
-            $flags[$clave] = true;
+            // (2) y (3): se vacían o quedan en 0. Van al flag y no avisan (la descripción de la tool lo dice).
+            if (in_array($clave, $vaciables, true)) {
 
-            if (!in_array($clave, $vaciables, true)) {
+                $flags[$clave] = true;
 
-                // get_modified_fields con blanco forzado: «is_numeric(old) ? 0 : null», y ActualizarBBDD descarta el null.
+                continue;
+            }
+
+            // (4) Texto o cero: van al flag, como la pantalla; el aviso dice lo que hace el motor.
+            if (in_array($clave, self::CLAVES_TEXTO_O_CERO, true)) {
+
+                $flags[$clave] = true;
+
                 $advertencias[] = 'En «' . $clave . '» una celda vacía no borra un texto; si el dato actual es un número, queda en 0 (igual que en la pantalla). '
                     . 'La columna «' . $clave . '» no se vacía del todo; las que sí se vacían (las numéricas pasan a 0) son: ' . implode(', ', self::etiquetas_de_vaciables($vaciables)) . '.';
+
+                continue;
             }
+
+            // (5) Todo lo demás: el flag no las toca y no hay cero que prometer.
+            $advertencias[] = 'En «' . $clave . '» una celda vacía no borra el dato. '
+                . 'La columna «' . $clave . '» no se vacía; las que sí se vacían (las numéricas pasan a 0) son: ' . implode(', ', self::etiquetas_de_vaciables($vaciables)) . '.';
         }
 
         return $flags;
@@ -777,25 +810,16 @@ class ImportacionPorMcpIaHelper
      *  - recargos, recargos_montos: ProcessRow:6846, :6860;
      *  - costo, u_individuales, medida: las numéricas pasan a 0 (get_modified_fields, «Campos numéricos pasan a 0»; medido con el motor real).
      *    OJO: precio y margen_de_ganancia NO (Misión 44 descarta un cero ahí).
-     * El resto (nombre, descripción, marca, contenido…): con texto en el dato actual se conserva (el NULL lo descarta ActualizarBBDD); con un
-     * dato numérico queda en 0 (get_modified_fields). Por eso no figuran acá y su aviso lo dice.
+     * nombre, descripcion y contenido (conjunto «texto o cero») no figuran acá: un texto se conserva y un número queda en 0, y su aviso lo dice.
+     * precio, margen_de_ganancia, marca, categoría, proveedor, iva, etc. no pasan por el flag.
      *
      * @param  int|null  $owner_id  El negocio (para los depósitos). Sin él, sólo las claves fijas.
      * @return array<int, string>
      */
     public static function claves_que_se_pueden_vaciar($owner_id = null)
     {
-        // Columna de la base → clave de columna del importador (la inversa del prop_key de ProcessRow).
-        $de_columna_a_clave = ['stock_min' => 'stock_minimo'];
-
-        $claves = [];
-
-        foreach (ActualizarBBDD::COLUMNAS_QUE_ACEPTAN_NULL as $columna) {
-
-            $claves[] = isset($de_columna_a_clave[$columna]) ? $de_columna_a_clave[$columna] : $columna;
-        }
-
-        $claves = array_merge($claves, ['descuentos', 'descuentos_montos', 'recargos', 'recargos_montos', 'costo', 'u_individuales', 'medida']);
+        // Los conjuntos (2) y (3) de la clasificación (ver las constantes); ActualizarBBDD::COLUMNAS_QUE_ACEPTAN_NULL es su base ('stock_min').
+        $claves = array_merge(self::CLAVES_QUE_SE_VACIAN, self::CLAVES_QUE_QUEDAN_EN_CERO);
 
         if (!is_null($owner_id)) {
 
