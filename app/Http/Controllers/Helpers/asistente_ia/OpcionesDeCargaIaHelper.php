@@ -428,7 +428,31 @@ class OpcionesDeCargaIaHelper {
             'nombre'   => self::nombre_de_caja($caja, $calles),
             'moneda'   => is_null($caja->moneda_id) ? 'cualquiera' : FormatoIaHelper::nombre_de_moneda($caja->moneda_id),
             'sucursal' => $address_id > 0 && isset($calles[$address_id]) ? $calles[$address_id] : null,
+            // Misión asistente-diario-20261210 (K2): qué métodos de pago acepta la caja. UNA sola fuente de cajas para el modelo.
+            'acepta'   => self::metodos_que_acepta($caja),
         ];
+    }
+
+    /**
+     * Qué métodos de pago acepta una caja, con la misma semántica que `PagosIaHelper::cajas_que_aceptan_el_metodo()`
+     * (y que get_caja_options() de empresa-spa): una caja con métodos cargados acepta sólo ésos (sus nombres); una sin
+     * ninguno cargado acepta todos ('todos').
+     *
+     * 🔴 Por qué existe (Ferre Total, 10/12/2026): el modelo no tenía de dónde saber que «MOSTRADOR 1 QR MERCADO PAGO» era la
+     * caja de Mercado Pago, y le dijo al dueño que el método «no aparece entre los habilitados». Si alguien quiere sacar esta
+     * clave por «simplificar», el asistente vuelve a adivinar la caja de cada método.
+     *
+     * @param  \App\Models\Caja  $caja
+     * @return array|string  Lista de nombres de métodos, o 'todos' si la caja no tiene métodos cargados.
+     */
+    static function metodos_que_acepta($caja) {
+
+        $nombres = $caja->current_acount_payment_methods()
+                        ->orderBy('current_acount_payment_methods.id')
+                        ->pluck('current_acount_payment_methods.name')
+                        ->all();
+
+        return count($nombres) ? array_values($nombres) : 'todos';
     }
 
     /**

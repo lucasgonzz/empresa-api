@@ -421,7 +421,7 @@ class HerramientasDeCarga
             ],
             [
                 'name'         => 'proponer_gasto',
-                'description'  => 'Arma la tarjeta de un gasto para que la persona la confirme: NO registra nada. Con fecha futura no arma un gasto sino una tarea en la agenda con el gasto asociado (la respuesta lo dice en convertido_desde): en ese caso NO mandes pagos ni preguntes cómo se paga, eso se pregunta el día que la tarea se marca como hecha. Si la respuesta trae "faltan", preguntá eso; si trae "error", contá ese motivo tal cual. Si la subcategoría (o su categoría) no existe, mandá subcategoria_nueva y categoria: la categoría, la subcategoría y el gasto van en UNA sola tarjeta y se crean juntos con el sí; nunca digas que el gasto queda «en espera». La caja: si la persona no la dijo no la preguntes de entrada; si hay una sola abierta la uso y la nombro, y si no hay ninguna abierta el gasto va sin caja (como en la pantalla de Gastos).',
+                'description'  => 'Arma la tarjeta de un gasto para que la persona la confirme: NO registra nada. Con fecha futura no arma un gasto sino una tarea en la agenda con el gasto asociado (la respuesta lo dice en convertido_desde): en ese caso NO mandes pagos ni preguntes cómo se paga, eso se pregunta el día que la tarea se marca como hecha. Si la respuesta trae "faltan", preguntá eso; si trae "error", contá ese motivo tal cual. Si la subcategoría (o su categoría) no existe, mandá subcategoria_nueva y categoria: la categoría, la subcategoría y el gasto van en UNA sola tarjeta y se crean juntos con el sí; nunca digas que el gasto queda «en espera». La caja: si la persona no la dijo no la preguntes de entrada; si hay una sola abierta la uso y la nombro, y si no hay ninguna abierta el gasto va sin caja (como en la pantalla de Gastos). Las cajas, y qué métodos acepta cada una (acepta), salen SOLO de consultar_opciones_de_carga: no armes otra lista ni inventes nombres. Si la persona nombró una caja, mandá su caja_id (la propuesta no la cambia por otra: si no coincide, te devuelve un error). No digas que un método de pago no existe o no está habilitado si figura en metodos_de_pago con se_puede_usar: true; buscá en acepta la caja que lo acepta.',
                 'input_schema' => [
                     'type'       => 'object',
                     'properties' => [
@@ -3068,7 +3068,7 @@ class HerramientasDeCarga
                     ],
                     'caja_id'           => [
                         'type'        => 'integer',
-                        'description' => 'Caja a la que va. Si no la mandás se usa la caja por defecto; si no hay, la herramienta te pide preguntarla. 🔴 Con un cheque NO se manda: un cheque no entra a ninguna caja al cargarse.',
+                        'description' => 'Caja a la que va (id de consultar_opciones_de_carga: cada caja trae en acepta los métodos que recibe). Si la persona nombró una caja, mandá su id. Si no la mandás se usa la caja por defecto y la tarjeta lo avisa; si no hay, la herramienta te pide preguntarla. 🔴 Con un cheque NO se manda: un cheque no entra a ninguna caja al cargarse.',
                     ],
                     /*
                      * Misión asistente-capacidades-y-hilos (22/9/2026): el cheque. Va adentro de la
