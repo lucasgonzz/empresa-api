@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Helpers\asistente_ia;
 
 use App\Http\Controllers\CommonLaravel\Helpers\ImportHelper;
+use App\Http\Controllers\Helpers\import\article\ActualizarBBDD;
 use App\Http\Controllers\Helpers\import\article\ArticleImportColumnsNormalizer;
 use App\Http\Controllers\Helpers\import\article\InitExcelImport;
 use App\Http\Controllers\Helpers\import\article\ProviderImportMappingHelper;
@@ -48,8 +49,12 @@ class ImportacionPorMcpIaHelper
     /** Largo máximo del origen que se guarda en import_histories.origen (columna de 120). */
     const LARGO_DEL_ORIGEN = 120;
 
-    /** Segundos que dura como mucho el candado de «una importación a la vez» mientras arranca. */
-    const SEGUNDOS_DEL_CANDADO = 60;
+    /**
+     * Segundos extra del candado de «una importación a la vez» sobre el tope de la descarga: InitExcelImport::importar() convierte el
+     * Excel (hasta 20 MB) a CSV antes de despachar, y eso puede tardar minutos. El candado siempre se suelta en el finally; el TTL es
+     * sólo la red de seguridad si el proceso muere.
+     */
+    const SEGUNDOS_DE_CONVERSION_DEL_CANDADO = 600;
 
     /** Las claves que identifican un artículo: sin ninguna, el Excel no se sabe a qué artículos corresponde. */
     const CLAVES_DE_IDENTIFICACION = ['numero', 'codigo_de_barras', 'sku', 'codigo_de_proveedor', 'nombre'];
@@ -147,7 +152,9 @@ class ImportacionPorMcpIaHelper
         try {
 
             // 6. Las columnas.
-            $columnas = self::armar_columnas($input, $dueno, $provider_id, $usar_configuracion, $completa, $hoja - 1, $fila_inicio);
+            $columnas_ignoradas = [];
+
+            $columnas = self::armar_columnas($input, $dueno, $provider_id, $usar_configuracion, $completa, $hoja - 1, $fila_inicio, $columnas_ignoradas);
 
             if (RespuestaDeCargaIa::es_negativa($columnas)) {
 
@@ -157,10 +164,12 @@ class ImportacionPorMcpIaHelper
             }
 
             // 7. Los valores en blanco permitidos: sólo de columnas que están mapeadas.
-            $blank_flags = self::flags_de_valores_en_blanco($input, $columnas);
+            $advertencias = [];
+
+            $blank_flags = self::flags_de_valores_en_blanco($input, $columnas, $advertencias);
 
             // 8. Una importación a la vez por negocio: InitExcelImport lo comprueba y el candado cierra la carrera de dos pedidos simultáneos.
-            $candado = CupoDeExcelIaHelper::tomar_candado($dueno->id, 'importacion', self::SEGUNDOS_DEL_CANDADO);
+            $candado = CupoDeExcelIaHelper::tomar_candado($dueno->id, 'importacion', (int) config('proteccion_asistente.mcp_excel.segundos_descarga', 60) + self::SEGUNDOS_DE_CONVERSION_DEL_CANDADO);
 
             if (is_null($candado)) {
 
@@ -193,12 +202,25 @@ class ImportacionPorMcpIaHelper
             return RespuestaDeCargaIa::error(isset($resultado['message']) ? (string) $resultado['message'] : 'Ocurrió un error al preparar la importación.');
         }
 
-        return [
+        $respuesta = [
             'ok'             => true,
             'import_id'      => isset($resultado['import_history_id']) ? (int) $resultado['import_history_id'] : null,
             'estado'         => 'pendiente',
             'siguiente_paso' => 'La importación se hace en segundo plano. Consultá estado_importacion con este import_id cada 1 minuto o más hasta que diga "terminada" y revisá filas_con_observaciones.',
         ];
+
+        // Lo que NO se aplicó de lo que pidió (o de lo que traía el Excel): se dice, no se calla.
+        if (count($columnas_ignoradas)) {
+
+            $respuesta['columnas_ignoradas'] = $columnas_ignoradas;
+        }
+
+        if (count($advertencias)) {
+
+            $respuesta['advertencias'] = $advertencias;
+        }
+
+        return $respuesta;
     }
 
     /**
@@ -355,9 +377,10 @@ class ImportacionPorMcpIaHelper
      * @param  string  $ruta_del_excel  Ruta absoluta del archivo ya guardado.
      * @param  int  $hoja  0-based.
      * @param  int  $fila_inicio  1-based.
+     * @param  array  $ignoradas  (por referencia) Las columnas del Excel que NO se aplican y por qué: [{clave, motivo}].
      * @return array<string, int>|array  Mapa clave del sistema → índice 0-based, o la respuesta negativa.
      */
-    protected static function armar_columnas(array $input, User $dueno, $provider_id, $usar_configuracion, $ruta_del_excel, $hoja, $fila_inicio)
+    protected static function armar_columnas(array $input, User $dueno, $provider_id, $usar_configuracion, $ruta_del_excel, $hoja, $fila_inicio, array &$ignoradas = [])
     {
         $columnas = [];
 
@@ -392,11 +415,54 @@ class ImportacionPorMcpIaHelper
             return $columnas;
         }
 
+        // Sólo las columnas que NO mandó quien llama (encabezado o configuración guardada): lo que pide en `columnas` se aplica siempre.
+        if (!(isset($input['columnas']) && is_array($input['columnas']) && count($input['columnas']))) {
+
+            $columnas = self::sin_el_stock_de_foto($columnas, $dueno->id, $ignoradas);
+        }
+
         $normalizadas = ArticleImportColumnsNormalizer::normalize($columnas);
 
         if (!count(array_intersect(self::CLAVES_DE_IDENTIFICACION, array_keys($normalizadas)))) {
 
             return RespuestaDeCargaIa::error('No reconozco las columnas: mandá columnas o usá el Excel que exporta el sistema.');
+        }
+
+        return $columnas;
+    }
+
+    /**
+     * Saca del mapa las columnas de stock que son una FOTO del momento de exportar: «Stock actual» (stock_actual) y la cantidad de cada
+     * depósito (la columna con el nombre del depósito). Importarlas pisa el stock con el de la exportación y deshace las ventas hechas
+     * entre exportar e importar (ProcessRow las trata como stock nuevo y registra el movimiento). El mínimo y el máximo son configuración y
+     * se siguen aplicando. Quien quiera importar stock lo pide con `columnas` explícitas.
+     *
+     * @param  array<string, int>  $columnas
+     * @param  int  $owner_id
+     * @param  array  $ignoradas  (por referencia) Se le suman {clave, motivo} por cada columna salteada.
+     * @return array<string, int>
+     */
+    protected static function sin_el_stock_de_foto(array $columnas, $owner_id, array &$ignoradas)
+    {
+        $motivo = 'Es el stock del momento en que se exportó el Excel: aplicarlo desharía las ventas y compras hechas desde entonces. '
+            . 'Si de verdad querés importar stock, mandá esa columna en `columnas`.';
+
+        // Las claves que ProcessRow lee como cantidad de un depósito: el nombre del depósito en minúsculas y con guiones bajos.
+        $claves_de_foto = ['stock_actual'];
+
+        foreach (Address::where('user_id', (int) $owner_id)->get() as $deposito) {
+
+            $claves_de_foto[] = str_replace(' ', '_', strtolower((string) $deposito->street));
+        }
+
+        foreach ($claves_de_foto as $clave) {
+
+            if (isset($columnas[$clave])) {
+
+                unset($columnas[$clave]);
+
+                $ignoradas[] = ['clave' => $clave, 'motivo' => $motivo];
+            }
         }
 
         return $columnas;
@@ -640,9 +706,10 @@ class ImportacionPorMcpIaHelper
      *
      * @param  array  $input
      * @param  array  $columnas  Mapa clave → índice.
+     * @param  array  $advertencias  (por referencia) Se le suma un aviso por cada clave pedida que no se puede vaciar.
      * @return array<string, bool>
      */
-    protected static function flags_de_valores_en_blanco(array $input, array $columnas)
+    protected static function flags_de_valores_en_blanco(array $input, array $columnas, array &$advertencias = [])
     {
         $flags = [];
 
@@ -651,17 +718,57 @@ class ImportacionPorMcpIaHelper
             return $flags;
         }
 
+        $vaciables = self::claves_que_se_pueden_vaciar();
+
         foreach ($input['permitir_valores_en_blanco'] as $clave) {
 
             $clave = strtolower(trim((string) $clave));
 
-            if ($clave !== '' && isset($columnas[$clave])) {
+            if ($clave === '') {
+
+                continue;
+            }
+
+            if (!in_array($clave, $vaciables, true)) {
+
+                // El motor sólo vacía las columnas de ActualizarBBDD::COLUMNAS_QUE_ACEPTAN_NULL: lo demás se ignora y se avisa.
+                $advertencias[] = 'La columna «' . $clave . '» no se vacía: una celda vacía deja el dato como está. Hoy sólo se puede vaciar: ' . implode(', ', $vaciables) . '.';
+
+                continue;
+            }
+
+            if (isset($columnas[$clave])) {
 
                 $flags[$clave] = true;
+
+            } else {
+
+                $advertencias[] = 'La columna «' . $clave . '» no está en el Excel (o no se mapeó): no hay nada que vaciar.';
             }
         }
 
         return $flags;
+    }
+
+    /**
+     * Las claves de columna cuya celda vacía SÍ vacía el dato en el motor de importación: las columnas de la base que acepta
+     * ActualizarBBDD::COLUMNAS_QUE_ACEPTAN_NULL ('stock_min') traducidas a la clave de la columna del Excel ('stock_minimo').
+     *
+     * @return array<int, string>
+     */
+    public static function claves_que_se_pueden_vaciar()
+    {
+        // Columna de la base → clave de columna del importador (la inversa del prop_key de ProcessRow).
+        $de_columna_a_clave = ['stock_min' => 'stock_minimo'];
+
+        $claves = [];
+
+        foreach (ActualizarBBDD::COLUMNAS_QUE_ACEPTAN_NULL as $columna) {
+
+            $claves[] = isset($de_columna_a_clave[$columna]) ? $de_columna_a_clave[$columna] : $columna;
+        }
+
+        return $claves;
     }
 
     /**

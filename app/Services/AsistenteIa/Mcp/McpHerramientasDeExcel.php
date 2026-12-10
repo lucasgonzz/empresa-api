@@ -151,9 +151,10 @@ class McpHerramientasDeExcel
             'description'  => 'Importa un Excel (.xlsx) de artículos —la lista de un proveedor— con el MISMO importador de la pantalla: actualiza costos y precios de los artículos que ya existen y, si lo pedís, crea los nuevos. '
                 . 'Escribe en el catálogo: sólo usala cuando la persona pidió importar esa lista. Se hace en segundo plano y devuelve import_id: seguilo con estado_importacion cada 1 minuto o más. '
                 . 'Pasá el archivo en archivo_base64 (sólo si pesa menos de unos 180 KB: el pedido entero tiene tope) o, mejor, en url (https público; no sirven direcciones internas, ni http, ni puertos raros). Exactamente UNO de los dos. Hasta 20 MB. '
-                . 'Columnas: por defecto se reconocen por el ENCABEZADO de la fila anterior a fila_inicio, así que el Excel que exporta el sistema (exportar_articulos_excel con formato "sistema") se vuelve a importar sin mapear nada. '
+                . 'Columnas: por defecto se reconocen por el ENCABEZADO de la fila anterior a fila_inicio, así que el Excel que exporta el sistema (exportar_articulos_excel con formato "sistema") se vuelve a importar sin mapear nada, '
+                . 'PERO sin las columnas de stock que son una foto del momento de exportar («Stock actual» y la cantidad de cada depósito): se ignoran para no deshacer las ventas hechas desde entonces, y la respuesta las lista en columnas_ignoradas. Para importar stock, pedilo en columnas. '
                 . 'Con otro formato mandá columnas ({clave del sistema: letra o número de columna}, por ejemplo {"codigo_de_proveedor": "A", "costo": "C"}) o usar_configuracion_del_proveedor (la configuración de columnas que el sistema recuerda de ese proveedor). '
-                . 'Por defecto SÓLO ACTUALIZA: crear_nuevos true crea los artículos que no encuentra. Una celda vacía no borra lo que el artículo ya tiene salvo que su clave esté en permitir_valores_en_blanco. '
+                . 'Por defecto SÓLO ACTUALIZA: crear_nuevos true crea los artículos que no encuentra. Una celda vacía no borra lo que el artículo ya tiene; hoy sólo el stock mínimo se puede vaciar (permitir_valores_en_blanco: ["stock_minimo"]) y cualquier otra clave se ignora y vuelve en advertencias. '
                 . 'Se hace una importación a la vez por negocio y hay un tope de pedidos pesados por hora por clave: si responde "Ya hay una importación en curso" o "Llegaste al tope", esperá, no reintentes en paralelo. Queda en el Historial de importaciones, con la opción de revertirla.',
             'input_schema' => [
                 'type'       => 'object',
@@ -176,7 +177,7 @@ class McpHerramientasDeExcel
                     ],
                     'columnas' => [
                         'type'                 => 'object',
-                        'description'          => 'Opcional. Qué columna del Excel es cada dato: {clave: letra ("A", "C") o número 1-based}. Claves habituales: codigo_de_proveedor, codigo_de_barras, nombre, costo, precio, descripcion, stock, categoria, marca.',
+                        'description'          => 'Opcional. Qué columna del Excel es cada dato: {clave: letra ("A", "C") o número 1-based}. Claves habituales: codigo_de_proveedor, codigo_de_barras, nombre, costo, precio, descripcion, stock_actual (el stock se aplica sólo si lo pedís acá), categoria, marca.',
                         'additionalProperties' => ['type' => ['string', 'integer']],
                     ],
                     'usar_configuracion_del_proveedor' => [
@@ -186,7 +187,7 @@ class McpHerramientasDeExcel
                     'permitir_valores_en_blanco' => [
                         'type'        => 'array',
                         'items'       => ['type' => 'string'],
-                        'description' => 'Claves de columnas cuya celda vacía SÍ vacía el dato del artículo (por ejemplo ["descripcion"]). Sin esto, una celda vacía se ignora.',
+                        'description' => 'Claves de columnas cuya celda vacía SÍ vacía el dato del artículo. Hoy el motor sólo vacía el stock mínimo: ["stock_minimo"]. Cualquier otra clave no se vacía y la respuesta lo avisa en advertencias. Sin esto, una celda vacía se ignora.',
                     ],
                     'fila_inicio' => [
                         'type'        => 'integer',
