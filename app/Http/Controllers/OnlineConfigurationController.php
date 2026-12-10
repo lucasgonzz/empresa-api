@@ -142,6 +142,13 @@ class OnlineConfigurationController extends Controller
             $model->repetir_contrasena_al_registrarse = $request->boolean('repetir_contrasena_al_registrarse');
         }
 
+        // Leyenda de retiro por depósito en la ficha de la tienda (misión soporte-t190-m66, ticket #190).
+        // Solo se asigna si el PUT trae la clave y la columna existe: una pantalla vieja no la apaga sola
+        // y un deploy que sube el código antes de migrar no rompe.
+        if ($request->has('leyenda_retiro_deposito') && Schema::hasColumn('online_configurations', 'leyenda_retiro_deposito')) {
+            $model->leyenda_retiro_deposito = $request->boolean('leyenda_retiro_deposito');
+        }
+
         $model->online_description              = $request->online_description;
 
         // Descripción para vista previa al compartir el link de la tienda (og:description /

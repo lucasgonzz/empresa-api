@@ -53,6 +53,8 @@ class OnlineConfiguration extends Model
         'mostrar_leyenda_de_descuento' => 'boolean',
         // Pedir que el comprador confirme la contraseña al registrarse en la tienda (misión soporte-t201-m55, ticket #201). Apagada por defecto.
         'repetir_contrasena_al_registrarse' => 'boolean',
+        // Leyenda de retiro por depósito en la ficha de producto de la tienda (misión soporte-t190-m66, ticket #190). Apagada por defecto.
+        'leyenda_retiro_deposito' => 'boolean',
         'mail_port' => 'integer',
         // Cast nativo de Laravel: encripta/desencripta automaticamente con la APP_KEY al leer y
         // escribir el atributo. Verificado soportado en esta version de Laravel (8.75).
