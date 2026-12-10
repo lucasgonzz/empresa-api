@@ -226,7 +226,21 @@ class DuplicarRecetaHelper
         $nuevo->meli_buying_mode_id     = null;
         $nuevo->meli_item_condition_id  = null;
         $nuevo->meli_descripcion        = null;
+        $nuevo->meli_description_html   = null;
         $nuevo->need_sync_to_meli       = 0;
+
+        // Descripciones por canal: el duplicado copia el texto de Categoría como antes (`descripcion`), pero
+        // las filas de `descriptions` no se duplican. Si Categoría era la proyección de esas filas
+        // ('rows'), el clon no tiene filas que la sostengan: vuelve a legado (source null, sin HTML) y
+        // conserva el texto buscable copiado, igual que antes de la misión. Si una persona la editó
+        // ('manual') el HTML es propio del artículo y se copia. El respaldo del texto anterior es interno
+        // del original y no se hereda.
+        $nuevo->general_description_backup = null;
+
+        if ($nuevo->general_description_source === ArticleChannelDescriptionHelper::SOURCE_ROWS) {
+            $nuevo->general_description        = null;
+            $nuevo->general_description_source = null;
+        }
 
         // Identidad de la publicación en la tienda online (base compartida con el ecommerce).
         $nuevo->tiendanube_product_id   = null;

@@ -1271,6 +1271,8 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
     Route::get('meli-item-condition', 'MeliItemConditionController@index');
 
     Route::get('sync-to-meli-article/from-date/{from_date?}/{until_date?}', 'SyncToMeliArticleController@index');
+    Route::get('sync-to-meli-article/errores-vigentes', 'SyncToMeliArticleController@errores_vigentes');
+    Route::get('sync-to-meli-article/resumen', 'SyncToMeliArticleController@resumen');
     
     Route::get('sync-from-meli-article/from-date/{from_date?}/{until_date?}', 'SyncFromMeliArticleController@index');
     Route::get('sync-from-meli-article/{id}', 'SyncFromMeliArticleController@show');
