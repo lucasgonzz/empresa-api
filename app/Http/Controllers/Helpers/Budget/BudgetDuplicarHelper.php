@@ -155,6 +155,7 @@ class BudgetDuplicarHelper {
             copia unas lineas mas arriba.
         */
         BudgetHelper::attachCombos($model, self::combos_to_payload($source));
+        BudgetPdfIva::copy($source, $model);
 
         BudgetHelper::checkStatus($controller->fullModel('Budget', $model->id), $previus_articles);
 

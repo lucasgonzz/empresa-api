@@ -14,6 +14,9 @@ class Budget extends Model
 {
     protected $guarded = [];
 
+    /** La evidencia del PDF se consume en el servidor, fuera de las respuestas de Presupuestos. */
+    protected $hidden = ['pdf_iva_snapshot'];
+
     protected $dates = ['start_at', 'finish_at'];
 
     /*
@@ -28,6 +31,8 @@ class Budget extends Model
     */
     protected $casts = [
         'selected_payment_methods' => 'array',
+        /** Alícuotas originales, sólo para presentar el PDF; null en históricos sin evidencia. */
+        'pdf_iva_snapshot' => 'array',
     ];
 
 
