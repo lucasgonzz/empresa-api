@@ -837,6 +837,10 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
     // `concepto` en vez de veinte endpoints específicos.
     Route::get('reportes/detalle', 'ReporteDetalleController@index');
 
+    // Ventas eliminadas (misión ventas-eliminadas-y-devoluciones): tarjeta, lista con motivo y venta abierta.
+    Route::get('reportes/ventas-eliminadas', 'VentasEliminadasController@index');
+    Route::get('reportes/ventas-eliminadas/{id}', 'VentasEliminadasController@show');
+
     // Article Purchase
     Route::post('article-purchase', 'ArticlePurchaseController@index');
 
