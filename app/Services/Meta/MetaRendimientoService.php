@@ -26,19 +26,19 @@ class MetaRendimientoService
     const MAX_CAMPANAS = 100;
 
     /**
-     * Los resultados que le sirven al dueño, con el nombre que se le dice. Lo que no figura acá (reacciones, vistas
+     * Los resultados que le sirven al dueño: por grupo, los tipos de acción EQUIVALENTES en orden de prioridad. Meta
+     * suele informar el mismo hecho con dos tipos a la vez (por ejemplo `lead` y `onsite_conversion.lead_grouped`):
+     * se toma SÓLO el primero que exista, nunca la suma (contaría doble). Lo que no figura acá (reacciones, vistas
      * de video, etc.) no se cuenta como «resultado» para no llenar la respuesta de ruido.
      *
-     * @var array<string, string>
+     * @var array<string, array<int, string>>
      */
-    const NOMBRES_DE_RESULTADOS = [
-        'onsite_conversion.messaging_conversation_started_7d' => 'conversaciones iniciadas',
-        'lead'                                                => 'clientes potenciales',
-        'onsite_conversion.lead_grouped'                      => 'clientes potenciales',
-        'purchase'                                            => 'compras',
-        'omni_purchase'                                       => 'compras',
-        'link_click'                                          => 'clics en el enlace',
-        'landing_page_view'                                   => 'visitas a la página de destino',
+    const GRUPOS_DE_RESULTADOS = [
+        'conversaciones iniciadas'       => ['onsite_conversion.messaging_conversation_started_7d'],
+        'clientes potenciales'           => ['lead', 'onsite_conversion.lead_grouped'],
+        'compras'                        => ['omni_purchase', 'purchase'],
+        'clics en el enlace'             => ['link_click'],
+        'visitas a la página de destino' => ['landing_page_view'],
     ];
 
     /**
@@ -202,33 +202,38 @@ class MetaRendimientoService
     }
 
     /**
-     * Las acciones de una campaña como resultados con nombre para el dueño (sólo las que figuran en
-     * NOMBRES_DE_RESULTADOS; un mismo nombre suma sus acciones).
+     * Las acciones de una campaña como resultados con nombre para el dueño (uno por grupo de GRUPOS_DE_RESULTADOS,
+     * el primer tipo que exista: nunca la suma de equivalentes).
      *
      * @param  array  $acciones  `actions` de Graph: `[{action_type, value}]`.
      * @return array<int, array{tipo: string, cantidad: int}>
      */
     protected function resultados(array $acciones)
     {
-        $por_tipo = [];
+        // Valor de cada tipo de acción que vino.
+        $valores = [];
 
         foreach ($acciones as $accion) {
 
-            if (!is_array($accion) || !isset($accion['action_type']) || !isset(self::NOMBRES_DE_RESULTADOS[$accion['action_type']])) {
+            if (is_array($accion) && isset($accion['action_type'])) {
 
-                continue;
+                $valores[(string) $accion['action_type']] = (int) (isset($accion['value']) ? $accion['value'] : 0);
             }
-
-            $nombre = self::NOMBRES_DE_RESULTADOS[$accion['action_type']];
-
-            $por_tipo[$nombre] = (isset($por_tipo[$nombre]) ? $por_tipo[$nombre] : 0) + (int) (isset($accion['value']) ? $accion['value'] : 0);
         }
 
         $lista = [];
 
-        foreach ($por_tipo as $nombre => $cantidad) {
+        foreach (self::GRUPOS_DE_RESULTADOS as $nombre => $tipos) {
 
-            $lista[] = ['tipo' => $nombre, 'cantidad' => $cantidad];
+            foreach ($tipos as $tipo) {
+
+                if (isset($valores[$tipo])) {
+
+                    $lista[] = ['tipo' => $nombre, 'cantidad' => $valores[$tipo]];
+
+                    break;
+                }
+            }
         }
 
         return $lista;
