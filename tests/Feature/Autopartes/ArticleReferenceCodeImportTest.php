@@ -120,11 +120,13 @@ class ArticleReferenceCodeImportTest extends AutopartesTestCase
         $this->assertSame(['1J0 413 031', '5U0 413 031'], $imported);
         $this->assertSame('import', DB::table('article_reference_codes')->where('article_id', $b->id)->value('source'));
 
-        // Ahora A y B son equivalentes por el número de pieza cargado.
-        $this->assertSame([$b->id], array_map('intval', array_column(
+        // Ahora A y B son equivalentes por el número de pieza cargado; E ya lo era por el vínculo previo.
+        $equivalent_ids = array_map('intval', array_column(
             $this->getJson("/api/article/{$a->id}/equivalences")->assertOk()->json('equivalents'),
             'article_id'
-        )));
+        ));
+        sort($equivalent_ids);
+        $this->assertSame($this->sorted_ids([$b->id, $partner->id]), $equivalent_ids);
     }
 
     /**
