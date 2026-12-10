@@ -45,6 +45,14 @@ class Platform extends Model
      */
     public const SLUG_ANDREANI = 'andreani';
 
+    /**
+     * Slug persistido para la cuenta de Meta del comercio (Facebook, Instagram y anuncios), misión
+     * meta-conexion-clientes (10/12/2026). No hay credenciales de app acá (viven en el admin): el conector
+     * guarda en `access_token` (cifrado) el token que entrega el admin. Se crea con `firstOrCreate` al
+     * conectar, sin seeder, y NO figura en SLUGS_CONECTABLES_POR_ABM (se conecta por su propia solapa).
+     */
+    public const SLUG_META = 'meta';
+
     protected $guarded = [];
 
     /**

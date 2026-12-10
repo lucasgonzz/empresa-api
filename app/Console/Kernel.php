@@ -327,6 +327,16 @@ class Kernel extends ConsoleKernel
                             || \App\Http\Controllers\Helpers\asistente_ia\DespertadorDeTareasIaHelper::hay_para_cerrar($company_owner));
                 });
             });
+
+            // Publicaciones programadas en Facebook e Instagram (misión meta-conexion-clientes, 10/12/2026): cada minuto, sólo
+            // si hay una programada vencida (con `->when()`, como todo lo de cada minuto: cero procesos si no hay trabajo).
+            // El comando toma cada fila con lockForUpdate y la pasa a `publicando`, así que dos corridas no la repiten.
+            $schedule->command('meta:publicar-programadas')->everyMinute()->withoutOverlapping(5)->runInBackground()->when(function () use ($company_owner) {
+                return $this->gate_de_datos(function () use ($company_owner) {
+                    return $this->tabla_existe_para_el_schedule('meta_publicaciones')
+                        && \App\Services\Meta\MetaPublicacionService::hay_vencidas((int) $company_owner->id);
+                });
+            });
         }
 
         // sugerencias:generar (05:00) y compras:generar (05:30) YA NO SE AGENDAN (misión
