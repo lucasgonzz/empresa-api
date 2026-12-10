@@ -444,6 +444,10 @@ class VehicleCompatibilityHelper
             return;
         }
         self::finish_import($import, 'completed');
+        // Autopartes: los vehículos de compradores escritos a mano se vinculan con lo que acaba de entrar al catálogo.
+        if ($import->kind !== 'reference_codes') {
+            BuyerVehicleHelper::link_pending((int) $import->user_id);
+        }
     }
 
     /**

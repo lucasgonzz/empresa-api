@@ -435,6 +435,17 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
             ->where(['id' => '[0-9]{1,18}', 'other_id' => '[0-9]{1,18}']);
         Route::post('article-reference-code-imports', 'ArticleEquivalenceController@create_import')
             ->middleware('throttle:6,1,article-reference-code-upload');
+
+        // Autopartes: ABM de vehículos y reporte de vehículos de compradores (unidad 5).
+        Route::get('vehicle-catalog', 'VehicleCatalogController@index');
+        Route::get('vehicle-catalog/suggestions', 'VehicleCatalogController@suggestions');
+        Route::put('vehicle-catalog/{level}/{id}', 'VehicleCatalogController@update')
+            ->where(['level' => 'brand|model|version', 'id' => '[0-9]{1,18}']);
+        Route::post('vehicle-catalog/{level}/{id}/merge', 'VehicleCatalogController@merge')
+            ->where(['level' => 'brand|model|version', 'id' => '[0-9]{1,18}']);
+        Route::delete('vehicle-catalog/{level}/{id}', 'VehicleCatalogController@destroy')
+            ->where(['level' => 'brand|model|version', 'id' => '[0-9]{1,18}']);
+        Route::get('buyer-vehicles/report', 'VehicleCatalogController@buyer_report');
     });
 
     Route::resource('article', 'ArticleController')->except(['index'])->middleware('recursos.articulos');

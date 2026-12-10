@@ -656,6 +656,40 @@
 			]
 		},
 		{
+			"clave": "abm.grupo.autopartes",
+			"tipo": "grupo",
+			"texto": "Autopartes",
+			"view": "autopartes",
+			"sub_view": "vehículos",
+			"extenciones": [
+				"compatibilidad_vehiculos"
+			]
+		},
+		{
+			"clave": "abm.solapa.autopartes.vehiculos",
+			"tipo": "solapa",
+			"grupo": "Autopartes",
+			"texto": "Vehículos",
+			"view": "autopartes",
+			"sub_view": "vehículos",
+			"sub_view_inicial": "vehículos",
+			"extenciones": [
+				"compatibilidad_vehiculos"
+			]
+		},
+		{
+			"clave": "abm.solapa.autopartes.vehiculos_de_tus_compradores",
+			"tipo": "solapa",
+			"grupo": "Autopartes",
+			"texto": "Vehículos de tus compradores",
+			"view": "autopartes",
+			"sub_view": "vehículos-de-tus-compradores",
+			"sub_view_inicial": "vehículos",
+			"extenciones": [
+				"compatibilidad_vehiculos"
+			]
+		},
+		{
 			"clave": "abm.grupo.vinoteca",
 			"tipo": "grupo",
 			"texto": "Vinoteca",
