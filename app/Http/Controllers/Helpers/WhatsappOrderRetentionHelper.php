@@ -60,6 +60,20 @@ class WhatsappOrderRetentionHelper
      */
     const CHANGE_PATTERN = '/\bcambi\w*|\ben vez de\b|\ben lugar de\b|\breemplaz\w*|\bmejor (?:no|sin|la|el|los|las)\b/u';
 
+    /**
+     * Señales de que el cliente SUMA algo al pedido (mismo formato que REMOVE_PATTERN: sin tildes, tokens unidos por espacio):
+     * «sumame también un Rutini Malbec», «agregá otro», «y dos gin», «más fernet». Se completan con ORDER_VERBS (quiero, mandame,
+     * dame, necesito, llevo...), que también son un pedido nuevo. Sirven para distinguir «sumé una variante parecida» (el renglón
+     * anterior se queda) de «cambié de variante» (el renglón anterior se reemplaza).
+     */
+    const ADD_PATTERN = '/\b(?:suma|sumame|sumale|agrega|agregame|agregale|anotame|tambien|ademas|otro|otra|otros|otras|mas)\b|\by (?:un|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|media|docena|\d+)\b/u';
+
+    /** Largo máximo (en caracteres) del texto de un pendiente por duda entre sumar y cambiar. */
+    const DOUBT_PENDING_MAX_LENGTH = 60;
+
+    /** Sufijo del pendiente cuando no se sabe si el producto nuevo va además o en lugar del renglón anterior. */
+    const DOUBT_PENDING_SUFFIX = '(confirmá si va además o en lugar del nuevo)';
+
     /** Palabras que se sacan del principio de una pieza antes de mostrarla como pendiente («quiero una caja de Rutini» → «una caja de Rutini»). */
     const LEADING_WORDS = [
         'quiero', 'queria', 'quisiera', 'me', 'te', 'falto', 'falta', 'faltaron', 'faltan', 'el', 'la', 'los', 'las', 'y', 'e',
@@ -107,6 +121,13 @@ class WhatsappOrderRetentionHelper
         // Pendientes que ya están declarados: los de la marca primero (son los más nuevos).
         $pending = array_values($marker_pending);
 
+        // Renglones del detalle anterior que el modelo omitió y que no se sabe si el cliente cambió o sumó: se avisan, no se pierden.
+        foreach ($merged['doubtful'] as $doubtful_text) {
+            if (! self::contains_text($pending, $doubtful_text)) {
+                $pending[] = $doubtful_text;
+            }
+        }
+
         // Tokens de lo que ya cubre el pedido (nombres de los renglones finales y textos de los pendientes de la marca).
         $names_by_id   = self::names_by_id(array_map(function ($line) {
             return (int) $line['id'];
@@ -146,6 +167,13 @@ class WhatsappOrderRetentionHelper
             ]);
         }
 
+        if (! empty($merged['doubtful'])) {
+            Log::channel('daily')->info('WhatsappOrderRetentionHelper: renglones omitidos con duda entre sumar y cambiar pasan a pendientes.', [
+                'chat_id'    => $chat_id,
+                'pendientes' => $merged['doubtful'],
+            ]);
+        }
+
         if (! empty($merged['replaced'])) {
             Log::channel('daily')->info('WhatsappOrderRetentionHelper: renglones del detalle anterior reemplazados por una variante nueva de la marca.', [
                 'chat_id'   => $chat_id,
@@ -169,8 +197,13 @@ class WhatsappOrderRetentionHelper
      * Regla: un renglón del detalle anterior que la marca OMITE se re-agrega con su cantidad anterior, salvo dos excepciones:
      *
      *  (a) REEMPLAZO: la marca trae un renglón NUEVO (un id que no estaba en el detalle anterior) que comparte con el omitido una
-     *      palabra que lo identifica («nicasia»). Es un cambio de variante decidido en la conversación («la de malbec»: el cliente
-     *      sólo nombra la variante, no el producto) y el renglón viejo no vuelve. Cada renglón nuevo reemplaza a lo sumo uno.
+     *      palabra que lo identifica («nicasia»). Compartir una palabra NO alcanza: puede ser un cambio de variante o una suma de
+     *      un producto parecido («sumame un Rutini Malbec» con una caja de Rutini Cabernet Malbec ya pedida). Se decide mirando
+     *      cada mensaje del cliente posterior al detalle que nombra a alguno de los dos (ver `decide_shared_word_line()`):
+     *      cambio/quitar -> reemplazo; agregar -> el renglón viejo se re-agrega; sólo la variante, sin cantidad ni verbo («la de
+     *      malbec») -> reemplazo; cualquier otro caso (cantidad sin verbo: «una rutini malbec») -> el renglón viejo va a
+     *      PENDIENTES («confirmá si va además o en lugar del nuevo»). Principio: ante la duda el renglón viejo no se pierde en silencio.
+     *      Cada renglón nuevo reemplaza a lo sumo uno.
      *  (b) OMISIÓN RESPETADA SÓLO CON SEÑAL: algún mensaje del cliente posterior al detalle nombra el producto Y en ese mismo
      *      mensaje pide quitarlo o cambiarlo (sacá el fernet, cambiame la nicasia, mejor sin el gin). Una mención sin esa señal
      *      («el fernet es branca?») es una pregunta o un comentario: no es una orden y el renglón se re-agrega.
@@ -186,7 +219,7 @@ class WhatsappOrderRetentionHelper
      * @param  array  $previous  Salida de `WhatsappOrderTotalHelper::previous_order_lines()`.
      * @param  array<int,string>  $customer_messages_after  Mensajes del cliente posteriores al detalle anterior, uno por elemento.
      * @param  int  $owner_id  Dueño del catálogo.
-     * @return array{lines: array<int,array{id: int, cantidad: int}>, kept: array<int,int>, replaced: array<int,array{old: int, new: int}>}
+     * @return array{lines: array<int,array{id: int, cantidad: int}>, kept: array<int,int>, replaced: array<int,array{old: int, new: int}>, doubtful: array<int,string>}
      */
     public static function merge_with_previous(array $marker_lines, array $previous, array $customer_messages_after, int $owner_id): array
     {
@@ -224,10 +257,24 @@ class WhatsappOrderRetentionHelper
             }
         }
 
+        // Palabras de producto de cada renglón nuevo, para ver si un mensaje del cliente lo nombra.
+        $new_words = [];
+        $word_cache = [];
+        foreach ($new_names as $new_id => $new_name) {
+            $new_words[$new_id] = self::distinctive_words_cached($new_name, $owner_id, $word_cache);
+        }
+
+        // Todos los mensajes del cliente posteriores al detalle con sus señales (cambiar/quitar, agregar, cantidad), cada uno por separado.
+        $signal_messages = [];
+        foreach ($customer_messages_after as $body) {
+            $signal_messages[] = self::message_signals((string) $body);
+        }
+
         $cache    = [];
         $lines    = [];
         $kept     = [];
         $replaced = [];
+        $doubtful = [];
         $seen     = [];
         $consumed = [];
 
@@ -252,9 +299,27 @@ class WhatsappOrderRetentionHelper
                 }
             }
             if ($replacement > 0) {
-                $consumed[$replacement] = true;
-                $replaced[] = ['old' => $id, 'new' => $replacement];
-                continue;
+                $decision = self::decide_shared_word_line($identifying, isset($new_words[$replacement]) ? $new_words[$replacement] : [], $signal_messages);
+
+                Log::channel('daily')->info('WhatsappOrderRetentionHelper: renglón omitido que comparte palabra con uno nuevo de la marca.', [
+                    'omitido'  => $id,
+                    'nuevo'    => $replacement,
+                    'decision' => $decision,
+                ]);
+
+                if ($decision === 'replace') {
+                    $consumed[$replacement] = true;
+                    $replaced[] = ['old' => $id, 'new' => $replacement];
+                    continue;
+                }
+
+                if ($decision === 'doubt') {
+                    // No se sabe si va además o en lugar: el renglón viejo sale de la cuenta pero se avisa como pendiente.
+                    $doubtful[] = self::doubt_pending_text((string) $previous_line['name']);
+                    continue;
+                }
+
+                // 'keep': el cliente sumó; sigue de largo y el renglón viejo se re-agrega más abajo con su cantidad anterior.
             }
 
             // (b) El cliente lo nombró en un mensaje que pide quitar o cambiar: es decisión suya (o del modelo con su aval).
@@ -281,7 +346,123 @@ class WhatsappOrderRetentionHelper
             }
         }
 
-        return ['lines' => $lines, 'kept' => $kept, 'replaced' => $replaced];
+        return ['lines' => $lines, 'kept' => $kept, 'replaced' => $replaced, 'doubtful' => $doubtful];
+    }
+
+    /**
+     * Señales de un mensaje del cliente: ya tokenizado, si pide cambiar/quitar, si pide sumar y si trae una cantidad.
+     *
+     * «no quiero» y «ya no» son una orden de quitar, no un pedido: se sacan antes de buscar el verbo de pedido para que «no quiero
+     * la nicasia» no cuente también como «agregar».
+     *
+     * @param  string  $body  Mensaje del cliente.
+     * @return array{tokens: array<int,string>, change: bool, add: bool, quantity: bool}
+     */
+    protected static function message_signals(string $body): array
+    {
+        $tokens = BusquedaHibridaDeArticulosHelper::tokens($body);
+        $joined = implode(' ', $tokens);
+
+        $change = (bool) preg_match(self::REMOVE_PATTERN, $joined) || (bool) preg_match(self::CHANGE_PATTERN, $joined);
+
+        // Sin las órdenes de quitar: lo que queda decide si hay un verbo de pedido o de agregar.
+        $without_removal = trim(preg_replace('/\bno quiero\b|\bya no\b|\bmejor no\b/u', ' ', $joined));
+        $add             = (bool) preg_match(self::ADD_PATTERN, $without_removal);
+        $quantity        = false;
+
+        foreach (explode(' ', $without_removal) as $token) {
+            if ($token === '') {
+                continue;
+            }
+            if (in_array($token, self::ORDER_VERBS, true)) {
+                $add = true;
+            }
+            if (preg_match('/^\d/', $token) || in_array($token, self::NUMBER_WORDS, true)) {
+                $quantity = true;
+            }
+        }
+
+        return ['tokens' => $tokens, 'change' => $change, 'add' => $add, 'quantity' => $quantity];
+    }
+
+    /**
+     * Decide qué pasa con un renglón del detalle anterior que el modelo omitió y que comparte una palabra identificadora con un
+     * renglón NUEVO de la marca. Sólo cuentan los mensajes del cliente que nombran al renglón viejo o al nuevo (uno que habla de
+     * otra cosa no dice nada de este caso), cada uno por separado:
+     *
+     *  1. alguno pide cambiar o quitar (y no suma en el mismo mensaje) -> 'replace': el cliente cambió de variante;
+     *  2. si no, alguno pide agregar -> 'keep': el cliente sumó, el renglón viejo se re-agrega con su cantidad anterior;
+     *  3. si no, alguno mezcla cambiar y sumar en el mismo mensaje -> 'doubt' (no se sabe qué quiso);
+     *  4. si no, alguno trae cantidad sin verbo de agregar ni de cambiar («una rutini malbec») -> 'doubt';
+     *  5. si no (la respuesta corta de variante, «la de malbec», o ningún mensaje que los nombre) -> 'replace', como antes.
+     *
+     * Los 'doubt' van a pendientes («confirmá si va además o en lugar del nuevo»): subtotal parcial, nunca un total completo que
+     * oculte un renglón que el cliente quizá quiere.
+     *
+     * @param  array<int,string>  $old_identifying  Palabras que identifican al renglón omitido.
+     * @param  array<int,string>  $new_words  Palabras de producto del renglón nuevo.
+     * @param  array<int,array{tokens: array<int,string>, change: bool, add: bool, quantity: bool}>  $messages  Señales de cada mensaje posterior al detalle.
+     * @return string  'replace' | 'keep' | 'doubt'
+     */
+    protected static function decide_shared_word_line(array $old_identifying, array $new_words, array $messages): string
+    {
+        $pure_change = false;
+        $pure_add    = false;
+        $mixed       = false;
+        $quantity    = false;
+
+        foreach ($messages as $message) {
+            if (! self::covered_by_any($old_identifying, $message['tokens']) && ! self::covered_by_any($new_words, $message['tokens'])) {
+                continue;
+            }
+
+            if ($message['change'] && $message['add']) {
+                $mixed = true;
+            } elseif ($message['change']) {
+                $pure_change = true;
+            } elseif ($message['add']) {
+                $pure_add = true;
+            } elseif ($message['quantity']) {
+                $quantity = true;
+            }
+        }
+
+        if ($pure_change) {
+            return 'replace';
+        }
+        if ($pure_add) {
+            return 'keep';
+        }
+        if ($mixed || $quantity) {
+            return 'doubt';
+        }
+
+        return 'replace';
+    }
+
+    /**
+     * Texto del pendiente de un renglón omitido con duda: «<NOMBRE> (confirmá si va además o en lugar del nuevo)», de a lo sumo
+     * 60 caracteres: se recorta el nombre (por palabras) para que entre el aviso completo.
+     *
+     * @param  string  $name  Nombre del artículo del renglón viejo.
+     * @return string
+     */
+    protected static function doubt_pending_text(string $name): string
+    {
+        $suffix = ' ' . self::DOUBT_PENDING_SUFFIX;
+        $room   = self::DOUBT_PENDING_MAX_LENGTH - mb_strlen($suffix);
+        $name   = trim($name);
+
+        if (mb_strlen($name) > $room) {
+            $cut = mb_substr($name, 0, $room);
+            // Si el corte cayó en medio de una palabra, se vuelve al último espacio.
+            if (mb_substr($name, $room, 1) !== ' ' && mb_strrpos($cut, ' ') !== false) {
+                $cut = mb_substr($cut, 0, mb_strrpos($cut, ' '));
+            }
+            $name = rtrim($cut);
+        }
+
+        return $name . $suffix;
     }
 
     /**
