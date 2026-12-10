@@ -618,15 +618,15 @@ class BudgetController extends Controller
 
         try {
 
+            // Confirmar y anular toman primero el presupuesto. Mantener el orden presupuesto, cuenta y stock.
+            BudgetPdfIva::lock_snapshot_for_update($model);
+
             /*
-                🔴 Candado de la cuenta corriente del cliente que tenía y del que queda, como primera
-                sentencia (misión cuenta-corriente-carrera-y-velocidad, 23/9/2026). Guardar un
-                presupuesto confirmado borra la venta vieja y crea la nueva (BudgetHelper::checkStatus),
-                con su stock y su movimiento: la cuenta tiene que quedar tomada ANTES del stock, el mismo
-                orden que la edición de una venta. Ver CuentaCorrienteLock.
+                Candado de la cuenta corriente del cliente que tenía y del que queda. Cuando un
+                cambio de estado crea o revierte una venta, la cuenta se bloquea antes del stock,
+                igual que al editar una venta. Ver CuentaCorrienteLock.
             */
             CuentaCorrienteLock::bloquear('client', [$model->client_id, $request->client_id]);
-            BudgetPdfIva::lock_snapshot_for_update($model);
 
             /*
                 Se lee el estado GUARDADO antes de pisarlo con el del request: es lo que despues permite
