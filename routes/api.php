@@ -653,6 +653,11 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
     // Números extra de WhatsApp del cliente (misión whatsapp-numeros-del-cliente).
     Route::get('client/{client_id}/whatsapp-numbers', 'ClientWhatsappNumberController@index');
     Route::post('client/{client_id}/whatsapp-numbers', 'ClientWhatsappNumberController@store');
+    // Terceros de facturación de un cliente (misión facturar-a-terceros).
+    Route::get('client/{client_id}/billing-third-parties', 'BillingThirdPartyController@index');
+    Route::post('client/{client_id}/billing-third-parties', 'BillingThirdPartyController@store');
+    Route::put('billing-third-parties/{id}', 'BillingThirdPartyController@update');
+    Route::delete('billing-third-parties/{id}', 'BillingThirdPartyController@destroy');
 
     Route::resource('seller', 'SellerController');
     // Los números del modal "Sincronizar artículos" del margen de una lista (la sincronización
