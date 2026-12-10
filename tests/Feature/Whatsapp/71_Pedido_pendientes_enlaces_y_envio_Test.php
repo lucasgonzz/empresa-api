@@ -522,6 +522,10 @@ class Pedido_pendientes_enlaces_y_envio_Test extends TestCase
         $this->assertStringNotContainsString('Subtotal de productos', $mensaje->body, '(a)');
         $this->liberar_estado();
 
+        // El Fernet vuelve a estar activo: la parte (b) prueba la Ref repetida de un artículo vendible, no la baja de (a).
+        $this->articulos['F']->status = 'active';
+        $this->articulos['F']->save();
+
         // (b) Marca inválida: Ref repetida y «?» vacío (sin detalle previo ni pedido original, para aislar el caso).
         $chat = $this->chat();
         $this->mensaje($chat, 'in', 'me pasás el total?');
