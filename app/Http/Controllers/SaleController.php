@@ -1852,6 +1852,10 @@ class SaleController extends Controller
             if ($request->has('_firma_fiscal_ia')) {
                 $datos_fiscales['firma_fiscal_ia'] = $request->input('_firma_fiscal_ia');
             }
+            // Facturar a terceros (misión facturar-a-terceros): clave opcional; sin ella el pedido es el de siempre.
+            if ($request->filled('billing_third_party_id')) {
+                $datos_fiscales['billing_third_party_id'] = $request->input('billing_third_party_id');
+            }
             $resultado_fiscal = $afip->make_afip_ticket($datos_fiscales);
 
 

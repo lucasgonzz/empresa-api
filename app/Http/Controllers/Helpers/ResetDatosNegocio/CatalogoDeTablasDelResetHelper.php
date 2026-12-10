@@ -69,6 +69,8 @@ class CatalogoDeTablasDelResetHelper
         'journal_entries', 'journal_entry_lines', 'accounting_events', 'accounting_settings',
         // Centros de costo: la distribucion de gastos y compras es dato de negocio.
         'cost_center_allocations',
+        // Facturar a terceros: los terceros de facturación de un cliente son datos del cliente y se vacían con ellos.
+        'billing_third_parties',
         // Libros de IVA y cierre de ejercicio (b2): los datos fiscales del libro de compras, los ejercicios y el historial
         // de cierres y reaperturas son datos contables del negocio.
         'accounting_vat_book_documents', 'accounting_fiscal_years', 'accounting_period_logs',

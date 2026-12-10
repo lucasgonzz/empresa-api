@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Helpers\contabilidad\libros;
 
 use App\Http\Controllers\Helpers\Afip\AfipImportesResolver;
+use App\Http\Controllers\Helpers\Afip\InvoiceRecipientHelper;
 use App\Models\AfipTicket;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -127,7 +128,15 @@ class VatSalesBookHelper
 
             $client_id = $client_of[(int) $ticket->id];
 
-            $rows[] = self::row($ticket, is_null($client_id) || !isset($names[$client_id]) ? null : (string) $names[$client_id]);
+            // Nombre del comprador: el del cliente de la venta o, si el comprobante es a un tercero (misión
+            // facturar-a-terceros), la razón social de la foto del ticket.
+            $buyer_name = is_null($client_id) || !isset($names[$client_id]) ? null : (string) $names[$client_id];
+
+            if (InvoiceRecipientHelper::has_third_party($ticket)) {
+                $buyer_name = $ticket->receptor_name;
+            }
+
+            $rows[] = self::row($ticket, $buyer_name);
         }
 
         usort($rows, function ($a, $b) {
@@ -164,6 +173,11 @@ class VatSalesBookHelper
         } else {
             $doc_type = 99;
             $digits = '0';
+        }
+
+        // Comprobante a un tercero: el tipo de documento es el de la foto (CUIT, CUIL o DNI), no el adivinado por el largo.
+        if ($doc_type !== 99 && InvoiceRecipientHelper::has_third_party($ticket)) {
+            $doc_type = (int) $ticket->receptor_doc_type;
         }
 
         if ($doc_type === 99) {
