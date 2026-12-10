@@ -82,6 +82,9 @@ class McpHerramientasHelper
          * reenvíe ella no manda nada ni escribe en el negocio (no crea tarjeta): devuelve un texto con links.
          */
         'armar_texto_de_promocion',
+        // Misión mcp-listas-excel (10/12/2026): preguntar cómo va una exportación o una importación no escribe nada.
+        'estado_exportacion',
+        'estado_importacion',
     ];
 
     /**
@@ -91,6 +94,8 @@ class McpHerramientasHelper
      */
     const SALEN_A_INTERNET = [
         'buscar_producto_por_codigo_de_barras',
+        // Misión mcp-listas-excel: baja el Excel de la URL https pública que le pasan (con la guarda SSRF).
+        'importar_articulos_excel',
     ];
 
     /**
@@ -105,18 +110,22 @@ class McpHerramientasHelper
         'proponer_borrado_por_pantalla',
         // Misión asistente-diario-20261119 (rama C, A4): reescribe el nombre de muchos artículos.
         'proponer_renombre_masivo',
+        // Misión mcp-listas-excel (10/12/2026): reescribe de a muchos los artículos de una lista de proveedor.
+        'importar_articulos_excel',
     ];
 
     /**
      * Las definiciones en la forma MCP, en el orden de origen: lectura primero, carga después.
      *
+     * @param  bool  $puede_importar  true si la clave tiene el permiso «Puede importar Excel»: suma `importar_articulos_excel`
+     *                                como ÚLTIMA tool. Sin permiso la lista es un prefijo exacto de la que lo tiene.
      * @return array<int, array<string, mixed>>
      */
-    public static function definiciones(): array
+    public static function definiciones($puede_importar = false): array
     {
         $definiciones = [];
 
-        foreach (self::definiciones_de_origen() as $definicion) {
+        foreach (self::definiciones_de_origen($puede_importar) as $definicion) {
 
             $definiciones[] = self::traducir($definicion);
         }
@@ -127,11 +136,12 @@ class McpHerramientasHelper
     /**
      * Los nombres de las tools que declara el MCP, en el mismo orden que definiciones().
      *
+     * @param  bool  $puede_importar  Ver definiciones().
      * @return array<int, string>
      */
-    public static function nombres(): array
+    public static function nombres($puede_importar = false): array
     {
-        return array_column(self::definiciones_de_origen(), 'name');
+        return array_column(self::definiciones_de_origen($puede_importar), 'name');
     }
 
     /**
@@ -139,11 +149,12 @@ class McpHerramientasHelper
      * existe en HerramientasDeCarga pero está en EXCLUIDAS tampoco se puede llamar.
      *
      * @param  string  $name
+     * @param  bool  $puede_importar  Ver definiciones().
      * @return bool
      */
-    public static function existe($name): bool
+    public static function existe($name, $puede_importar = false): bool
     {
-        return in_array((string) $name, self::nombres(), true);
+        return in_array((string) $name, self::nombres($puede_importar), true);
     }
 
     /**
@@ -154,9 +165,13 @@ class McpHerramientasHelper
      * (HerramientasDeContexto), en el mismo orden que el loop interno: lectura, carga, memoria. El
      * servidor MCP vive detrás de `check_extencion_empresa:agentes_ia`, así que acá van siempre.
      *
+     * Misión mcp-listas-excel (10/12/2026): AL FINAL de todo, las de Excel que son sólo del MCP (McpHerramientasDeExcel):
+     * estado_exportacion y estado_importacion para cualquier clave e importar_articulos_excel sólo si la clave tiene el permiso.
+     *
+     * @param  bool  $puede_importar
      * @return array<int, array<string, mixed>>
      */
-    protected static function definiciones_de_origen(): array
+    protected static function definiciones_de_origen($puede_importar = false): array
     {
         $servicio = new AsistenteIaService();
 
@@ -173,6 +188,11 @@ class McpHerramientasHelper
         }
 
         foreach (HerramientasDeContexto::definiciones() as $definicion) {
+
+            $definiciones[] = $definicion;
+        }
+
+        foreach (McpHerramientasDeExcel::definiciones($puede_importar) as $definicion) {
 
             $definiciones[] = $definicion;
         }

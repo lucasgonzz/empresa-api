@@ -5,6 +5,7 @@ namespace Tests\Feature\MemoriaDelAgente;
 use App\Http\Controllers\Helpers\asistente_ia\AgenteContextoHelper;
 use App\Models\AgenteContextoArchivo;
 use App\Services\AsistenteIa\HerramientasDeContexto;
+use App\Services\AsistenteIa\Mcp\McpHerramientasDeExcel;
 use Tests\Feature\Mcp\McpTestCase;
 
 /**
@@ -13,6 +14,10 @@ use Tests\Feature\Mcp\McpTestCase;
  * Protege: que un cliente de afuera vea leer_contexto y guardar_en_contexto al final de tools/list
  * (con las pistas correctas: leer es de solo lectura) y que tools/call pase por el mismo despacho que
  * el loop interno, escribiendo y leyendo la memoria del DUEÑO de la clave.
+ *
+ * Misión mcp-listas-excel (Enmienda 7 del Coordinador): las herramientas de Excel (estado_exportacion, estado_importacion y, con el
+ * permiso, importar_articulos_excel) van DESPUÉS de las de memoria para que ninguna herramienta previa cambie de posición. Por eso
+ * «al final» se lee sobre la lista sin las de Excel, y las de Excel cierran la lista en su orden.
  */
 class Protocolo_externo_Test extends McpTestCase
 {
@@ -23,7 +28,15 @@ class Protocolo_externo_Test extends McpTestCase
 
         $nombres = array_column($tools, 'name');
 
-        $this->assertSame(HerramientasDeContexto::nombres(), array_slice($nombres, -2));
+        // Las de Excel (todas, con y sin permiso) se apartan: las de memoria cierran la lista de herramientas PREVIAS a la misión.
+        $de_excel = array_column(McpHerramientasDeExcel::definiciones(true), 'name');
+
+        $previas = array_values(array_diff($nombres, $de_excel));
+
+        $this->assertSame(HerramientasDeContexto::nombres(), array_slice($previas, -2));
+
+        // Y las de Excel van después de todas las previas, en el orden de la misión. Esta clave no tiene el permiso de importar.
+        $this->assertSame(array_column(McpHerramientasDeExcel::definiciones(false), 'name'), array_slice($nombres, count($previas)));
 
         $por_nombre = [];
         foreach ($tools as $tool) {
