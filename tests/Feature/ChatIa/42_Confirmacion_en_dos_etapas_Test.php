@@ -479,6 +479,12 @@ class Confirmacion_en_dos_etapas_Test extends EmpresaTestCase
                 AiMessageAction::TIPO_ENVIO_COMPROBANTE,
                 AiMessageAction::TIPO_RECORDATORIOS_COBRO,
                 AiMessageAction::TIPO_PROMOCION_WHATSAPP,
+                /*
+                 * Misión meta-conexion-clientes (10/12/2026), a propósito y por el mismo motivo que los
+                 * envíos: publicar en Facebook o Instagram SALE DEL SISTEMA (habla con Graph). Un rollback
+                 * no despublica un posteo: la reserva corta y la ejecución va después.
+                 */
+                AiMessageAction::TIPO_PUBLICACION_META,
             ],
             EjecutorAccionesIaHelper::TIPOS_DE_DOS_ETAPAS
         );

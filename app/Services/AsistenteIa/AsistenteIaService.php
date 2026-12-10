@@ -6739,6 +6739,15 @@ CONFIRMACION;
             $tools[] = HerramientaDeOfrecerSoporte::definicion();
         }
 
+        // Misión meta-conexion-clientes (10/12/2026): publicar/programar en Facebook e Instagram y leer el rendimiento de los
+        // anuncios, sólo con la cuenta de Meta conectada y hablando el dueño. AL FINAL de todo para no mover el prefijo del
+        // caché. En un turno desatendido (o sin tarjetas) sólo las dos lecturas: proponer y cancelar escriben.
+        if (HerramientasDeMeta::se_ofrecen($owner, $conversation)) {
+            foreach (HerramientasDeMeta::definiciones($desatendido || ! $con_acciones) as $definicion) {
+                $tools[] = $definicion;
+            }
+        }
+
         return $this->con_cache_control($tools);
     }
 
@@ -8484,6 +8493,7 @@ CONFIRMACION;
                     && (HerramientasDeCarga::maneja($tool_name)
                         || HerramientasDeTareasDelAsistente::maneja($tool_name)
                         || HerramientasDeConocimiento::maneja($tool_name)
+                        || HerramientasDeMeta::escribe($tool_name)
                         || $tool_name === HerramientasDeContexto::GUARDAR
                         || $tool_name === HerramientasDeLaApp::PEDIR_IMAGEN);
 
@@ -8618,6 +8628,11 @@ CONFIRMACION;
                             $resultado_de_conversaciones['cargas_vistas']
                         )));
                     }
+                } elseif (HerramientasDeMeta::maneja($tool_name)) {
+                    // Misión meta-conexion-clientes: publicar/programar en redes, historial, cancelar y rendimiento de anuncios.
+                    $resultado_de_meta = HerramientasDeMeta::ejecutar($tool_name, $tool_input, $conversation, $assistant_message);
+                    $content = $resultado_de_meta['content'];
+                    $error_de_la_herramienta = (bool) $resultado_de_meta['is_error'];
                 } else {
                     $tool_desconocida = true;
                     $content = 'Tool desconocida: ' . $tool_name;
