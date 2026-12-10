@@ -122,6 +122,29 @@ class PdfPresupuestoIvaTest extends EmpresaTestCase
         $this->assertTotalesConciliados($direct, 28150);
     }
 
+    /** La diferencia entre el precio enviado y el pivot redondeado no es IVA ni pierde la evidencia. */
+    public function test_reconcilia_el_total_si_el_pivot_redondeo_el_precio_de_origen(): void
+    {
+        $line = $this->renglon('Tornillo a granel', 0.333, 21);
+        $line['amount'] = 100;
+        $data = $this->datos_presupuesto(33.30, [$line]);
+        $budget = $this->guardar_presupuesto($data);
+        $this->assertSame(0.33, (float) $budget->articles->first()->pivot->price);
+
+        $pdf = $this->renderizar(new BudgetPdfDocument($budget), $this->perfil_con_iva());
+        $this->assertDibujaTexto('Subtotal neto: $27,52', $pdf);
+        $this->assertDibujaTexto('IVA 21%: $5,78', $pdf);
+        $this->assertDibujaTexto('Total con IVA: $33,30', $pdf);
+
+        // Un formulario anterior sólo conoce el valor que se guardó en el pivot.
+        unset($data['articles'][0]['pdf_iva_rate']);
+        $data['articles'][0]['price'] = 0.33;
+        $this->putJson('api/budget/'.$budget->id, $data)->assertOk();
+        $pdf_editado = $this->renderizar(new BudgetPdfDocument($budget->fresh()), $this->perfil_con_iva());
+        $this->assertDibujaTexto('IVA 21%: $5,78', $pdf_editado);
+        $this->assertDibujaTexto('Total con IVA: $33,30', $pdf_editado);
+    }
+
     /** Cambiar el catálogo, guardar con SPA anterior y duplicar mantienen el IVA de origen. */
     public function test_conserva_evidencia_al_reimprimir_editar_y_duplicar(): void
     {
