@@ -875,6 +875,8 @@ class CatalogoDeEscrituraIaHelper
      * @var array<string, string>
      */
     const EXCLUIDAS = [
+        // Mision ventas-eliminadas-y-devoluciones (10/12/2026): `Route::resource('sale-deletion-reason')`.
+        'sale_deletion_reason'         => 'motivos de eliminación de ventas: configuración que el dueño arma desde el modal de eliminar o el ABM; la IA no los crea (al anular, la venta queda «Sin motivo cargado»)',
         // Mision api-datos-tableros (f2): `POST api/data-api-keys`.
         'data_api_keys'                => 'claves de acceso a datos: las crea el dueño desde Tableros externos, la IA no',
         // Del plan: tienen tool dedicada.
