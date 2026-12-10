@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Helpers\Afip;
 
 use App\Http\Controllers\AfipWsController;
 use App\Http\Controllers\Helpers\AfipHelper;
+use App\Http\Controllers\Helpers\BillingThirdPartyHelper;
 use App\Http\Controllers\Helpers\SaleHelper;
 use App\Models\AfipInformation;
 use App\Models\AfipError;
@@ -78,7 +79,8 @@ class MakeAfipTicket {
             if ($pendiente->imp_total_enviado !== null && abs((float) $pendiente->imp_total_enviado - $preparada['importe']) > 0.01) {
                 FacturaDeVentaHelper::rechazar('El importe de la venta cambió y hay un intento pendiente en ARCA. Consultá el comprobante anterior antes de volver a facturar.');
             }
-            $documento = AfipSolicitarCaeHelper::get_doc_client($sale);
+            // El documento del receptor sale de la foto del intento si fue a un tercero (sin tercero, get_doc_client).
+            $documento = InvoiceRecipientHelper::document_for($pendiente, $sale);
             if ((string) $pendiente->cuit_cliente !== (string) $documento['doc_client'] || $pendiente->iva_negocio !== $afip_information->iva_condition->name) {
                 FacturaDeVentaHelper::rechazar('Los datos fiscales cambiaron desde el intento pendiente. Revisá ese comprobante antes de volver a emitir.');
             }
@@ -113,6 +115,12 @@ class MakeAfipTicket {
         // conciliar automáticamente un timeout; nunca se reutiliza request/response para otro propósito.
         if (Schema::hasColumn('afip_tickets', 'firma_datos_fiscales')) {
             $campos_ticket['firma_datos_fiscales'] = $preparada['firma_contenido'];
+        }
+        // Facturar a terceros: el ticket guarda la foto del receptor (pisa iva_cliente y cuit_cliente del cliente).
+        // Sin tercero $campos_ticket queda exactamente como siempre.
+        if (!is_null($preparada['tercero'] ?? null)) {
+            $campos_ticket = array_merge($campos_ticket, InvoiceRecipientHelper::snapshot_from_third_party($preparada['tercero']));
+            BillingThirdPartyHelper::touch_last_used($preparada['tercero']);
         }
         $afip_ticket = AfipTicket::create($campos_ticket);
         $this->fijar_contexto_fiscal($afip_ticket, $preparada);

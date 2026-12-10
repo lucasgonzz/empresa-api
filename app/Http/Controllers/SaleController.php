@@ -30,6 +30,7 @@ use App\Http\Controllers\Helpers\sale\AcopioHelper;
 use App\Http\Controllers\Helpers\sale\CambioDeCuentaDeVentaHelper;
 use App\Http\Controllers\Helpers\sale\DescuentosEnPreciosEsquemaHelper;
 use App\Http\Controllers\Helpers\sale\ForzarTotalEsquemaHelper;
+use App\Http\Controllers\Helpers\sale\GuardadaOfflineEsquemaHelper;
 use App\Http\Controllers\Helpers\remitos\DeliveryNoteSaleGuardHelper;
 use App\Http\Controllers\Helpers\sale\IvaEnArticulosSinIvaEsquemaHelper;
 use App\Http\Controllers\Helpers\sale\OfflineUuidEsquemaHelper;
@@ -558,7 +559,8 @@ class SaleController extends Controller
             if (!is_null($venta_ya_subida)) {
                 VentaOfflineHelper::log_venta_ya_subida($venta_ya_subida, $offline_uuid, 'busqueda previa');
                 DB::rollBack();
-                return response()->json(['model' => $this->fullModel('Sale', $venta_ya_subida->id)], 201);
+                // `venta_ya_existia`: clave nueva y opcional para que la SPA sepa que no se creó una venta nueva (no se duplicó).
+                return response()->json(['model' => $this->fullModel('Sale', $venta_ya_subida->id), 'venta_ya_existia' => true], 201);
             }
 
             /*
@@ -602,7 +604,8 @@ class SaleController extends Controller
             // La guarda de iva_en_articulos_sin_iva envuelve todo: saca la clave si la columna no está (ventana del deploy).
             // Y la de aplicar_descuentos_directo_a_items envuelve a esa: mismo motivo, otra columna (ver la clave, más abajo).
             // Y la de offline_uuid envuelve a todas: mismo motivo, otra columna (ver OfflineUuidEsquemaHelper).
-            $model = Sale::create(OfflineUuidEsquemaHelper::quitar_si_no_hay_columna(DescuentosEnPreciosEsquemaHelper::quitar_flag_si_no_hay_columna(IvaEnArticulosSinIvaEsquemaHelper::quitar_si_no_hay_columna(ForzarTotalEsquemaHelper::agregar_al_payload([
+            // Y la marca de guardada_offline va en la capa más externa: sólo la agrega si hay columnas y es una subida desde el equipo (ver GuardadaOfflineEsquemaHelper).
+            $model = Sale::create(GuardadaOfflineEsquemaHelper::agregar_al_payload(OfflineUuidEsquemaHelper::quitar_si_no_hay_columna(DescuentosEnPreciosEsquemaHelper::quitar_flag_si_no_hay_columna(IvaEnArticulosSinIvaEsquemaHelper::quitar_si_no_hay_columna(ForzarTotalEsquemaHelper::agregar_al_payload([
                 'num'                               => $this->num('sales'),
                 /*
                  * El identificador de la venta para la idempotencia (misión ingreso-sin-internet,
@@ -730,7 +733,7 @@ class SaleController extends Controller
              *
              * El cero se normaliza a null en `SaleHelper::normalized_forzar_total_monto()`.
              */
-            ], SaleHelper::normalized_forzar_total_monto($request), 'sales'), 'sales'), 'sales')));
+            ], SaleHelper::normalized_forzar_total_monto($request), 'sales'), 'sales'), 'sales')), $request));
 
             /*
              * El cobro con QR de Mercado Pago, ya validado afuera, se ata a la venta recién creada
@@ -874,7 +877,8 @@ class SaleController extends Controller
             $venta_ya_subida = VentaOfflineHelper::venta_ya_subida_si_choco_el_indice($e, $this->userId(), $offline_uuid);
 
             if (!is_null($venta_ya_subida)) {
-                return response()->json(['model' => $this->fullModel('Sale', $venta_ya_subida->id)], 201);
+                // `venta_ya_existia`: clave nueva y opcional para que la SPA sepa que no se creó una venta nueva (no se duplicó).
+                return response()->json(['model' => $this->fullModel('Sale', $venta_ya_subida->id), 'venta_ya_existia' => true], 201);
             }
 
             // El reporter de errores esta enganchado al handler global (Handler::register ->
@@ -1851,6 +1855,10 @@ class SaleController extends Controller
             ];
             if ($request->has('_firma_fiscal_ia')) {
                 $datos_fiscales['firma_fiscal_ia'] = $request->input('_firma_fiscal_ia');
+            }
+            // Facturar a terceros (misión facturar-a-terceros): clave opcional; sin ella el pedido es el de siempre.
+            if ($request->filled('billing_third_party_id')) {
+                $datos_fiscales['billing_third_party_id'] = $request->input('billing_third_party_id');
             }
             $resultado_fiscal = $afip->make_afip_ticket($datos_fiscales);
 

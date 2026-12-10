@@ -403,6 +403,10 @@ class AiDescriptionReviewHelper
                 DB::table('descriptions')->whereIn('id', $ids)->delete();
             }
 
+            // El borrado por Query Builder no pasa por el observer: se recalcula Categoría de los artículos
+            // en modo 'rows'. La propuesta pendiente no se publica, sólo sale de la proyección.
+            ArticleChannelDescriptionHelper::refresh_rows_projections(array_keys($por_articulo));
+
             return count($propuestas);
         });
     }

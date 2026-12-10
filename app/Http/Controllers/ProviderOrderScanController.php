@@ -7,12 +7,14 @@ use App\Http\Controllers\Helpers\providerOrder\ModoFacturacionHelper;
 use App\Http\Controllers\Helpers\providerOrder\NewProviderOrderHelper;
 use App\Http\Controllers\Helpers\currentAcount\CuentaCorrienteLock;
 use App\Http\Controllers\Helpers\providerOrder\ProviderOrderScanAltaHelper;
+use App\Http\Controllers\Helpers\providerOrder\ProviderOrderScanConfirmedHelper;
 use App\Models\Article;
 use App\Models\ProviderOrder;
 use App\Models\ProviderOrderAfipTicket;
 use App\Models\ProviderOrderAfipTicketIva;
 use App\Models\ProviderOrderScan;
 use App\Models\ProviderOrderScanImage;
+use App\Models\Provider;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -218,10 +220,39 @@ class ProviderOrderScanController extends Controller
             ];
         }
 
+        /*
+         * Nombre del proveedor de la compra (misión escaneo-proveedor-historial): la revisión lo usa
+         * en "Pasar a <proveedor>". Se resuelve aunque el proveedor esté borrado.
+         */
+        $provider_id_compra = optional($scan->provider_order)->provider_id;
+        $nombre_proveedor   = null;
+
+        if ($provider_id_compra) {
+            $nombre_proveedor = Provider::withTrashed()
+                ->where('user_id', $scan->user_id)
+                ->where('id', $provider_id_compra)
+                ->value('name');
+        }
+
+        /*
+         * Un escaneo ya confirmado se devuelve con la forma de la revisión (más la decisión de
+         * proveedor por fila) para poder volver a verlo en sólo lectura. Mirarlo no escribe nada.
+         */
+        $resultado = null;
+
+        if ($scan->estado === 'listo') {
+            $resultado = $scan->resultado_gestion === 'confirmado'
+                ? ProviderOrderScanConfirmedHelper::confirmed_view($scan, $scan->provider_order)
+                : $this->resultado_con_proveedores_vigentes($scan);
+        }
+
         return response()->json([
             'uuid'              => $scan->uuid,
             'provider_order_id' => $scan->provider_order_id,
-            'provider_id'       => optional($scan->provider_order)->provider_id,
+            'provider_id'       => $provider_id_compra,
+            'provider_name'     => $nombre_proveedor,
+            // Resumen de lo que se asentó al confirmar (null mientras no se confirmó).
+            'aplicado'          => $scan->aplicado,
             'estado'            => $scan->estado,
             'progreso'          => $scan->progreso,
             'paso'              => $scan->paso,
@@ -240,7 +271,7 @@ class ProviderOrderScanController extends Controller
              * El resultado completo va SOLO cuando el escaneo terminó bien; en cualquier otro
              * estado va null (mismo criterio que AiExcelImportController::analysisStatus).
              */
-            'resultado'         => $scan->estado === 'listo' ? $this->resultado_con_proveedores_vigentes($scan) : null,
+            'resultado'         => $resultado,
         ], 200);
     }
 
@@ -268,12 +299,21 @@ class ProviderOrderScanController extends Controller
         $proveedores = Article::where('user_id', $scan->user_id)
             ->whereIn('id', array_unique($ids))->pluck('provider_id', 'id');
 
+        // Nombre y código principal actuales (para el "Hoy: ..." de la revisión).
+        $fotos = ProviderOrderScanConfirmedHelper::provider_snapshots($scan->user_id, $ids);
+
         foreach ($articulos as &$articulo) {
             if (isset($articulo['match']['article_id'])) {
                 $articulo['match']['provider_id'] = $proveedores->get($articulo['match']['article_id']);
+                $foto = $fotos[(int) $articulo['match']['article_id']] ?? null;
+                $articulo['match']['provider_name']    = $foto ? $foto['nombre'] : null;
+                $articulo['match']['codigo_principal'] = $foto ? $foto['codigo'] : null;
             }
             foreach ($articulo['match']['candidatos'] ?? [] as $indice => $candidato) {
                 $articulo['match']['candidatos'][$indice]['provider_id'] = $proveedores->get($candidato['article_id']);
+                $foto = $fotos[(int) $candidato['article_id']] ?? null;
+                $articulo['match']['candidatos'][$indice]['provider_name']    = $foto ? $foto['nombre'] : null;
+                $articulo['match']['candidatos'][$indice]['codigo_principal'] = $foto ? $foto['codigo'] : null;
             }
         }
         unset($articulo);
@@ -923,7 +963,21 @@ class ProviderOrderScanController extends Controller
         $articulos_creados   = 0;
         $articulos_omitidos  = 0;
 
-        foreach ($articulos_request as $item) {
+        /*
+         * Registro de lo asentado por ítem (misión escaneo-proveedor-historial): proveedor y código
+         * de cada artículo ANTES de tocar nada, para guardarlo junto al "después" al confirmar.
+         * Una sola consulta con los ids pedidos; los artículos creados al confirmar no tienen "antes".
+         */
+        $ids_pedidos = [];
+        foreach ($articulos_request as $item_previo) {
+            if (is_array($item_previo) && !empty($item_previo['article_id'])) {
+                $ids_pedidos[] = (int) $item_previo['article_id'];
+            }
+        }
+        $fotos_antes = ProviderOrderScanConfirmedHelper::provider_snapshots($owner_id, $ids_pedidos);
+        $registros   = [];
+
+        foreach ($articulos_request as $indice_item => $item) {
 
             if (!is_array($item)) {
                 $articulos_omitidos++;
@@ -948,6 +1002,7 @@ class ProviderOrderScanController extends Controller
             $iva_id_del_item = $this->entero_o_null(isset($item['iva_id']) ? $item['iva_id'] : null);
 
             $article = null;
+            $articulo_creado = false;
 
             if (!is_null($article_id)) {
 
@@ -983,6 +1038,7 @@ class ProviderOrderScanController extends Controller
                 ]);
 
                 $articulos_creados++;
+                $articulo_creado = true;
 
             } else {
 
@@ -1051,6 +1107,12 @@ class ProviderOrderScanController extends Controller
             ];
 
             $articulos_agregados++;
+
+            $registros[$indice_item] = [
+                'article_id'      => (int) $article->id,
+                'creado'          => $articulo_creado,
+                'proveedor_antes' => $articulo_creado ? null : ($fotos_antes[(int) $article->id] ?? null),
+            ];
         }
 
         /*
@@ -1121,6 +1183,17 @@ class ProviderOrderScanController extends Controller
 
         $helper->procesar_pedido();
 
+        // Proveedor y código que quedaron en cada artículo asentado, ya con la compra procesada.
+        $ids_asentados = [];
+        foreach ($registros as $registro) {
+            $ids_asentados[] = $registro['article_id'];
+        }
+        $fotos_despues = ProviderOrderScanConfirmedHelper::provider_snapshots($owner_id, $ids_asentados);
+
+        foreach ($registros as $indice_registro => $registro) {
+            $registros[$indice_registro]['proveedor_despues'] = $fotos_despues[$registro['article_id']] ?? null;
+        }
+
         $resumen = [
             'articulos_agregados' => $articulos_agregados,
             'articulos_creados'   => $articulos_creados,
@@ -1136,7 +1209,13 @@ class ProviderOrderScanController extends Controller
          */
         $resultado_corregido = is_array($scan->resultado) ? $scan->resultado : [];
 
-        $resultado_corregido['articulos'] = $articulos_request;
+        // La factura que leyó la IA se guarda aparte: `factura` pasa a ser la confirmada y se perdería.
+        if (isset($resultado_corregido['factura']) && is_array($resultado_corregido['factura'])
+            && !isset($resultado_corregido['factura_leida'])) {
+            $resultado_corregido['factura_leida'] = $resultado_corregido['factura'];
+        }
+
+        $resultado_corregido['articulos'] = ProviderOrderScanConfirmedHelper::attach_record($articulos_request, $registros);
         $resultado_corregido['factura']   = $factura;
 
         $scan->update([

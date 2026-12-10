@@ -494,9 +494,9 @@ class PedidosTest extends MercadoLibreTestCase
     {
         SyncToMeliArticle::where('user_id', $this->owner->id)->delete();
         $base = ['article_id' => $this->articulo->id, 'user_id' => $this->owner->id];
-        $con_error = (int) SyncToMeliArticle::create($base + ['status' => 'error', 'error_message' => 'Mercado Libre rechazó la publicación: falta la marca.'])->id;
         $con_aviso = (int) SyncToMeliArticle::create($base + ['status' => 'exitosa', 'error_message' => 'Aviso: el precio no se pudo actualizar.'])->id;
         $actualizada = (int) SyncToMeliArticle::create($base + ['status' => 'exitosa'])->id;
+        $con_error = (int) SyncToMeliArticle::create($base + ['status' => 'error', 'error_message' => 'Mercado Libre rechazó la publicación: falta la marca.'])->id;
 
         $this->assertSame([$con_error], $this->buscar_ids('sync_to_meli_article', [['key' => 'status', 'type' => 'text', 'que_contenga' => 'con error']]));
         $this->assertSame([$con_aviso], $this->buscar_ids('sync_to_meli_article', [['key' => 'status', 'type' => 'text', 'que_contenga' => 'con aviso']]));

@@ -424,6 +424,28 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
             ->middleware('throttle:6,1,vehicle-compatibility-upload');
         Route::get('vehicle-compatibility-imports/{id}', 'VehicleCompatibilityController@import_status')
             ->where('id', '[0-9]{1,18}');
+
+        // Autopartes: equivalencias por códigos de referencia (unidad 4).
+        Route::get('article/{id}/equivalences', 'ArticleEquivalenceController@show')->where('id', '[0-9]{1,18}');
+        Route::post('article/{id}/reference-codes', 'ArticleEquivalenceController@add_code')->where('id', '[0-9]{1,18}');
+        Route::delete('article/{id}/reference-codes/{code_id}', 'ArticleEquivalenceController@remove_code')
+            ->where(['id' => '[0-9]{1,18}', 'code_id' => '[0-9]{1,18}']);
+        Route::post('article/{id}/equivalents', 'ArticleEquivalenceController@link')->where('id', '[0-9]{1,18}');
+        Route::delete('article/{id}/equivalents/{other_id}', 'ArticleEquivalenceController@unlink')
+            ->where(['id' => '[0-9]{1,18}', 'other_id' => '[0-9]{1,18}']);
+        Route::post('article-reference-code-imports', 'ArticleEquivalenceController@create_import')
+            ->middleware('throttle:6,1,article-reference-code-upload');
+
+        // Autopartes: ABM de vehículos y reporte de vehículos de compradores (unidad 5).
+        Route::get('vehicle-catalog', 'VehicleCatalogController@index');
+        Route::get('vehicle-catalog/suggestions', 'VehicleCatalogController@suggestions');
+        Route::put('vehicle-catalog/{level}/{id}', 'VehicleCatalogController@update')
+            ->where(['level' => 'brand|model|version', 'id' => '[0-9]{1,18}']);
+        Route::post('vehicle-catalog/{level}/{id}/merge', 'VehicleCatalogController@merge')
+            ->where(['level' => 'brand|model|version', 'id' => '[0-9]{1,18}']);
+        Route::delete('vehicle-catalog/{level}/{id}', 'VehicleCatalogController@destroy')
+            ->where(['level' => 'brand|model|version', 'id' => '[0-9]{1,18}']);
+        Route::get('buyer-vehicles/report', 'VehicleCatalogController@buyer_report');
     });
 
     Route::resource('article', 'ArticleController')->except(['index'])->middleware('recursos.articulos');
@@ -655,6 +677,11 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
     // Números extra de WhatsApp del cliente (misión whatsapp-numeros-del-cliente).
     Route::get('client/{client_id}/whatsapp-numbers', 'ClientWhatsappNumberController@index');
     Route::post('client/{client_id}/whatsapp-numbers', 'ClientWhatsappNumberController@store');
+    // Terceros de facturación de un cliente (misión facturar-a-terceros).
+    Route::get('client/{client_id}/billing-third-parties', 'BillingThirdPartyController@index');
+    Route::post('client/{client_id}/billing-third-parties', 'BillingThirdPartyController@store');
+    Route::put('billing-third-parties/{id}', 'BillingThirdPartyController@update');
+    Route::delete('billing-third-parties/{id}', 'BillingThirdPartyController@destroy');
 
     Route::resource('seller', 'SellerController');
     // Los números del modal "Sincronizar artículos" del margen de una lista (la sincronización
@@ -1244,6 +1271,8 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
     Route::get('meli-item-condition', 'MeliItemConditionController@index');
 
     Route::get('sync-to-meli-article/from-date/{from_date?}/{until_date?}', 'SyncToMeliArticleController@index');
+    Route::get('sync-to-meli-article/errores-vigentes', 'SyncToMeliArticleController@errores_vigentes');
+    Route::get('sync-to-meli-article/resumen', 'SyncToMeliArticleController@resumen');
     
     Route::get('sync-from-meli-article/from-date/{from_date?}/{until_date?}', 'SyncFromMeliArticleController@index');
     Route::get('sync-from-meli-article/{id}', 'SyncFromMeliArticleController@show');
