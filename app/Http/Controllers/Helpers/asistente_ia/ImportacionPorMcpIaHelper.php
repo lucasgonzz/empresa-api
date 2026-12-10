@@ -74,7 +74,7 @@ class ImportacionPorMcpIaHelper
     /** (2) Se vacían de verdad con el flag (min_<depósito> se suma por negocio). */
     const CLAVES_QUE_SE_VACIAN = ['stock_minimo', 'descuentos', 'descuentos_montos', 'recargos', 'recargos_montos'];
 
-    /** (3) Con el flag quedan en 0 (get_modified_fields: «campos numéricos pasan a 0»). */
+    /** (3) Con el flag quedan en 0, según «campos numéricos pasan a 0» de get_modified_fields. */
     const CLAVES_QUE_QUEDAN_EN_CERO = ['costo', 'u_individuales', 'medida'];
 
     /** (4) Llegan a get_modified_fields con el flag: un texto se conserva (el NULL se descarta) y un número queda en 0. */
