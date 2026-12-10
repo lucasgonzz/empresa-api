@@ -260,30 +260,50 @@ class ArticleEquivalenceHelper
     }
 
     /**
-     * Desvincula: borra de B los códigos que están en A y de A los vínculos `EQ-` que quedaron sin nadie más.
+     * Desvincula X de Y (el llamador ya tiene los dos artículos bloqueados).
      *
-     * @param \App\Models\Article $a
-     * @param \App\Models\Article $b
+     * Por cada código normalizado que comparten: si la fila de Y es `link`, se borra la de Y; si no y la de X es
+     * `link`, se borra la de X (nunca se pierde el código original del otro); si las dos son reales (manual o
+     * import) se borra la de Y («desvincular saca del otro artículo los códigos que comparten»). Después se
+     * limpian los `link` que quedaron sin nadie más que los comparta (EQ- huérfanos), en los dos artículos.
+     *
+     * @param \App\Models\Article $x Artículo desde el que se desvincula.
+     * @param \App\Models\Article $y El otro artículo.
      * @return void
      */
-    public static function unlink($a, $b): void
+    public static function unlink($x, $y): void
     {
-        $owner_id = (int) $a->user_id;
-        $a_codes = DB::table('article_reference_codes')->where('user_id', $owner_id)->where('article_id', $a->id)->pluck('normalized_code')->all();
-        if ($a_codes !== []) {
-            DB::table('article_reference_codes')->where('user_id', $owner_id)->where('article_id', $b->id)
-                ->whereIn('normalized_code', $a_codes)->delete();
+        $owner_id = (int) $x->user_id;
+        $rows = function ($article_id) use ($owner_id) {
+            return DB::table('article_reference_codes')->where('user_id', $owner_id)->where('article_id', $article_id)
+                ->lockForUpdate()->get()->keyBy('normalized_code');
+        };
+        $x_rows = $rows($x->id);
+        $y_rows = $rows($y->id);
+
+        $to_delete = [];
+        foreach ($x_rows as $normalized => $x_row) {
+            if (!isset($y_rows[$normalized])) {
+                continue;
+            }
+            $y_row = $y_rows[$normalized];
+            $to_delete[] = ($y_row->source !== 'link' && $x_row->source === 'link') ? $x_row->id : $y_row->id;
+        }
+        if ($to_delete !== []) {
+            DB::table('article_reference_codes')->whereIn('id', $to_delete)->delete();
         }
 
-        $orphans = DB::table('article_reference_codes as mine')->where('mine.user_id', $owner_id)
-            ->where('mine.article_id', $a->id)->where('mine.source', 'link')
-            ->whereNotExists(function ($others) use ($owner_id) {
-                $others->selectRaw('1')->from('article_reference_codes as other')
-                    ->where('other.user_id', $owner_id)->whereColumn('other.normalized_code', 'mine.normalized_code')
-                    ->whereColumn('other.article_id', '<>', 'mine.article_id');
-            })->pluck('mine.id')->all();
-        if ($orphans !== []) {
-            DB::table('article_reference_codes')->whereIn('id', $orphans)->delete();
+        foreach ([$x->id, $y->id] as $article_id) {
+            $orphans = DB::table('article_reference_codes as mine')->where('mine.user_id', $owner_id)
+                ->where('mine.article_id', $article_id)->where('mine.source', 'link')
+                ->whereNotExists(function ($others) use ($owner_id) {
+                    $others->selectRaw('1')->from('article_reference_codes as other')
+                        ->where('other.user_id', $owner_id)->whereColumn('other.normalized_code', 'mine.normalized_code')
+                        ->whereColumn('other.article_id', '<>', 'mine.article_id');
+                })->pluck('mine.id')->all();
+            if ($orphans !== []) {
+                DB::table('article_reference_codes')->whereIn('id', $orphans)->delete();
+            }
         }
     }
 
