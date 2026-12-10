@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Model;
 /** Estado persistido de una carga de compatibilidades desde Excel. */
 class VehicleCompatibilityImport extends Model
 {
-    protected $fillable = ['user_id', 'auth_user_id', 'file_path', 'status', 'processed', 'imported', 'errors'];
+    protected $fillable = ['user_id', 'auth_user_id', 'file_path', 'status', 'processed', 'imported', 'errors', 'kind', 'mode'];
 
     protected $hidden = ['user_id', 'auth_user_id', 'file_path'];
 

@@ -301,6 +301,11 @@ class VenderSearchHelper
         // Sin palabras no hay nada que filtrar por texto: todo articulo es resultado.
         $sin_palabras = empty($keywords);
 
+        // Autopartes: artículos de la página que entraron por un código de referencia (no son del propio artículo).
+        $reference_ids = $normalized_code === '' ? [] : ArticleEquivalenceHelper::matching_article_ids(
+            (int) UserHelper::userId(), $normalized_code, $articles->pluck('id')->all()
+        );
+
         $descriptors = collect();
 
         foreach ($articles as $article) {
@@ -344,7 +349,8 @@ class VenderSearchHelper
             // Un código de proveedor normalizado cubre la búsqueda completa a nivel de artículo.
             // La regla de barra exacta de variante conserva prioridad más abajo.
             $normalized_match = $remaining_keywords && $normalized_code !== ''
-                && CodigosDeProveedor::matches_normalized($article, $normalized_code, $provider_id);
+                && (CodigosDeProveedor::matches_normalized($article, $normalized_code, $provider_id)
+                    || (!$provider_id && in_array((int) $article->id, $reference_ids, true)));
             if ($normalized_match) {
                 $remaining_keywords = [];
             }
