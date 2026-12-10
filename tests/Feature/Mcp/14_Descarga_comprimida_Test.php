@@ -4,6 +4,7 @@ namespace Tests\Feature\Mcp;
 
 use App\Services\AsistenteIa\Mcp\DescargadorDeExcelMcp;
 use Illuminate\Http\Client\Factory;
+use Tests\Fakes\EntornoSinCredenciales;
 use Tests\TestCase;
 
 /**
@@ -66,7 +67,9 @@ PHP
         $this->servidor = proc_open(
             [PHP_BINARY, '-S', '127.0.0.1:' . $this->puerto, $this->carpeta . '/router.php'],
             [0 => ['pipe', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
-            $pipes
+            $pipes,
+            null,
+            array_merge(array_filter(getenv(), 'is_string'), EntornoSinCredenciales::para_procesos_hijos())
         );
 
         for ($intento = 0; $intento < 50; $intento++) {
