@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Pdf;
 
 use App\Http\Controllers\CommonLaravel\Helpers\GeneralHelper;
 use App\Http\Controllers\CommonLaravel\Helpers\StringHelper;
+use App\Http\Controllers\Helpers\Afip\InvoiceRecipientHelper;
 use App\Http\Controllers\Helpers\AfipHelper;
 use App\Http\Controllers\Helpers\ArticleHelper;
 use App\Http\Controllers\Helpers\GeneralHelper as GH;
@@ -1083,19 +1084,22 @@ class SaleAfipTicketPdf extends fpdf {
 	}
 
 	function printClientInfo() {
+		// Receptor del comprobante: el tercero de la foto del ticket (misión facturar-a-terceros) o el cliente.
+		$client = InvoiceRecipientHelper::printable_client($this->afip_ticket, $this->sale);
+
 		// Cuit
 		$this->SetY(53);
 		$this->SetX(6);
 
 		if (
-			!is_null($this->sale->client)
+			!is_null($client)
 		) {
 
 			$this->SetFont('Arial', 'B', 8);
 			$this->Cell(10, 5, 'CUIT:',0,0,'L');
 			$this->SetFont('Arial', '', 8);
 			
-			$this->Cell(20, 5, $this->sale->client->cuit, 0, 1, 'C');
+			$this->Cell(20, 5, $client->cuit, 0, 1, 'C');
 		}
 
 		if ($this->afip_ticket->cbte_letra != 'E') {
@@ -1107,10 +1111,10 @@ class SaleAfipTicketPdf extends fpdf {
 			$this->SetFont('Arial', '', 8);
 			
 			if (
-				!is_null($this->sale->client)
-				&& !is_null($this->sale->client->iva_condition)
+				!is_null($client)
+				&& !is_null($client->iva_condition)
 			) {
-				$this->Cell(50, 5, $this->sale->client->iva_condition->name, 0, 1, 'L');
+				$this->Cell(50, 5, $client->iva_condition->name, 0, 1, 'L');
 			} else {
 				$this->Cell(50, 5, 'IVA consumidor final', 0, 1, 'L');
 			}
@@ -1126,7 +1130,7 @@ class SaleAfipTicketPdf extends fpdf {
 			$this->SetFont('Arial', 'B', 8);
 			$this->Cell(32, 5, 'ID Impositivo:', 0, 0, 'L');
 			$this->SetFont('Arial', '', 8);
-			$this->Cell(50, 5,  $this->sale->client->cuit, 0, 1, 'L');
+			$this->Cell(50, 5,  $client->cuit, 0, 1, 'L');
 
 			// CUIT País: 55000000042 (BOLIVIA - Persona Jurídica) 
 		}
@@ -1135,20 +1139,20 @@ class SaleAfipTicketPdf extends fpdf {
 
 
 		// Razon social
-		if (!is_null($this->sale->client)) {
+		if (!is_null($client)) {
 			$this->SetY(53);
 			$this->SetX(80);
 			$this->SetFont('Arial', 'B', 8);
 			$this->Cell(47, 5, 'Apellido y Nombre / Razón Social:', 0, 0, 'L');
 			$this->SetFont('Arial', '', 8);
-			$this->Cell(60, 5, $this->sale->client->name, 0, 1, 'L');
+			$this->Cell(60, 5, $client->name, 0, 1, 'L');
 
 			$this->SetX(97);
 			$this->SetX(80);
 			$this->SetFont('Arial', 'B', 8);
 			$this->Cell(30, 5, 'Domicilio Comercial:', 0, 0, 'L');
 			$this->SetFont('Arial', '', 8);
-			$this->Cell(60, 5, $this->sale->client->address, 0, 1, 'L');
+			$this->Cell(60, 5, $client->address, 0, 1, 'L');
 		}
 		$this->printClientLines();
 	}
