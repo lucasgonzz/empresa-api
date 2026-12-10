@@ -24,8 +24,10 @@ class Sin_extension_no_cambia_nada_Test extends FormulasProduccionTestCase
      * esta mision (con una venta de calentamiento previa en el mismo test). Si la rama nueva
      * agrega una sola consulta al camino de venta de un dueño sin la extension, este numero se
      * rompe: es la medicion de "delta 0" del PLAN (CA16).
+     *
+     * 10/12/2026, misión ventas-eliminadas-y-devoluciones: +1 por el eager load de sale_deletion_records en Sale::withAll (historial de eliminaciones de la venta); el delta 0 de fórmulas se sigue midiendo contra este número.
      */
-    const CONSULTAS_DE_UNA_VENTA_EN_LA_LINEA_BASE = 162;
+    const CONSULTAS_DE_UNA_VENTA_EN_LA_LINEA_BASE = 163;
 
     /**
      * CA16: los once endpoints nuevos devuelven 403 sin la extension.

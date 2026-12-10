@@ -33,7 +33,8 @@ use Illuminate\Support\Facades\DB;
  * reestructuración de cuentas corrientes) quedó pospuesto para priorizar tesorería y reportes
  * (decisión de Lucas, 25/7/2026). Reportes se construye leyendo la estructura ACTUAL (`sales`,
  * `current_acounts`, `afip_tickets`, `provider_order_afip_tickets`, `expenses`,
- * `article_sale`/`article_current_acount`). El día que se haga el Grupo C, solo hay que cambiar las
+ * `article_sale`/`article_current_acount`, más `promocion_vinoteca_sale` y `combo_sale` para el costo
+ * de lo vendido). El día que se haga el Grupo C, solo hay que cambiar las
  * entrañas de esta clase (marcadas con comentarios `// FUENTE ACTUAL:`) y todo reportes queda intacto.
  *
  * Contrato de la clase:
@@ -64,6 +65,15 @@ class ContabilidadRepository
      * fiscal: el período no se carga entero en una sola consulta.
      */
     const TANDA_FILAS_EXCEL = 500;
+
+    /**
+     * Costo de una línea de promoción vendida. El pivote `promocion_vinoteca_sale` no guarda costo:
+     * es el de la promoción (`promocion_vinotecas.cost`), igual que en `set_total_cost()`.
+     */
+    const COSTO_DE_LINEA_DE_PROMO = '(promocion_vinotecas.cost * promocion_vinoteca_sale.amount)';
+
+    /** Costo de una línea de combo vendido (`combo_sale.cost` queda congelado al vender). */
+    const COSTO_DE_LINEA_DE_COMBO = '(combo_sale.cost * combo_sale.amount)';
 
     /**
      * Normaliza el rango de fechas del período a Carbon, inclusive en ambos extremos (regla 03 del
@@ -688,34 +698,22 @@ class ContabilidadRepository
     // =========================================================================================
 
     /**
-     * Query base de costo de mercadería vendida (join `sales` + `article_sale`).
-     *
-     * FUENTE ACTUAL: pivot `article_sale` (campos `cost`, `amount`), unido a `sales` para poder
-     * filtrar por usuario/fecha/moneda/etc. El campo `article_sale.cost` es el costo real dejado por
-     * el refactor de precios (Capa 1, prompts 260-264): ya viene sin mezclar bonificaciones de
-     * proveedor (ver `ArticlePricesHelper`).
-     *
-     * 🔴 Lo que NO siempre es cierto es que ese costo venga NETO, y por eso el `SUM()` ya no suma
-     * `cost * amount` pelado: en una cuenta legacy con `aplicar_iva_al_costo` prendida el costo está
-     * guardado BRUTO, y ese IVA de compra es crédito fiscal recuperable. Ver
-     * `CostoDeVentaHelper::expresion_costo_neto_de_linea()`, que es la que decide y la que agrega
-     * los joins cuando hacen falta (en una cuenta con el costo neto no agrega ninguno).
-     *
-     * @see costo_neto_de_linea()
+     * Ventas del período que aportan costo de mercadería vendida, con todos sus filtros y todavía
+     * sin las líneas. Es la base común de las tres fuentes (artículos, promociones y combos): al
+     * escribirse una sola vez, ninguna puede filtrar distinto que las otras.
      *
      * @param  int $user_id
-     * @param  \Carbon\Carbon $desde
-     * @param  \Carbon\Carbon $hasta
+     * @param  string $desde
+     * @param  string $hasta
      * @param  array $filtros `moneda_id`, `address_id`, `employee_id`, `price_type_id`.
      * @return \Illuminate\Database\Eloquent\Builder
      */
-    private static function query_costo_mercaderia_vendida($user_id, $desde, $hasta, $filtros)
+    private static function query_ventas_con_costo($user_id, $desde, $hasta, $filtros)
     {
         list($desde, $hasta) = self::rango($desde, $hasta);
 
         $query = Sale::query()
             ->soloVentasReales()
-            ->join('article_sale', 'article_sale.sale_id', '=', 'sales.id')
             ->where('sales.user_id', $user_id)
             ->where('sales.terminada', 1)
             ->where('sales.created_at', '>=', $desde)
@@ -736,6 +734,107 @@ class ContabilidadRepository
         }
 
         return $query;
+    }
+
+    /**
+     * Query base de costo de mercadería vendida de ARTÍCULOS (join `sales` + `article_sale`).
+     *
+     * FUENTE ACTUAL: el costo de lo vendido sale de TRES pivots, los mismos que suma
+     * `SaleTotalesHelper::set_total_cost()` en `sales.total_cost`: `article_sale` (esta query),
+     * `promocion_vinoteca_sale` (`query_costo_promos_vendidas()`) y `combo_sale`
+     * (`query_costo_combos_vendidos()`).
+     *
+     * El campo `article_sale.cost` es el costo real dejado por el refactor de precios (Capa 1,
+     * prompts 260-264): ya viene sin mezclar bonificaciones de proveedor (ver `ArticlePricesHelper`).
+     *
+     * 🔴 Lo que NO siempre es cierto es que ese costo venga NETO, y por eso el `SUM()` ya no suma
+     * `cost * amount` pelado: en una cuenta legacy con `aplicar_iva_al_costo` prendida el costo está
+     * guardado BRUTO, y ese IVA de compra es crédito fiscal recuperable. Ver
+     * `CostoDeVentaHelper::expresion_costo_neto_de_linea()`, que es la que decide y la que agrega
+     * los joins cuando hacen falta (en una cuenta con el costo neto no agrega ninguno).
+     *
+     * @see costo_neto_de_linea()
+     *
+     * @param  int $user_id
+     * @param  string $desde
+     * @param  string $hasta
+     * @param  array $filtros `moneda_id`, `address_id`, `employee_id`, `price_type_id`.
+     * @return \Illuminate\Database\Eloquent\Builder
+     */
+    private static function query_costo_mercaderia_vendida($user_id, $desde, $hasta, $filtros)
+    {
+        return self::query_ventas_con_costo($user_id, $desde, $hasta, $filtros)
+            ->join('article_sale', 'article_sale.sale_id', '=', 'sales.id');
+    }
+
+    /**
+     * Query base de las líneas de PROMOCIONES vendidas, unidas a su promoción para saber el costo.
+     *
+     * El join es directo contra la tabla (sin el scope de `SoftDeletes` del modelo) a propósito:
+     * una promoción borrada después de venderse sigue siendo costo de esa venta, igual que en
+     * `set_total_cost()`, cuya relación usa `withTrashed()`.
+     *
+     * No hay neteo de IVA: la promoción no tiene alícuota propia (mismo criterio que
+     * `sales.ganancia`, ver `CostoDeVentaHelper`).
+     *
+     * @param  int $user_id
+     * @param  string $desde
+     * @param  string $hasta
+     * @param  array $filtros `moneda_id`, `address_id`, `employee_id`, `price_type_id`.
+     * @return \Illuminate\Database\Eloquent\Builder
+     */
+    private static function query_costo_promos_vendidas($user_id, $desde, $hasta, $filtros)
+    {
+        return self::query_ventas_con_costo($user_id, $desde, $hasta, $filtros)
+            ->join('promocion_vinoteca_sale', 'promocion_vinoteca_sale.sale_id', '=', 'sales.id')
+            ->join('promocion_vinotecas', 'promocion_vinotecas.id', '=', 'promocion_vinoteca_sale.promocion_vinoteca_id');
+    }
+
+    /**
+     * Query base de las líneas de COMBOS vendidos.
+     *
+     * El join con `combos` es sólo para el nombre del detalle y va como `leftJoin`: el costo está en
+     * `combo_sale.cost` y tiene que sumar aunque el combo ya no exista. Sin neteo de IVA, por lo
+     * mismo que las promociones.
+     *
+     * @param  int $user_id
+     * @param  string $desde
+     * @param  string $hasta
+     * @param  array $filtros `moneda_id`, `address_id`, `employee_id`, `price_type_id`.
+     * @return \Illuminate\Database\Eloquent\Builder
+     */
+    private static function query_costo_combos_vendidos($user_id, $desde, $hasta, $filtros)
+    {
+        return self::query_ventas_con_costo($user_id, $desde, $hasta, $filtros)
+            ->join('combo_sale', 'combo_sale.sale_id', '=', 'sales.id')
+            ->leftJoin('combos', 'combos.id', '=', 'combo_sale.combo_id');
+    }
+
+    /**
+     * Columnas de un renglón del detalle del costo de mercadería vendida, iguales y en el mismo
+     * orden para las tres fuentes, que es lo que exige el `UNION ALL`.
+     *
+     * El nombre y la cantidad se convierten a texto con una colación explícita: así la cantidad
+     * conserva el formato de su columna (el `UNION` no la lleva a la escala de las otras) y dos
+     * tablas con colaciones distintas no rompen la consulta.
+     *
+     * @param  string $linea Tabla del pivote (`article_sale`, `promocion_vinoteca_sale` o `combo_sale`).
+     * @param  string $columna_nombre Columna calificada con el nombre de lo vendido.
+     * @param  string $monto Expresión SQL del costo de la línea.
+     * @param  int $orden_fuente 1 artículo, 2 promoción, 3 combo.
+     * @return string
+     */
+    private static function columnas_detalle_de_costo($linea, $columna_nombre, $monto, $orden_fuente)
+    {
+        $texto = function ($columna) {
+            return 'CONVERT('.$columna.' USING utf8mb4) COLLATE utf8mb4_unicode_ci';
+        };
+
+        return $linea.'.id as id, sales.created_at as fecha, sales.id as sale_id, sales.num as sale_num, '
+            .$texto($columna_nombre).' as nombre, '
+            .$texto($linea.'.amount').' as amount, '
+            .$monto.' as monto, '
+            .(int) $orden_fuente.' as orden_fuente';
     }
 
     /**
@@ -765,6 +864,9 @@ class ContabilidadRepository
      * Costo real (Capa 1) de la mercadería vendida en el período, NETO del IVA de compra que el
      * negocio recupera.
      *
+     * Suma las tres fuentes de `sales.total_cost`: artículos, promociones y combos. Sólo los
+     * artículos se netean (promociones y combos no tienen alícuota). Un costo NULL no suma.
+     *
      * 🔴 Por qué el neteo tiene que estar acá y no se podía dejar para después: desde esta misma
      * misión `ventas_brutas()` sale NETA del IVA declarado. Si el costo se siguiera sumando bruto,
      * el "resultado bruto" de una cuenta legacy quedaría subvaluado en el 21 % del costo — y peor
@@ -788,24 +890,40 @@ class ContabilidadRepository
 
         $costo_neto = self::costo_neto_de_linea($query, 'article_sale', $user_id);
 
-        $row = $query
-            ->selectRaw('SUM('.$costo_neto.') as total')
-            ->first();
+        /** Cada fuente con la expresión del costo de su línea; se suman por separado. */
+        $fuentes = [
+            [$query, $costo_neto],
+            [self::query_costo_promos_vendidas($user_id, $desde, $hasta, $filtros), self::COSTO_DE_LINEA_DE_PROMO],
+            [self::query_costo_combos_vendidos($user_id, $desde, $hasta, $filtros), self::COSTO_DE_LINEA_DE_COMBO],
+        ];
 
-        return (float) ($row ? $row->total : 0);
+        $total = 0.0;
+
+        foreach ($fuentes as $fuente) {
+            list($query_de_la_fuente, $costo_de_linea) = $fuente;
+
+            $row = $query_de_la_fuente
+                ->selectRaw('SUM('.$costo_de_linea.') as total')
+                ->first();
+
+            $total += (float) ($row ? $row->total : 0);
+        }
+
+        return $total;
     }
 
     /**
-     * Detalle paginado de las líneas de venta que componen `costo_mercaderia_vendida()`.
+     * Detalle paginado de las líneas de venta que componen `costo_mercaderia_vendida()`: artículos,
+     * promociones y combos, unidos (`UNION ALL`) y ordenados y paginados en SQL.
      *
-     * 🔴 `link_id` es el id de la VENTA (`sales.id`), nunca el de la línea `article_sale` (regla 07).
-     * El `id` devuelto en cada registro es el de la línea (`article_sale.id`), útil solo como key en
-     * el front.
+     * 🔴 `link_id` es el id de la VENTA (`sales.id`), nunca el de la línea del pivote (regla 07).
+     * El `id` devuelto en cada registro es el de la línea en SU pivote (`article_sale`,
+     * `promocion_vinoteca_sale` o `combo_sale`), así que puede repetirse entre fuentes.
      *
      * 🔴 El `monto` sale de la MISMA expresión que la tarjeta y ya no de `cost * amount` en PHP: si
      * la tarjeta netea y el drill-down no, el usuario ve dos números distintos para lo mismo y no
-     * hay forma de que cierren. El `count()` corre sobre la query SIN los joins de alícuota, que es
-     * lo que garantiza que la cantidad de renglones no cambie (los joins tampoco la cambiarían —van
+     * hay forma de que cierren. Los `count()` corren sobre las queries SIN los joins de alícuota,
+     * que es lo que garantiza que la cantidad de renglones no cambie (los joins tampoco la cambiarían —van
      * contra PK—, pero no agregarlos lo vuelve imposible por construcción).
      *
      * @param  int $user_id
@@ -818,40 +936,57 @@ class ContabilidadRepository
      */
     public static function costo_mercaderia_vendida_detalle($user_id, $desde, $hasta, $filtros = [], $page = 1, $per_page = 50)
     {
-        $base = function () use ($user_id, $desde, $hasta, $filtros) {
-            return self::query_costo_mercaderia_vendida($user_id, $desde, $hasta, $filtros);
-        };
+        /** Cantidad de renglones: la suma de las líneas de las tres fuentes. */
+        $total = self::query_costo_mercaderia_vendida($user_id, $desde, $hasta, $filtros)->count()
+            + self::query_costo_promos_vendidas($user_id, $desde, $hasta, $filtros)->count()
+            + self::query_costo_combos_vendidos($user_id, $desde, $hasta, $filtros)->count();
 
-        $total = $base()->count();
+        $query_articulos = self::query_costo_mercaderia_vendida($user_id, $desde, $hasta, $filtros);
 
-        $query = $base();
+        $costo_neto = self::costo_neto_de_linea($query_articulos, 'article_sale', $user_id);
 
-        $costo_neto = self::costo_neto_de_linea($query, 'article_sale', $user_id);
+        $articulos = $query_articulos->toBase()->selectRaw(
+            self::columnas_detalle_de_costo('article_sale', 'article_sale.name', $costo_neto, 1)
+        );
 
-        $rows = $query
-            ->orderBy('sales.created_at', 'ASC')
+        $promos = self::query_costo_promos_vendidas($user_id, $desde, $hasta, $filtros)->toBase()->selectRaw(
+            self::columnas_detalle_de_costo('promocion_vinoteca_sale', 'promocion_vinotecas.name', self::COSTO_DE_LINEA_DE_PROMO, 2)
+        );
+
+        $combos = self::query_costo_combos_vendidos($user_id, $desde, $hasta, $filtros)->toBase()->selectRaw(
+            self::columnas_detalle_de_costo('combo_sale', 'combos.name', self::COSTO_DE_LINEA_DE_COMBO, 3)
+        );
+
+        /*
+         * Después de la fecha, el orden desempata por venta, fuente y línea: los renglones de una
+         * misma venta comparten fecha, y sin desempate la paginación podría repetir o saltear.
+         */
+        $rows = $articulos
+            ->unionAll($promos)
+            ->unionAll($combos)
+            ->orderBy('fecha', 'ASC')
+            ->orderBy('sale_id', 'ASC')
+            ->orderBy('orden_fuente', 'ASC')
+            ->orderBy('id', 'ASC')
             ->skip(($page - 1) * $per_page)
             ->take($per_page)
-            ->get([
-                'article_sale.id as id',
-                'sales.created_at as fecha',
-                'sales.id as sale_id',
-                'sales.num as sale_num',
-                'article_sale.name as articulo_nombre',
-                'article_sale.amount as amount',
-                DB::raw($costo_neto.' as monto'),
-            ]);
+            ->get();
+
+        /** Texto a mostrar cuando lo vendido no tiene nombre, según la fuente. */
+        $nombres_por_defecto = [1 => 'Artículo', 2 => 'Promoción', 3 => 'Combo'];
 
         $registros = [];
 
         foreach ($rows as $row) {
+            $nombre = $row->nombre ?: $nombres_por_defecto[(int) $row->orden_fuente];
+
             $registros[] = [
                 'id'          => $row->id,
                 'fecha'       => $row->fecha,
-                'descripcion' => ($row->articulo_nombre ?: 'Artículo').' x'.$row->amount.' — Venta N° '.$row->sale_num,
+                'descripcion' => $nombre.' x'.$row->amount.' — Venta N° '.$row->sale_num,
                 'monto'       => (float) $row->monto,
                 'link_tipo'   => 'sale',
-                // Regla 07: id de la venta, no de la línea article_sale.
+                // Regla 07: id de la venta, no de la línea del pivote.
                 'link_id'     => $row->sale_id,
             ];
         }
@@ -869,6 +1004,9 @@ class ContabilidadRepository
      *
      * FUENTE ACTUAL: pivot `article_current_acount` (campos `cost`, `amount`), unido a
      * `current_acounts` (`status = 'nota_credito'`) y `credit_accounts` para la moneda efectiva.
+     *
+     * Acá no hay promociones ni combos que sumar: las notas de crédito sólo persisten artículos y
+     * servicios (`CurrentAcountHelper`), no existe un pivote de promo o combo devuelto.
      *
      * @param  int $user_id
      * @param  \Carbon\Carbon $desde

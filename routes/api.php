@@ -424,6 +424,28 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
             ->middleware('throttle:6,1,vehicle-compatibility-upload');
         Route::get('vehicle-compatibility-imports/{id}', 'VehicleCompatibilityController@import_status')
             ->where('id', '[0-9]{1,18}');
+
+        // Autopartes: equivalencias por códigos de referencia (unidad 4).
+        Route::get('article/{id}/equivalences', 'ArticleEquivalenceController@show')->where('id', '[0-9]{1,18}');
+        Route::post('article/{id}/reference-codes', 'ArticleEquivalenceController@add_code')->where('id', '[0-9]{1,18}');
+        Route::delete('article/{id}/reference-codes/{code_id}', 'ArticleEquivalenceController@remove_code')
+            ->where(['id' => '[0-9]{1,18}', 'code_id' => '[0-9]{1,18}']);
+        Route::post('article/{id}/equivalents', 'ArticleEquivalenceController@link')->where('id', '[0-9]{1,18}');
+        Route::delete('article/{id}/equivalents/{other_id}', 'ArticleEquivalenceController@unlink')
+            ->where(['id' => '[0-9]{1,18}', 'other_id' => '[0-9]{1,18}']);
+        Route::post('article-reference-code-imports', 'ArticleEquivalenceController@create_import')
+            ->middleware('throttle:6,1,article-reference-code-upload');
+
+        // Autopartes: ABM de vehículos y reporte de vehículos de compradores (unidad 5).
+        Route::get('vehicle-catalog', 'VehicleCatalogController@index');
+        Route::get('vehicle-catalog/suggestions', 'VehicleCatalogController@suggestions');
+        Route::put('vehicle-catalog/{level}/{id}', 'VehicleCatalogController@update')
+            ->where(['level' => 'brand|model|version', 'id' => '[0-9]{1,18}']);
+        Route::post('vehicle-catalog/{level}/{id}/merge', 'VehicleCatalogController@merge')
+            ->where(['level' => 'brand|model|version', 'id' => '[0-9]{1,18}']);
+        Route::delete('vehicle-catalog/{level}/{id}', 'VehicleCatalogController@destroy')
+            ->where(['level' => 'brand|model|version', 'id' => '[0-9]{1,18}']);
+        Route::get('buyer-vehicles/report', 'VehicleCatalogController@buyer_report');
     });
 
     Route::resource('article', 'ArticleController')->except(['index'])->middleware('recursos.articulos');
@@ -507,6 +529,8 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
     Route::post('sale/{sale_id}/send-client-mail', 'SaleController@send_client_mail');
     Route::post('sale/send-client-mail-bulk', 'SaleController@send_client_mail_bulk');
     Route::put('sale/{sale_id}/etiqueta-sender', 'SaleController@update_etiqueta_sender');
+    // Devoluciones de la venta (misión ventas-eliminadas-y-devoluciones): notas de crédito con artículos.
+    Route::get('sale/{sale_id}/devoluciones', 'DevolucionesDeVentaController@index');
     Route::resource('sale-sender-info', 'SaleSenderInfoController')->except(['create', 'edit']);
     Route::resource('sale', 'SaleController');
     Route::get('sale/from-date/{modulo}/{from_date?}/{until_date?}', 'SaleController@index');
@@ -845,6 +869,10 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
     // Posición Fiscal, Flujo de Caja) — Grupo 226 · Prompt 02. Un solo endpoint parametrizado por
     // `concepto` en vez de veinte endpoints específicos.
     Route::get('reportes/detalle', 'ReporteDetalleController@index');
+
+    // Ventas eliminadas (misión ventas-eliminadas-y-devoluciones): tarjeta, lista con motivo y venta abierta.
+    Route::get('reportes/ventas-eliminadas', 'VentasEliminadasController@index');
+    Route::get('reportes/ventas-eliminadas/{id}', 'VentasEliminadasController@show');
 
     // Article Purchase
     Route::post('article-purchase', 'ArticlePurchaseController@index');
@@ -1338,6 +1366,9 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
 
 
     Route::resource('sale-status', 'SaleStatusController');
+
+    // Motivos de eliminación de ventas (misión ventas-eliminadas-y-devoluciones): ABM -> Ventas y modal de eliminar.
+    Route::resource('sale-deletion-reason', 'SaleDeletionReasonController')->except(['create', 'edit']);
 
     // Diseños de Vender (misión diseno-vender-configurable, 28/9/2026): ABM -> Ventas -> "Diseños de Vender".
     // Sin create/edit: no hay vistas de servidor, y así `vender-layout/create` cae en show() y da 404.

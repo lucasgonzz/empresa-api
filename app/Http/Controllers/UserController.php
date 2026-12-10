@@ -438,6 +438,29 @@ class UserController extends Controller
         }
 
         /**
+         * Preferencia del negocio: con qué valor arranca «Total de las facturas» en una compra
+         * nueva. La aplica la SPA al abrir el formulario; acá sólo se guarda.
+         *
+         * Mismo guard que la opción de arriba y por el mismo motivo: es del dueño, `ModelForm`
+         * postea el modelo entero (la columna propia de un empleado vale 0) y un request sin la
+         * clave no la tiene que tocar.
+         */
+        if ($owner_user && is_null($model->owner_id) && $request->has('provider_order_total_from_afip_tickets_default')) {
+            $owner_user->provider_order_total_from_afip_tickets_default = $request->boolean('provider_order_total_from_afip_tickets_default');
+            $owner_user->save();
+        }
+
+        /**
+         * Autopartes: herencia de vehículos por equivalencias. Es del dueño y sólo la cambia el dueño (mismo criterio
+         * que la opción anterior: un empleado postea el modelo entero con la columna propia sin tocar). Además el
+         * perfil que se guarda (`$id`) tiene que ser el del propio dueño autenticado.
+         */
+        if ($owner_user && is_null($model->owner_id) && (int) $id === (int) $model->id && $request->has('equivalences_share_vehicles')) {
+            $owner_user->equivalences_share_vehicles = $request->boolean('equivalences_share_vehicles');
+            $owner_user->save();
+        }
+
+        /**
          * Preferencia del comercio sobre por qué fecha se fechan las ventas en el listado y en los
          * reportes (`Sale::scopeEnRangoDeFechas`).
          *
