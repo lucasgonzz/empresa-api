@@ -113,7 +113,7 @@ class U226_Codigo_de_proveedor_en_la_masiva_Test extends EmpresaTestCase
     {
         parent::setUp();
 
-        config(['services.anthropic.api_key' => null, 'broadcasting.default' => 'null']);
+        config(['services.deepseek.api_key' => null, 'broadcasting.default' => 'null']);
 
         $this->dueno = User::where('email', TestingFerreteriaSeeder::USER_EMAIL)->first();
         $this->confianza_original = $this->dueno->agente_confianza;

@@ -50,7 +50,7 @@ class T132_Quitar_y_reemplazar_foto_de_articulo_Test extends TestCase
     {
         parent::setUp();
 
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
 
         $this->comercio = User::create([
             'name'             => 'Vinoteca foto P6',

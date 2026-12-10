@@ -1,0 +1,17 @@
+{
+  "id": "msg_fixture_u3_red",
+  "type": "message",
+  "role": "assistant",
+  "model": "deepseek-flash",
+  "content": [
+    {
+      "type": "text",
+      "text": "{\"nombre\": \"Aceite de Girasol Ficticio 1,5 L\", \"marca\": \"Ficticio\", \"descripcion\": \"Aceite de girasol de 1,5 litros.\"}"
+    }
+  ],
+  "stop_reason": "end_turn",
+  "usage": {
+    "input_tokens": 210,
+    "output_tokens": 40
+  }
+}

@@ -55,7 +55,7 @@ class Coexistencia_ecos_e_historial_Test extends TestCase
     {
         parent::setUp();
 
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         config(['services.openai.api_key' => null]);
         config(['broadcasting.default' => 'null']);
 
@@ -223,7 +223,7 @@ class Coexistencia_ecos_e_historial_Test extends TestCase
     {
         Http::fake([
             'api.openai.com/*'    => Http::response(['data' => [['embedding' => [1.0, 0.0, 0.0]]]], 200),
-            'api.anthropic.com/*' => $callback_anthropic,
+            'api.deepseek.com/*' => $callback_anthropic,
             'api.kapso.ai/*'      => function () {
                 $this->llamadas_a_kapso++;
 
@@ -289,7 +289,7 @@ class Coexistencia_ecos_e_historial_Test extends TestCase
     /** @test CA3 */
     public function el_job_en_vuelo_no_contesta_despues_del_eco()
     {
-        config(['services.anthropic.api_key' => 'clave-falsa-test']);
+        config(['services.deepseek.api_key' => 'clave-falsa-test']);
         $chat = $this->chat_de(self::PHONE, ['ai_schedule_token' => 5, 'unread_count' => 1]);
         $this->mensaje($chat, 'in', 'cliente', 'Hola, ¿tienen pintura?', null, ['created_at' => now()->subMinutes(2)]);
         $this->fakes_de_ia($this->respuesta_anthropic());
@@ -304,7 +304,7 @@ class Coexistencia_ecos_e_historial_Test extends TestCase
     /** @test CA3b */
     public function el_eco_durante_la_generacion_cancela_antes_de_persistir()
     {
-        config(['services.anthropic.api_key' => 'clave-falsa-test']);
+        config(['services.deepseek.api_key' => 'clave-falsa-test']);
         $chat = $this->chat_de(self::PHONE, ['ai_schedule_token' => 5, 'unread_count' => 1]);
         $this->mensaje($chat, 'in', 'cliente', 'Hola, ¿tienen pintura?', null, ['created_at' => now()->subMinutes(2)]);
 
@@ -426,7 +426,7 @@ class Coexistencia_ecos_e_historial_Test extends TestCase
         $this->assertSame([], \App\Http\Controllers\Helpers\WhatsappChatHelper::chat_ids_sin_responder([$otro->id]));
 
         // Tercera copia: el job no ve entrante sin responder (no llama a la IA).
-        config(['services.anthropic.api_key' => 'clave-falsa-test']);
+        config(['services.deepseek.api_key' => 'clave-falsa-test']);
         $otro->forceFill(['ai_schedule_token' => 4])->save();
         $this->fakes_de_ia($this->respuesta_anthropic());
         (new GenerateWhatsappAiReplyJob($otro->id, 4))->handle(new WhatsappAgentScheduler());

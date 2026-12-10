@@ -76,7 +76,6 @@ class Cierre_con_lo_hecho_Test extends TestCase
         parent::setUp();
 
         config([
-            'services.anthropic.api_key'       => null,
             'services.deepseek.api_key'        => 'clave-deepseek-de-prueba-p102',
             'services.deepseek.model'          => 'deepseek-general-p102',
             'services.deepseek.model_agil'     => 'deepseek-flash-p102',

@@ -68,7 +68,7 @@ class Envio_comprobante_numero_listo_Test extends TestCase
         parent::setUp();
 
         // 🔴 Nunca las claves reales ni la red: ningún test de esta suite sale afuera.
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         config(['services.openai.api_key' => null]);
         config(['broadcasting.default' => 'null']);
 

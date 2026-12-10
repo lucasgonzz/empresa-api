@@ -47,7 +47,6 @@ class U267_Busqueda_sin_tildes_y_parecidos_Test extends EmpresaTestCase
         parent::setUp();
 
         config([
-            'services.anthropic.api_key' => null,
             'services.deepseek.api_key'  => 'clave-deepseek-de-prueba-u267',
             'broadcasting.default'       => 'null',
         ]);

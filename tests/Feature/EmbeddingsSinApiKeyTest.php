@@ -49,7 +49,7 @@ class EmbeddingsSinApiKeyTest extends TestCase
         config(['services.openai.embeddings_generacion_pausada' => false]);
 
         // Nunca las claves reales del .env.testing: ningún caso de acá sale a la red.
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         config(['broadcasting.default' => 'null']);
 
         ArticleObserver::resetear_cache_gate();

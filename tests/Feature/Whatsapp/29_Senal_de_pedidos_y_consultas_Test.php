@@ -80,7 +80,7 @@ class Senal_de_pedidos_y_consultas_Test extends TestCase
     {
         parent::setUp();
 
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         config(['services.openai.api_key' => null]);
         // WhatsappChatUpdated es ShouldBroadcastNow: sin esto los tests pegan en Pusher de verdad.
         config(['broadcasting.default' => 'null']);
@@ -145,7 +145,7 @@ class Senal_de_pedidos_y_consultas_Test extends TestCase
     {
         Http::fake([
             'api.openai.com/*' => Http::response(['data' => [['embedding' => [1.0, 0.0, 0.0]]]], 200),
-            'api.anthropic.com/*' => function () {
+            'api.deepseek.com/*' => function () {
                 if (! is_null($this->durante_la_ia)) {
                     call_user_func($this->durante_la_ia);
                 }
@@ -168,7 +168,7 @@ class Senal_de_pedidos_y_consultas_Test extends TestCase
             '*' => Http::response([], 200),
         ]);
 
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
     }
 
     /**

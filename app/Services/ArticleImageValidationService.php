@@ -35,11 +35,12 @@ use Intervention\Image\ImageManager;
  * lo hace el prompt 03 de este mismo grupo (201). No se modifica el job aca.
  *
  * Misión modelos-ia-por-cliente (30/9/2026): donde este archivo dice "Claude" o "Anthropic" léase
- * "la IA de imágenes del cliente". El proveedor y el modelo los elige el admin por cliente
- * (`users.ia_modelo_imagenes`, default DeepSeek Flash) y los resuelve ModelosIaHelper (ver ia_para());
- * sin DEEPSEEK_API_KEY se cae a Anthropic con `services.article_image_validation.model`, el mismo
- * Haiku de siempre. Los prompts, los parseos, el fail-open y el corte de 5 no cambian; el registro
- * de tokens y de consultas guarda el proveedor y el modelo que efectivamente contestaron.
+ * "la IA de imágenes del cliente". El modelo lo elige el admin por cliente (`users.ia_modelo_imagenes`,
+ * default DeepSeek Flash, el único DeepSeek que ve imágenes) y lo resuelve ModelosIaHelper (ver ia_para()).
+ * Misión producto-sin-anthropic (8/12/2026): DeepSeek es el único proveedor; sin DEEPSEEK_API_KEY la
+ * validación queda "sin evaluar" (fail-open) y NUNCA se llama a otro proveedor. Los prompts, los parseos, el
+ * fail-open y el corte de 5 no cambian; el registro de tokens y de consultas guarda el proveedor y el modelo
+ * que efectivamente contestaron.
  */
 class ArticleImageValidationService
 {
@@ -248,7 +249,7 @@ class ArticleImageValidationService
         $ia = $this->ia_para($user_id, $article);
 
         if (is_null($ia)) {
-            Log::info('[ValidacionImagenIA] Sin clave de IA (ANTHROPIC_API_KEY ni DEEPSEEK_API_KEY); se asigna sin validar.', [
+            Log::info('[ValidacionImagenIA] Sin clave de IA (DEEPSEEK_API_KEY); se asigna sin validar.', [
                 'article_id' => $article->id,
             ]);
             return $this->not_evaluated('No se pudo validar la imagen con IA; se asignó igual para revisar a mano.');
@@ -722,16 +723,14 @@ class ArticleImageValidationService
     }
 
     /**
-     * El nombre del proveedor para los logs y el `error` del registro. Con Anthropic dice
-     * "Anthropic", como decía siempre (no "Claude"): el texto registrado de un error de Anthropic
-     * queda igual que antes de la misión.
+     * El nombre del proveedor para los logs y el `error` del registro ("DeepSeek").
      *
      * @param  string $proveedor
      * @return string
      */
     protected function nombre_del_proveedor($proveedor)
     {
-        return (string) $proveedor === ProveedorIaHelper::DEEPSEEK ? 'DeepSeek' : 'Anthropic';
+        return ProveedorIaHelper::nombre_de($proveedor);
     }
 
     /**
@@ -742,9 +741,7 @@ class ArticleImageValidationService
      */
     protected function proveedor_para_el_registro($proveedor)
     {
-        return (string) $proveedor === ProveedorIaHelper::DEEPSEEK
-            ? ImageServiceCall::PROVEEDOR_DEEPSEEK
-            : ImageServiceCall::PROVEEDOR_ANTHROPIC;
+        return ImageServiceCall::PROVEEDOR_DEEPSEEK;
     }
 
     /* ----------------------------------------------------------------------------------------
@@ -834,7 +831,7 @@ class ArticleImageValidationService
         $ia = $this->ia_para($user_id, $article);
 
         if (is_null($ia)) {
-            Log::info('[ValidacionImagenIA] Sin clave de IA (ANTHROPIC_API_KEY ni DEEPSEEK_API_KEY); las candidatas quedan sin evaluar.', [
+            Log::info('[ValidacionImagenIA] Sin clave de IA (DEEPSEEK_API_KEY); las candidatas quedan sin evaluar.', [
                 'article_id' => $article->id,
             ]);
 
@@ -1280,7 +1277,7 @@ class ArticleImageValidationService
      *                             Anthropic, el único que había antes, por si un llamador no lo pasa.
      * @return void
      */
-    protected function registrar_consulta_de_candidatas(array $registro, Article $article, $user_id, $modelo, $inicio, array $datos, $proveedor = ProveedorIaHelper::ANTHROPIC)
+    protected function registrar_consulta_de_candidatas(array $registro, Article $article, $user_id, $modelo, $inicio, array $datos, $proveedor = ProveedorIaHelper::DEEPSEEK)
     {
         ImageServiceCallLogger::registrar(array_merge([
             'user_id'      => $this->dueno_para_el_registro($user_id, $article),
@@ -1311,7 +1308,7 @@ class ArticleImageValidationService
      * @param  string   $proveedor  El que se llamó de verdad (ver registrar_consulta_de_candidatas()).
      * @return void
      */
-    protected function registrar_validacion_individual(Article $article, $user_id, $modelo, $inicio, array $datos, $proveedor = ProveedorIaHelper::ANTHROPIC)
+    protected function registrar_validacion_individual(Article $article, $user_id, $modelo, $inicio, array $datos, $proveedor = ProveedorIaHelper::DEEPSEEK)
     {
         ImageServiceCallLogger::registrar(array_merge([
             'user_id'      => $this->dueno_para_el_registro($user_id, $article),

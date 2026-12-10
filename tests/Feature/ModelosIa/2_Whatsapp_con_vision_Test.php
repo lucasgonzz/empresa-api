@@ -51,7 +51,6 @@ class Whatsapp_con_vision_Test extends TestCase
         parent::setUp();
 
         config([
-            'services.anthropic.api_key'       => 'clave-anthropic-de-prueba',
             'services.deepseek.api_key'        => 'clave-deepseek-de-prueba',
             'services.deepseek.model_agil'     => 'deepseek-flash-test',
             'services.deepseek.model_profundo' => 'deepseek-pro-test',

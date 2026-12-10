@@ -2,6 +2,7 @@
 
 namespace App\Services\ImageAssignment;
 
+use App\Http\Controllers\Helpers\AdminSyncSettingHelper;
 use App\Models\ImageServiceCall;
 use Carbon\Carbon;
 use Illuminate\Http\Client\Events\ResponseReceived;
@@ -291,7 +292,6 @@ class ImageServiceCallLogger
 
         foreach (array_merge([
             config('services.serper.api_key'),
-            config('services.anthropic.api_key'),
             // Misión modelos-ia-por-cliente (30/9/2026): la validación con IA puede ir a DeepSeek, y
             // su mensaje de error (o el de cURL) podría traer la clave; se tacha igual que las demás.
             config('services.deepseek.api_key'),
@@ -332,6 +332,8 @@ class ImageServiceCallLogger
      * Lee la base (una consulta por id) y por eso se llama solo cuando hay un texto que limpiar: un
      * error, no cada búsqueda que salió bien.
      *
+     * Desde la misión serper-cobro-por-negocio (9/12/2026) agrega también la clave de respaldo de ComercioCity.
+     *
      * Nunca lanza: si la columna todavía no existe (el código llegó antes que la migración) o la
      * base falla, devuelve [] y quedan tachadas las de config, como antes. Nunca devuelve una clave
      * de menos de 8 caracteres (sin_claves() tampoco la reemplazaría).
@@ -341,16 +343,27 @@ class ImageServiceCallLogger
      */
     public static function claves_del_dueno($user_id)
     {
+        // La de ComercioCity (misión serper-cobro-por-negocio): ImageSearchProviderFactory::clave_serper_para() la usa de
+        // respaldo, así que también puede aparecer en un error y también se tacha. Es de la instancia y no del dueño:
+        // se agrega aunque no haya dueño o su columna no exista. El helper nunca lanza.
+        $del_respaldo = [];
+
+        $respaldo = AdminSyncSettingHelper::clave_serper_comerciocity();
+
+        if (strlen($respaldo) >= 8) {
+            $del_respaldo[] = $respaldo;
+        }
+
         try {
             $user_id = (int) $user_id;
 
             if ($user_id <= 0) {
-                return [];
+                return $del_respaldo;
             }
 
             $clave = trim((string) DB::table('users')->where('id', $user_id)->value('serper_api_key'));
 
-            return strlen($clave) >= 8 ? [$clave] : [];
+            return strlen($clave) >= 8 ? array_merge([$clave], $del_respaldo) : $del_respaldo;
         } catch (\Throwable $e) {
             // El mensaje de una consulta que falló trae el SQL, no la clave (se la está leyendo, no
             // se la manda): puede ir al log y dice por qué falló ("Unknown column", conexión...).
@@ -359,7 +372,7 @@ class ImageServiceCallLogger
                 'error'   => $e->getMessage(),
             ]);
 
-            return [];
+            return $del_respaldo;
         }
     }
 

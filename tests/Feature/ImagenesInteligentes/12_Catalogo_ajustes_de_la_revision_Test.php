@@ -76,11 +76,11 @@ class Catalogo_ajustes_de_la_revision_Test extends ImagenesInteligentesTestCase
         $this->nuevo_articulo('Catálogo sin IA', null, ['online' => 1]);
         $this->actuar_como($this->owner, true);
 
-        config(['services.anthropic.api_key' => '']);
+        config(['services.deepseek.api_key' => '']);
 
         $previa = $this->getJson('api/image-assignment-runs/catalogo/previa')->assertStatus(200);
         $this->assertFalse($previa->json('ia_configurada'));
-        $this->assertStringContainsString('ANTHROPIC_API_KEY', (string) $previa->json('ia_motivo'));
+        $this->assertStringContainsString('DEEPSEEK_API_KEY', (string) $previa->json('ia_motivo'));
 
         Queue::fake();
 
@@ -89,7 +89,7 @@ class Catalogo_ajustes_de_la_revision_Test extends ImagenesInteligentesTestCase
         $this->assertSame(0, ImageAssignmentRun::where('user_id', $this->owner->id)->count());
 
         // Con la clave pero la validación apagada, lo mismo.
-        config(['services.anthropic.api_key' => 'ANTHROPIC-DE-PRUEBA', 'services.article_image_validation.enabled' => false]);
+        config(['services.deepseek.api_key' => 'ANTHROPIC-DE-PRUEBA', 'services.article_image_validation.enabled' => false]);
 
         $previa = $this->getJson('api/image-assignment-runs/catalogo/previa')->assertStatus(200);
         $this->assertFalse($previa->json('ia_configurada'));

@@ -44,8 +44,8 @@ class Fichas_web_de_articulos_Test extends TestCase
         parent::setUp();
         Queue::fake();
         $this->owner = User::create(['name' => 'Fichas vinos', 'email' => uniqid('fichas') . '@test.local', 'password' => 'sin-uso']);
-        config(['app.USER_ID' => $this->owner->id, 'services.anthropic.api_key' => 'falsa',
-            'services.anthropic.base_url' => 'https://api.anthropic.com', 'services.serper.api_key' => '',
+        config(['app.USER_ID' => $this->owner->id, 'services.deepseek.api_key' => 'falsa',
+            'services.deepseek.base_url' => 'https://api.deepseek.com/anthropic', 'services.serper.api_key' => '',
             'services.asistente_ia.busqueda_codigo_barras.tope_diario_defecto' => 30]);
         $extension = ExtencionEmpresa::where('slug', 'agentes_ia')->first();
         if (!$extension) {
@@ -72,7 +72,7 @@ class Fichas_web_de_articulos_Test extends TestCase
     protected function http()
     {
         Http::fake(function ($request) {
-            if ($request->url() === 'https://api.anthropic.com/v1/messages') {
+            if ($request->url() === 'https://api.deepseek.com/anthropic/v1/messages') {
                 if (isset($request['tools'])) {
                     $results = array_map(function ($url) { return ['type' => 'web_search_result', 'url' => $url]; }, $this->pages);
                     return Http::response(['model' => 'haiku-test', 'stop_reason' => 'end_turn', 'usage' => ['input_tokens' => 20, 'output_tokens' => 10],
@@ -114,7 +114,7 @@ class Fichas_web_de_articulos_Test extends TestCase
         return $this->postJson('/api/ai-conversations/' . $this->conversation->id . '/acciones/' . $id . '/confirmar');
     }
 
-    public function test_busca_por_nombre_con_anthropic_sin_serper_y_asigna_la_ficha_con_fuentes_al_confirmar()
+    public function test_busca_por_nombre_con_deepseek_sin_serper_y_asigna_la_ficha_con_fuentes_al_confirmar()
     {
         $previa = Description::create(['article_id' => $this->article->id, 'title' => 'Descripción del dueño', 'content' => 'Contenido anterior.', 'ai_generated' => false]);
         $r = $this->buscar();

@@ -5,40 +5,39 @@ namespace App\Services;
 use App\Http\Controllers\Helpers\AiTokenUsageHelper;
 use App\Http\Controllers\Helpers\ColorContrastHelper;
 use App\Http\Controllers\Helpers\GeneralHelper;
+use App\Http\Controllers\Helpers\asistente_ia\ModelosIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\ProveedorIaHelper;
 use App\Models\OnlineConfiguration;
 use App\Models\User;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
 /**
  * Genera hasta 3 propuestas de paleta de colores para la tienda online a partir del logo del
- * comercio, usando Claude con vision.
+ * comercio, usando DeepSeek Flash con vision.
  *
- * Arquitectura elegida a proposito: "la IA propone, el codigo valida". Claude es bueno leyendo
+ * Arquitectura elegida a proposito: "la IA propone, el codigo valida". El modelo es bueno leyendo
  * la identidad visual de una marca, pero no es confiable garantizando contraste legible entre
- * texto y fondo. Por eso la salida cruda de Claude SIEMPRE pasa por ColorContrastHelper antes de
+ * texto y fondo. Por eso la salida cruda de la IA SIEMPRE pasa por ColorContrastHelper antes de
  * llegar al frontend: sin esa capa, tarde o temprano un comercio termina con texto blanco sobre
  * fondo amarillo.
  *
- * Mismo patron de cliente HTTP e integracion con Anthropic que ArticleDescriptionAiService /
- * ArticleImageValidationService / AiExcelAnalyzer. Este es el primer servicio del repo que manda
- * el logo completo (sin redimensionar/re-encodear) a un modelo de vision.
+ * La URL, la clave, el TLS y el razonamiento los arma ProveedorIaHelper (el mismo nucleo que el resto de los
+ * servicios de IA); el modelo sale de `services.deepseek.model_paletas` (Flash, el unico DeepSeek que ve
+ * imagenes). Este es el primer servicio del repo que manda el logo completo (sin redimensionar/re-encodear)
+ * a un modelo de vision.
  */
 class LogoPaletteAiService
 {
-    /** @var string Modelo de Claude a utilizar (mismo que el resto de los servicios de IA). */
-    const CLAUDE_MODEL = 'claude-sonnet-4-5';
-
     /** @var int Tokens maximos de la respuesta: 3 paletas completas entran comodas. */
     const MAX_TOKENS = 1500;
 
-    /** @var int Timeout de la llamada HTTP a Anthropic, en segundos. */
+    /** @var int Timeout de la llamada HTTP a DeepSeek, en segundos. */
     const TIMEOUT = 60;
 
     /** @var int Peso maximo aceptado del archivo de logo, en bytes (3.5 MB). */
     const MAX_LOGO_BYTES = 3670016; // 3.5 * 1024 * 1024
 
-    /** @var array Extensiones de imagen que Anthropic acepta como bloque "image". */
+    /** @var array Extensiones de imagen que DeepSeek Flash acepta como bloque "image". */
     const ALLOWED_EXTENSIONS = [
         'png'  => 'image/png',
         'jpg'  => 'image/jpeg',
@@ -87,43 +86,53 @@ class LogoPaletteAiService
             return $this->fail($prepared['message']);
         }
 
-        $api_key = (string) config('services.anthropic.api_key');
+        $proveedor = ProveedorIaHelper::DEEPSEEK;
 
-        if ($api_key === '') {
-            Log::info('[PaletaLogo] ANTHROPIC_API_KEY no configurada.', ['user_id' => $user_id]);
+        // Sin clave de DeepSeek no hay otro proveedor al que caer: mensaje al usuario y nada de red.
+        if (!ProveedorIaHelper::hay_credenciales($proveedor)) {
+            Log::info('[PaletaLogo] DEEPSEEK_API_KEY no configurada.', ['user_id' => $user_id]);
             return $this->fail('No se pudo generar la paleta: el servicio de IA no esta disponible en este momento.');
         }
 
-        // Paso 3: llamar a Claude con el logo + la consigna de diseño.
-        try {
-            $response = $this->build_anthropic_http_client($api_key)
-                ->timeout(self::TIMEOUT)
-                ->post('https://api.anthropic.com/v1/messages', [
-                    'model'      => self::CLAUDE_MODEL,
-                    'max_tokens' => self::MAX_TOKENS,
-                    'system'     => $this->build_system_prompt(),
-                    'messages'   => [
+        // Modelo de las paletas (config `services.deepseek.model_paletas`, Flash: ve imagenes) y razonamiento
+        // apagado. El logo viaja como bloque `image` base64, que DeepSeek Flash acepta.
+        $modelo = (string) config('services.deepseek.model_paletas');
+
+        if ($modelo === '') {
+            $modelo = ProveedorIaHelper::modelo_de_vision_de_deepseek();
+        }
+
+        $payload = ProveedorIaHelper::agregar_thinking([
+            'model'      => $modelo,
+            'max_tokens' => self::MAX_TOKENS,
+            'system'     => $this->build_system_prompt(),
+            'messages'   => [
+                [
+                    'role'    => 'user',
+                    'content' => [
                         [
-                            'role'    => 'user',
-                            'content' => [
-                                [
-                                    'type'   => 'image',
-                                    'source' => [
-                                        'type'       => 'base64',
-                                        'media_type' => $prepared['media_type'],
-                                        'data'       => $prepared['base64'],
-                                    ],
-                                ],
-                                [
-                                    'type' => 'text',
-                                    'text' => $this->build_user_prompt(),
-                                ],
+                            'type'   => 'image',
+                            'source' => [
+                                'type'       => 'base64',
+                                'media_type' => $prepared['media_type'],
+                                'data'       => $prepared['base64'],
                             ],
                         ],
+                        [
+                            'type' => 'text',
+                            'text' => $this->build_user_prompt(),
+                        ],
                     ],
-                ]);
+                ],
+            ],
+        ], ProveedorIaHelper::thinking_de_deepseek(false));
+
+        // Paso 3: llamar a DeepSeek con el logo + la consigna de diseño (con imagen no hay variante de respaldo:
+        // Pro no ve imagenes, asi que pedir_mensaje() no cambia de modelo).
+        try {
+            [$response, $modelo_enviado] = ProveedorIaHelper::pedir_mensaje($proveedor, self::TIMEOUT, $payload);
         } catch (\Exception $e) {
-            Log::info('[PaletaLogo] Error de conexion con Anthropic.', [
+            Log::info('[PaletaLogo] Error de conexion con DeepSeek.', [
                 'user_id' => $user_id,
                 'error'   => $e->getMessage(),
             ]);
@@ -135,7 +144,7 @@ class LogoPaletteAiService
             $api_error = isset($body['error']['message']) ? $body['error']['message'] : 'HTTP '.$response->status();
 
             // Nunca se devuelve $api_error al frontend (podria filtrar detalle de la API/cuenta).
-            Log::info('[PaletaLogo] Anthropic respondio con error.', [
+            Log::info('[PaletaLogo] DeepSeek respondio con error.', [
                 'user_id' => $user_id,
                 'error'   => $api_error,
             ]);
@@ -152,20 +161,21 @@ class LogoPaletteAiService
          * request, justamente por eso.
          */
         AiTokenUsageHelper::registrar([
-            'user_id' => (int) $user_id,
-            'proceso' => 'paleta_logo',
-            'body'    => is_array($body) ? $body : [],
+            'user_id'   => (int) $user_id,
+            'proceso'   => 'paleta_logo',
+            'proveedor' => $proveedor,
+            'body'      => is_array($body) ? $body : [],
 
-            // El modelo resuelto que devolvio Anthropic; la constante es solo el alias.
+            // El modelo resuelto que devolvio DeepSeek; el configurado es solo el alias.
             'modelo' => isset($body['model']) && (string) $body['model'] !== ''
                 ? (string) $body['model']
-                : self::CLAUDE_MODEL,
+                : $modelo_enviado,
         ]);
 
         $parsed = $this->parse_response($body);
 
         if ($parsed === null) {
-            Log::info('[PaletaLogo] No se pudo parsear la respuesta de Claude.', ['user_id' => $user_id]);
+            Log::info('[PaletaLogo] No se pudo parsear la respuesta de la IA.', ['user_id' => $user_id]);
             return $this->fail('No se pudo interpretar la respuesta de la IA. Intenta de nuevo.');
         }
 
@@ -295,10 +305,10 @@ class LogoPaletteAiService
     }
 
     /**
-     * Valida y corrige (o descarta) una paleta cruda devuelta por Claude, aplicando en orden
+     * Valida y corrige (o descarta) una paleta cruda devuelta por la IA, aplicando en orden
      * las reglas deterministas del punto 2.d del prompt.
      *
-     * @param  array $raw  Paleta cruda tal como vino en el JSON de Claude.
+     * @param  array $raw  Paleta cruda tal como vino en el JSON de la IA.
      * @return array|null  Paleta lista para el frontend, o null si hay que descartarla entera.
      */
     protected function validate_palette($raw)
@@ -493,10 +503,10 @@ class LogoPaletteAiService
     }
 
     /**
-     * Parsea el JSON que devuelve Claude. Tolera backticks o texto alrededor (mismo criterio que
-     * ArticleDescriptionAiService::parse_response / ArticleImageValidationService).
+     * Parsea el JSON que devuelve la IA. Tolera backticks o prosa alrededor (ModelosIaHelper::extraer_json():
+     * DeepSeek Flash a veces escribe una frase antes del objeto).
      *
-     * @param  array $body  Respuesta completa de la API de Anthropic.
+     * @param  array $body  Respuesta completa de la API de mensajes.
      * @return array|null { logo_readable: bool, logo_is_monochrome: bool, palettes: array }
      */
     protected function parse_response($body)
@@ -518,22 +528,10 @@ class LogoPaletteAiService
             return null;
         }
 
-        // Sacar fences de markdown por si el modelo los agrega igual (strpos, no str_contains:
-        // este repo corre PHP 7.4 en produccion).
-        $text = preg_replace('/^```(?:json)?/i', '', $text);
-        $text = preg_replace('/```$/', '', $text);
-        $text = trim($text);
-
-        // Quedarse con el primer objeto JSON balanceado del texto.
-        $start = strpos($text, '{');
-        $end   = strrpos($text, '}');
-
-        if ($start === false || $end === false || $end <= $start) {
-            return null;
-        }
-
-        $json    = substr($text, $start, $end - $start + 1);
-        $decoded = json_decode($json, true);
+        // El objeto con la forma esperada (`logo_readable`), con o sin backticks, prosa o llaves sueltas alrededor.
+        $decoded = ModelosIaHelper::extraer_json($text, function ($candidato) {
+            return isset($candidato['logo_readable']);
+        });
 
         if (!is_array($decoded) || !isset($decoded['logo_readable'])) {
             return null;
@@ -556,32 +554,5 @@ class LogoPaletteAiService
             'logo_is_monochrome' => isset($decoded['logo_is_monochrome']) ? (bool) $decoded['logo_is_monochrome'] : false,
             'palettes'           => $decoded['palettes'],
         ];
-    }
-
-    /**
-     * Cliente HTTP hacia Anthropic con headers y TLS del entorno. Mismo patron que
-     * ArticleDescriptionAiService::build_anthropic_http_client() / ArticleImageValidationService.
-     *
-     * @param  string $api_key
-     * @return \Illuminate\Http\Client\PendingRequest
-     */
-    protected function build_anthropic_http_client($api_key)
-    {
-        $http = Http::withHeaders([
-            'x-api-key'         => $api_key,
-            'anthropic-version' => '2023-06-01',
-            'content-type'      => 'application/json',
-        ]);
-
-        $verify_ssl = (bool) config('services.anthropic.verify_ssl', true);
-        $ca_bundle  = config('services.anthropic.ca_bundle');
-
-        if (!$verify_ssl) {
-            $http = $http->withoutVerifying();
-        } elseif (is_string($ca_bundle) && $ca_bundle !== '' && is_file($ca_bundle)) {
-            $http = $http->withOptions(['verify' => $ca_bundle]);
-        }
-
-        return $http;
     }
 }

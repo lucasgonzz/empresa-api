@@ -38,7 +38,7 @@ class Generar_orden_de_compra_Test extends TestCase
         parent::setUp();
 
         Notification::fake();
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
 
         $this->comercio = User::create([
             'name'     => 'Comercio orden P7',

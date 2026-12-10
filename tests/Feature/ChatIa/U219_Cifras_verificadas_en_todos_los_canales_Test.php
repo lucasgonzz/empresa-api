@@ -40,7 +40,6 @@ class U219_Cifras_verificadas_en_todos_los_canales_Test extends TestCase
         parent::setUp();
 
         config([
-            'services.anthropic.api_key'       => 'clave-anthropic-de-prueba-u219',
             'services.deepseek.api_key'        => 'clave-deepseek-de-prueba-u219',
             'services.deepseek.model'          => 'deepseek-general-u219',
             'services.deepseek.model_agil'     => 'deepseek-flash-u219',

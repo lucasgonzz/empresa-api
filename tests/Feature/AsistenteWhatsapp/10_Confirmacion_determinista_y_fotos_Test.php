@@ -151,38 +151,43 @@ class Confirmacion_determinista_y_fotos_Test extends AsistenteWhatsappTestCase
     protected function proveedor_que_solo_escribe()
     {
         /*
-         * Desde el 3/11/2026 el asistente corre en DeepSeek y las fotos las lee Haiku (Anthropic), que las pasa
-         * a texto ANTES del loop: un turno con fotos hace una llamada a api.anthropic.com y recién después la de
-         * DeepSeek. La lectura de Haiku devuelve una sección "FOTO k:" por cada imagen del pedido.
+         * Desde el 3/11/2026 el asistente corre en DeepSeek y las fotos se pasan a texto ANTES del loop. Desde la misión
+         * producto-sin-anthropic (8/12/2026) las lee DeepSeek Flash (antes Haiku, de Anthropic): un turno con fotos hace
+         * una llamada de transcripción (sin herramientas) y recién después la del turno (con herramientas), las dos al
+         * mismo host. La lectura devuelve una sección "FOTO k:" por cada imagen del pedido.
          */
         Http::fake([
-            'api.anthropic.com/*' => function ($request) {
+            'api.deepseek.com/*' => function ($request) {
                 $cuerpo = json_decode((string) $request->body(), true);
-                $texto = '';
-                $fotos = 0;
 
-                foreach ($cuerpo['messages'][0]['content'] as $bloque) {
-                    if (($bloque['type'] ?? '') === 'image') {
-                        $fotos++;
-                        $texto .= 'FOTO ' . $fotos . ': Un mate de calabaza.' . "\n";
+                if (! isset($cuerpo['tools'])) {
+                    $texto = '';
+                    $fotos = 0;
+
+                    foreach ($cuerpo['messages'][0]['content'] as $bloque) {
+                        if (($bloque['type'] ?? '') === 'image') {
+                            $fotos++;
+                            $texto .= 'FOTO ' . $fotos . ': Un mate de calabaza.' . "\n";
+                        }
                     }
+
+                    return Http::response([
+                        'model'       => 'lo-que-diga-el-proveedor',
+                        'stop_reason' => 'end_turn',
+                        'content'     => [['type' => 'text', 'text' => $texto]],
+                        'usage'       => ['input_tokens' => 900, 'output_tokens' => 60],
+                    ], 200);
                 }
 
                 return Http::response([
-                    'model'       => 'lo-que-diga-el-proveedor',
+                    'model'       => 'deepseek-modelo-fake',
                     'stop_reason' => 'end_turn',
-                    'content'     => [['type' => 'text', 'text' => $texto]],
-                    'usage'       => ['input_tokens' => 900, 'output_tokens' => 60],
+                    'content'     => [
+                        ['type' => 'text', 'text' => 'Listo, la foto quedó asignada.'],
+                    ],
+                    'usage'       => ['input_tokens' => 300, 'output_tokens' => 28],
                 ], 200);
             },
-            'api.deepseek.com/*' => Http::response([
-                'model'       => 'deepseek-modelo-fake',
-                'stop_reason' => 'end_turn',
-                'content'     => [
-                    ['type' => 'text', 'text' => 'Listo, la foto quedó asignada.'],
-                ],
-                'usage'       => ['input_tokens' => 300, 'output_tokens' => 28],
-            ], 200),
             '*' => Http::response(['error' => 'host sin stub'], 500),
         ]);
     }
@@ -446,6 +451,13 @@ class Confirmacion_determinista_y_fotos_Test extends AsistenteWhatsappTestCase
         foreach (Http::recorded() as $par) {
 
             if (strpos($par[0]->url(), 'api.deepseek.com') === false) {
+                continue;
+            }
+
+            /* Misión producto-sin-anthropic: la transcripción de las fotos (sin herramientas) también va a DeepSeek; el "pedido N" cuenta sólo las vueltas del turno. */
+            $enviado = json_decode((string) $par[0]->body(), true);
+
+            if (is_array($enviado) && ! isset($enviado['tools'])) {
                 continue;
             }
 

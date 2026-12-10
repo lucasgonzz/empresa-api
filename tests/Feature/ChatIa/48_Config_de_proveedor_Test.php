@@ -38,10 +38,9 @@ class Config_de_proveedor_Test extends TestCase
         parent::setUp();
 
         config([
-            'services.anthropic.api_key'        => 'clave-anthropic-de-prueba',
-            'services.anthropic.model_agil'     => 'claude-agil-test',
-            'services.anthropic.model_equilibrado' => 'claude-equilibrado-test',
-            'services.anthropic.model_profundo' => 'claude-profundo-test',
+            'services.deepseek.model_agil'     => 'claude-agil-test',
+            'services.deepseek.model' => 'claude-equilibrado-test',
+            'services.deepseek.model_profundo' => 'claude-profundo-test',
             'services.deepseek.api_key'         => 'clave-deepseek-de-prueba',
             'services.deepseek.model_agil'      => 'deepseek-flash-test',
             'services.deepseek.model_profundo'  => 'deepseek-pro-test',
@@ -195,7 +194,6 @@ class Config_de_proveedor_Test extends TestCase
               'proveedor'                  => ProveedorIaHelper::PROVEEDOR_POR_DEFECTO,
               'proveedores_disponibles'    => ['deepseek'],
               'pensamientos_por_proveedor' => [
-                  'anthropic' => ['agil', 'equilibrado', 'profundo'],
                   'deepseek'  => ['agil', 'profundo'],
               ],
           ]);

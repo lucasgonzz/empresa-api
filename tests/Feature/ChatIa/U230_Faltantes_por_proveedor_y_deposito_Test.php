@@ -59,7 +59,6 @@ class U230_Faltantes_por_proveedor_y_deposito_Test extends TestCase
         parent::setUp();
 
         config([
-            'services.anthropic.api_key'       => 'clave-anthropic-de-prueba-u230',
             'services.deepseek.api_key'        => 'clave-deepseek-de-prueba-u230',
             'services.deepseek.model'          => 'deepseek-general-u230',
             'services.deepseek.model_agil'     => 'deepseek-flash-u230',

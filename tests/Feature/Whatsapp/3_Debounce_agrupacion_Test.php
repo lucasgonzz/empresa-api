@@ -71,7 +71,7 @@ class Debounce_agrupacion_Test extends TestCase
         parent::setUp();
 
         // 🔴 Nunca las claves reales del .env.testing: cada test setea su fake si la necesita.
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         config(['services.openai.api_key' => null]);
         // WhatsappChatUpdated es ShouldBroadcastNow: sin esto los tests pegan en Pusher de verdad.
         config(['broadcasting.default' => 'null']);
@@ -111,7 +111,7 @@ class Debounce_agrupacion_Test extends TestCase
 
                 return Http::response(['data' => [['embedding' => [1.0, 0.0, 0.0]]]], 200);
             },
-            'api.anthropic.com/*' => function ($request) {
+            'api.deepseek.com/*' => function ($request) {
                 $this->payload_anthropic = $request->data();
 
                 return Http::response([
@@ -235,7 +235,7 @@ class Debounce_agrupacion_Test extends TestCase
     public function el_job_del_ultimo_token_responde_una_sola_vez_con_los_tres_mensajes()
     {
         Queue::fake();
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         $this->texto_de_la_ia = 'Sí, tenemos tornillos de 3 pulgadas.';
         $this->fakes_de_red();
 
@@ -281,7 +281,7 @@ class Debounce_agrupacion_Test extends TestCase
      */
     public function con_las_dos_demoras_en_cero_el_webhook_contesta_200_y_la_respuesta_sale()
     {
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         $this->texto_de_la_ia = 'Buenas, sí tenemos.';
         $this->fakes_de_red();
 
@@ -312,7 +312,7 @@ class Debounce_agrupacion_Test extends TestCase
     public function con_demora_configurada_el_webhook_no_llama_a_anthropic_en_el_request()
     {
         Queue::fake();
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         $this->fakes_de_red();
 
         $this->config->ai_reply_delay_seconds = 30;
@@ -321,7 +321,7 @@ class Debounce_agrupacion_Test extends TestCase
         $this->postear_webhook('hola, ¿tenés tornillos?')->assertStatus(200);
 
         Http::assertNotSent(function ($request) {
-            return strpos($request->url(), 'api.anthropic.com') !== false;
+            return strpos($request->url(), 'api.deepseek.com') !== false;
         });
         $this->assertNull($this->payload_anthropic);
 
@@ -339,7 +339,7 @@ class Debounce_agrupacion_Test extends TestCase
     public function el_job_no_responde_si_apagaron_el_bot_durante_la_espera()
     {
         Queue::fake();
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         $this->fakes_de_red();
 
         $this->config->ai_reply_delay_seconds = 30;
@@ -364,7 +364,7 @@ class Debounce_agrupacion_Test extends TestCase
     public function el_job_no_responde_si_apagaron_la_ia_de_ese_chat()
     {
         Queue::fake();
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         $this->fakes_de_red();
 
         $this->config->ai_reply_delay_seconds = 30;
@@ -393,7 +393,7 @@ class Debounce_agrupacion_Test extends TestCase
     public function el_job_no_responde_si_la_ventana_de_24_horas_se_cerro()
     {
         Queue::fake();
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         $this->fakes_de_red();
 
         $this->config->ai_reply_delay_seconds = 30;
@@ -420,7 +420,7 @@ class Debounce_agrupacion_Test extends TestCase
     public function el_job_no_responde_si_el_operador_ya_contesto_a_mano()
     {
         Queue::fake();
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         $this->fakes_de_red();
 
         $this->config->ai_reply_delay_seconds = 30;

@@ -43,7 +43,7 @@ class Permisos_del_empleado_ronda_2_Test extends AsistenteWhatsappTestCase
         $this->dar_extension();
         $this->dar_extension('budgets');
 
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
 
         config([
             'proteccion_asistente.herramientas.persona_minuto' => 1000,

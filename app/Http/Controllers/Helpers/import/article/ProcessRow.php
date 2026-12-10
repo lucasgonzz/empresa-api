@@ -1887,7 +1887,8 @@ class ProcessRow {
             $this->iniciar();
             if (!is_null($stock['stock_global'])) {
                 $data['stock_global'] = $stock['stock_global'];
-            } else if (count($stock['stock_addresses']) > 0) {
+            }
+            if (count($stock['stock_addresses']) > 0) {
                 $data['stock_addresses'] = $stock['stock_addresses'];
             }
             $this->terminar('crear: stock_global');
@@ -2148,7 +2149,8 @@ class ProcessRow {
 
         if (!is_null($stock['stock_global'])) {
             $merged['stock_global'] = $stock['stock_global'];
-        } else if (count($stock['stock_addresses']) > 0) {
+        }
+        if (count($stock['stock_addresses']) > 0) {
             $merged['stock_addresses'] = $stock['stock_addresses'];
         }
 
@@ -2622,6 +2624,80 @@ class ProcessRow {
         }
 
         // return $cambios;
+    }
+
+    /**
+     * Indica si una fila anterior del MISMO lote dejó un mínimo con valor pendiente de escribir para este
+     * artículo (y, si se pasa `$address_id`, para esa sucursal). Mira la última entrada encolada del artículo
+     * que trae el dato, que es la que gana al consolidar en ActualizarBBDD («última fila gana»).
+     *
+     * Sirve para que un blanco sobre un mínimo que ya era NULL pise el número pendiente de la fila anterior
+     * sin inventar un cambio cuando no hay nada pendiente: contra NULL no hay diferencia, pero ese número sí
+     * se iba a escribir.
+     *
+     * @param  int      $article_id
+     * @param  int|null $address_id  null = mínimo general (`articles.stock_min`).
+     * @return bool
+     */
+    protected function hay_minimo_pendiente_en_el_lote($article_id, $address_id = null)
+    {
+        return $this->minimo_pendiente_en_el_lote($article_id, $address_id) === 'numero';
+    }
+
+    /**
+     * Contraparte de `hay_minimo_pendiente_en_el_lote()`: una fila anterior del MISMO lote dejó un blanco (vaciado
+     * del mínimo) pendiente de escribir y es la que gana hasta ahora. Una fila posterior que vuelve al valor que el
+     * artículo ya tiene en la base necesita viajar igual, porque contra la base no hay diferencia pero el blanco
+     * pendiente lo dejaría en NULL.
+     *
+     * @param  int      $article_id
+     * @param  int|null $address_id  null = mínimo general (`articles.stock_min`).
+     * @return bool
+     */
+    protected function hay_minimo_vaciado_pendiente_en_el_lote($article_id, $address_id = null)
+    {
+        return $this->minimo_pendiente_en_el_lote($article_id, $address_id) === 'blanco';
+    }
+
+    /**
+     * Qué dejó pendiente la última entrada encolada del artículo (y de la sucursal, si se pasa `$address_id`) que trae
+     * el mínimo: 'numero', 'blanco' (vaciado) o null si ninguna lo trae.
+     *
+     * @param  int      $article_id
+     * @param  int|null $address_id  null = mínimo general (`articles.stock_min`).
+     * @return string|null
+     */
+    protected function minimo_pendiente_en_el_lote($article_id, $address_id = null)
+    {
+        $pendiente = null;
+
+        foreach ($this->articulosParaActualizar as $entrada) {
+            if (!isset($entrada['id']) || (int) $entrada['id'] !== (int) $article_id) {
+                continue;
+            }
+
+            if (is_null($address_id)) {
+                if (array_key_exists('stock_min', $entrada)) {
+                    $pendiente = is_null($entrada['stock_min']) ? 'blanco' : 'numero';
+                }
+                continue;
+            }
+
+            if (!isset($entrada['stock_addresses']) || !is_array($entrada['stock_addresses'])) {
+                continue;
+            }
+            foreach ($entrada['stock_addresses'] as $sa) {
+                if (isset($sa['address_id']) && (int) $sa['address_id'] === (int) $address_id) {
+                    if (!is_null($sa['stock_min'])) {
+                        $pendiente = 'numero';
+                    } else {
+                        $pendiente = !empty($sa['limpiar_min']) ? 'blanco' : null;
+                    }
+                }
+            }
+        }
+
+        return $pendiente;
     }
 
     /**
@@ -3401,6 +3477,26 @@ class ProcessRow {
             // Valor viejo normalizado
             $old = $this->normalize_value_for_comparison($existing->$key);
 
+            if (is_null($new) && $forzar_blanco && $key === 'stock_min') {
+                // Misión stock-minimo-alertas-e-import: el mínimo general vacío con la opción encendida queda
+                // en blanco (NULL), no en 0. Comparación estricta: un 0 existente también pasa a blanco.
+                if (is_null($existing->$key)) {
+                    // Ya era NULL: no hay cambio, salvo que una fila anterior del lote deje un número pendiente.
+                    // Entonces viaja un NULL explícito, sin diff, para que la última fila gane al consolidar.
+                    if (!empty($existing->id) && $this->hay_minimo_pendiente_en_el_lote($existing->id)) {
+                        $modified[$key] = null;
+                    }
+                    continue;
+                }
+
+                $modified[$key] = null;
+                $modified["__diff__{$key}"] = [
+                    'old' => $existing->$key,
+                    'new' => null,
+                ];
+                continue;
+            }
+
             if (is_null($new) && $forzar_blanco) {
                 // Campos numéricos pasan a 0; el resto (texto) queda en blanco (null).
                 $new = is_numeric($old) ? 0 : null;
@@ -3415,6 +3511,20 @@ class ProcessRow {
                 continue;
             }
 
+
+            // Mínimo general que vuelve EXPLÍCITAMENTE al valor original después de un blanco de una fila anterior del
+            // lote: contra la base no hay diferencia, pero el blanco pendiente lo dejaría en NULL. Viaja el valor, sin
+            // diff, para que la última fila gane (ActualizarBBDD descarta el diff del blanco al consolidar).
+            if (
+                $key === 'stock_min'
+                && !is_null($new)
+                && $old == $new
+                && !empty($existing->id)
+                && $this->hay_minimo_vaciado_pendiente_en_el_lote($existing->id)
+            ) {
+                $modified[$key] = $new;
+                continue;
+            }
 
             // Si son iguales (tras normalizar), no hay cambio
             if ($old == $new || is_null($new)) continue;
@@ -3770,11 +3880,15 @@ class ProcessRow {
         // Puede ser columna de stock, min o max
         $indico_stock_en_addresses = Self::hay_stock_indicado_en_columnas_addresses($row);
 
+        // Mínimo de sucursal vacío con la opción de blanco encendida: no es un dato del depósito, no desplaza al stock global.
+        $vacia_minimo_de_sucursal = !$indico_stock_en_addresses && $this->hay_minimo_de_sucursal_a_vaciar($row);
+
         if (
             (
                 !is_null($excel_stock_parsed)
             )
             || $indico_stock_en_addresses
+            || $vacia_minimo_de_sucursal
         ) {
 
             if ($articulo_ya_creado) {
@@ -3782,12 +3896,19 @@ class ProcessRow {
                 if ($indico_stock_en_addresses) {
 
                     $stock_addresses = $this->obtener_stock_addresses($row, $articulo_ya_creado);
-                
+
                 } else {
-                    $this->log('comparando stock existente de '.$articulo_ya_creado->stock.' con excel de '.$excel_stock_parsed);
-                    if ($articulo_ya_creado->stock != $excel_stock_parsed) {
-                        $stock_global = $excel_stock_parsed - $articulo_ya_creado->stock;
-                        $this->log('nuevo stock_global: '.$stock_global);
+                    if (!is_null($excel_stock_parsed)) {
+                        $this->log('comparando stock existente de '.$articulo_ya_creado->stock.' con excel de '.$excel_stock_parsed);
+                        if ($articulo_ya_creado->stock != $excel_stock_parsed) {
+                            $stock_global = $excel_stock_parsed - $articulo_ya_creado->stock;
+                            $this->log('nuevo stock_global: '.$stock_global);
+                        }
+                    }
+
+                    // Los dos cambios van en el mismo flujo: el stock global y el vaciado del mínimo.
+                    if ($vacia_minimo_de_sucursal) {
+                        $stock_addresses = $this->obtener_stock_addresses($row, $articulo_ya_creado);
                     }
                 }
 
@@ -3796,10 +3917,16 @@ class ProcessRow {
                 if ($indico_stock_en_addresses) {
                     $stock_addresses = $this->obtener_stock_addresses($row);
                 } else {
-                    $stock_global = $excel_stock_parsed;
+                    if (!is_null($excel_stock_parsed)) {
+                        $stock_global = $excel_stock_parsed;
+                    }
+
+                    if ($vacia_minimo_de_sucursal) {
+                        $stock_addresses = $this->obtener_stock_addresses($row);
+                    }
                 }
             }
-            
+
         }
 
         return [
@@ -3835,9 +3962,43 @@ class ProcessRow {
             if (!is_null($max_excel)) {
                 return true;
             }
-        }   
+        }
 
         return false;
+    }
+
+    /**
+     * Indica si la fila tiene el mínimo de alguna sucursal vacío con la opción de blanco encendida (hay que
+     * vaciarlo). Se pregunta aparte de `hay_stock_indicado_en_columnas_addresses()` porque un blanco no es un dato
+     * del depósito: no puede desplazar al stock global de la fila.
+     *
+     * @param  array $row
+     * @return bool
+     */
+    protected function hay_minimo_de_sucursal_a_vaciar($row)
+    {
+        foreach ($this->addresses as $address) {
+            $column_min = 'min_'.str_replace(' ', '_', strtolower($address->street));
+
+            if (is_null(ImportHelper::getColumnValue($row, $column_min, $this->columns)) && $this->debe_vaciar_minimo_de_sucursal($column_min)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Indica si el mínimo de una sucursal tiene que quedar en blanco: su columna está mapeada y
+     * tiene encendida la opción «dejar en blanco los valores cuya celda esté en blanco». El llamador
+     * ya comprobó que la celda viene vacía.
+     *
+     * @param  string $column_min  Clave de columna `min_<sucursal>` (minúsculas, espacios en `_`).
+     * @return bool
+     */
+    protected function debe_vaciar_minimo_de_sucursal($column_min)
+    {
+        return isset($this->columns[$column_min]) && $this->permite_valores_en_blanco($column_min);
     }
 
     private function obtener_stock_addresses($row, $articulo_ya_creado = null) {
@@ -3856,10 +4017,18 @@ class ProcessRow {
             $column_max = 'max_'.str_replace(' ', '_', strtolower($address->street));
             $max_excel = ImportHelper::getColumnValue($row, $column_max, $this->columns);
 
+            // Mínimo vacío con la opción de blanco encendida: se escribe NULL. Con la opción apagada se conserva.
+            // En un artículo que todavía no existe no hay nada que vaciar (y no tiene que nacer un pivote vacío).
+            $limpiar_min = is_null($min_excel)
+                && $this->debe_vaciar_minimo_de_sucursal($column_min)
+                && !is_null($articulo_ya_creado)
+                && !empty($articulo_ya_creado->id);
+
             if (
                 !is_null($amount_excel)
                 || !is_null($min_excel)
                 || !is_null($max_excel)
+                || $limpiar_min
             ) {
 
                 $this->log('Hay info en la columna '.$address->street);
@@ -3873,6 +4042,7 @@ class ProcessRow {
                     'address_id'    => $address->id,
                     'stock_min'     => $min_excel_parsed,
                     'stock_max'     => $max_excel_parsed,
+                    'limpiar_min'   => $limpiar_min,
                     'amount'        => null,
                 ];
 
@@ -5693,8 +5863,11 @@ class ProcessRow {
                 $diff_amount = $old_amount !== $new_amount;
             }
 
-            $diff_min = $old_min !== $new_min;
-            $diff_max = $old_max !== $new_max;
+            // Mínimo vacío: con la opción encendida se vacía (diff si tenía valor); con la apagada se conserva (sin diff).
+            $limpiar_min = !empty($sa['limpiar_min']);
+            $diff_min = ($limpiar_min || !is_null($new_min)) && $old_min !== $new_min;
+            // El máximo sólo se escribe si trae valor o si el mínimo trae valor (ver StockEnLote).
+            $diff_max = (!is_null($new_max) || !is_null($new_min)) && $old_max !== $new_max;
 
             // $this->log('');
             // $this->log('');
@@ -5719,8 +5892,18 @@ class ProcessRow {
             // $this->log('min: '.$diff_min);
             // $this->log('max: '.$diff_max);
 
+            // Mínimo vacío sobre uno que ya era NULL, pero una fila anterior del lote dejó un número pendiente:
+            // se emite el pedido (sin diff) para que la última fila gane. Sin nada pendiente no hay cambio.
+            $pisa_pendiente = $limpiar_min && is_null($old_min) && $article && !empty($article->id)
+                && $this->hay_minimo_pendiente_en_el_lote($article->id, $address_id);
+
+            // Mínimo que vuelve explícitamente al valor original después de un blanco de una fila anterior del lote:
+            // contra la base no hay diferencia, pero el blanco pendiente lo dejaría en NULL. Viaja sin diff.
+            $restaura_pendiente = !is_null($new_min) && $old_min === $new_min && $article && !empty($article->id)
+                && $this->hay_minimo_vaciado_pendiente_en_el_lote($article->id, $address_id);
+
             // Si no hay cambios, continuar
-            if (!$diff_amount && !$diff_min && !$diff_max) {
+            if (!$diff_amount && !$diff_min && !$diff_max && !$pisa_pendiente && !$restaura_pendiente) {
                 continue;
             }
 
@@ -5735,6 +5918,7 @@ class ProcessRow {
                 'amount'     => $stock_a_agregar,
                 'stock_min'  => $new_min,
                 'stock_max'  => $new_max,
+                'limpiar_min' => $limpiar_min,
             ];
 
             // Si hay diffs, agregamos las claves separadas

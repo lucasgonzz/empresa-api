@@ -46,7 +46,7 @@ class Ganancia_por_articulo_que_cuadra_con_el_total_Test extends TestCase
     {
         parent::setUp();
 
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
 
         $this->comercio = User::create([
             'name'     => 'Comercio ganancia E2',

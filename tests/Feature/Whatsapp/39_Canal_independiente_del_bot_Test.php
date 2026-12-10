@@ -55,7 +55,7 @@ class Canal_independiente_del_bot_Test extends TestCase
     {
         parent::setUp();
 
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         config(['services.openai.api_key' => null]);
         // WhatsappChatUpdated es ShouldBroadcastNow: sin esto los tests pegan en Pusher de verdad.
         config(['broadcasting.default' => 'null']);
@@ -419,7 +419,7 @@ class Canal_independiente_del_bot_Test extends TestCase
     public function bot_apagado_no_responde_aunque_el_chat_tenga_ia()
     {
         $this->fakes();
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         $this->config->ai_reply_delay_seconds = 0; // camino sync/afterResponse
         $this->config->save();
 

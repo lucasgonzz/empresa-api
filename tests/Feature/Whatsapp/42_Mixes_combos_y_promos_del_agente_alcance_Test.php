@@ -94,7 +94,6 @@ class Mixes_combos_y_promos_del_agente_alcance_Test extends TestCase
         parent::setUp();
 
         config([
-            'services.anthropic.api_key'       => null,
             'services.openai.api_key'          => 'clave-openai-de-prueba',
             'services.deepseek.api_key'        => 'clave-deepseek-de-prueba',
             'services.deepseek.model_agil'     => 'deepseek-flash-test',

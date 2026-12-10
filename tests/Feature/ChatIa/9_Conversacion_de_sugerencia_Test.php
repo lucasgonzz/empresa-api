@@ -64,7 +64,7 @@ class Conversacion_de_sugerencia_Test extends TestCase
         Notification::fake();
 
         // 🔴 Nunca la clave real del .env.testing: cada test setea su fake.
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
 
         $this->comercio = User::create([
             'name'         => 'Comercio chat-ia P9',
@@ -152,7 +152,7 @@ class Conversacion_de_sugerencia_Test extends TestCase
     protected $texto_de_resumen_fake = '';
 
     /**
-     * true cuando el stub de api.anthropic.com ya quedó registrado en este test.
+     * true cuando el stub de api.deepseek.com ya quedó registrado en este test.
      *
      * @var bool
      */
@@ -178,13 +178,13 @@ class Conversacion_de_sugerencia_Test extends TestCase
      */
     protected function correr_el_job($suggestion, $texto, $con_posta = false)
     {
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
 
         $this->texto_de_resumen_fake = $texto;
 
         if (!$this->fake_de_anthropic_registrado) {
             Http::fake([
-                'api.anthropic.com/*' => function () {
+                'api.deepseek.com/*' => function () {
                     return Http::response([
                         'model'   => 'claude-modelo-fake',
                         'content' => [
@@ -451,7 +451,7 @@ class Conversacion_de_sugerencia_Test extends TestCase
     public function con_credenciales_el_chunk_job_no_notifica_y_el_aviso_sale_del_job_del_resumen()
     {
         $this->dar_extension();
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         Queue::fake();
 
         $this->articulo_en_deficit('Taladro posta P9');
@@ -473,7 +473,7 @@ class Conversacion_de_sugerencia_Test extends TestCase
         // anterior este mismo flujo notificaba antes de crear la conversación
         // y el botón no aparecía nunca fuera de los tests.
         Http::fake([
-            'api.anthropic.com/*' => Http::response([
+            'api.deepseek.com/*' => Http::response([
                 'content' => [
                     ['type' => 'text', 'text' => 'Mové el taladro a la sucursal antes del quiebre.'],
                 ],
@@ -510,7 +510,7 @@ class Conversacion_de_sugerencia_Test extends TestCase
     public function sin_credenciales_notifica_el_chunk_job_y_no_se_despacha_el_resumen()
     {
         $this->dar_extension();
-        config(['services.anthropic.api_key' => '']);
+        config(['services.deepseek.api_key' => '']);
         Queue::fake();
 
         $this->articulo_en_deficit('Taladro sin IA P9');
@@ -542,12 +542,12 @@ class Conversacion_de_sugerencia_Test extends TestCase
     public function si_el_resumen_falla_la_corrida_se_anuncia_igual_sin_el_boton_del_chat()
     {
         $this->dar_extension();
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
 
         $suggestion = $this->sugerencia_terminada();
 
         Http::fake([
-            'api.anthropic.com/*' => Http::response([
+            'api.deepseek.com/*' => Http::response([
                 'error' => ['type' => 'overloaded_error', 'message' => 'Overloaded'],
             ], 529),
         ]);

@@ -184,7 +184,7 @@ class Fotos_que_no_sirven_para_la_tienda_Test extends ImagenesInteligentesTestCa
         $system = null;
 
         foreach (Http::recorded() as $par) {
-            if (strpos($par[0]->url(), 'api.anthropic.com') !== false) {
+            if (strpos($par[0]->url(), 'api.deepseek.com') !== false) {
                 $system = (string) $par[0]->data()['system'];
             }
         }

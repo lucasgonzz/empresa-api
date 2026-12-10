@@ -237,23 +237,38 @@ class ProductFactsResearchService extends BusquedaPorCodigoDeBarrasService
             'sub_category_id' => $sub ? $sub->id : null, 'sub_category_name' => $sub ? $sub->name : null];
     }
 
+    /**
+     * Le pide a DeepSeek (Flash, sin razonar) que interprete datos y devuelve el JSON de su respuesta.
+     *
+     * @param  string  $process  Proceso con el que se registra el consumo.
+     * @param  string  $system   Instrucciones.
+     * @param  array   $input    Datos (no confiables) que se le pasan como JSON.
+     * @param  int     $tokens   Techo de tokens de la respuesta.
+     * @return array
+     *
+     * @throws ProductFactsException  Si DeepSeek no está configurado, no responde o devuelve algo que no es una ficha.
+     */
     protected function ask($process, $system, array $input, $tokens)
     {
         if ($this->api_key() === '') {
             throw new ProductFactsException('La interpretación de productos todavía no está configurada. Podés continuar manualmente.');
         }
-        $body = $this->llamar_a_claude(['max_tokens' => $tokens, 'system' => $system,
+        $body = $this->llamar_a_deepseek(['max_tokens' => $tokens, 'system' => $system,
             'messages' => [['role' => 'user', 'content' => json_encode($input, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)]]], 25);
         if (!$body) {
             throw new ProductFactsException('No se pudo interpretar la ficha del producto. Podés continuar manualmente.');
         }
-        AiTokenUsageHelper::registrar(array_merge($this->context($process), ['proceso' => $process, 'body' => $body]));
+        AiTokenUsageHelper::registrar(array_merge($this->context($process), ['proceso' => $process, 'body' => $body, 'proveedor' => 'deepseek']));
         if (($body['stop_reason'] ?? '') === 'max_tokens') {
             throw new ProductFactsException('La interpretación quedó incompleta. Podés continuar manualmente.');
         }
         $text = trim($this->texto_de_la_respuesta([$body]));
         $text = preg_replace('/^```(?:json)?\s*|\s*```$/i', '', $text);
         $data = json_decode($text, true);
+        // DeepSeek a veces escribe una frase antes o después del JSON: se prueba con lo que hay entre la primera llave y la última.
+        if (!is_array($data) && strpos($text, '{') !== false && strrpos($text, '}') > strpos($text, '{')) {
+            $data = json_decode(substr($text, strpos($text, '{'), strrpos($text, '}') - strpos($text, '{') + 1), true);
+        }
         if (!is_array($data)) {
             throw new ProductFactsException('La interpretación devolvió datos incompletos. Podés continuar manualmente.');
         }

@@ -74,7 +74,7 @@ class Sugerencia_como_borrador_Test extends TestCase
     {
         parent::setUp();
 
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         config(['services.openai.api_key' => null]);
         // WhatsappChatUpdated es ShouldBroadcastNow: sin esto los tests pegan en Pusher de verdad.
         config(['broadcasting.default' => 'null']);
@@ -136,7 +136,7 @@ class Sugerencia_como_borrador_Test extends TestCase
     {
         Http::fake([
             'api.openai.com/*' => Http::response(['data' => [['embedding' => [1.0, 0.0, 0.0]]]], 200),
-            'api.anthropic.com/*' => function () {
+            'api.deepseek.com/*' => function () {
                 return Http::response([
                     'model'   => 'claude-de-prueba',
                     'content' => [['type' => 'text', 'text' => $this->texto_de_la_ia]],
@@ -201,7 +201,7 @@ class Sugerencia_como_borrador_Test extends TestCase
     public function suggest_persiste_a_confirmar_sin_auto_envio_y_devuelve_model_y_chat()
     {
         Queue::fake();
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         $this->texto_de_la_ia = 'Sí, tenemos tornillos de varios tamaños.';
         $this->fakes_de_red();
 
@@ -235,7 +235,7 @@ class Sugerencia_como_borrador_Test extends TestCase
     public function suggest_reemplaza_la_pendiente_anterior()
     {
         Queue::fake();
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         $this->fakes_de_red();
 
         $chat = $this->chat_con_entrante($this->comercio);
@@ -263,7 +263,7 @@ class Sugerencia_como_borrador_Test extends TestCase
     public function suggest_con_ia_vacia_devuelve_422_y_no_persiste_nada()
     {
         Queue::fake();
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         $this->fakes_de_red();
 
         // Chat sin ningún mensaje: motivo 'sin_historial', un body vacío garantizado sin
@@ -493,7 +493,7 @@ class Sugerencia_como_borrador_Test extends TestCase
     public function el_job_del_agente_se_abstiene_si_ya_hay_una_pendiente_esperando_aprobacion()
     {
         Queue::fake();
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         $this->texto_de_la_ia = 'Respuesta que el agente NO tiene que generar.';
         $this->fakes_de_red();
 

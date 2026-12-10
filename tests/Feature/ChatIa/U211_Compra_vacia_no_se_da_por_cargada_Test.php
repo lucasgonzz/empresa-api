@@ -56,7 +56,7 @@ class U211_Compra_vacia_no_se_da_por_cargada_Test extends EmpresaTestCase
     {
         parent::setUp();
 
-        config(['services.anthropic.api_key' => 'clave-de-prueba-u211']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba-u211']);
 
         $this->dueno = User::where('email', TestingFerreteriaSeeder::USER_EMAIL)->first();
         $this->confianza_original = $this->dueno->agente_confianza;

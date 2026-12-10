@@ -50,7 +50,7 @@ class Pipeline_y_prioridad_Test extends TestCase
 
         Notification::fake();
         // 🔴 Sin esto el pipeline sale a la API real de Anthropic: la clave vive en el .env.testing.
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         // El usuario 500 es el de .env.testing: es el único con la config fiscal sembrada que hace que
         // la cadena de precios devuelva un precio real (sin precio no hay techo y no hay línea).
         $this->comercio = User::find(500);
@@ -151,7 +151,7 @@ class Pipeline_y_prioridad_Test extends TestCase
     /** La respuesta que devolvería Anthropic, con el JSON adentro del bloque de texto. */
     protected function respuesta_ia($resumen)
     {
-        Http::fake(['api.anthropic.com/*' => Http::response([
+        Http::fake(['api.deepseek.com/*' => Http::response([
             'content' => [['type' => 'text', 'text' => json_encode(['resumen' => $resumen, 'lineas' => []])]],
             'usage'   => ['input_tokens' => 300, 'output_tokens' => 60],
         ], 200)]);
@@ -232,7 +232,7 @@ class Pipeline_y_prioridad_Test extends TestCase
      */
     public function sin_credenciales_notifica_el_job_del_lote_y_no_se_despacha_el_resumen()
     {
-        config(['services.anthropic.api_key' => '']);
+        config(['services.deepseek.api_key' => '']);
         Queue::fake();
         $this->escenario();
         $suggestion = $this->corrida();
@@ -262,7 +262,7 @@ class Pipeline_y_prioridad_Test extends TestCase
     public function con_credenciales_no_avisa_el_lote_y_el_aviso_sale_del_job_del_resumen()
     {
         $this->dar_extension('agentes_ia', 'Asistente IA');
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         Queue::fake();
         $this->escenario();
         $suggestion = $this->corrida();
@@ -315,13 +315,13 @@ class Pipeline_y_prioridad_Test extends TestCase
         if (UserHelper::hasExtencion('agentes_ia', $this->comercio)) {
             $this->markTestSkipped('El comercio 500 ya tiene la extensión asistente_ia sembrada.');
         }
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         /*
          * 🔴 LOS DOS FAKES VAN ANTES DEL handle(), Y NO ES CINTURÓN Y TIRADORES. Este test repone la
          * clave (pisando el config() del setUp) y el pipeline, con la cola en 'sync' de phpunit,
          * ejecuta GenerarResumenSugerenciaOfertaJob EN EL ACTO adentro del handle()
          * (ProcessOfferSuggestionChunkJob.php:172). Sin Queue::fake() ni Http::fake() puestos antes,
-         * ese job hacía un POST REAL a api.anthropic.com — comprobado con un proxy roto: el test
+         * ese job hacía un POST REAL a la API de IA — comprobado con un proxy roto: el test
          * pasaba igual porque el servicio se traga el error de conexión, así que la fuga era muda.
          * Hoy viaja 'clave-de-prueba', pero .env.testing tiene una clave REAL y lo único que separaba
          * a la suite de gastarla era esa línea de más arriba.

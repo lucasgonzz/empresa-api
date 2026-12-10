@@ -20,7 +20,8 @@ use Illuminate\Support\Facades\Log;
  * RESPUESTA_AUDIO_SIN_TRANSCRIPCION), sin gastar una llamada a la IA.
  *
  * La clave es la de `services.openai` (la misma de los embeddings) y la configuración TLS la de
- * Anthropic, igual que ArticleEmbeddingService: un solo criterio para los entornos Windows/WAMP.
+ * `services.deepseek` (que hereda los nombres de variable TLS de siempre), igual que ArticleEmbeddingService:
+ * un solo criterio para los entornos Windows/WAMP.
  */
 class TranscripcionDeAudioIaHelper
 {
@@ -190,8 +191,8 @@ class TranscripcionDeAudioIaHelper
             ->acceptJson()
             ->timeout(self::TIMEOUT_SEGUNDOS);
 
-        $verify_ssl = (bool) config('services.anthropic.verify_ssl', true);
-        $ca_bundle  = config('services.anthropic.ca_bundle');
+        $verify_ssl = (bool) config('services.deepseek.verify_ssl', true);
+        $ca_bundle  = config('services.deepseek.ca_bundle');
 
         if (!$verify_ssl) {
             $http = $http->withoutVerifying();

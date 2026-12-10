@@ -563,7 +563,7 @@ class Fichas_del_fabricante_Test extends DimensionSearchTestCase
      */
     public function la_corrida_de_fichas_corre_sin_claves_y_no_llama_nunca_a_serper_ni_a_la_ia()
     {
-        config(['services.serper.api_key' => '', 'services.deepseek.api_key' => '', 'services.anthropic.api_key' => '']);
+        config(['services.serper.api_key' => '', 'services.deepseek.api_key' => '']);
 
         $stihl     = $this->articulo_de('STIHL', '0886661008414', '4147-030-0403');
         $husqvarna = $this->articulo_de('HUSQVARNA', '7391883143445', '537271302');

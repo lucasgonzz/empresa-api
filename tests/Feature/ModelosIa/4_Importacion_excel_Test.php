@@ -21,9 +21,8 @@ use Tests\TestCase;
  *   content[0]['text'] y daba "no pudo interpretar esta planilla");
  * - los mismos cinco mensajes al usuario con los errores de DeepSeek (402 saldo = rechazo; 503 y
  *   429 = no disponible);
- * - el fallback legado: sin clave de DeepSeek va a Anthropic con el modelo de siempre
- *   (`services.importacion_excel_ia.model_anthropic`), sin clave `thinking` y con el techo de
- *   siempre;
+ * - sin clave de DeepSeek la importación queda "sin configurar" y no llama a nadie (misión
+ *   producto-sin-anthropic: antes caía a Anthropic); una opción vieja `claude_opus` corre Pro;
  * - el consumo se registra con el proveedor y el modelo que contestaron;
  * - y la recomendación (ask_claude_for_recomendation) pasa por el mismo camino.
  *
@@ -54,7 +53,6 @@ class Importacion_excel_Test extends TestCase
             'services.deepseek.model_profundo'              => 'deepseek-pro-test',
             'services.deepseek.max_tokens_profundo'         => 8000,
             'services.importacion_excel_ia.max_tokens_con_razonamiento' => 16000,
-            'services.importacion_excel_ia.model_anthropic' => 'claude-sonnet-legado-test',
         ]);
 
         $this->dueno = User::create([
@@ -178,7 +176,7 @@ class Importacion_excel_Test extends TestCase
             $enviado = $this->enviados[0];
 
             $this->assertSame('https://api.deepseek.com/anthropic/v1/messages', $enviado['url'], $nombre);
-            $this->assertSame(['clave-deepseek-de-prueba'], $enviado['headers']['x-api-key'], $nombre);
+            $this->assertSame(['Bearer clave-deepseek-de-prueba'], $enviado['headers']['Authorization'], $nombre);
             $this->assertSame('deepseek-pro-test', $enviado['body']['model'], $nombre . ': el default de la importación es Pro.');
             $this->assertSame('enabled', $enviado['body']['thinking']['type'], $nombre);
             $this->assertSame(16000, $enviado['body']['max_tokens'], $nombre . ': con thinking el techo es max_tokens_con_razonamiento, no el de profundo del asistente.');
@@ -192,20 +190,19 @@ class Importacion_excel_Test extends TestCase
     }
 
     /**
-     * 🔴 Sin clave de DeepSeek (la producción de hoy): la llamada de siempre, byte a byte en el
-     * modelo, sin thinking y con el techo de cada analizador.
+     * 🔴 Sin clave de DeepSeek (aunque haya una de Anthropic cargada de antes): los tres quedan "sin configurar"
+     * y NO sale ningún pedido, a ningún proveedor. Misión producto-sin-anthropic (8/12/2026): antes caían al
+     * Claude de siempre.
      *
      * @group import
      * @test
      */
-    public function sin_clave_de_deepseek_los_tres_llaman_a_anthropic_con_el_modelo_de_siempre()
+    public function sin_clave_de_deepseek_los_tres_quedan_sin_configurar_y_no_llaman_a_nadie()
     {
-        config(['services.deepseek.api_key' => null]);
-
-        $techos = ['articulos' => 8000, 'clientes' => 8000, 'proveedores' => 8000];
+        config(['services.deepseek.api_key' => null, 'services.anthropic.api_key' => 'clave-anthropic-de-prueba']);
 
         foreach ($this->analizadores() as $nombre => $par) {
-            list($analizador, $proceso) = $par;
+            list($analizador) = $par;
 
             $this->falsear([
                 'model'   => 'claude-sonnet-4-5-20250929',
@@ -213,20 +210,8 @@ class Importacion_excel_Test extends TestCase
                 'usage'   => ['input_tokens' => 10, 'output_tokens' => 5],
             ]);
 
-            $this->assertSame('{"column_mapping":{}}', $analizador->llamar('Prompt de prueba'), $nombre);
-
-            $enviado = $this->enviados[0];
-
-            $this->assertSame('https://api.anthropic.com/v1/messages', $enviado['url'], $nombre);
-            $this->assertSame(['clave-anthropic-de-prueba'], $enviado['headers']['x-api-key'], $nombre);
-            $this->assertSame('claude-sonnet-legado-test', $enviado['body']['model'], $nombre . ': el modelo legado.');
-            $this->assertArrayNotHasKey('thinking', $enviado['body'], $nombre);
-            $this->assertSame($techos[$nombre], $enviado['body']['max_tokens'], $nombre);
-            $this->assertSame([['role' => 'user', 'content' => 'Prompt de prueba']], $enviado['body']['messages'], $nombre);
-
-            $fila = AiTokenUsage::where('user_id', $this->dueno->id)->where('proceso', $proceso)->orderBy('id', 'desc')->first();
-
-            $this->assertSame('anthropic', $fila->proveedor, $nombre);
+            $this->assertSame(AiExcelAnalyzer::MENSAJE_IA_SIN_CONFIGURAR, $this->mensaje_de_error($analizador), $nombre);
+            $this->assertCount(0, $this->enviados, $nombre);
         }
     }
 
@@ -266,17 +251,15 @@ class Importacion_excel_Test extends TestCase
     }
 
     /**
-     * Elegir Claude Opus para Excel, con las dos claves: Anthropic con el Opus del catálogo.
+     * Un cliente con `claude_opus` guardado para Excel (opción vieja): se normaliza a DeepSeek Pro y corre ahí, con el
+     * razonamiento prendido. Nunca sale un pedido a Anthropic.
      *
      * @group import
      * @test
      */
-    public function eligiendo_claude_opus_va_a_anthropic_con_el_opus_del_catalogo()
+    public function eligiendo_claude_opus_corre_deepseek_pro()
     {
-        config(['services.anthropic.model_profundo' => 'claude-opus-catalogo-test']);
-
-        $this->dueno->ia_modelo_excel = 'claude_opus';
-        $this->dueno->save();
+        \Illuminate\Support\Facades\DB::table('users')->where('id', $this->dueno->id)->update(['ia_modelo_excel' => 'claude_opus']);
 
         list($analizador) = $this->analizadores()['articulos'];
 
@@ -284,9 +267,9 @@ class Importacion_excel_Test extends TestCase
 
         $analizador->llamar('Prompt de prueba');
 
-        $this->assertSame('https://api.anthropic.com/v1/messages', $this->enviados[0]['url']);
-        $this->assertSame('claude-opus-catalogo-test', $this->enviados[0]['body']['model']);
-        $this->assertArrayNotHasKey('thinking', $this->enviados[0]['body']);
+        $this->assertSame('https://api.deepseek.com/anthropic/v1/messages', $this->enviados[0]['url']);
+        $this->assertSame('deepseek-pro-test', $this->enviados[0]['body']['model']);
+        $this->assertSame('enabled', $this->enviados[0]['body']['thinking']['type']);
     }
 
     /**
@@ -369,8 +352,9 @@ class Importacion_excel_Test extends TestCase
             $this->assertEquals(7, $this->enviados[0]['timeout'], $nombre . ': el timeout sale de config.');
         }
 
-        /* Y el fallback legado también. */
-        config(['services.deepseek.api_key' => null, 'services.importacion_excel_ia.timeout' => 9]);
+        /* Y con Flash elegido (sin razonamiento) también. */
+        config(['services.importacion_excel_ia.timeout' => 9]);
+        \Illuminate\Support\Facades\DB::table('users')->where('id', $this->dueno->id)->update(['ia_modelo_excel' => 'deepseek_flash']);
 
         list($analizador) = $this->analizadores()['clientes'];
 

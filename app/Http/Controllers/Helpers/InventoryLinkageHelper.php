@@ -582,44 +582,17 @@ class InventoryLinkageHelper extends Controller {
 
 	}
 
+	/**
+	 * Propaga la disponibilidad del artículo (origen) a sus copias vinculadas. Desde el ticket #222 delega
+	 * en la regla única de InventoryLinkageAvailabilityHelper: decide con el stock del origen en la base, no
+	 * pisa copias con stock propio, movimientos, depósitos con cantidad o variantes, y no falla con clientes
+	 * en la papelera.
+	 *
+	 * @param  \App\Models\Article $article Origen cuyo stock cambió.
+	 * @return void
+	 */
 	function check_is_agotado($article) {
-
-		if (!is_null($article->stock)) {
-			$inventory_linkages = InventoryLinkage::where('user_id', $this->user_id)
-													->get();
-			if (count($inventory_linkages) >= 1) {
-				foreach ($inventory_linkages as $inventory_linkage) {
-					$client = $inventory_linkage->client;
-
-					$client_article = Article::where('user_id', $client->comercio_city_user_id)
-													->where('provider_article_id', $article->id)
-													->first();
-
-					if (!is_null($client_article)) {
-
-						$save = false;
-
-						// Si el stock del proveedor es 0, se setea el del cliente como agotado
-						if ($article->stock <= 0 && ($client_article->stock != 0 || $client_article->stock == '')) {
-			            	$client_article->stock = 0;
-							$save = true;
-
-						// Si el stock del proveedor no es menor que 0, y del cliente ya estaba agotado, se setea el del cliente como disponible
-						} else if ($article->stock > 0 && $client_article->stock <= 0) {
-			            	$client_article->stock = null;
-							$save = true;
-						}
-
-						if ($save) {
-				            $client_article->save();
-							// $this->sendAddModelNotification('article', $client_article->id, false, $client->comercio_city_user_id);
-						}
-					}
-				}
-			}
-		}
-
-
+		app(InventoryLinkageAvailabilityHelper::class)->propagate_from_origin($article);
 	}
 
 	function getClientCategoryId($article) {

@@ -47,7 +47,7 @@ class Puntos_instrumentados_Test extends TestCase
         parent::setUp();
 
         // 🔴 Nunca las claves reales del .env.testing.
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         config(['services.openai.api_key'    => 'clave-de-prueba']);
 
         $this->comercio = User::create([
@@ -222,7 +222,7 @@ class Puntos_instrumentados_Test extends TestCase
     {
         Http::fake([
             'api.openai.com/*'    => Http::response(['error' => ['message' => 'rate limit']], 429),
-            'api.anthropic.com/*' => Http::response(['error' => ['message' => 'overloaded']], 529),
+            'api.deepseek.com/*' => Http::response(['error' => ['message' => 'overloaded']], 529),
         ]);
 
         $article = $this->articulo();
@@ -259,7 +259,7 @@ class Puntos_instrumentados_Test extends TestCase
     public function los_tres_analizadores_de_excel_registran_su_propio_proceso()
     {
         Http::fake([
-            'api.anthropic.com/*' => Http::response($this->respuesta_anthropic(json_encode([
+            'api.deepseek.com/*' => Http::response($this->respuesta_anthropic(json_encode([
                 'politica_colision'      => 'actualizar_todos',
                 'politica_intra_archivo' => 'ultima_gana',
                 'explicacion'            => 'Prueba del metering.',
@@ -287,7 +287,7 @@ class Puntos_instrumentados_Test extends TestCase
         );
 
         foreach ($this->filas() as $fila) {
-            $this->assertEquals('anthropic', $fila->proveedor);
+            $this->assertEquals('deepseek', $fila->proveedor);
             $this->assertEquals('claude-modelo-de-prueba-20260101', $fila->modelo, 'Se guarda el modelo que resolvió Anthropic, no el alias de la constante.');
             $this->assertEquals(1200, (int) $fila->input_tokens);
             $this->assertEquals(80, (int) $fila->output_tokens);
@@ -311,7 +311,7 @@ class Puntos_instrumentados_Test extends TestCase
         config(['services.article_image_validation.timeout'         => 25]);
 
         Http::fake([
-            'api.anthropic.com/*' => Http::response($this->respuesta_anthropic(json_encode([
+            'api.deepseek.com/*' => Http::response($this->respuesta_anthropic(json_encode([
                 'es_el_producto' => true,
                 'tipo'           => 'producto',
                 'confianza'      => 'high',
@@ -337,7 +337,7 @@ class Puntos_instrumentados_Test extends TestCase
 
         $fila = $filas[0];
         $this->assertEquals('validacion_imagen_articulo', $fila->proceso);
-        $this->assertEquals('anthropic', $fila->proveedor);
+        $this->assertEquals('deepseek', $fila->proveedor);
         $this->assertEquals((int) $article->id, (int) $fila->referencia_id);
         $this->assertEquals(1200, (int) $fila->input_tokens);
         $this->assertEquals(80, (int) $fila->output_tokens);
@@ -352,7 +352,7 @@ class Puntos_instrumentados_Test extends TestCase
     public function la_descripcion_de_articulo_registra_el_consumo()
     {
         Http::fake([
-            'api.anthropic.com/*' => Http::response($this->respuesta_anthropic(json_encode([
+            'api.deepseek.com/*' => Http::response($this->respuesta_anthropic(json_encode([
                 'found'      => true,
                 'confidence' => 'medium',
                 'sections'   => [['title' => 'Uso', 'content' => 'Para paredes con humedad.']],
@@ -368,7 +368,7 @@ class Puntos_instrumentados_Test extends TestCase
 
         $fila = $filas[0];
         $this->assertEquals('descripcion_articulo', $fila->proceso);
-        $this->assertEquals('anthropic', $fila->proveedor);
+        $this->assertEquals('deepseek', $fila->proveedor);
         $this->assertEquals((int) $article->id, (int) $fila->referencia_id);
         $this->assertEquals(1200, (int) $fila->input_tokens);
     }
@@ -382,7 +382,7 @@ class Puntos_instrumentados_Test extends TestCase
     public function la_paleta_del_logo_registra_el_consumo()
     {
         Http::fake([
-            'api.anthropic.com/*' => Http::response($this->respuesta_anthropic(json_encode([
+            'api.deepseek.com/*' => Http::response($this->respuesta_anthropic(json_encode([
                 'logo_readable' => true,
                 'palettes'      => [],
             ])), 200),
@@ -404,7 +404,7 @@ class Puntos_instrumentados_Test extends TestCase
 
         $fila = $filas[0];
         $this->assertEquals('paleta_logo', $fila->proceso);
-        $this->assertEquals('anthropic', $fila->proveedor);
+        $this->assertEquals('deepseek', $fila->proveedor);
         $this->assertEquals(1200, (int) $fila->input_tokens);
         $this->assertNull($fila->referencia_id, 'La paleta es del comercio, no de ningún registro puntual.');
     }

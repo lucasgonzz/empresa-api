@@ -76,7 +76,7 @@ class Confirmacion_y_autoenvio_Test extends TestCase
         parent::setUp();
 
         // 🔴 Nunca las claves reales del .env.testing: cada test setea su fake si la necesita.
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         config(['services.openai.api_key' => null]);
         // WhatsappChatUpdated es ShouldBroadcastNow: sin esto los tests pegan en Pusher de verdad.
         config(['broadcasting.default' => 'null']);
@@ -140,7 +140,7 @@ class Confirmacion_y_autoenvio_Test extends TestCase
     {
         Http::fake([
             'api.openai.com/*' => Http::response(['data' => [['embedding' => [1.0, 0.0, 0.0]]]], 200),
-            'api.anthropic.com/*' => function ($request) {
+            'api.deepseek.com/*' => function ($request) {
                 $this->payload_anthropic = $request->data();
 
                 return Http::response([
@@ -208,7 +208,7 @@ class Confirmacion_y_autoenvio_Test extends TestCase
      */
     public function con_la_espera_de_confirmacion_en_cero_la_respuesta_sale_enviada()
     {
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         $this->texto_de_la_ia = 'Sí, tenemos tornillos.';
         $this->fakes_de_red();
 
@@ -234,7 +234,7 @@ class Confirmacion_y_autoenvio_Test extends TestCase
     public function con_espera_de_confirmacion_el_mensaje_queda_esperando_y_kapso_no_se_llama()
     {
         Queue::fake();
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         $this->texto_de_la_ia = 'Sí, tenemos tornillos.';
         $this->fakes_de_red();
 
@@ -372,7 +372,7 @@ class Confirmacion_y_autoenvio_Test extends TestCase
      */
     public function el_historial_que_ve_la_ia_no_incluye_el_pendiente_de_confirmacion()
     {
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         $this->fakes_de_red();
 
         $chat = $this->chat_con_entrante('quiero tornillos');

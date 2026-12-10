@@ -18,7 +18,7 @@ use Tests\TestCase;
  * Dos caminos, sin red en ningun caso:
  *   - Con Http::fake(): intercepta el POST a la API de Anthropic (Http::withHeaders()->post()
  *     dentro de call_claude()), asi que nunca sale a internet.
- *   - Con config(['services.anthropic.api_key' => '']): call_claude() tira RuntimeException
+ *   - Con config(['services.deepseek.api_key' => '']): call_claude() tira RuntimeException
  *     en su primera linea (api_key vacia) antes de armar ningun request, y
  *     ask_claude_for_recomendation() cae directo al bloque catch (fallback heuristico).
  *
@@ -82,10 +82,10 @@ class RecomendacionIaTest extends TestCase
      */
     public function test_respuesta_valida_se_aplica()
     {
-        config(['services.anthropic.api_key' => 'fake-key']);
+        config(['services.deepseek.api_key' => 'fake-key']);
 
         Http::fake([
-            'api.anthropic.com/*' => Http::response($this->respuesta_claude([
+            'api.deepseek.com/*' => Http::response($this->respuesta_claude([
                 'politica_colision'      => 'saltear_y_reportar',
                 'politica_intra_archivo' => 'productos_distintos',
                 'explicacion'            => 'Se van a actualizar los articulos existentes.',
@@ -111,10 +111,10 @@ class RecomendacionIaTest extends TestCase
      */
     public function test_actualizar_uno_legado_se_traduce_a_saltear_y_reportar()
     {
-        config(['services.anthropic.api_key' => 'fake-key']);
+        config(['services.deepseek.api_key' => 'fake-key']);
 
         Http::fake([
-            'api.anthropic.com/*' => Http::response($this->respuesta_claude([
+            'api.deepseek.com/*' => Http::response($this->respuesta_claude([
                 'politica_colision'      => 'actualizar_uno',
                 'politica_intra_archivo' => 'ultima_gana',
                 'explicacion'            => 'texto',
@@ -137,10 +137,10 @@ class RecomendacionIaTest extends TestCase
      */
     public function test_politica_intra_invalida_cae_al_default_sin_tirar_la_recomendacion()
     {
-        config(['services.anthropic.api_key' => 'fake-key']);
+        config(['services.deepseek.api_key' => 'fake-key']);
 
         Http::fake([
-            'api.anthropic.com/*' => Http::response($this->respuesta_claude([
+            'api.deepseek.com/*' => Http::response($this->respuesta_claude([
                 'politica_colision'      => 'saltear_y_reportar',
                 'politica_intra_archivo' => 'cualquier_cosa',
                 'explicacion'            => 'texto',
@@ -163,10 +163,10 @@ class RecomendacionIaTest extends TestCase
      */
     public function test_politica_colision_invalida_manda_todo_al_fallback()
     {
-        config(['services.anthropic.api_key' => 'fake-key']);
+        config(['services.deepseek.api_key' => 'fake-key']);
 
         Http::fake([
-            'api.anthropic.com/*' => Http::response($this->respuesta_claude([
+            'api.deepseek.com/*' => Http::response($this->respuesta_claude([
                 'politica_colision'      => 'inventada',
                 'politica_intra_archivo' => 'ultima_gana',
                 'explicacion'            => 'texto',
@@ -196,10 +196,10 @@ class RecomendacionIaTest extends TestCase
      */
     public function test_override_con_repetidos_intra_archivo_fuerza_actualizar_todos()
     {
-        config(['services.anthropic.api_key' => 'fake-key']);
+        config(['services.deepseek.api_key' => 'fake-key']);
 
         Http::fake([
-            'api.anthropic.com/*' => Http::response($this->respuesta_claude([
+            'api.deepseek.com/*' => Http::response($this->respuesta_claude([
                 'politica_colision'      => 'saltear_y_reportar',
                 'politica_intra_archivo' => 'ultima_gana',
                 'explicacion'            => 'texto',
@@ -215,7 +215,7 @@ class RecomendacionIaTest extends TestCase
     }
 
     /* ------------------------------------------------------------------
-     * Camino fallback (sin red: config(['services.anthropic.api_key' => '']))
+     * Camino fallback (sin red: config(['services.deepseek.api_key' => '']))
      * ------------------------------------------------------------------ */
 
     /**
@@ -226,7 +226,7 @@ class RecomendacionIaTest extends TestCase
      */
     public function test_fallback_sin_existentes_en_base_recomienda_actualizar_todos()
     {
-        config(['services.anthropic.api_key' => '']);
+        config(['services.deepseek.api_key' => '']);
 
         Http::fake();
 
@@ -248,7 +248,7 @@ class RecomendacionIaTest extends TestCase
      */
     public function test_fallback_con_muchos_repetidos_recomienda_saltear()
     {
-        config(['services.anthropic.api_key' => '']);
+        config(['services.deepseek.api_key' => '']);
 
         Http::fake();
 
@@ -281,7 +281,7 @@ class RecomendacionIaTest extends TestCase
      */
     public function test_fallback_nunca_recomienda_crear_nuevo()
     {
-        config(['services.anthropic.api_key' => '']);
+        config(['services.deepseek.api_key' => '']);
 
         Http::fake();
 
@@ -314,7 +314,7 @@ class RecomendacionIaTest extends TestCase
      */
     public function test_fallback_intra_siempre_ultima_gana()
     {
-        config(['services.anthropic.api_key' => '']);
+        config(['services.deepseek.api_key' => '']);
 
         Http::fake();
 

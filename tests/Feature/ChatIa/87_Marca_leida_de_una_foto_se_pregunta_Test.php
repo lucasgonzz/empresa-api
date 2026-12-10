@@ -75,7 +75,7 @@ class Marca_leida_de_una_foto_se_pregunta_Test extends EmpresaTestCase
     {
         parent::setUp();
 
-        config(['services.anthropic.api_key' => 'clave-de-prueba-p87']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba-p87']);
 
         Http::fake();
 

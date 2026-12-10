@@ -52,7 +52,6 @@ class U248_Foto_prometida_sin_adjunto_Test extends TestCase
         parent::setUp();
 
         config([
-            'services.anthropic.api_key'       => 'clave-anthropic-de-prueba-u248',
             'services.deepseek.api_key'        => 'clave-deepseek-de-prueba-u248',
             'services.deepseek.model'          => 'deepseek-general-u248',
             'services.deepseek.model_agil'     => 'deepseek-flash-u248',

@@ -42,7 +42,7 @@ abstract class MostradorTestCase extends TestCase
         parent::setUp();
 
         // 🔴 Nunca la clave real del .env.testing: los tests jamás salen a la red.
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         config(['services.admin_api.require_api_key' => false]);
         config(['app.USER_ID' => null]);
 

@@ -30,9 +30,8 @@ class CatalogoPdfTest extends EmpresaTestCase
         config([
             'app.FOR_USER' => 'prueba',
             'app.USER_ID' => $dueno->id,
-            'services.anthropic.api_key' => 'clave-falsa',
-            'services.anthropic.base_url' => 'https://anthropic.test',
-            'services.deepseek.api_key' => null,
+            'services.deepseek.api_key' => 'clave-falsa',
+            'services.deepseek.base_url' => 'https://deepseek.test/anthropic',
         ]);
         PruebaHelper::olvidar_cache();
         PruebaHelper::activar_desde_payload($dueno, ['dias' => 7]);
@@ -66,7 +65,7 @@ class CatalogoPdfTest extends EmpresaTestCase
         for ($indice = 2; $indice <= 1050; $indice++) {
             $filas[] = [(string) (10000 + $indice), 'Producto de prueba ' . $indice];
         }
-        Http::fakeSequence('https://anthropic.test/v1/messages')
+        Http::fakeSequence('https://deepseek.test/anthropic/v1/messages')
             ->push($this->respuesta_pdf($filas))
             ->push([
                 'content' => [['type' => 'text', 'text' => json_encode([
@@ -82,13 +81,13 @@ class CatalogoPdfTest extends EmpresaTestCase
         $run = $this->subir_pdf_y_ejecutar_el_job();
 
         Http::assertSent(function (Request $request) {
-            $documento = $request['messages'][0]['content'][0] ?? [];
+            // DeepSeek no acepta el PDF base64 ni output_config: el PDF viaja como texto extraído.
+            $contenido = $request['messages'][0]['content'] ?? null;
 
-            return ($documento['type'] ?? null) === 'document'
-                && $documento['source']['media_type'] === 'application/pdf'
-                && strpos(base64_decode($documento['source']['data']), '%PDF-') === 0
-                && $request['output_config']['format']['type'] === 'json_schema'
-                && $request['model'] === 'claude-sonnet-5-5';
+            return is_string($contenido)
+                && strpos($contenido, '00031 Tuerca para estante') !== false
+                && !isset($request['output_config'])
+                && $request['model'] === 'deepseek-flash';
         });
         $this->getJson('/api/ai-excel-import/analysis/' . $run->uuid)
             ->assertOk()
@@ -131,7 +130,7 @@ class CatalogoPdfTest extends EmpresaTestCase
     {
         $respuesta = $this->respuesta_pdf([['00031', 'Tuerca para estante']]);
         $respuesta['stop_reason'] = 'max_tokens';
-        Http::fakeSequence('https://anthropic.test/v1/messages')->push($respuesta);
+        Http::fakeSequence('https://deepseek.test/anthropic/v1/messages')->push($respuesta);
 
         $run = $this->subir_pdf_y_ejecutar_el_job();
 
@@ -144,7 +143,7 @@ class CatalogoPdfTest extends EmpresaTestCase
 
     public function test_si_la_ia_omite_una_pagina_tampoco_deja_planilla_importable(): void
     {
-        Http::fakeSequence('https://anthropic.test/v1/messages')
+        Http::fakeSequence('https://deepseek.test/anthropic/v1/messages')
             ->push($this->respuesta_pdf([['00031', 'Tuerca para estante']], false));
 
         $run = $this->subir_pdf_y_ejecutar_el_job();

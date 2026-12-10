@@ -157,7 +157,7 @@ class Ajustes_del_motor_y_el_tramo_Test extends ImagenesInteligentesTestCase
                 return Http::response(['images' => $serper], 200);
             }
 
-            if (strpos($request->url(), 'api.anthropic.com') !== false) {
+            if (strpos($request->url(), 'api.deepseek.com') !== false) {
                 return $test->respuesta_de_ia($request, function ($color) use ($test, &$orden) {
                     $orden[] = $color;
 
@@ -420,7 +420,7 @@ class Ajustes_del_motor_y_el_tramo_Test extends ImagenesInteligentesTestCase
                 ]], 200);
             }
 
-            if (strpos($url, 'api.anthropic.com') !== false) {
+            if (strpos($url, 'api.deepseek.com') !== false) {
                 return $test->respuesta_de_ia($request, ['rojo' => $test->veredicto_publico('si', 'high')]);
             }
 

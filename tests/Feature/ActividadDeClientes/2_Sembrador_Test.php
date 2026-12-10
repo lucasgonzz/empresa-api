@@ -102,7 +102,7 @@ class Sembrador_Test extends TestCase
 
         // Ningún test de esta misión sale a la red: .env.testing tiene una clave REAL de Anthropic
         // y cada llamada se paga.
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
 
         $this->entorno_original = config('app.env');
         $this->comercio_original = config('app.USER_ID');

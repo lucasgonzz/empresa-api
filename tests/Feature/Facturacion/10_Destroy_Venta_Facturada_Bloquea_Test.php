@@ -6,6 +6,7 @@ use App\Console\Commands\SembrarDatosDePrueba;
 use App\Http\Controllers\Helpers\ArticleHelper;
 use App\Http\Controllers\Helpers\BudgetHelper;
 use App\Http\Controllers\Helpers\DeleteModelsHelper;
+use App\Http\Controllers\Helpers\sale\SaleCajaReversionHelper;
 use App\Http\Controllers\Helpers\asistente_ia\CatalogoDeEscrituraIaHelper as Catalogo;
 use App\Models\Address;
 use App\Models\AfipTicket;
@@ -430,7 +431,14 @@ class Destroy_Venta_Facturada_Bloquea_Test extends EmpresaTestCase
             'stock'            => DB::table('articles')->whereIn('id', $articulos)->orderBy('id')->pluck('stock', 'id')->all(),
             'stock_movements'  => DB::table('stock_movements')->where('sale_id', $venta->id)->count(),
             'cuenta_corriente' => $this->filas($cuenta_corriente),
-            'movimiento_caja'  => (int) DB::table('movimiento_cajas')->max('id'),
+            // Último movimiento de caja que NO esté atribuido a otra venta. El borrado masivo compensa
+            // la caja de las ventas que sí se borran (la normal cobrada), y ese compensatorio lleva el
+            // sale_id de ESA venta: no es un efecto del rechazo de la facturada, así que no se cuenta.
+            'movimiento_caja'  => (int) DB::table('movimiento_cajas')
+                                        ->where(function ($q) use ($venta) {
+                                            $q->whereNull('sale_id')->orWhere('sale_id', $venta->id);
+                                        })
+                                        ->max('id'),
         ];
     }
 
@@ -994,6 +1002,17 @@ class Destroy_Venta_Facturada_Bloquea_Test extends EmpresaTestCase
 
         $this->assertSoftDeleted('sales', ['id' => $normal->id]);
         $this->assertEquals(20.0, $this->stock($articulo_normal), 'La venta normal se tenía que borrar entera, stock incluido.');
+
+        // La caja de la venta que sí se borró queda compensada: neto 0 en cada caja y un único
+        // egreso compensatorio (la venta tenía un único ingreso).
+        foreach (SaleCajaReversionHelper::netos_por_caja($normal->id) as $caja_id => $neto) {
+            $this->assertEquals(0.0, (float) $neto, 'La venta normal borrada tiene que quedar con neto 0 en la caja '.$caja_id.'.');
+        }
+        $this->assertEquals(
+            1,
+            DB::table('movimiento_cajas')->where('sale_id', $normal->id)->where('egreso', '>', 0)->count(),
+            'La venta normal borrada tiene que tener exactamente un compensatorio de caja.'
+        );
     }
 
     /**
@@ -1015,7 +1034,7 @@ class Destroy_Venta_Facturada_Bloquea_Test extends EmpresaTestCase
         $antes = $this->foto($venta);
 
         // 🔴 Nunca la clave real del .env.testing: este test no sale a la red.
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
 
         $dueno = $this->usuario();
 

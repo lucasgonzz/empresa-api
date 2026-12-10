@@ -66,7 +66,7 @@ class Link_de_tienda_Test extends TestCase
         parent::setUp();
 
         // 🔴 Nunca las claves reales del .env.testing: cada test setea su fake si la necesita.
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         config(['services.openai.api_key' => null]);
         // WhatsappChatUpdated es ShouldBroadcastNow: sin esto los tests pegan en Pusher de verdad.
         config(['broadcasting.default' => 'null']);
@@ -112,7 +112,7 @@ class Link_de_tienda_Test extends TestCase
     {
         Http::fake([
             'api.openai.com/*'    => Http::response(['data' => [['embedding' => [1.0, 0.0, 0.0]]]], 200),
-            'api.anthropic.com/*' => function ($request) {
+            'api.deepseek.com/*' => function ($request) {
                 $this->payload_anthropic = $request->data();
 
                 return Http::response([
@@ -192,7 +192,7 @@ class Link_de_tienda_Test extends TestCase
      */
     public function con_tienda_cargada_el_catalogo_le_pasa_el_link_al_modelo()
     {
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         $this->fakes_de_red();
 
         $this->comercio->online = 'https://tienda.test';
@@ -226,7 +226,7 @@ class Link_de_tienda_Test extends TestCase
      */
     public function sin_tienda_cargada_no_aparece_ningun_link()
     {
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         $this->fakes_de_red();
 
         // El comercio no tiene tienda online: `users.online` vacío es el gate real.
@@ -248,7 +248,7 @@ class Link_de_tienda_Test extends TestCase
      */
     public function un_articulo_sin_slug_no_trae_link()
     {
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         $this->fakes_de_red();
 
         $this->comercio->online = 'https://tienda.test';
@@ -272,7 +272,7 @@ class Link_de_tienda_Test extends TestCase
      */
     public function el_prompt_de_sistema_conserva_las_cinco_reglas_viejas_y_suma_la_del_link()
     {
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         $this->fakes_de_red();
 
         (new WhatsappBotAiService())->generate_response($this->chat, $this->config);

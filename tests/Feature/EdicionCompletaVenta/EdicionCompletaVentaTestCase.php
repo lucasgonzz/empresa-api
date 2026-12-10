@@ -283,6 +283,16 @@ abstract class EdicionCompletaVentaTestCase extends CuentaCorriente_Base
                         ->orderBy('id')
                         ->value('id');
 
+        // Si la base no trae un segundo dueño (depende de qué tests corrieron antes y de la partición), se crea uno
+        // dentro de la transacción del test: se deshace sola y la aserción de abajo sigue protegiendo el fixture.
+        if ($otro_duenio === null) {
+            $otro_duenio = \App\Models\User::create([
+                'name'         => 'Comercio ajeno de la guarda',
+                'company_name' => 'Comercio ajeno',
+                'password'     => \Illuminate\Support\Facades\Hash::make('secret'),
+            ])->id;
+        }
+
         $this->assertNotNull($otro_duenio, 'La base de testing no tiene un segundo dueño para armar el cliente ajeno.');
 
         $cliente = Client::create([

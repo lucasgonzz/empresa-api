@@ -42,7 +42,7 @@ class U191_Presupuesto_con_lo_que_encuentres_Test extends EmpresaTestCase
     {
         parent::setUp();
 
-        config(['services.anthropic.api_key' => 'clave-de-prueba-u191']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba-u191']);
 
         $this->dueno = User::where('email', TestingFerreteriaSeeder::USER_EMAIL)->first();
         $this->confianza_original = $this->dueno->agente_confianza;

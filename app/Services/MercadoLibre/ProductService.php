@@ -51,6 +51,9 @@ class ProductService extends MercadoLibreService
     const ADVERTENCIAS_QUE_NO_FRENAN = [
         'shipping.me2_adoption_mandatory',
         'shipping.lost_me1_by_user',
+        // Informativa: ML agrega solo el envío gratis obligatorio y la publicación sale igual.
+        // Sólo cuenta como advertencia con type=warning (con type=error `solo_advertencias` frena).
+        'item.shipping.mandatory_free_shipping',
     ];
 
     /**
@@ -762,6 +765,8 @@ class ProductService extends MercadoLibreService
      * Avisos en castellano a partir de las advertencias de ML. Las de Mercado Envíos se explican
      * con lo que el comercio tiene que hacer; `shipping.lost_me1_by_user` vino junto con la de ME2
      * en la prueba real y dice lo mismo, así que con ella no se repite (sola, tiene su propio aviso).
+     * Lo mismo pasa con `item.shipping.mandatory_free_shipping` (envío gratis obligatorio): ese aviso
+     * explica por qué ML tocó el envío y el de ME1 sólo confundiría.
      *
      * @param array<int, array<string, mixed>> $causas
      * @return array<int, string>
@@ -770,10 +775,11 @@ class ProductService extends MercadoLibreService
     {
         $avisos = [];
 
-        // Si viene la de ME2, la de ME1 dice lo mismo y no se repite; sola, se avisa con su texto.
+        // Si viene la de ME2 o la del envío gratis obligatorio, la de ME1 no aporta y no se repite;
+        // sola, se avisa con su texto.
         $viene_la_de_me2 = false;
         foreach ($causas as $causa) {
-            if (isset($causa['code']) && $causa['code'] === 'shipping.me2_adoption_mandatory') {
+            if (isset($causa['code']) && in_array($causa['code'], ['shipping.me2_adoption_mandatory', 'item.shipping.mandatory_free_shipping'], true)) {
                 $viene_la_de_me2 = true;
             }
         }
@@ -792,6 +798,12 @@ class ProductService extends MercadoLibreService
             if ($codigo === 'shipping.me2_adoption_mandatory') {
                 $avisos[] = 'La publicación se creó sin Mercado Envíos porque tu cuenta de Mercado Libre no lo tiene activado. '.
                     'Activalo desde tu cuenta de Mercado Libre para ofrecer envío.';
+                continue;
+            }
+
+            // Envío gratis obligatorio: ML lo agregó solo y el costo del envío lo paga el vendedor.
+            if ($codigo === 'item.shipping.mandatory_free_shipping') {
+                $avisos[] = ErrorHandler::translate_meli_message('Mandatory free shipping added');
                 continue;
             }
 

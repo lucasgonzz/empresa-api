@@ -117,7 +117,7 @@ class Resumenes_envios_y_cierres_Test extends AgentesIaTestCase
      */
     public function el_resumen_de_stock_no_llama_a_la_ia_sin_la_extension_y_si_con_ella()
     {
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
 
         $sugerencia = StockSuggestion::create([
             'modo'              => 'minimo',
@@ -152,7 +152,7 @@ class Resumenes_envios_y_cierres_Test extends AgentesIaTestCase
      */
     public function el_resumen_de_ofertas_no_llama_a_la_ia_sin_la_extension_y_si_con_ella()
     {
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
 
         $sugerencia = OfferSuggestion::create([
             'user_id' => $this->comercio()->id, 'status' => 'terminado', 'origen_generacion' => 'manual',

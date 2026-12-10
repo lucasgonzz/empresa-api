@@ -93,7 +93,7 @@ class EmbeddingsCorteCredencialTest extends TestCase
         // recién cuando miden.
         config(['services.openai.embeddings_generacion_pausada' => true]);
         config(['services.openai.api_key' => 'clave-de-prueba-que-no-debe-aparecer-en-logs']);
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         config(['broadcasting.default' => 'null']);
 
         // El corte vive en el cache por defecto: `array` para que ningún test herede el de otro.

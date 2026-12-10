@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Helpers\import\article\motor;
 
 use App\Http\Controllers\Helpers\ArticleHelper;
+use App\Http\Controllers\Helpers\InventoryLinkageAvailabilityHelper;
 use App\Http\Controllers\Helpers\UserHelper;
 use App\Http\Controllers\Stock\SetStockPorDeposito;
 use App\Http\Controllers\Stock\StockMovementController;
@@ -269,8 +270,45 @@ class StockEnLote
                 'amount'     => is_null($address['amount']) ? null : (float) $address['amount'],
                 'stock_min'  => array_key_exists('stock_min', $address) ? $address['stock_min'] : null,
                 'stock_max'  => array_key_exists('stock_max', $address) ? $address['stock_max'] : null,
+                'limpiar_min' => !empty($address['limpiar_min']),
             ];
         }
+    }
+
+    /**
+     * Qué columnas del pivot (`stock_min`, `stock_max`) escribe un pedido por depósito.
+     *
+     * - Mínimo con valor, o máximo con valor: se escriben los dos como vienen (como siempre).
+     * - Mínimo en null SIN `limpiar_min`: se conserva el que ya está (una celda vacía con la opción
+     *   de blanco apagada no puede borrarlo aunque el máximo traiga valor).
+     * - Mínimo en null CON `limpiar_min` (opción de blanco encendida): se escribe NULL, y el máximo
+     *   sólo se toca si el pedido trae uno.
+     *
+     * @param  array $pedido  Pedido de tipo 'deposito'.
+     * @return array          [bool escribir_min, bool escribir_max]
+     */
+    protected function columnas_de_pivot_a_escribir(array $pedido)
+    {
+        $limpiar_min = !empty($pedido['limpiar_min']);
+
+        return [
+            !is_null($pedido['stock_min']) || $limpiar_min,
+            !is_null($pedido['stock_max']) || !is_null($pedido['stock_min']),
+        ];
+    }
+
+    /**
+     * Indica si, de las columnas del pivot que el pedido escribe, alguna lleva un valor (no NULL). Si no, crear la
+     * fila del par (artículo, depósito) sólo dejaría un pivote vacío.
+     *
+     * @param  array $pedido        Pedido de tipo 'deposito'.
+     * @param  bool  $escribir_min  Resultado de `columnas_de_pivot_a_escribir()`.
+     * @param  bool  $escribir_max
+     * @return bool
+     */
+    protected function escribe_algun_valor_en_el_pivot(array $pedido, $escribir_min, $escribir_max)
+    {
+        return ($escribir_min && !is_null($pedido['stock_min'])) || ($escribir_max && !is_null($pedido['stock_max']));
     }
 
     /**
@@ -551,28 +589,44 @@ class StockEnLote
             }
 
             // Regla 11: stock_min / stock_max sobre el pivot, aparte del movimiento.
-            if (!is_null($pedido['stock_min']) || !is_null($pedido['stock_max'])) {
+            list($escribir_min, $escribir_max) = $this->columnas_de_pivot_a_escribir($pedido);
+
+            if ($escribir_min || $escribir_max) {
 
                 if (isset($st['depositos'][$address_id])) {
 
                     if (isset($pivots_nuevos[$article_id][$address_id])) {
                         // La fila nace en este lote: entra con min/max puestos (hoy: attach + updateExistingPivot).
-                        $pivots_nuevos[$article_id][$address_id]['stock_min'] = $pedido['stock_min'];
-                        $pivots_nuevos[$article_id][$address_id]['stock_max'] = $pedido['stock_max'];
+                        if ($escribir_min) {
+                            $pivots_nuevos[$article_id][$address_id]['stock_min'] = $pedido['stock_min'];
+                        }
+                        if ($escribir_max) {
+                            $pivots_nuevos[$article_id][$address_id]['stock_max'] = $pedido['stock_max'];
+                        }
                     } else {
-                        $pivots_min_max[$article_id][$address_id] = [
-                            'stock_min' => $pedido['stock_min'],
-                            'stock_max' => $pedido['stock_max'],
-                        ];
+                        // Si ya hay un pedido del mismo par en el lote, se suman las columnas (no se pisa lo anterior).
+                        $previo = isset($pivots_min_max[$article_id][$address_id]) ? $pivots_min_max[$article_id][$address_id] : [];
+                        if ($escribir_min) {
+                            $previo['stock_min'] = $pedido['stock_min'];
+                        }
+                        if ($escribir_max) {
+                            $previo['stock_max'] = $pedido['stock_max'];
+                        }
+                        $pivots_min_max[$article_id][$address_id] = $previo;
                     }
+
+                } else if (!$this->escribe_algun_valor_en_el_pivot($pedido, $escribir_min, $escribir_max)) {
+
+                    // Vaciar un mínimo (blanco) en un depósito que el artículo no tiene: no hay nada que vaciar y
+                    // no tiene que nacer una fila vacía (amount, mínimo y máximo en NULL).
 
                 } else {
 
                     // attach() sólo con min/max: la fila nace con amount null.
                     $pivots_nuevos[$article_id][$address_id] = [
                         'amount'     => null,
-                        'stock_min'  => $pedido['stock_min'],
-                        'stock_max'  => $pedido['stock_max'],
+                        'stock_min'  => $escribir_min ? $pedido['stock_min'] : null,
+                        'stock_max'  => $escribir_max ? $pedido['stock_max'] : null,
                         'updated_at' => null,
                     ];
                     $st['depositos'][$address_id] = ['filas' => 1, 'suma' => 0.0];
@@ -669,12 +723,16 @@ class StockEnLote
         if ($omitir_avisos_de_reposicion) {
             // El conteo de soporte no consume avisos de reposición y verifica el stock antes
             // de confirmar la transacción externa. Recién después sincroniza el stock aplicado.
-            DB::afterCommit(function () use ($a_sincronizar) {
+            DB::afterCommit(function () use ($a_sincronizar, $user_id, $ultimo_movimiento_de) {
                 $this->sincronizar_plataformas($a_sincronizar);
+                // Disponibilidad de las copias vinculadas (ticket #222): una pasada por lote, sin romper el import.
+                app(InventoryLinkageAvailabilityHelper::class)->propagate_for_origins_safely($user_id, array_keys($ultimo_movimiento_de));
             });
         } else {
             $this->disparar_avisos($avisos);
             $this->sincronizar_plataformas($a_sincronizar);
+            // Disponibilidad de las copias vinculadas (ticket #222): una pasada por lote, sin romper el import.
+            app(InventoryLinkageAvailabilityHelper::class)->propagate_for_origins_safely($user_id, array_keys($ultimo_movimiento_de));
         }
 
         Log::info('StockEnLote: '.$resumen['movimientos'].' movimientos de stock escritos en bloque para '.$resumen['articulos'].' artículos'
@@ -1144,7 +1202,10 @@ class StockEnLote
      * Regla 11: `updateExistingPivot(stock_min, stock_max)` para todos los pares existentes en UNA
      * sentencia, sin timestamps (como hoy).
      *
-     * @param  array $pivots_min_max article_id => address_id => [stock_min, stock_max]
+     * Sólo se escriben las columnas presentes en cada par (la clave `stock_min`/`stock_max` puede
+     * ser null a propósito para vaciar); una columna ausente conserva su valor actual.
+     *
+     * @param  array $pivots_min_max article_id => address_id => [stock_min?, stock_max?]
      * @return void
      */
     protected function escribir_pivots_min_max(array $pivots_min_max)
@@ -1153,7 +1214,7 @@ class StockEnLote
 
         foreach ($pivots_min_max as $article_id => $por_address) {
             foreach ($por_address as $address_id => $datos) {
-                $pares[] = [(int) $article_id, (int) $address_id, $datos['stock_min'], $datos['stock_max']];
+                $pares[] = [(int) $article_id, (int) $address_id, $datos];
             }
         }
 
@@ -1163,30 +1224,34 @@ class StockEnLote
 
         foreach (array_chunk($pares, self::TANDA) as $tanda) {
 
-            $case_min = 'CASE';
-            $case_max = 'CASE';
-            $where    = [];
-            $bindings = [];
+            $case_min     = 'CASE';
+            $case_max     = 'CASE';
+            $bindings_min = [];
+            $bindings_max = [];
+            $where        = [];
 
             foreach ($tanda as $par) {
-                $condicion  = ' WHEN `article_id` = '.$par[0].' AND `address_id` = '.$par[1].' THEN ?';
-                $case_min  .= $condicion;
-                $where[]    = '('.$par[0].', '.$par[1].')';
-                $bindings[] = $par[2];
+                $where[] = '('.$par[0].', '.$par[1].')';
+
+                // array_key_exists: un null explícito vacía la columna; la clave ausente la conserva.
+                if (array_key_exists('stock_min', $par[2])) {
+                    $case_min      .= ' WHEN `article_id` = '.$par[0].' AND `address_id` = '.$par[1].' THEN ?';
+                    $bindings_min[] = $par[2]['stock_min'];
+                }
+                if (array_key_exists('stock_max', $par[2])) {
+                    $case_max      .= ' WHEN `article_id` = '.$par[0].' AND `address_id` = '.$par[1].' THEN ?';
+                    $bindings_max[] = $par[2]['stock_max'];
+                }
             }
 
-            foreach ($tanda as $par) {
-                $case_max  .= ' WHEN `article_id` = '.$par[0].' AND `address_id` = '.$par[1].' THEN ?';
-                $bindings[] = $par[3];
-            }
-
-            $case_min .= ' ELSE `stock_min` END';
-            $case_max .= ' ELSE `stock_max` END';
+            // Sin ningún WHEN la columna queda como está (un CASE sin ramas no es SQL válido).
+            $set_min = count($bindings_min) > 0 ? $case_min.' ELSE `stock_min` END' : '`stock_min`';
+            $set_max = count($bindings_max) > 0 ? $case_max.' ELSE `stock_max` END' : '`stock_max`';
 
             DB::statement(
-                'UPDATE `address_article` SET `stock_min` = '.$case_min.', `stock_max` = '.$case_max.' '
+                'UPDATE `address_article` SET `stock_min` = '.$set_min.', `stock_max` = '.$set_max.' '
                 .'WHERE (`article_id`, `address_id`) IN ('.implode(', ', $where).')',
-                $bindings
+                array_merge($bindings_min, $bindings_max)
             );
         }
     }
@@ -1359,18 +1424,23 @@ class StockEnLote
             $this->stock_movement_ct->crear($data, true, $this->user, $this->auth_user_id);
         }
 
-        if (!is_null($pedido['stock_min']) || !is_null($pedido['stock_max'])) {
+        list($escribir_min, $escribir_max) = $this->columnas_de_pivot_a_escribir($pedido);
+
+        if ($escribir_min || $escribir_max) {
+
+            // Sólo las columnas que corresponden: la otra conserva su valor.
+            $columnas = [];
+            if ($escribir_min) {
+                $columnas['stock_min'] = $pedido['stock_min'];
+            }
+            if ($escribir_max) {
+                $columnas['stock_max'] = $pedido['stock_max'];
+            }
 
             if ($article->addresses()->where('address_id', $pedido['address_id'])->exists()) {
-                $article->addresses()->updateExistingPivot($pedido['address_id'], [
-                    'stock_min' => $pedido['stock_min'],
-                    'stock_max' => $pedido['stock_max'],
-                ]);
-            } else {
-                $article->addresses()->attach($pedido['address_id'], [
-                    'stock_min' => $pedido['stock_min'],
-                    'stock_max' => $pedido['stock_max'],
-                ]);
+                $article->addresses()->updateExistingPivot($pedido['address_id'], $columnas);
+            } else if ($this->escribe_algun_valor_en_el_pivot($pedido, $escribir_min, $escribir_max)) {
+                $article->addresses()->attach($pedido['address_id'], $columnas);
             }
         }
     }

@@ -60,7 +60,7 @@ class U257_Masiva_quita_el_precio_manual_Test extends TestCase
     {
         parent::setUp();
 
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
 
         $this->comercio = User::create([
             'name'             => 'Comercio masiva U257',

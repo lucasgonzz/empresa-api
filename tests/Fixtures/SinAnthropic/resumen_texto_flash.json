@@ -1,0 +1,17 @@
+{
+  "id": "msg_fixture_u2",
+  "type": "message",
+  "role": "assistant",
+  "model": "deepseek-flash",
+  "content": [
+    {
+      "type": "text",
+      "text": "Conviene mover primero los 40 tornillos de la sucursal Centro a la sucursal Norte, porque ahí alcanzan para apenas 3 días. Después seguí con las 25 mechas, que tienen 6 días de cobertura. En total son 65 unidades repartidas en 2 traslados, con las cantidades exactas de la tabla."
+    }
+  ],
+  "stop_reason": "end_turn",
+  "usage": {
+    "input_tokens": 800,
+    "output_tokens": 120
+  }
+}

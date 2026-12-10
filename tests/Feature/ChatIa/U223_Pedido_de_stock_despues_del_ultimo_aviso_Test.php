@@ -48,7 +48,6 @@ class U223_Pedido_de_stock_despues_del_ultimo_aviso_Test extends TestCase
         parent::setUp();
 
         config([
-            'services.anthropic.api_key'       => 'clave-anthropic-de-prueba-u223',
             'services.deepseek.api_key'        => 'clave-deepseek-de-prueba-u223',
             'services.deepseek.model'          => 'deepseek-general-u223',
             'services.deepseek.model_agil'     => 'deepseek-flash-u223',

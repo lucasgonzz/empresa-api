@@ -20,7 +20,7 @@ class Serper_sin_lista_organic_Test extends DescripcionesIaTestCase
         parent::setUp();
 
         config([
-            'services.anthropic.api_key' => 'clave-anthropic-de-prueba',
+            'services.deepseek.api_key' => 'clave-deepseek-de-prueba',
             'services.serper.api_key'    => '',
         ]);
 

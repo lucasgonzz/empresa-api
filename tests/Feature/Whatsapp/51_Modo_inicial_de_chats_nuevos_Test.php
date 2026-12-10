@@ -94,7 +94,7 @@ class Modo_inicial_de_chats_nuevos_Test extends TestCase
         parent::setUp();
 
         // 🔴 Nunca las claves reales del .env.testing: cada test setea su fake si la necesita.
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         config(['services.openai.api_key' => null]);
         // WhatsappChatUpdated es ShouldBroadcastNow: sin esto los tests pegan en Pusher de verdad.
         config(['broadcasting.default' => 'null']);
@@ -757,10 +757,10 @@ class Modo_inicial_de_chats_nuevos_Test extends TestCase
      */
     public function chat_de_prueba_y_demo_ignoran_el_modo_inicial()
     {
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         Http::fake([
             'api.openai.com/*'    => Http::response(['data' => [['embedding' => [1.0, 0.0, 0.0]]]], 200),
-            'api.anthropic.com/*' => Http::response([
+            'api.deepseek.com/*' => Http::response([
                 'model'   => 'claude-de-prueba',
                 'content' => [['type' => 'text', 'text' => 'Respuesta del agente de prueba.']],
                 'usage'   => ['input_tokens' => 100, 'output_tokens' => 20],

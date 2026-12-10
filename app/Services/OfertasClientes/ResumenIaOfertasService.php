@@ -6,7 +6,10 @@ use App\Http\Controllers\Helpers\AiTokenUsageHelper;
 use App\Http\Controllers\Helpers\OfertaComunicacionHelper;
 use App\Models\OfferSuggestionLine;
 use App\Services\Traits\TonoDeRedaccionIa;
-use Illuminate\Support\Facades\Http;
+use App\Http\Controllers\Helpers\asistente_ia\ModelosIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\ProveedorIaHelper;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Lo que la IA recibe y lo que la IA decide en el motor de ofertas (§A.7). Molde exacto de
@@ -35,7 +38,7 @@ class ResumenIaOfertasService
     /** Techo de tokens: más alto que el de compras (700) porque la respuesta trae una decisión por línea. */
     const MAX_TOKENS = 2500;
 
-    /** Timeout de la llamada HTTP a Anthropic, en segundos. */
+    /** Timeout de la llamada HTTP a DeepSeek, en segundos. */
     const TIMEOUT_SEGUNDOS = 60;
     /** Cantidad de líneas priorizadas que viajan en el prompt y sobre las que la IA decide. */
     const TOP_LINEAS_PROMPT = 15;
@@ -43,13 +46,13 @@ class ResumenIaOfertasService
     const DIAS_VIGENCIA_MINIMOS = OfertaSugeridaService::DIAS_VIGENCIA_MINIMOS;
 
     /**
-     * true si hay clave de Anthropic configurada. No tener IA contratada no es un error: sin clave el
+     * true si hay clave de DeepSeek configurada. No tener IA contratada no es un error: sin clave el
      * resumen no se pide y la corrida cierra con los porcentajes deterministas.
      * @return bool
      */
     public function hay_credenciales(): bool
     {
-        return (string) config('services.anthropic.api_key') !== '';
+        return ProveedorIaHelper::hay_credenciales(ProveedorIaHelper::DEEPSEEK);
     }
 
     /**
@@ -149,6 +152,14 @@ class ResumenIaOfertasService
 
         $decodificado = json_decode($limpio, true);
 
+        // DeepSeek Flash a veces escribe prosa antes o después del JSON aunque el prompt pida «solo JSON»:
+        // si el texto entero no decodifica, se busca el objeto con la forma esperada adentro del texto.
+        if (!is_array($decodificado) || !isset($decodificado['resumen']) || !is_string($decodificado['resumen'])) {
+            $decodificado = ModelosIaHelper::extraer_json($limpio, function ($candidato) {
+                return isset($candidato['resumen']) && is_string($candidato['resumen']);
+            });
+        }
+
         if (!is_array($decodificado) || !isset($decodificado['resumen']) || !is_string($decodificado['resumen'])) {
             return null;
         }
@@ -162,46 +173,58 @@ class ResumenIaOfertasService
     }
 
     /**
-     * Pide la respuesta a la API de Anthropic. Modelo desde config, nunca hardcodeado. Con $user_id
-     * registra el consumo de tokens con proceso 'sugerencia_oferta' (registrar() nunca lanza).
+     * Pide la respuesta a DeepSeek (Flash, razonamiento apagado). Modelo desde config
+     * (`services.deepseek.model_resumenes`), nunca hardcodeado. Con $user_id registra el consumo de tokens con
+     * proceso 'sugerencia_oferta' y proveedor 'deepseek' (registrar() nunca lanza).
      *
      * @param  string   $prompt
      * @param  int|null $user_id       Dueño de la cuenta, para el registro de tokens
      * @param  int|null $suggestion_id Corrida de origen (referencia_id del registro)
      * @return string Texto crudo de la respuesta
-     * @throws \RuntimeException Si la llamada falla o la API devuelve error
+     * @throws \RuntimeException Si no hay clave de DeepSeek, si la llamada falla o la API devuelve error
      */
     public function pedir_resumen(string $prompt, $user_id = null, $suggestion_id = null): string
     {
-        $api_key = (string) config('services.anthropic.api_key');
+        $proveedor = ProveedorIaHelper::DEEPSEEK;
 
-        if ($api_key === '') {
-            throw new \RuntimeException('La clave ANTHROPIC_API_KEY no está configurada en el entorno.');
+        // Sin clave de DeepSeek no hay otro proveedor al que caer: el flujo usa su camino «sin configurar».
+        if (!ProveedorIaHelper::hay_credenciales($proveedor)) {
+            throw new \RuntimeException('La clave DEEPSEEK_API_KEY no está configurada en el entorno.');
         }
 
-        $response = $this->build_anthropic_http_client($api_key)->post('https://api.anthropic.com/v1/messages', [
-            'model'      => (string) config('services.anthropic.model'),
+        // Modelo de los resúmenes (config `services.deepseek.model_resumenes`, Flash por defecto) y razonamiento
+        // apagado: es redacción corta sobre datos ya calculados, no análisis.
+        $modelo = (string) config('services.deepseek.model_resumenes');
+
+        if ($modelo === '') {
+            $modelo = (string) config('services.deepseek.model');
+        }
+
+        $payload = ProveedorIaHelper::agregar_thinking([
+            'model'      => $modelo,
             'max_tokens' => self::MAX_TOKENS,
             'messages'   => [['role' => 'user', 'content' => $prompt]],
-        ]);
+        ], ProveedorIaHelper::thinking_de_deepseek(false));
+
+        try {
+            // pedir_mensaje() reintenta UNA vez con la otra variante de DeepSeek (Flash <-> Pro) si la primera
+            // cae por saturación o timeout; nunca con otro proveedor.
+            [$response, $modelo_enviado] = ProveedorIaHelper::pedir_mensaje($proveedor, self::TIMEOUT_SEGUNDOS, $payload);
+        } catch (ConnectionException $e) {
+            // Un timeout o un corte de red es «probá en unos segundos», igual que un proveedor saturado.
+            Log::warning('[ResumenIa] Sin conexión con DeepSeek.', ['error' => $e->getMessage()]);
+
+            throw new \RuntimeException('El servicio de IA no está disponible en este momento. Esperá unos segundos y volvé a intentarlo.');
+        }
 
         if (!$response->successful()) {
-            /*
-             * Mismo manejo de errores transitorios que ResumenIaComprasService::pedir_resumen():
-             * overloaded_error / api_error / HTTP 529 reciben un mensaje amigable, porque son
-             * "volvé a intentar en un rato" y no "algo está roto".
-             */
-            $error_body = $response->json();
-            $error_type = isset($error_body['error']['type']) ? $error_body['error']['type'] : null;
-
-            if (in_array($error_type, ['overloaded_error', 'api_error']) || $response->status() === 529) {
-                throw new \RuntimeException(
-                    'El servicio de IA no está disponible en este momento. Esperá unos segundos y volvé a intentarlo.'
-                );
+            // Saturación (429, 5xx, 529, overloaded_error / api_error): mensaje amigable. Lo demás, el HTTP.
+            if (ProveedorIaHelper::es_error_transitorio($response)) {
+                throw new \RuntimeException('El servicio de IA no está disponible en este momento. Esperá unos segundos y volvé a intentarlo.');
             }
 
             throw new \RuntimeException(
-                'Error al comunicarse con Claude API (HTTP ' . $response->status() . '): ' . $response->body()
+                'Error al comunicarse con ' . ProveedorIaHelper::nombre_de($proveedor) . ' (HTTP ' . $response->status() . '): ' . $response->body()
             );
         }
 
@@ -212,16 +235,17 @@ class ResumenIaOfertasService
             AiTokenUsageHelper::registrar([
                 'user_id'       => $user_id,
                 'proceso'       => 'sugerencia_oferta',
-                'modelo'        => (string) config('services.anthropic.model'),
+                'proveedor'     => ProveedorIaHelper::DEEPSEEK,
+                'modelo'        => $modelo_enviado,
                 'body'          => is_array($response_data) ? $response_data : [],
                 'referencia_id' => $suggestion_id,
             ]);
         }
 
-        $text = isset($response_data['content'][0]['text']) ? $response_data['content'][0]['text'] : null;
+        $text = ModelosIaHelper::texto_de_respuesta($response_data);
 
-        if (is_null($text)) {
-            throw new \RuntimeException('Claude devolvió una respuesta sin contenido de texto.');
+        if (is_null($text) || trim($text) === '') {
+            throw new \RuntimeException('DeepSeek devolvió una respuesta sin contenido de texto.');
         }
 
         return trim($text);
@@ -308,31 +332,6 @@ class ResumenIaOfertasService
             . ', rango permitido de ' . $this->formatear_cantidad($linea->porcentaje_piso) . '% a ' . $this->formatear_cantidad($linea->porcentaje_techo) . '%'
             . ' | vendibilidad ' . $this->formatear_cantidad($linea->vendibilidad) . ' de 1'
             . ' | ' . $credito . ' | descuento por ' . $linea->tipo_descuento;
-    }
-
-    /**
-     * Cliente HTTP hacia Anthropic con headers y TLS (verify_ssl / ca_bundle), igual que compras.
-     * @param  string $api_key
-     * @return \Illuminate\Http\Client\PendingRequest
-     */
-    protected function build_anthropic_http_client(string $api_key)
-    {
-        $http = Http::withHeaders([
-            'x-api-key'         => $api_key,
-            'anthropic-version' => '2023-06-01',
-            'content-type'      => 'application/json',
-        ])->timeout(self::TIMEOUT_SEGUNDOS);
-
-        $verify_ssl = (bool) config('services.anthropic.verify_ssl', true);
-        $ca_bundle  = config('services.anthropic.ca_bundle');
-
-        if (!$verify_ssl) {
-            $http = $http->withoutVerifying();
-        } elseif (is_string($ca_bundle) && $ca_bundle !== '' && is_file($ca_bundle)) {
-            $http = $http->withOptions(['verify' => $ca_bundle]);
-        }
-
-        return $http;
     }
 
     /**

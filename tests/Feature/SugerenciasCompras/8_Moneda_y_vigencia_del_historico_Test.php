@@ -75,7 +75,7 @@ class Moneda_y_vigencia_del_historico_Test extends TestCase
         // Si no, el pipeline sale a la API real de Anthropic. Ningún test de
         // este archivo usa IA, pero es la regla obligatoria de setUp de toda
         // la misión (§11 del plan), la misma en los otros 7 archivos.
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
 
         $this->comercio = User::create([
             'name'     => 'Comercio moneda y vigencia P8',

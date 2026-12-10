@@ -58,7 +58,6 @@ class U249_Historial_de_articulo_masivas_y_compras_Test extends ComprasTestCase
         parent::setUp();
 
         config([
-            'services.anthropic.api_key' => null,
             'services.deepseek.api_key'  => 'clave-deepseek-de-prueba-u249',
             'broadcasting.default'       => 'null',
         ]);

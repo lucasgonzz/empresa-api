@@ -918,7 +918,7 @@ class AsistenteIaService
             $transcriptos = TranscripcionDeFotosIaHelper::reemplazar_fotos($messages, $this->fotos_del_payload, $conversation);
 
             if (is_null($transcriptos) || $this->lleva_imagenes($transcriptos)) {
-                throw AsistenteIaException::falla_tecnica('No se pudieron leer todas las imágenes del turno con Haiku.');
+                throw AsistenteIaException::falla_tecnica('No se pudieron leer todas las imágenes del turno.');
             }
 
             $messages = $transcriptos;

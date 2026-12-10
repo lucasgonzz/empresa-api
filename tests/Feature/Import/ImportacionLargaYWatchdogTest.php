@@ -78,7 +78,7 @@ class ImportacionLargaYWatchdogTest extends EmpresaTestCase
         ArticleIndexCache::reset_runtime_de_tests();
 
         /* Ningún test de esta suite sale a la red. */
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         config(['services.openai.api_key' => null]);
         config(['broadcasting.default' => 'null']);
         Http::fake(['*' => Http::response([], 200)]);

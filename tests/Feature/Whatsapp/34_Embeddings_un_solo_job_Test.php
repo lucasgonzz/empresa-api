@@ -79,7 +79,7 @@ class Embeddings_un_solo_job_Test extends TestCase
         config(['services.openai.embeddings_generacion_pausada' => false]);
 
         // 🔴 Nunca las claves reales del .env.testing: ningún test de esta suite sale a la red.
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         // De prueba y no null: el comando no despacha nada sin clave (guarda de GenerateArticleEmbeddings).
         // Sigue sin salir a la red: los jobs los captura Queue::fake() y, donde el job corre de verdad,
         // fingir_openai() intercepta el HTTP.

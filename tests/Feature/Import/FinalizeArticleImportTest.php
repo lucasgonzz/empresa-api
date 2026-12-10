@@ -56,7 +56,7 @@ class FinalizeArticleImportTest extends TestCase
         parent::setUp();
 
         // 🔴 Nunca las claves reales del .env.testing: ningún test de esta suite sale a la red.
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         config(['services.openai.api_key' => null]);
         config(['broadcasting.default' => 'null']);
 

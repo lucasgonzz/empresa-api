@@ -61,7 +61,6 @@ class U244_Presupuesto_conserva_renglones_resueltos_Test extends EmpresaTestCase
         parent::setUp();
 
         config([
-            'services.anthropic.api_key'       => 'clave-anthropic-de-prueba-u244',
             'services.deepseek.api_key'        => 'clave-deepseek-de-prueba-u244',
             'services.deepseek.model'          => 'deepseek-general-u244',
             'services.deepseek.model_agil'     => 'deepseek-flash-u244',

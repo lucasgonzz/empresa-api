@@ -73,7 +73,7 @@ class Regla_de_venta_la_agrega_el_sistema_Test extends TestCase
     {
         parent::setUp();
 
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         config(['services.openai.api_key' => null]);
         config(['broadcasting.default' => 'null']);
 
@@ -102,7 +102,7 @@ class Regla_de_venta_la_agrega_el_sistema_Test extends TestCase
 
         Http::fake([
             'api.openai.com/*'    => Http::response(['data' => [['embedding' => [1.0, 0.0, 0.0]]]], 200),
-            'api.anthropic.com/*' => function ($request) {
+            'api.deepseek.com/*' => function ($request) {
                 return Http::response([
                     'model'   => 'claude-de-prueba',
                     'content' => [['type' => 'text', 'text' => $this->texto_de_la_ia]],

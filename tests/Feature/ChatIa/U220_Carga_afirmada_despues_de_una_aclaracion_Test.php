@@ -63,7 +63,6 @@ class U220_Carga_afirmada_despues_de_una_aclaracion_Test extends EmpresaTestCase
         parent::setUp();
 
         config([
-            'services.anthropic.api_key'       => 'clave-anthropic-de-prueba-u220',
             'services.deepseek.api_key'        => 'clave-deepseek-de-prueba-u220',
             'services.deepseek.model'          => 'deepseek-general-u220',
             'services.deepseek.model_agil'     => 'deepseek-flash-u220',

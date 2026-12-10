@@ -75,7 +75,7 @@ class Objetivo_del_agente_Test extends TestCase
     {
         parent::setUp();
 
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         config(['services.openai.api_key' => null]);
         // Sin DeepSeek: el bot cae a Anthropic, que es lo que stubea este archivo.
         config(['services.deepseek.api_key' => null]);
@@ -134,7 +134,7 @@ class Objetivo_del_agente_Test extends TestCase
     {
         Http::fake([
             'api.openai.com/*'    => Http::response(['data' => [['embedding' => [1.0, 0.0, 0.0]]]], 200),
-            'api.anthropic.com/*' => function ($request) {
+            'api.deepseek.com/*' => function ($request) {
                 $this->payload_anthropic = $request->data();
 
                 return Http::response([
@@ -156,7 +156,7 @@ class Objetivo_del_agente_Test extends TestCase
     protected function system_generado()
     {
         $this->payload_anthropic = null;
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         $this->fakes_de_red();
 
         (new WhatsappBotAiService())->generate_response($this->chat, $this->config->fresh());
@@ -568,7 +568,7 @@ class Objetivo_del_agente_Test extends TestCase
         $this->dar_extension();
         $this->poner_tienda(self::TIENDA);
         $this->poner_objetivo('buy_online');
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         $this->fakes_de_red();
 
         $this->actingAs($this->comercio, 'web');
@@ -591,7 +591,7 @@ class Objetivo_del_agente_Test extends TestCase
         $this->config->ai_confirm_delay_seconds = 300;
         $this->config->save();
         $this->poner_objetivo('order_by_whatsapp');
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         $this->fakes_de_red();
 
         // Token de debounce vigente (1): el scheduler lo bumpea sin encolar nada.

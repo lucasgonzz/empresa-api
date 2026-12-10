@@ -22,7 +22,7 @@ use Tests\TestCase;
  *
  * Se prueban los TRES caminos, no solo el feliz: respuesta válida (listo),
  * API caída con 529 (error, pero la sugerencia sigue terminada y usable), y
- * sin ANTHROPIC_API_KEY (el job ni se despacha, estado null — no tener IA
+ * sin DEEPSEEK_API_KEY (el job ni se despacha, estado null — no tener IA
  * contratada no es un error y no debe mostrarse como tal).
  */
 class Resumen_ia_Test extends TestCase
@@ -114,14 +114,14 @@ class Resumen_ia_Test extends TestCase
      */
     public function con_respuesta_valida_el_resumen_queda_listo()
     {
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         Queue::fake();
 
         $this->articulo_en_deficit('Martillo resumen feliz');
         $suggestion = $this->correr_sugerencia();
 
         Http::fake([
-            'api.anthropic.com/*' => Http::response([
+            'api.deepseek.com/*' => Http::response([
                 'content' => [
                     ['type' => 'text', 'text' => 'Convendría mover stock del depósito central a la sucursal antes del quiebre.'],
                 ],
@@ -147,14 +147,14 @@ class Resumen_ia_Test extends TestCase
      */
     public function con_529_el_resumen_queda_en_error_pero_la_sugerencia_sigue_terminada()
     {
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         Queue::fake();
 
         $this->articulo_en_deficit('Martillo resumen caido');
         $suggestion = $this->correr_sugerencia();
 
         Http::fake([
-            'api.anthropic.com/*' => Http::response([
+            'api.deepseek.com/*' => Http::response([
                 'error' => ['type' => 'overloaded_error', 'message' => 'Overloaded'],
             ], 529),
         ]);
@@ -179,7 +179,7 @@ class Resumen_ia_Test extends TestCase
      */
     public function sin_clave_el_job_no_se_despacha_y_el_estado_queda_null()
     {
-        config(['services.anthropic.api_key' => '']);
+        config(['services.deepseek.api_key' => '']);
         Queue::fake();
 
         $this->articulo_en_deficit('Martillo sin IA');
@@ -189,7 +189,7 @@ class Resumen_ia_Test extends TestCase
 
         $this->assertNull(
             $suggestion->resumen_ia_estado,
-            'Sin ANTHROPIC_API_KEY el estado tiene que quedar null: no tener IA contratada no es un error.'
+            'Sin DEEPSEEK_API_KEY el estado tiene que quedar null: no tener IA contratada no es un error.'
         );
         $this->assertEquals('terminado', $suggestion->status);
     }
@@ -200,7 +200,7 @@ class Resumen_ia_Test extends TestCase
      */
     public function con_clave_el_job_se_despacha_y_el_estado_arranca_pendiente()
     {
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         Queue::fake();
 
         $this->articulo_en_deficit('Martillo resumen pendiente');
@@ -221,7 +221,7 @@ class Resumen_ia_Test extends TestCase
      */
     public function el_prompt_lleva_los_numeros_calculados_y_la_orden_de_no_recalcular()
     {
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         Queue::fake();
 
         $this->articulo_en_deficit('Martillo del prompt');

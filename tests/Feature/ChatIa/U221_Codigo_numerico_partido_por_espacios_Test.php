@@ -53,7 +53,7 @@ class U221_Codigo_numerico_partido_por_espacios_Test extends EmpresaTestCase
     {
         parent::setUp();
 
-        config(['services.anthropic.api_key' => 'clave-de-prueba-u221']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba-u221']);
 
         $this->dueno = User::where('email', TestingFerreteriaSeeder::USER_EMAIL)->first();
         $this->confianza_original = $this->dueno->agente_confianza;

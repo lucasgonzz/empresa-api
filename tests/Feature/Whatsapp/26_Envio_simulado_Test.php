@@ -81,7 +81,7 @@ class Envio_simulado_Test extends TestCase
         parent::setUp();
 
         // 🔴 Nunca las claves reales del .env.testing.
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         config(['services.openai.api_key' => null]);
         // WhatsappChatUpdated es ShouldBroadcastNow: sin esto los tests pegan en Pusher de verdad.
         config(['broadcasting.default' => 'null']);

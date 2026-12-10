@@ -59,7 +59,7 @@ class Regla_de_envio_la_agrega_el_sistema_Test extends TestCase
     {
         parent::setUp();
 
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
         config(['services.openai.api_key' => null]);
         config(['broadcasting.default' => 'null']);
 
@@ -88,9 +88,9 @@ class Regla_de_envio_la_agrega_el_sistema_Test extends TestCase
 
         Http::fake([
             'api.openai.com/*'    => Http::response(['data' => [['embedding' => [1.0, 0.0, 0.0]]]], 200),
-            'api.anthropic.com/*' => function ($request) {
+            'api.deepseek.com/*' => function ($request) {
                 return Http::response([
-                    'model'   => 'claude-de-prueba',
+                    'model'   => 'deepseek-de-prueba',
                     'content' => [['type' => 'text', 'text' => $this->texto_de_la_ia]],
                     'usage'   => ['input_tokens' => 100, 'output_tokens' => 20],
                 ], 200);
@@ -433,7 +433,7 @@ class Regla_de_envio_la_agrega_el_sistema_Test extends TestCase
         $linea = 'Si el cliente pregunta por envíos, zonas a las que llegan, entregas o su costo, aunque no pida un número, terminá con [CONSULTA:cotizar envío y total]: el sistema le pasa nuestra regla de envío.';
         $payloads = [];
         Http::fake([
-            'api.anthropic.com/*' => function ($request) use (&$payloads) {
+            'api.deepseek.com/*' => function ($request) use (&$payloads) {
                 $payloads[] = $request->data();
 
                 return Http::response(['model' => 'x', 'content' => [['type' => 'text', 'text' => 'Hola.']], 'usage' => ['input_tokens' => 1, 'output_tokens' => 1]], 200);
@@ -467,7 +467,7 @@ class Regla_de_envio_la_agrega_el_sistema_Test extends TestCase
         $this->cargar_regla(self::REGLA, false);
         $payloads = [];
         Http::fake([
-            'api.anthropic.com/*' => function ($request) use (&$payloads) {
+            'api.deepseek.com/*' => function ($request) use (&$payloads) {
                 $payloads[] = $request->data();
 
                 return Http::response(['model' => 'x', 'content' => [['type' => 'text', 'text' => 'Hola.']], 'usage' => ['input_tokens' => 1, 'output_tokens' => 1]], 200);
@@ -498,7 +498,7 @@ class Regla_de_envio_la_agrega_el_sistema_Test extends TestCase
 
         $payloads = [];
         Http::fake([
-            'api.anthropic.com/*' => function ($request) use (&$payloads) {
+            'api.deepseek.com/*' => function ($request) use (&$payloads) {
                 $payloads[] = $request->data();
 
                 return Http::response(['model' => 'x', 'content' => [['type' => 'text', 'text' => 'Hola.']], 'usage' => ['input_tokens' => 1, 'output_tokens' => 1]], 200);

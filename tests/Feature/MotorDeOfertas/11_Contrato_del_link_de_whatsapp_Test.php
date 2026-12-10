@@ -62,7 +62,7 @@ class Contrato_del_link_de_whatsapp_Test extends TestCase
         Mail::fake();
         // Sin esto los tests salen a la API real de Anthropic (hay una clave REAL en .env.testing
         // y cada llamada se paga). Es una clase de error ya cometida en este repo.
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         $this->user = User::find(500);
         if (is_null($this->user)) {
             $this->markTestSkipped('La base de testing no tiene el usuario 500 sembrado.');

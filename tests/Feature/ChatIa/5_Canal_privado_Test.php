@@ -53,7 +53,7 @@ class Canal_privado_Test extends TestCase
         parent::setUp();
 
         // 🔴 Nunca la clave real del .env.testing: los tests jamás salen a la red.
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
 
         // El broadcaster de producción, con SDK que no sale a la red y channels.php registrado en él.
         config(['broadcasting.espacio' => '']);

@@ -84,7 +84,7 @@ class Captura_de_ofertas_en_la_importacion_Test extends ImportTestCase
         // Si no, el pipeline sale a la API real de Anthropic. La captura de
         // ofertas de este archivo no usa IA, pero es la regla obligatoria de
         // setUp de toda la misión (§11 del plan), la misma en los 7 archivos.
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
     }
 
     /**

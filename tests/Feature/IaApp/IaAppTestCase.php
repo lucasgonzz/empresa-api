@@ -55,7 +55,6 @@ abstract class IaAppTestCase extends TestCase
         parent::setUp();
 
         config([
-            'services.anthropic.api_key'    => null,
             'services.deepseek.api_key'     => null,
             'services.admin_api.api_key'    => self::CLAVE_ADMIN,
             'services.admin_api.url'        => 'https://admin.ia-app.test',

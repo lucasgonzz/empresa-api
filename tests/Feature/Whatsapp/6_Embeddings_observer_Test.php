@@ -57,7 +57,7 @@ class Embeddings_observer_Test extends TestCase
         parent::setUp();
 
         // 🔴 Nunca las claves reales del .env.testing: ningún test de esta suite sale a la red.
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         config(['services.openai.api_key' => null]);
         // Sin Event::fake (ver el docblock de la clase): el broadcast se corta por config.
         config(['broadcasting.default' => 'null']);

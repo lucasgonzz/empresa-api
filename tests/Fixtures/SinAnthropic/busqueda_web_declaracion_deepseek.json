@@ -1,0 +1,15 @@
+{
+  "_fuente": "api-docs.deepseek.com/guides/web_tools/ sección «Declare the Tools» (ejemplo con la API de mensajes) y api-docs.deepseek.com/guides/anthropic_api sección «Server tool usage» / «Tool Fields». Leídas el 08/12/2026.",
+  "_notas": [
+    "La doc declara las server tools con {\"type\":\"deepseek_web_search\",\"name\":\"deepseek_web_search\"}; la página no menciona max_uses para ellas.",
+    "tool_choice no puede nombrar la herramienta (400); sólo none/auto/any. Con thinking prendido, any se trata como auto: se manda thinking disabled y sin tool_choice.",
+    "Bloques de respuesta: server_tool_use (name deepseek_web_search, input {action:'search', queries:[...]}) y web_search_tool_result (con el mismo tool_use_id); un fallo del buscador viene como [{type:'web_search_tool_result_error', error_code:'unavailable'}].",
+    "Las server tools no se facturan (sólo los tokens del modelo) y el cliente no ejecuta nada ni manda tool_result."
+  ],
+  "declaracion": [
+    {
+      "type": "deepseek_web_search",
+      "name": "deepseek_web_search"
+    }
+  ]
+}

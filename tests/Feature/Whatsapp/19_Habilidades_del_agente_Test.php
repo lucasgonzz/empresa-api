@@ -59,7 +59,7 @@ class Habilidades_del_agente_Test extends TestCase
     {
         parent::setUp();
 
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         config(['services.openai.api_key' => null]);
         // WhatsappChatUpdated es ShouldBroadcastNow: sin esto los tests pegan en Pusher de verdad.
         config(['broadcasting.default' => 'null']);
@@ -104,7 +104,7 @@ class Habilidades_del_agente_Test extends TestCase
     {
         Http::fake([
             'api.openai.com/*'    => Http::response(['data' => [['embedding' => [1.0, 0.0, 0.0]]]], 200),
-            'api.anthropic.com/*' => function ($request) {
+            'api.deepseek.com/*' => function ($request) {
                 $this->payload_anthropic = $request->data();
 
                 return Http::response([
@@ -141,7 +141,7 @@ class Habilidades_del_agente_Test extends TestCase
      */
     protected function generar_y_obtener_system()
     {
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
 
         (new WhatsappBotAiService())->generate_response($this->chat, $this->config->fresh());
 

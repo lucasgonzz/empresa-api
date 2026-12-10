@@ -58,7 +58,7 @@ class U238_Costo_de_la_caja_con_si_corto_Test extends EmpresaTestCase
         parent::setUp();
 
         // 🔴 Nunca la clave real del .env.testing: este archivo no sale a la red.
-        config(['services.anthropic.api_key' => 'clave-de-prueba-u232']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba-u232']);
 
         $this->dueno = User::where('email', TestingFerreteriaSeeder::USER_EMAIL)->first();
         $this->confianza_original = $this->dueno->agente_confianza;

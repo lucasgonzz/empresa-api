@@ -41,7 +41,6 @@ class U272_Revision_ronda_2_Test extends EmpresaTestCase
         parent::setUp();
 
         config([
-            'services.anthropic.api_key' => null,
             'services.deepseek.api_key'  => 'clave-deepseek-de-prueba-u272',
             'broadcasting.default'       => 'null',
         ]);

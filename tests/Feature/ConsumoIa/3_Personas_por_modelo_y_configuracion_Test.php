@@ -70,10 +70,9 @@ class Personas_por_modelo_y_configuracion_Test extends TestCase
 
         /* Las dos claves y modelos inventados: `configuracion` tiene que devolver los ids EFECTIVOS. */
         config([
-            'services.anthropic.api_key'        => 'clave-anthropic-de-prueba',
-            'services.anthropic.model'          => 'claude-general-test',
-            'services.anthropic.model_agil'     => 'claude-agil-test',
-            'services.anthropic.model_profundo' => 'claude-profundo-test',
+            'services.deepseek.model'          => 'claude-general-test',
+            'services.deepseek.model_agil'     => 'claude-agil-test',
+            'services.deepseek.model_profundo' => 'claude-profundo-test',
             'services.deepseek.api_key'         => 'clave-deepseek-de-prueba',
             'services.deepseek.model'           => 'deepseek-general-test',
             'services.deepseek.model_agil'      => 'deepseek-flash-test',

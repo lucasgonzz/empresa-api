@@ -81,7 +81,7 @@ class Importacion_registra_su_avance_Test extends EmpresaTestCase
         ArticleIndexCache::reset_runtime_de_tests();
 
         /* Ningún test de esta suite sale a la red: ni IA ni embeddings post-importación. */
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         config(['services.openai.api_key' => null]);
         Http::fake(['*' => Http::response([], 200)]);
     }

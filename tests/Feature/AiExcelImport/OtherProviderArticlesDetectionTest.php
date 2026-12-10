@@ -67,7 +67,6 @@ class OtherProviderArticlesDetectionTest extends EmpresaTestCase
         Notification::fake();
 
         config([
-            'services.anthropic.api_key' => 'clave-anthropic-de-prueba',
             'services.deepseek.api_key'  => 'clave-deepseek-de-prueba',
         ]);
 

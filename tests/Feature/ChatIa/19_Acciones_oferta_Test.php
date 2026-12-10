@@ -62,7 +62,7 @@ class Acciones_oferta_Test extends EmpresaTestCase
 
         // 🔴 Sin esto algo del camino podría salir a la API real de Anthropic: la clave vive en el
         // .env.testing y la cola de phpunit corre en sync.
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
 
         $this->dueno = User::find(500);
 

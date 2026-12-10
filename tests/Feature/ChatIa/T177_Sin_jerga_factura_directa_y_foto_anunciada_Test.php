@@ -30,7 +30,7 @@ class T177_Sin_jerga_factura_directa_y_foto_anunciada_Test extends EmpresaTestCa
         parent::setUp();
 
         // 🔴 Nunca la clave real del .env.testing: este archivo no sale a la red.
-        config(['services.anthropic.api_key' => 'clave-de-prueba']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba']);
 
         $this->dueno = User::where('email', TestingFerreteriaSeeder::USER_EMAIL)->firstOrFail();
         $extencion = ExtencionEmpresa::where('slug', 'agentes_ia')->first()

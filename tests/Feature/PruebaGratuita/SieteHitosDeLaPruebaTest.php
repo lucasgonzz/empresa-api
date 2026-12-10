@@ -79,7 +79,7 @@ class SieteHitosDeLaPruebaTest extends EmpresaTestCase
         config(['app.FOR_USER' => 'prueba']);
 
         // Nunca las claves reales del .env.testing: cada test prende la suya.
-        config(['services.anthropic.api_key' => null, 'services.deepseek.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
 
         PruebaHelper::olvidar_cache();
         DemoTrackingConfigHelper::olvidar_cache();
@@ -707,7 +707,7 @@ class SieteHitosDeLaPruebaTest extends EmpresaTestCase
      */
     private function ia_que_lee_la_factura()
     {
-        config(['services.anthropic.api_key' => 'clave-de-prueba-hitos']);
+        config(['services.deepseek.api_key' => 'clave-de-prueba-hitos']);
 
         $factura = json_encode([
             'columnas_detectadas' => [['clave' => 'nombre', 'etiqueta_en_factura' => 'DESCRIPCIÓN', 'confianza' => 0.97]],
@@ -725,8 +725,8 @@ class SieteHitosDeLaPruebaTest extends EmpresaTestCase
         ], JSON_UNESCAPED_UNICODE);
 
         $this->fakes([
-            'api.anthropic.com/*' => Http::response([
-                'model'   => 'claude-modelo-fake',
+            'api.deepseek.com/*' => Http::response([
+                'model'   => 'deepseek-modelo-fake',
                 'content' => [['type' => 'text', 'text' => $factura]],
                 'usage'   => ['input_tokens' => 4210, 'output_tokens' => 1980],
             ], 200),
@@ -788,7 +788,7 @@ class SieteHitosDeLaPruebaTest extends EmpresaTestCase
         $this->assertSame(0, $this->hitos('prueba.agente_trabajo'), 'Un escaneo sin ai_conversation_id no es trabajo del agente.');
 
         // Con conversación pero en error (sin clave de IA).
-        config(['services.anthropic.api_key' => null]);
+        config(['services.deepseek.api_key' => null]);
         $con_error = $this->escaneo(['ai_conversation_id' => $conversation->id]);
         $this->foto($con_error);
         $con_error = $this->correr_el_escaneo($con_error);

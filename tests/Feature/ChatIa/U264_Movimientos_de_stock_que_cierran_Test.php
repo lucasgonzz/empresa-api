@@ -73,7 +73,6 @@ class U264_Movimientos_de_stock_que_cierran_Test extends EmpresaTestCase
         parent::setUp();
 
         config([
-            'services.anthropic.api_key' => null,
             'services.deepseek.api_key'  => 'clave-deepseek-de-prueba-u264',
             'broadcasting.default'       => 'null',
         ]);

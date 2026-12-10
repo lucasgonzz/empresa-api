@@ -2,6 +2,7 @@
 
 namespace App\Services\ImageSearch;
 
+use App\Http\Controllers\Helpers\AdminSyncSettingHelper;
 use App\Models\User;
 use Illuminate\Support\Facades\Log;
 
@@ -14,7 +15,11 @@ use Illuminate\Support\Facades\Log;
  *   1. la del COMERCIO: `users.serper_api_key` de la fila del dueño. La manda el admin en el payload
  *      de user-setup y de demo-setup (campo opcional `serper_api_key`, igual que la de Google) y la
  *      guardan UserSetupHelper y DemoSetupHelper al crear al dueño (clave_serper_del_payload());
- *   2. la del SERVIDOR: `config('services.serper.api_key')` (SERPER_API_KEY del .env), el respaldo.
+ *   2. la del SERVIDOR: `config('services.serper.api_key')` (SERPER_API_KEY del .env);
+ *   3. la de COMERCIOCITY (misión serper-cobro-por-negocio, 9/12/2026): la que el admin empuja junto con el plan de
+ *      IA y se guarda en `admin_sync_settings` (AdminSyncSettingHelper). Es el último respaldo: sólo rige cuando el
+ *      dueño no tiene clave propia ni hay una en el .env, así nadie necesita clave y las consultas de los negocios
+ *      sin clave se cobran dentro de su paquete.
  * La del dueño le gana a la del .env: así una instalación nueva sale buscando con Serper sin que
  * nadie entre al servidor a tocar el .env ni a reiniciar las colas. Un admin viejo no la manda: la
  * columna queda en null y todo sigue como antes, con la del .env.
@@ -42,7 +47,7 @@ class ImageSearchProviderFactory
 
     /**
      * La clave de Serper con la que se busca para este dueño: la suya si la tiene cargada, si no la
-     * del servidor. '' si no hay ninguna de las dos.
+     * del servidor y, si tampoco hay, la de ComercioCity (admin_sync_settings). '' si no hay ninguna.
      *
      * La clave vive en la fila del DUEÑO (ahí la guarda el setup). Hoy todos los que llaman ya pasan
      * al dueño (una asignación es del dueño y los endpoints lo resuelven con userId()), pero si llega
@@ -68,7 +73,14 @@ class ImageSearchProviderFactory
             }
         }
 
-        return trim((string) config('services.serper.api_key'));
+        $del_servidor = trim((string) config('services.serper.api_key'));
+
+        if ($del_servidor !== '') {
+            return $del_servidor;
+        }
+
+        // Último escalón: la clave de ComercioCity que empujó el admin ('' si no hay o la tabla no está migrada).
+        return AdminSyncSettingHelper::clave_serper_comerciocity();
     }
 
     /**

@@ -55,14 +55,12 @@ class ReintentoPorCorteConPlazoTest extends TestCase
         parent::setUp();
 
         config([
-            'services.anthropic.api_key'                                => 'clave-anthropic-de-prueba',
             'services.deepseek.api_key'                                 => 'clave-deepseek-de-prueba',
             'services.deepseek.model_profundo'                          => 'deepseek-pro-test',
             'services.deepseek.model_agil'                              => 'deepseek-flash-test',
             'services.deepseek.max_tokens_profundo'                     => 8000,
             'services.importacion_excel_ia.max_tokens_con_razonamiento' => 16000,
             'services.importacion_excel_ia.timeout'                     => 120,
-            'services.importacion_excel_ia.model_anthropic'             => 'claude-sonnet-legado-test',
         ]);
 
         $this->dueno = User::create([
@@ -406,16 +404,16 @@ class ReintentoPorCorteConPlazoTest extends TestCase
     }
 
     /**
-     * CA5: con Anthropic (sin clave de DeepSeek) el reintento repite el MISMO modelo con techo ×2 y
-     * timeout ×2 (config 7 -> 14).
+     * CA5: con DeepSeek Pro SIN razonamiento (antes: el Claude al que caía sin clave de DeepSeek) el reintento
+     * repite el MISMO modelo con techo ×2 y timeout ×2 (config 7 -> 14).
      *
      * @group import
      * @test
      */
-    public function con_anthropic_el_reintento_repite_modelo_con_doble_techo_y_doble_timeout()
+    public function con_pro_sin_razonamiento_el_reintento_repite_modelo_con_doble_techo_y_doble_timeout()
     {
         config([
-            'services.deepseek.api_key'                     => '',
+            'services.deepseek.thinking_profundo'           => 'disabled',
             'services.importacion_excel_ia.timeout'         => 7,
         ]);
 
@@ -429,7 +427,7 @@ class ReintentoPorCorteConPlazoTest extends TestCase
             $this->assertNull($mensaje, $nombre);
             $this->assertCount(2, $this->enviados, $nombre);
             $this->assertSame(
-                ['claude-sonnet-legado-test', 'claude-sonnet-legado-test'],
+                ['deepseek-pro-test', 'deepseek-pro-test'],
                 array_column($this->enviados, 'modelo'),
                 $nombre . ': mismo modelo.'
             );
@@ -476,13 +474,13 @@ class ReintentoPorCorteConPlazoTest extends TestCase
     }
 
     /**
-     * CA5 (unidad): ia_del_reintento_por_corte() no toca Anthropic, ni Flash, ni Pro sin razonamiento;
+     * CA5 (unidad): ia_del_reintento_por_corte() no toca Flash ni Pro sin razonamiento (y sin clave de DeepSeek no hay IA);
      * y convierte Pro con razonamiento en Flash con el thinking apagado.
      *
      * @group import
      * @test
      */
-    public function ia_del_reintento_no_cambia_anthropic_ni_flash_ni_pro_sin_thinking()
+    public function ia_del_reintento_no_cambia_flash_ni_pro_sin_thinking()
     {
         $columna = ModelosIaHelper::COLUMNAS_POR_TAREA[ModelosIaHelper::TAREA_EXCEL];
 
@@ -508,10 +506,9 @@ class ReintentoPorCorteConPlazoTest extends TestCase
         $flash = ModelosIaHelper::resolver($this->dueno->fresh(), ModelosIaHelper::TAREA_EXCEL);
         $this->assertSame($flash, ModelosIaHelper::ia_del_reintento_por_corte($flash), 'Flash queda igual.');
 
-        // Anthropic (sin clave de DeepSeek): no cambia.
+        // Sin clave de DeepSeek no hay IA (ya no cae a otro proveedor): resolver() devuelve null.
         config(['services.deepseek.api_key' => '']);
-        $anthropic = ModelosIaHelper::resolver($this->dueno->fresh(), ModelosIaHelper::TAREA_EXCEL);
-        $this->assertSame('anthropic', $anthropic['proveedor'], 'Precondición: sin clave de DeepSeek cae a Anthropic.');
-        $this->assertSame($anthropic, ModelosIaHelper::ia_del_reintento_por_corte($anthropic), 'Anthropic queda igual.');
+        $sin_clave = ModelosIaHelper::resolver($this->dueno->fresh(), ModelosIaHelper::TAREA_EXCEL);
+        $this->assertNull($sin_clave, 'Sin clave de DeepSeek la importación queda sin configurar.');
     }
 }
