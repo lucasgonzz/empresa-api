@@ -39,6 +39,18 @@ class WhatsappOrderTotalHelper
     /** Nota de seguimiento del chat cuando algún renglón no se pudo cotizar. */
     const INCOMPLETE_FOLLOW_UP_NOTE = 'Cotizar renglón del pedido';
 
+    /** Encabezado de la sección de renglones que todavía no se pueden cotizar (variante a elegir, producto dado de baja, pedido sin renglón). */
+    const PENDING_HEADER = 'Falta confirmar:';
+
+    /** Línea de cierre cuando hay renglones pendientes: el subtotal es parcial y no puede pasar por el total del pedido. */
+    const PARTIAL_SUBTOTAL_PREFIX = 'Subtotal parcial, sin lo que falta confirmar: ';
+
+    /** Nota de seguimiento del chat cuando el SISTEMA detectó un renglón pedido que la marca del modelo no trae. */
+    const PENDING_FOLLOW_UP_NOTE = 'Confirmar renglón del pedido';
+
+    /** Largo máximo del texto de un renglón pendiente (marca `?texto`): evita que el modelo meta un párrafo en el detalle. */
+    const PENDING_TEXT_MAX = 60;
+
     /** Cuántos renglones como máximo se cotizan por marca (defensa contra una marca desbordada). */
     const LINES_MAX = 40;
 
@@ -56,8 +68,13 @@ class WhatsappOrderTotalHelper
      * leer (sin `art<ID>` o con cantidad no entera) queda marcado como ilegible: el bloque lo trata como no cotizable.
      *
      * @param  string  $text  Texto crudo del modelo.
-     * @return array{texto: string, renglones: array<int,array{id: int, cantidad: int}>, hubo_marca: bool, ilegibles: int}
-     *         `texto` sin la marca; `renglones` en el orden en que la marca los nombró; `ilegibles` = cuántos no se pudieron leer.
+     * Una pieza que empieza con `?` es un renglón PENDIENTE con texto libre (`?Nicasia (falta elegir la variante)`): el modelo
+     * no puede resolver todavía ese producto (falta elegir la variante) y lo declara en vez de omitirlo o inventarlo. Se limpia
+     * (sin corchetes, espacios colapsados, hasta PENDING_TEXT_MAX caracteres). Un `?` vacío sigue siendo ilegible.
+     *
+     * @return array{texto: string, renglones: array<int,array{id: int, cantidad: int}>, hubo_marca: bool, ilegibles: int, pendientes: array<int,string>}
+     *         `texto` sin la marca; `renglones` en el orden en que la marca los nombró; `ilegibles` = cuántos no se pudieron leer;
+     *         `pendientes` = los textos de las piezas `?...` (sin repetidos).
      */
     public static function extract_marker(string $text): array
     {
@@ -70,17 +87,30 @@ class WhatsappOrderTotalHelper
         }, $text);
 
         if (empty($contents) || $clean === null) {
-            return ['texto' => $text, 'renglones' => [], 'hubo_marca' => false, 'ilegibles' => 0];
+            return ['texto' => $text, 'renglones' => [], 'hubo_marca' => false, 'ilegibles' => 0, 'pendientes' => []];
         }
 
         // Renglones por id, conservando el orden de la primera aparición.
         $quantities = [];
         $unreadable = 0;
+        // Textos de los renglones pendientes declarados por el modelo (`?texto`).
+        $pending = [];
 
         foreach ($contents as $content) {
             foreach (preg_split('/[,;]+/', (string) $content) as $piece) {
                 $piece = trim($piece);
                 if ($piece === '') {
+                    continue;
+                }
+
+                // Renglón pendiente: «?Nicasia (falta elegir la variante)». Con texto vacío es una pieza ilegible, como antes.
+                if ($piece[0] === '?') {
+                    $pending_text = self::clean_pending_text(substr($piece, 1));
+                    if ($pending_text === '') {
+                        $unreadable++;
+                    } elseif (! in_array($pending_text, $pending, true)) {
+                        $pending[] = $pending_text;
+                    }
                     continue;
                 }
 
@@ -107,7 +137,25 @@ class WhatsappOrderTotalHelper
             $lines[] = ['id' => (int) $article_id, 'cantidad' => (int) $quantity];
         }
 
-        return ['texto' => rtrim($clean), 'renglones' => $lines, 'hubo_marca' => true, 'ilegibles' => $unreadable];
+        return ['texto' => rtrim($clean), 'renglones' => $lines, 'hubo_marca' => true, 'ilegibles' => $unreadable, 'pendientes' => $pending];
+    }
+
+    /**
+     * Limpia el texto de un renglón pendiente: sin corchetes ni saltos de línea, espacios colapsados y con tope de largo.
+     *
+     * @param  string  $text  Texto crudo después del `?`.
+     * @return string  Texto limpio ('' si no queda nada).
+     */
+    public static function clean_pending_text(string $text): string
+    {
+        // Los corchetes y saltos de línea romperían el bloque (y la marca de la que salió): se reemplazan por espacio.
+        $clean = trim((string) preg_replace('/\s+/u', ' ', str_replace(['[', ']'], ' ', $text)));
+
+        if (mb_strlen($clean, 'UTF-8') > self::PENDING_TEXT_MAX) {
+            $clean = rtrim(mb_substr($clean, 0, self::PENDING_TEXT_MAX, 'UTF-8'));
+        }
+
+        return $clean;
     }
 
     /**
@@ -126,10 +174,16 @@ class WhatsappOrderTotalHelper
      *                                    cantidad se lee en cajas.
      * @param  bool  $has_promo  true si el pedido menciona una promo o combo: no tienen Ref, así que el subtotal quedaría sin ellas
      *                           y se trata como incompleto.
-     * @return array{block: string, article_ids: array<int,int>, incompleto: bool}
-     *         `block` es el texto a agregar (nunca vacío si hubo marca); `article_ids` los artículos cotizados, en orden.
+     * Con renglones PENDIENTES (misión soporte-t190-m64) el bloque suma «Falta confirmar:» con una viñeta por pendiente y cierra con
+     * «Subtotal parcial, sin lo que falta confirmar»: nunca aparenta ser el total de un pedido al que le falta algo. Sin
+     * pendientes el bloque es el de siempre, byte a byte.
+     *
+     * @param  array<int,string>  $pending  Textos de los renglones que todavía no se pueden cotizar (variante a elegir, baja, faltante).
+     * @return array{block: string, article_ids: array<int,int>, incompleto: bool, pendientes: array<int,string>}
+     *         `block` es el texto a agregar (nunca vacío si hubo marca); `article_ids` los artículos cotizados, en orden;
+     *         `pendientes` los pendientes que quedaron escritos en el bloque.
      */
-    public static function build_block(array $lines, int $owner_id, int $unreadable = 0, array $boxes = [], bool $has_promo = false): array
+    public static function build_block(array $lines, int $owner_id, int $unreadable = 0, array $boxes = [], bool $has_promo = false, array $pending = []): array
     {
         // Recortar renglones es perder renglones: el subtotal deja de ser confiable (se marca incompleto más abajo).
         $was_cut = count($lines) > self::LINES_MAX;
@@ -186,27 +240,47 @@ class WhatsappOrderTotalHelper
             $article_ids[]  = (int) $row->id;
         }
 
-        // Una marca sin ningún renglón cotizable (vacía, ilegible o toda ajena) nunca da un subtotal de $0.
-        if (empty($detail_lines)) {
+        // Pendientes sin vacíos ni repetidos: cada uno es una viñeta de «Falta confirmar».
+        $pending = array_values(array_unique(array_filter(array_map('trim', $pending), function ($text) {
+            return $text !== '';
+        })));
+
+        // Una marca sin ningún renglón cotizable (vacía, ilegible o toda ajena) nunca da un subtotal de $0. Si lo único que hay son
+        // pendientes declarados (y nada ilegible ni ajeno) no es un error: es un pedido que todavía no tiene nada definido.
+        if (empty($detail_lines) && (empty($pending) || ! empty($lines) || $unreadable > 0)) {
             $incomplete = true;
         }
 
         $out = [];
-        if (! empty($detail_lines)) {
+        if (! empty($detail_lines) || ! empty($pending)) {
             $out[] = self::BLOCK_HEADER;
             foreach ($detail_lines as $detail) {
                 $out[] = $detail;
             }
         }
 
+        // La sección de pendientes va ANTES de la línea de cierre, para que se lea qué falta antes de ver el subtotal.
+        if (! empty($pending)) {
+            $out[] = self::PENDING_HEADER;
+            foreach ($pending as $pending_text) {
+                $out[] = '• ' . $pending_text;
+            }
+        }
+
         if ($incomplete) {
             $out[] = self::INCOMPLETE_LINE;
+        } elseif (! empty($pending)) {
+            // Con algo por confirmar el subtotal es parcial (y sin renglones cotizables no hay subtotal que mostrar).
+            if (! empty($detail_lines)) {
+                $out[] = self::PARTIAL_SUBTOTAL_PREFIX . self::money(round($subtotal, 2));
+                $out[] = self::SHIPPING_NOT_INCLUDED_LINE;
+            }
         } else {
             $out[] = 'Subtotal de productos: ' . self::money(round($subtotal, 2));
             $out[] = self::SHIPPING_NOT_INCLUDED_LINE;
         }
 
-        return ['block' => implode("\n", $out), 'article_ids' => $article_ids, 'incompleto' => $incomplete];
+        return ['block' => implode("\n", $out), 'article_ids' => $article_ids, 'incompleto' => $incomplete, 'pendientes' => $pending];
     }
 
     /**
@@ -249,12 +323,110 @@ class WhatsappOrderTotalHelper
     }
 
     /**
+     * Lee de forma estructurada el último «Detalle del pedido» que escribió el sistema: ese detalle ES el estado del pedido
+     * (misión soporte-t190-m64), porque el modelo no lo conserva entre turnos.
+     *
+     * Busca la saliente más nueva cuyo cuerpo trae el encabezado del bloque. Los renglones («• <cant> × <nombre> — …») se leen
+     * sólo entre el encabezado y «Falta confirmar:» (o el fin de las viñetas) y se mapean a ids por nombre EXACTO contra los
+     * artículos activos de su `ai_catalog_article_ids` (el sistema escribió esos nombres, así que el mapeo es determinista).
+     * Un renglón cuyo nombre ya no mapea a un artículo activo (se dio de baja, se renombró) va a `unavailable` en vez de
+     * descartarse en silencio: así el cliente se entera. Los pendientes son las viñetas de «Falta confirmar:».
+     * Si el operador editó el borrador y el bloque ya no se puede leer, devuelve todo vacío (el modelo arma desde el historial).
+     *
+     * @param  \Illuminate\Support\Collection<int, \App\Models\WhatsappChatMessage>  $history  Historial en orden cronológico.
+     * @param  int  $owner_id  Dueño del catálogo.
+     * @return array{message: mixed, index: int, lines: array<int,array{id: int, cantidad: int, name: string}>, pending: array<int,string>, unavailable: array<int,string>}
+     *         `message` = la saliente del detalle (o null); `index` = su posición en el historial (-1 si no hay).
+     */
+    public static function previous_order_lines($history, int $owner_id): array
+    {
+        $empty = ['message' => null, 'index' => -1, 'lines' => [], 'pending' => [], 'unavailable' => []];
+
+        $last_block_message = null;
+        $last_block_index   = -1;
+
+        for ($index = $history->count() - 1; $index >= 0; $index--) {
+            $message = $history->get($index);
+
+            if ($message->direction === 'out' && strpos((string) $message->body, self::BLOCK_HEADER) !== false) {
+                $last_block_message = $message;
+                $last_block_index   = $index;
+                break;
+            }
+        }
+
+        if (is_null($last_block_message)) {
+            return $empty;
+        }
+
+        $body_after_header = substr((string) $last_block_message->body, strpos((string) $last_block_message->body, self::BLOCK_HEADER));
+
+        // Los renglones cotizados van antes de «Falta confirmar:»; los pendientes, después (viñetas seguidas).
+        $lines_part   = $body_after_header;
+        $pending_part = '';
+        if (preg_match('/^' . preg_quote(self::PENDING_HEADER, '/') . '[ \t]*$/mu', $body_after_header, $pending_match, PREG_OFFSET_CAPTURE)) {
+            $lines_part   = substr($body_after_header, 0, $pending_match[0][1]);
+            $pending_part = substr($body_after_header, $pending_match[0][1] + strlen($pending_match[0][0]));
+        }
+
+        $pending = [];
+        foreach (preg_split('/\R/u', ltrim($pending_part, "\r\n")) as $pending_line) {
+            // Las viñetas de pendientes son seguidas: la primera línea que no es viñeta (el subtotal) las corta.
+            if (! preg_match('/^•\s*(.+?)\s*$/u', $pending_line, $bullet)) {
+                break;
+            }
+            $pending[] = $bullet[1];
+        }
+
+        preg_match_all('/^•\s*(\d+)\s*(?:cajas?\s+de\s+[\d.,]+\s*)?×\s*(.+?)\s+—\s+\$/mu', $lines_part, $matches, PREG_SET_ORDER);
+
+        // Artículos que ese mensaje recordó, por nombre exacto. Sin ellos no hay forma determinista de mapear los renglones.
+        $candidate_ids = array_values(array_filter(array_map('intval', (array) $last_block_message->ai_catalog_article_ids)));
+        if (! empty($matches) && empty($candidate_ids)) {
+            return $empty;
+        }
+
+        $names_to_ids = [];
+        if (! empty($candidate_ids)) {
+            $found = DB::table('articles')
+                ->select('id', 'name')
+                ->where('user_id', $owner_id)
+                ->where('status', 'active')
+                ->whereNull('deleted_at')
+                ->whereIn('id', $candidate_ids)
+                ->get();
+
+            foreach ($found as $row) {
+                $names_to_ids[trim((string) $row->name)] = (int) $row->id;
+            }
+        }
+
+        $lines       = [];
+        $unavailable = [];
+        foreach ($matches as $match) {
+            $name = trim($match[2]);
+
+            if (isset($names_to_ids[$name])) {
+                $lines[] = ['id' => $names_to_ids[$name], 'cantidad' => (int) $match[1], 'name' => $name];
+            } else {
+                $unavailable[] = $name;
+            }
+        }
+
+        return [
+            'message'     => $last_block_message,
+            'index'       => $last_block_index,
+            'lines'       => $lines,
+            'pending'     => $pending,
+            'unavailable' => $unavailable,
+        ];
+    }
+
+    /**
      * Nota interna con el pedido que armó el sistema en su último detalle, para que el turno siguiente lo rearme desde ahí.
      *
-     * Busca la saliente más nueva cuyo cuerpo trae el encabezado del bloque, lee sus renglones
-     * («• <cant> × <nombre> — …») y los mapea a ids por nombre EXACTO contra los artículos de su `ai_catalog_article_ids`
-     * (el sistema escribió esos nombres, así que el mapeo es determinista). Si el operador editó el borrador y el bloque ya
-     * no se puede leer, devuelve '' y el modelo arma desde el historial como antes.
+     * Se construye desde `previous_order_lines()`: los renglones como `art<ID>x<N> (<nombre>)`, lo que quedó por confirmar como
+     * `pendiente: <texto>` y los productos dados de baja como `no disponible: <nombre>`. Sin nada legible devuelve ''.
      *
      * @param  \Illuminate\Support\Collection<int, \App\Models\WhatsappChatMessage>  $history  Historial en orden cronológico.
      * @param  int  $owner_id  Dueño del catálogo.
@@ -262,60 +434,21 @@ class WhatsappOrderTotalHelper
      */
     public static function previous_order_note($history, int $owner_id): string
     {
-        $last_block_message = null;
-
-        for ($index = $history->count() - 1; $index >= 0; $index--) {
-            $message = $history->get($index);
-
-            if ($message->direction === 'out' && strpos((string) $message->body, self::BLOCK_HEADER) !== false) {
-                $last_block_message = $message;
-                break;
-            }
-        }
-
-        if (is_null($last_block_message)) {
-            return '';
-        }
-
-        // Renglones del bloque: cantidad y nombre (hasta « — $»).
-        $body_after_header = substr((string) $last_block_message->body, strpos((string) $last_block_message->body, self::BLOCK_HEADER));
-
-        if (! preg_match_all('/^•\s*(\d+)\s*(?:cajas?\s+de\s+[\d.,]+\s*)?×\s*(.+?)\s+—\s+\$/mu', $body_after_header, $matches, PREG_SET_ORDER)) {
-            return '';
-        }
-
-        // Artículos que ese mensaje recordó, por nombre exacto.
-        $candidate_ids = array_values(array_filter(array_map('intval', (array) $last_block_message->ai_catalog_article_ids)));
-        if (empty($candidate_ids)) {
-            return '';
-        }
-
-        $names_to_ids = [];
-        $found = DB::table('articles')
-            ->select('id', 'name')
-            ->where('user_id', $owner_id)
-            ->where('status', 'active')
-            ->whereNull('deleted_at')
-            ->whereIn('id', $candidate_ids)
-            ->get();
-
-        foreach ($found as $row) {
-            $names_to_ids[trim((string) $row->name)] = (int) $row->id;
-        }
+        $previous = self::previous_order_lines($history, $owner_id);
 
         $parts = [];
-        foreach ($matches as $match) {
-            $name = trim($match[2]);
-
-            // Un renglón que no se puede mapear no se inventa: se deja afuera de la nota.
-            if (! isset($names_to_ids[$name])) {
-                continue;
-            }
-
-            $parts[] = 'art' . $names_to_ids[$name] . 'x' . (int) $match[1] . ' (' . $name . ')';
+        foreach ($previous['lines'] as $line) {
+            $parts[] = 'art' . $line['id'] . 'x' . (int) $line['cantidad'] . ' (' . $line['name'] . ')';
+        }
+        foreach ($previous['pending'] as $pending_text) {
+            $parts[] = 'pendiente: ' . $pending_text;
+        }
+        foreach ($previous['unavailable'] as $name) {
+            $parts[] = 'no disponible: ' . $name;
         }
 
-        if (empty($parts)) {
+        // Un renglón que no se puede mapear no se inventa: si no quedó nada legible, no hay nota.
+        if (empty($previous['lines']) && empty($previous['pending'])) {
             return '';
         }
 
@@ -335,15 +468,36 @@ class WhatsappOrderTotalHelper
      */
     public static function follow_up_for_incomplete(string $follow_up, string $note, int $note_limit): array
     {
+        return self::follow_up_with_note($follow_up, $note, $note_limit, self::INCOMPLETE_FOLLOW_UP_NOTE);
+    }
+
+    /**
+     * Seguimiento genérico del pedido: abre una consulta con `$text` como nota, o lo suma (con ` · `) a la nota de un pedido o
+     * consulta ya marcado. Lo usan «Cotizar renglón del pedido» y «Confirmar renglón del pedido» (renglón que el sistema detectó
+     * y el modelo no declaró): una persona tiene que mirarlo.
+     *
+     * @param  string  $follow_up  Seguimiento actual ('' | 'pedido' | 'consulta').
+     * @param  string  $note  Nota actual del seguimiento.
+     * @param  int  $note_limit  Largo máximo de la nota.
+     * @param  string  $text  Texto de la nota a sumar.
+     * @return array{0: string, 1: string}  [seguimiento, nota]
+     */
+    public static function follow_up_with_note(string $follow_up, string $note, int $note_limit, string $text): array
+    {
         if ($follow_up === '') {
-            return [WhatsappChat::FOLLOW_UP_CONSULTA, self::INCOMPLETE_FOLLOW_UP_NOTE];
+            return [WhatsappChat::FOLLOW_UP_CONSULTA, $text];
         }
 
         if ($note === '') {
-            return [$follow_up, self::INCOMPLETE_FOLLOW_UP_NOTE];
+            return [$follow_up, $text];
         }
 
-        $suffix = ' · ' . mb_strtolower(self::INCOMPLETE_FOLLOW_UP_NOTE, 'UTF-8');
+        // Si la nota ya dice lo mismo (un turno que repite el aviso) no se duplica.
+        if (mb_strpos(mb_strtolower($note, 'UTF-8'), mb_strtolower($text, 'UTF-8')) !== false) {
+            return [$follow_up, $note];
+        }
+
+        $suffix = ' · ' . mb_strtolower($text, 'UTF-8');
         $room   = $note_limit - mb_strlen($suffix, 'UTF-8');
 
         if (mb_strlen($note, 'UTF-8') > $room) {
