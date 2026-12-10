@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Helpers\Afip;
 
 use App\Http\Controllers\Helpers\asistente_ia\PermisosIaHelper;
+use App\Http\Controllers\Helpers\BillingThirdPartyHelper;
 use App\Http\Controllers\Helpers\sale\ConsolidarFacturacionHelper;
 use App\Http\Controllers\Helpers\sale\ListadoVentasHelper;
 use App\Models\AfipInformation;
@@ -132,7 +133,14 @@ class FacturaDeVentaHelper
         $data = array_intersect_key($data, array_flip([
             'sale_id', 'afip_information_id', 'afip_tipo_comprobante_id', 'afip_fecha_emision',
             'facturar_importe_personalizado', 'importe_personalizado_ivas', 'forma_de_pago', 'permiso_existente', 'incoterms',
+            'billing_third_party_id',
         ])) + ['importe_personalizado_ivas' => null, 'forma_de_pago' => null, 'permiso_existente' => null, 'incoterms' => null];
+        // Facturar a terceros (misión facturar-a-terceros): la clave NO tiene default. Sin tercero (ausente, null,
+        // '', 0 o '0') se descarta, para que `data` y las firmas queden idénticas a las de siempre (R1 del plan).
+        if (array_key_exists('billing_third_party_id', $data)
+            && in_array($data['billing_third_party_id'], [null, '', 0, '0'], true)) {
+            unset($data['billing_third_party_id']);
+        }
         foreach (['forma_de_pago', 'permiso_existente', 'incoterms'] as $campo) {
             $data[$campo] = self::normalizar_opcional($campo, $data[$campo]);
         }
@@ -166,7 +174,33 @@ class FacturaDeVentaHelper
         if ($venta->client_id && (!$cliente || (int) $cliente->user_id !== (int) $owner_id)) {
             self::rechazar('El cliente de la venta ya no está disponible para este negocio.');
         }
-        if (in_array($codigo, [1, 51, 201, 206, 211], true)
+        // Facturar a un tercero (misión facturar-a-terceros). Estas guardas van ANTES de las demás validaciones
+        // del tipo de comprobante y nunca llegan a ARCA. Exportación y FCE no admiten tercero (plan P3).
+        // Un intento pendiente a un tercero no se concilia con un pedido a otro receptor (otro tercero o el
+        // cliente), ni al revés: se consulta primero ese comprobante.
+        $pendiente_previo = self::intento_incierto($venta->id);
+        if ($pendiente_previo
+            && (int) $pendiente_previo->billing_third_party_id !== (int) ($data['billing_third_party_id'] ?? 0)) {
+            self::rechazar('La venta tiene un intento de factura pendiente con otro receptor. Consultá ese comprobante antes de emitir otro.');
+        }
+        $tercero = null;
+        if (array_key_exists('billing_third_party_id', $data)) {
+            $tercero = BillingThirdPartyHelper::for_invoice($data['billing_third_party_id'], $venta, $owner_id);
+            if ($codigo === 19) {
+                self::rechazar('La factura de exportación no se puede emitir a un tercero.');
+            }
+            if (in_array($codigo, [201, 206, 211], true)) {
+                self::rechazar('La factura de crédito electrónica no se puede emitir a un tercero.');
+            }
+            $data['billing_third_party_id'] = (int) $tercero->id;
+        }
+        if ($tercero !== null) {
+            // Con tercero, la regla de «necesita CUIT» se evalúa con el documento del tercero.
+            if (in_array($codigo, [1, 51], true)
+                && ((int) $tercero->doc_type !== 80 || strlen(preg_replace('/\D/', '', (string) $tercero->doc_number)) !== 11)) {
+                self::rechazar('Este tipo de comprobante necesita un receptor con CUIT válido. Revisá el tercero o elegí el tipo que corresponda.');
+            }
+        } elseif (in_array($codigo, [1, 51, 201, 206, 211], true)
             && (!$cliente || strlen(preg_replace('/\D/', '', (string) $cliente->cuit)) !== 11)) {
             self::rechazar('Este tipo de comprobante necesita un cliente con CUIT válido. Revisá el cliente o elegí el tipo que corresponda.');
         }
@@ -238,7 +272,7 @@ class FacturaDeVentaHelper
         ];
         $huella = self::firma($venta, $emisor, $tipo, $data, $importe, $metodos_fiscales);
         $firma_contenido = self::firma($venta, $emisor, $tipo, $data, $importe, $metodos_fiscales, true);
-        return compact('venta', 'emisor', 'tipo', 'data', 'resumen', 'huella', 'firma_contenido', 'importe', 'metodos_fiscales');
+        return compact('venta', 'emisor', 'tipo', 'data', 'resumen', 'huella', 'firma_contenido', 'importe', 'metodos_fiscales', 'tercero');
     }
 
     private static function nombre_emisor($emisor): string
@@ -255,13 +289,19 @@ class FacturaDeVentaHelper
                 self::rechazar('No se puede verificar el reparto fiscal guardado del intento. Revisalo antes de consultar.');
             }
         }
-        $preparada = self::preparar([
+        $cuerpo = [
             'sale_id' => $ticket->sale_id, 'afip_information_id' => $ticket->afip_information_id,
             'afip_tipo_comprobante_id' => $ticket->afip_tipo_comprobante_id, 'afip_fecha_emision' => $ticket->afip_fecha_emision,
             'facturar_importe_personalizado' => $ticket->facturar_importe_personalizado,
             'importe_personalizado_ivas' => $filas, 'forma_de_pago' => $ticket->forma_de_pago,
             'permiso_existente' => $ticket->permiso_existente,
-        ], $owner_id);
+        ];
+        // Un intento a un tercero se reconstruye con ese mismo tercero (misión facturar-a-terceros); sin tercero el
+        // cuerpo no suma la clave y la firma es la de siempre.
+        if ($ticket->billing_third_party_id !== null) {
+            $cuerpo['billing_third_party_id'] = $ticket->billing_third_party_id;
+        }
+        $preparada = self::preparar($cuerpo, $owner_id);
         if (!is_string($ticket->firma_datos_fiscales)
             || !hash_equals($ticket->firma_datos_fiscales, $preparada['firma_contenido'])) {
             self::rechazar('Los datos fiscales cambiaron desde el intento pendiente. Revisá ese comprobante antes de consultar o volver a emitir.');

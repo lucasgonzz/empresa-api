@@ -28,7 +28,28 @@ class Article extends Model
      *
      * @var array
      */
-    protected $hidden = ['embedding'];
+    protected $hidden = ['embedding', 'general_description_backup'];
+
+    /**
+     * Mantiene `meli_description_html` alineado cuando un escritor que no conoce el campo nuevo cambia
+     * sólo el texto plano de Mercado Libre (`meli_descripcion`): el formulario de la SPA anterior, la
+     * importación desde Mercado Libre, el asistente de IA. Sin esto el editor de la SPA nueva mostraría
+     * el HTML viejo mientras Mercado Libre recibe el texto nuevo.
+     *
+     * Sólo actúa si cambió el texto plano y NO cambió el HTML (el formulario nuevo cambia los dos).
+     * `general_description_backup` va en $hidden: es el texto de Categoría anterior que las filas
+     * ocultaban y nunca se publica ni viaja al catálogo.
+     *
+     * @return void
+     */
+    protected static function booted()
+    {
+        static::saving(function (Article $article) {
+            if ($article->isDirty('meli_descripcion') && ! $article->isDirty('meli_description_html')) {
+                $article->meli_description_html = \App\Http\Controllers\Helpers\DescriptionHtmlHelper::from_plain_text($article->meli_descripcion);
+            }
+        });
+    }
 
     /**
      * Cache por proceso de las columnas de `articles` menos `embedding`, ya prefijadas con la

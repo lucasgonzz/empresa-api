@@ -2,6 +2,7 @@
 
 namespace App\Services\MercadoLibre;
 
+use App\Http\Controllers\Helpers\ArticleChannelDescriptionHelper;
 use App\Models\Article;
 use App\Models\MeliAttribute;
 use App\Models\SyncToMeliArticle;
@@ -128,9 +129,13 @@ class MercadoLibreArticuloService
     }
 
     /**
-     * Texto de la descripción para ML: la descripción específica de Mercado Libre del artículo
-     * (`meli_descripcion`) y, si está vacía, las descripciones generales del artículo en texto
-     * plano. null si no hay ninguna.
+     * Texto de la descripción para ML, siempre texto plano. Precedencia:
+     *  1. La descripción específica de Mercado Libre (`meli_descripcion`, derivada de su editor HTML).
+     *  2. Categoría (`general_description`) en texto plano, salvo que sea la proyección de las filas
+     *     (source 'rows'): ahí se leen las filas, que dan exactamente el texto de antes.
+     *  3. Sólo para fichas legadas (source null o 'rows'): las filas de `descriptions` como siempre.
+     *     Si Categoría se editó o vació a mano (source 'manual') las filas no vuelven.
+     * Nunca se usa la descripción de Tienda online. null si no hay ninguna.
      *
      * @param Article $article
      * @return string|null
@@ -141,6 +146,21 @@ class MercadoLibreArticuloService
 
         if ($texto !== '') {
             return $texto;
+        }
+
+        $source = $article->general_description_source;
+
+        if ($source !== ArticleChannelDescriptionHelper::SOURCE_ROWS) {
+            $general = ArticleChannelDescriptionHelper::general_plain_text($article);
+
+            if ($general !== null) {
+                return $general;
+            }
+        }
+
+        // Categoría editada a mano y vacía: no se resucitan las filas anteriores.
+        if ($source === ArticleChannelDescriptionHelper::SOURCE_MANUAL) {
+            return null;
         }
 
         $partes = [];

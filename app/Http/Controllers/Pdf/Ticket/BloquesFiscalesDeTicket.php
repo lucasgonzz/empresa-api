@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Pdf\Ticket;
 
 use App\Http\Controllers\Helpers\Afip\AfipImportesResolver;
+use App\Http\Controllers\Helpers\Afip\InvoiceRecipientHelper;
 use App\Http\Controllers\Helpers\Afip\LeyendaIsibCabaHelper;
 use App\Http\Controllers\Helpers\AfipHelper;
 use App\Http\Controllers\Helpers\Numbers;
@@ -148,7 +149,8 @@ class BloquesFiscalesDeTicket
      */
     public function receptor()
     {
-        $client = $this->sale->client;
+        // Receptor del comprobante: el tercero de la foto del ticket (misión facturar-a-terceros) o el cliente.
+        $client = InvoiceRecipientHelper::printable_client($this->afip_ticket, $this->sale);
         $renglones = [];
 
         if (is_null($client)) {

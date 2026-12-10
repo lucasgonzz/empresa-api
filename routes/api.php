@@ -677,6 +677,11 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
     // Números extra de WhatsApp del cliente (misión whatsapp-numeros-del-cliente).
     Route::get('client/{client_id}/whatsapp-numbers', 'ClientWhatsappNumberController@index');
     Route::post('client/{client_id}/whatsapp-numbers', 'ClientWhatsappNumberController@store');
+    // Terceros de facturación de un cliente (misión facturar-a-terceros).
+    Route::get('client/{client_id}/billing-third-parties', 'BillingThirdPartyController@index');
+    Route::post('client/{client_id}/billing-third-parties', 'BillingThirdPartyController@store');
+    Route::put('billing-third-parties/{id}', 'BillingThirdPartyController@update');
+    Route::delete('billing-third-parties/{id}', 'BillingThirdPartyController@destroy');
 
     Route::resource('seller', 'SellerController');
     // Los números del modal "Sincronizar artículos" del margen de una lista (la sincronización
@@ -1277,6 +1282,8 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
     Route::get('meli-item-condition', 'MeliItemConditionController@index');
 
     Route::get('sync-to-meli-article/from-date/{from_date?}/{until_date?}', 'SyncToMeliArticleController@index');
+    Route::get('sync-to-meli-article/errores-vigentes', 'SyncToMeliArticleController@errores_vigentes');
+    Route::get('sync-to-meli-article/resumen', 'SyncToMeliArticleController@resumen');
     
     Route::get('sync-from-meli-article/from-date/{from_date?}/{until_date?}', 'SyncFromMeliArticleController@index');
     Route::get('sync-from-meli-article/{id}', 'SyncFromMeliArticleController@show');
