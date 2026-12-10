@@ -462,6 +462,11 @@ class WhatsappOrderRetentionHelper
         // Sin las órdenes de quitar: lo que queda decide si hay un verbo de pedido o de agregar.
         $without_removal = trim(preg_replace('/\bno quiero\b|\bya no\b|\bmejor no\b/u', ' ', $joined));
         $add             = (bool) preg_match(self::ADD_PATTERN, $without_removal);
+        // «también/además» son conectores: si al sacarlos ya no queda ninguna señal de sumar, el segmento sólo suma por el conector
+        // (y no pide algo con un verbo de pedido como «quiero/dame», que sí es un pedido propio).
+        $add_without_connector = (bool) preg_match(self::ADD_PATTERN, preg_replace('/\b(?:tambien|ademas)\b/u', ' ', $without_removal));
+        $connector_only = $add && ! $add_without_connector && ! $remove && ! $change
+            && ! (bool) preg_match('/\b(?:quiero|quisiera|queria|dame|damelo|mandame|pasame|necesito|pon\w*)\b/u', $without_removal);
         $quantity        = false;
 
         foreach (explode(' ', $without_removal) as $token) {
@@ -475,7 +480,7 @@ class WhatsappOrderRetentionHelper
 
         return [
             'tokens' => $tokens, 'change' => $change, 'remove' => $remove, 'add' => $add, 'quantity' => $quantity,
-            'question' => $question, 'weak_only' => $remove && ! $strong_remove, 'inherited' => false,
+            'question' => $question, 'weak_only' => $remove && ! $strong_remove, 'inherited' => false, 'connector_only' => $connector_only,
             // «falto el rutini»: el cliente avisa que se olvidó algo; es un pedido de incluirlo, no una mención muda.
             'reminder' => (bool) preg_match('/\bfalt\w*/u', $joined),
         ];
@@ -494,8 +499,12 @@ class WhatsappOrderRetentionHelper
     {
         $all = [];
 
+        // Último segmento (ya resuelto) del mensaje anterior del cliente: de ahí hereda un «y el gin también» que abre un mensaje nuevo.
+        $last_of_previous_message = null;
+
         foreach ($customer_messages as $body) {
-            $previous = null;
+            $previous      = null;
+            $is_first      = true;
 
             foreach (self::split_message_segments((string) $body) as $segment) {
                 $signals = self::message_signals($segment);
@@ -507,14 +516,48 @@ class WhatsappOrderRetentionHelper
                     $signals['change']    = $previous['change'];
                     $signals['add']       = $previous['add'];
                     $signals['inherited'] = true;
+                } elseif ($signals['connector_only'] && ! $signals['question']) {
+                    // Segmento cuya única señal es «también/además»: hereda la señal del segmento anterior (del mismo mensaje, o del
+                    // último del mensaje anterior si éste abre con «y/también/además» o es sólo «<producto> también»). Sin anterior con
+                    // señal queda como sumar (add = true), como siempre.
+                    $source = $previous;
+                    if ($is_first) {
+                        $source = self::opens_as_continuation($signals['tokens']) ? $last_of_previous_message : null;
+                    }
+                    if ($source !== null && ($source['remove'] || $source['change'] || $source['add'])) {
+                        $signals['remove']    = $source['remove'];
+                        $signals['change']    = $source['change'];
+                        $signals['add']       = $source['add'];
+                        $signals['inherited'] = true;
+                    }
                 }
 
                 $previous = $signals;
+                $is_first = false;
                 $all[]    = $signals;
             }
+
+            $last_of_previous_message = $previous;
         }
 
         return $all;
+    }
+
+    /**
+     * ¿Un segmento de un mensaje nuevo continúa lo que dijo el cliente en el mensaje anterior? Sí si abre con «y», «también» o «además», o
+     * si es sólo «<producto> también» (termina en el conector).
+     *
+     * @param  array<int,string>  $tokens  Tokens del segmento (sin tildes).
+     * @return bool
+     */
+    protected static function opens_as_continuation(array $tokens): bool
+    {
+        if (empty($tokens)) {
+            return false;
+        }
+
+        return in_array($tokens[0], ['y', 'tambien', 'ademas'], true)
+            || in_array($tokens[count($tokens) - 1], ['tambien', 'ademas'], true);
     }
 
     /**
