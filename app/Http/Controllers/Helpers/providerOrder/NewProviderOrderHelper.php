@@ -2215,6 +2215,13 @@ class NewProviderOrderHelper {
                 $pivotData['update_cost'] = filter_var(GeneralHelper::getPivotValue($new_article, 'update_cost') ?? false, FILTER_VALIDATE_BOOLEAN);
             }
 
+            // Misión stock-compras-y-reset-filtrados: casilla «Sobrescribir stock de los negativos». Se graba SOLO si el
+            // renglón trae la clave (callers viejos no la mandan y no la pisan), normalizada a 0/1.
+            $overwrite_negative = GeneralHelper::getPivotValue($new_article, 'overwrite_negative_stock');
+            if (!is_null($overwrite_negative) && $overwrite_negative !== '') {
+                $pivotData['overwrite_negative_stock'] = filter_var($overwrite_negative, FILTER_VALIDATE_BOOLEAN) ? 1 : 0;
+            }
+
             $syncData[$new_article['id']] = $pivotData;
         }
 
@@ -2228,9 +2235,10 @@ class NewProviderOrderHelper {
                 ->whereIn('article_id', array_keys($syncData))
                 ->where(function ($consulta) {
                     $consulta->where('update_provider_explicit', true)
-                        ->orWhere('update_cost_explicit', true);
+                        ->orWhere('update_cost_explicit', true)
+                        ->orWhere('overwrite_negative_stock', true);
                 })
-                ->get(['article_id', 'update_provider', 'update_provider_explicit', 'update_cost', 'update_cost_explicit']);
+                ->get(['article_id', 'update_provider', 'update_provider_explicit', 'update_cost', 'update_cost_explicit', 'overwrite_negative_stock']);
 
             foreach ($decisiones as $decision) {
                 $article_id = $decision->article_id;
@@ -2243,6 +2251,11 @@ class NewProviderOrderHelper {
                 if ($decision->update_cost_explicit && empty($syncData[$article_id]['update_cost_explicit'])) {
                     $syncData[$article_id]['update_cost_explicit'] = true;
                     $syncData[$article_id]['update_cost'] = (bool) $decision->update_cost;
+                }
+
+                // La casilla ya tildada se conserva para un renglón cuyo payload no trae la clave (Excel, escaneo...).
+                if ($decision->overwrite_negative_stock && !isset($syncData[$article_id]['overwrite_negative_stock'])) {
+                    $syncData[$article_id]['overwrite_negative_stock'] = 1;
                 }
             }
         }
@@ -2258,6 +2271,9 @@ class NewProviderOrderHelper {
             if (!empty($datos_guardados['update_cost_explicit'])) {
                 $new_article['pivot']['update_cost_explicit'] = true;
                 $new_article['pivot']['update_cost'] = $datos_guardados['update_cost'];
+            }
+            if (isset($datos_guardados['overwrite_negative_stock'])) {
+                $new_article['pivot']['overwrite_negative_stock'] = $datos_guardados['overwrite_negative_stock'];
             }
             if (!empty($datos_guardados['update_provider_explicit'])) {
                 // El pivot representa una sola fila por artículo, igual que la decisión.
@@ -2550,6 +2566,15 @@ class NewProviderOrderHelper {
 
     function update_stock($article, $new_article) {
 
+        // Misión stock-compras-y-reset-filtrados: destildar la casilla en una edición (la clave viene en 0) deshace el
+        // reemplazo del libro. La ausencia de la clave nunca deshace. Una compra nueva no tiene nada que deshacer.
+        if ($this->ya_se_actualizo_stock
+            && isset($new_article['pivot']['overwrite_negative_stock'])
+            && !filter_var($new_article['pivot']['overwrite_negative_stock'], FILTER_VALIDATE_BOOLEAN)) {
+
+            NegativeStockReplacementHelper::undo($this->provider_order, $article->id);
+        }
+
         $article = Self::save_stock_movement($article, $new_article);
 
         return $article;
@@ -2644,6 +2669,9 @@ class NewProviderOrderHelper {
                 
 
                 $movimiento = $ct_stock_movement->crear($data);
+
+                // Casilla «Sobrescribir stock de los negativos»: si corresponde, lleva el negativo a lo recibido.
+                NegativeStockReplacementHelper::replace_if_applies($this->provider_order, $article, $new_article, $movimiento);
 
                 /*
                  * Decisión D2 (misión compras-precios-en-lote, 29/9/2026): SetProvider acaba de
