@@ -503,6 +503,8 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
     Route::post('sale/{sale_id}/send-client-mail', 'SaleController@send_client_mail');
     Route::post('sale/send-client-mail-bulk', 'SaleController@send_client_mail_bulk');
     Route::put('sale/{sale_id}/etiqueta-sender', 'SaleController@update_etiqueta_sender');
+    // Devoluciones de la venta (misión ventas-eliminadas-y-devoluciones): notas de crédito con artículos.
+    Route::get('sale/{sale_id}/devoluciones', 'DevolucionesDeVentaController@index');
     Route::resource('sale-sender-info', 'SaleSenderInfoController')->except(['create', 'edit']);
     Route::resource('sale', 'SaleController');
     Route::get('sale/from-date/{modulo}/{from_date?}/{until_date?}', 'SaleController@index');
