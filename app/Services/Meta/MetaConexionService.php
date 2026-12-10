@@ -652,14 +652,21 @@ class MetaConexionService
                 continue;
             }
 
+            // `instagram_business_account` llega como objeto {id, username} o, a veces, como el id suelto.
             $instagram = null;
 
-            if (!empty($pagina['instagram_business_account']['id'])) {
+            $cuenta_instagram = isset($pagina['instagram_business_account']) ? $pagina['instagram_business_account'] : null;
+
+            if (is_array($cuenta_instagram) && !empty($cuenta_instagram['id'])) {
 
                 $instagram = [
-                    'id'      => (string) $pagina['instagram_business_account']['id'],
-                    'usuario' => isset($pagina['instagram_business_account']['username']) ? (string) $pagina['instagram_business_account']['username'] : '',
+                    'id'      => (string) $cuenta_instagram['id'],
+                    'usuario' => isset($cuenta_instagram['username']) ? (string) $cuenta_instagram['username'] : '',
                 ];
+
+            } elseif ((is_string($cuenta_instagram) || is_int($cuenta_instagram)) && (string) $cuenta_instagram !== '') {
+
+                $instagram = ['id' => (string) $cuenta_instagram, 'usuario' => ''];
             }
 
             $paginas[] = [
