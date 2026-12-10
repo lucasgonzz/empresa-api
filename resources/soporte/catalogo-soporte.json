@@ -246,6 +246,16 @@
 			"extenciones": []
 		},
 		{
+			"clave": "abm.solapa.ventas.motivos_de_eliminacion_de_ventas",
+			"tipo": "solapa",
+			"grupo": "Ventas",
+			"texto": "Motivos de eliminación de ventas",
+			"view": "ventas",
+			"sub_view": "motivos-de-eliminación-de-ventas",
+			"sub_view_inicial": "estados-de-venta",
+			"extenciones": []
+		},
+		{
 			"clave": "abm.solapa.ventas.disenos_de_vender",
 			"tipo": "solapa",
 			"grupo": "Ventas",
@@ -653,6 +663,40 @@
 			"sub_view_inicial": "conectores-de-plataforma",
 			"extenciones": [
 				"agentes_ia"
+			]
+		},
+		{
+			"clave": "abm.grupo.autopartes",
+			"tipo": "grupo",
+			"texto": "Autopartes",
+			"view": "autopartes",
+			"sub_view": "vehículos",
+			"extenciones": [
+				"compatibilidad_vehiculos"
+			]
+		},
+		{
+			"clave": "abm.solapa.autopartes.vehiculos",
+			"tipo": "solapa",
+			"grupo": "Autopartes",
+			"texto": "Vehículos",
+			"view": "autopartes",
+			"sub_view": "vehículos",
+			"sub_view_inicial": "vehículos",
+			"extenciones": [
+				"compatibilidad_vehiculos"
+			]
+		},
+		{
+			"clave": "abm.solapa.autopartes.vehiculos_de_tus_compradores",
+			"tipo": "solapa",
+			"grupo": "Autopartes",
+			"texto": "Vehículos de tus compradores",
+			"view": "autopartes",
+			"sub_view": "vehículos-de-tus-compradores",
+			"sub_view_inicial": "vehículos",
+			"extenciones": [
+				"compatibilidad_vehiculos"
 			]
 		},
 		{

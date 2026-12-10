@@ -60,6 +60,8 @@ class User extends Authenticatable
         'recargos_en_precios_personalizados' => 'boolean',
         // Opción del negocio: línea informativa del descuento por medio de pago en el ticket de venta.
         'sale_ticket_show_payment_discount' => 'boolean',
+        // Autopartes: un artículo sin vehículos propios toma los de sus equivalentes (encendida por defecto).
+        'equivalences_share_vehicles' => 'boolean',
         'cuenta_corriente_como_medio_de_pago' => 'boolean',
         // Id del artículo cuyos precios escritos en Personalizado reciben el descuento del medio de pago (null = apagada).
         'custom_price_payment_discount_article_id' => 'integer',

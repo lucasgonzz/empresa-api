@@ -75,13 +75,15 @@ class CatalogoDeTablasDelResetHelper
         'article_price_ranges', 'article_price_type', 'article_price_type_monedas', 'article_prices', 'article_prices_list',
         'article_promocion_vinoteca', 'article_properties', 'article_property_article_property_value', 'article_property_value_article_variant',
         'article_provider', 'article_provider_order', 'article_purchases', 'article_recipe', 'article_recipe_route',
+        // Autopartes: códigos de referencia (equivalencias) de los artículos.
+        'article_reference_codes',
         'article_sale', 'article_sale_modification_antes_de_actualizar', 'article_sale_modification_despues_de_actualizar',
         'article_sale_tax', 'article_size', 'article_surchage_blancos', 'article_surchages', 'article_tag',
         'article_tienda_nube_order', 'article_variants', 'article_vehicle_compatibilities', 'articles', 'articles_pre_imports', 'audit_logs',
         'background_processes', 'bodegas', 'brands', 'budget_combo', 'budget_discount', 'budget_observations',
         'budget_order_production_status', 'budget_product_article_stocks', 'budget_product_deliveries',
         'budget_products', 'budget_promocion_vinoteca', 'budget_service', 'budget_surchage', 'budgets',
-        'buyer_addresses', 'buyer_messages', 'buyer_tracking_daily', 'buyer_tracking_events', 'buyers',
+        'buyer_addresses', 'buyer_messages', 'buyer_tracking_daily', 'buyer_tracking_events', 'buyer_vehicles', 'buyers',
         'caja_caja_resumen', 'calls', 'cart_combo', 'cart_cupon', 'cart_promocion_vinoteca', 'carts',
         'categories', 'category_inventory_linkage', 'category_price_type', 'category_price_type_ranges',
         'category_proposal_items', 'category_proposal_nodes', 'category_proposal_runs', 'category_proposals',
@@ -122,7 +124,7 @@ class CatalogoDeTablasDelResetHelper
         'provider_price_lists', 'provider_price_offers', 'providers', 'purchase_suggestion_articles', 'purchase_suggestions',
         'questions', 'recipe_routes', 'recipes', 'resumen_cajas', 'retenciones_sufridas', 'road_map_client_observations',
         'road_map_client_positions', 'road_map_sale', 'road_maps', 'sale_article_attachments', 'sale_delivery_infos',
-        'sale_modifications', 'sale_pdf_access_tokens', 'sale_service', 'sale_surchage', 'sale_taxes',
+        'sale_deletion_records', 'sale_modifications', 'sale_pdf_access_tokens', 'sale_service', 'sale_surchage', 'sale_taxes',
         'sales', 'seller_commission_current_acount_payment_method', 'seller_commissions', 'semilla_registros',
         'services', 'stock_movement_lots', 'stock_movements', 'stock_suggestion_articles', 'stock_suggestions', 'sub_categories',
         'super_budget_feature_items', 'super_budget_features', 'super_budget_titles', 'super_budgets',
@@ -134,7 +136,7 @@ class CatalogoDeTablasDelResetHelper
         // quedaría con ids colgados, así que se vacía. Lo único que apunta a ella es el asistente de IA (lectura).
         // La columna demanda_no_satisfecha_* de purchase_suggestion_articles no necesita ajuste: la tabla ya se vacía.
         'unmet_demands',
-        'vehicle_models', 'vehicle_brands',
+        'vehicle_versions', 'vehicle_models', 'vehicle_brands',
         'views',
         'whatsapp_chat_messages', 'whatsapp_chats',
     ];
@@ -181,7 +183,7 @@ class CatalogoDeTablasDelResetHelper
         'platforms', 'price_type_sistema_de_puntos', 'price_type_surchages', 'price_types', 'print_agents',
         'production_batch_movement_types', 'production_batch_statuses', 'promocion_vinoteca_commissions',
         'provicias', 'provider_order_statuses', 'provincias', 'recipe_route_types', 'retencion_impuestos',
-        'sale_channels', 'sale_sender_infos', 'sale_statuses', 'sale_types', 'schedule_workday', 'schedules',
+        'sale_channels', 'sale_deletion_reasons', 'sale_sender_infos', 'sale_statuses', 'sale_types', 'schedule_workday', 'schedules',
         'sellers', 'sheet_types', 'sistemas_de_puntos', 'sizes', 'surchages', 'table_column_preferences',
         'tienda_nube_order_statuses', 'titles', 'turno_cajas', 'unidad_frecuencias', 'unidad_medidas',
         'user_configurations', 'user_workday', 'users', 'vender_keyboard_shortcuts', 'vender_layouts',

@@ -270,7 +270,7 @@ class VehicleCompatibilityTest extends EmpresaTestCase
      */
     private function compatibility(): array
     {
-        return ['brand' => 'Ford', 'model' => 'Focus', 'year_from' => 2010, 'year_to' => 2014, 'observation' => null];
+        return ['brand' => 'Ford', 'model' => 'Focus', 'version' => null, 'year_from' => 2010, 'year_to' => 2014, 'observation' => null];
     }
 
     /**

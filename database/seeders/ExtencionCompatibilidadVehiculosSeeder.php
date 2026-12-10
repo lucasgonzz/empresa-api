@@ -9,8 +9,9 @@ use Illuminate\Database\Seeder;
 /** Actualiza el catálogo de extensiones de una instalación sin asignarlas a usuarios. */
 class ExtencionCompatibilidadVehiculosSeeder extends Seeder
 {
-    const NAME = 'Compatibilidad de vehículos';
-    const DESCRIPTION = 'Permite cargar compatibilidades por marca, modelo y rango de años en la ficha del artículo o por Excel. La tienda permite elegir un vehículo y filtrar los repuestos compatibles.';
+    /** Toman nombre y descripción de ExtencionAutopartesSeeder: una versión vieja que lo liste deja el nombre nuevo. */
+    const NAME = ExtencionAutopartesSeeder::NAME;
+    const DESCRIPTION = ExtencionAutopartesSeeder::DESCRIPTION;
 
     /** Registra o actualiza sólo esta extensión en instalaciones existentes. */
     public function run(): void

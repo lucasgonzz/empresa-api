@@ -110,6 +110,13 @@ class RestoreSaleFromPapeleraHelper {
          * agrega es cubrir la venta de mostrador, que no rebota por ningún lado.
          */
         PuntosAcumulacionHelper::reconciliar_venta($sale);
+
+        /*
+         * Historial de bajas (misión ventas-eliminadas-y-devoluciones): la venta vuelve a estar viva, así que
+         * se limpian sus columnas de motivo y la última baja queda marcada como restaurada (cuándo y quién).
+         * El motivo no se pierde: sigue en `sale_deletion_records`.
+         */
+        SaleDeletionReasonHelper::registrar_restauracion($sale);
     }
 
     /**
