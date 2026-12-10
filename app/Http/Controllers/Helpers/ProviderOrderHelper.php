@@ -6,6 +6,7 @@ use App\Http\Controllers\CommonLaravel\Helpers\GeneralHelper;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Helpers\ArticleHelper;
 use App\Http\Controllers\Helpers\Devoluciones\ValidarDevolucionCompraHelper;
+use App\Http\Controllers\Helpers\providerOrder\NegativeStockReplacementHelper;
 use App\Http\Controllers\Helpers\UserHelper;
 use App\Http\Controllers\Stock\StockMovementController;
 use App\Models\Article;
@@ -437,6 +438,13 @@ class ProviderOrderHelper {
 		        $ct_stock_movement->crear($data);
 			}
 		}
+
+		/*
+			Misión stock-compras-y-reset-filtrados: si la compra reemplazó stocks negativos («Sobrescribir stock de los
+			negativos»), se deshacen desde el libro. Va FUERA del if de arriba: si hubo reemplazo se deshace aunque
+			después le hayan apagado «Actualizar stock» a la compra. Sin reemplazos es una sola consulta.
+		*/
+		NegativeStockReplacementHelper::undo($provider_order);
 	}
 
 }
