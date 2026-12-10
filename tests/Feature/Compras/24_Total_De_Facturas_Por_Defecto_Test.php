@@ -154,6 +154,11 @@ class Total_De_Facturas_Por_Defecto_Test extends ComprasTestCase
 
         $this->usuarios_creados[] = $empleado->id;
 
+        // El guard sanctum y la sesión conservan al dueño del request anterior: sin esto, el
+        // "empleado" seguiría actuando como dueño.
+        $this->app['auth']->forgetGuards();
+        $this->app['session']->flush();
+
         $this->actingAs($empleado, 'web');
 
         return $empleado;
