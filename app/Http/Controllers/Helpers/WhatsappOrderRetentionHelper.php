@@ -61,6 +61,19 @@ class WhatsappOrderRetentionHelper
     const REMOVE_PATTERN = '/\b(?:saca|sacar|sacalo|sacame|saque|quita|quitar|quitalo|quitame|borra|borrar|borralo|elimina|eliminar|cancela|cancelar)\b|\bya no\b|\bno quiero\b|\bmejor no\b|\bsin (?:el|la|los|las)\b/u';
 
     /**
+     * Señales DÉBILES de quitar (ronda 5): «sin gin», «mejor sin gin», «el gin no», «el gin no va», «ni el fernet». Valen para decidir si el
+     * cliente quitó un renglón que NOMBRA, pero no para el chequeo de «quitar sin atribuir» (un «sin cargo» o un «no» suelto no deben mandar
+     * todo a pendientes). El «no» sólo cuenta al final del segmento y si el segmento no es una pregunta.
+     */
+    const WEAK_REMOVE_PATTERN = '/\bsin\b|\bni (?:el|la|los|las)\b/u';
+
+    /** «<producto> no» / «<producto> no va»: «no» al final del segmento (sin tildes, tokens unidos por espacio). */
+    const TRAILING_NO_PATTERN = '/\bno(?: va| entra| lo quiero)?$/u';
+
+    /** Primera palabra (sin tildes) con la que empieza una pregunta: «qué», «cuál», «cuánto», «es», «tenés»... */
+    const QUESTION_STARTERS = ['que', 'cual', 'cuales', 'cuanto', 'cuanta', 'cuantos', 'cuantas', 'es', 'son', 'tenes', 'tienen', 'tiene', 'hay', 'como', 'donde', 'cuando', 'por', 'viene', 'vienen', 'puedo', 'podes', 'podria'];
+
+    /**
      * Señales de que el cliente quiere CAMBIAR algo (mismo formato que REMOVE_PATTERN: texto sin tildes, tokens unidos por espacio).
      * Junto con REMOVE_PATTERN decide si una mención de un producto es una orden (quitar/cambiar) o sólo un comentario.
      */
@@ -265,23 +278,27 @@ class WhatsappOrderRetentionHelper
 
         // Todos los SEGMENTOS de los mensajes del cliente posteriores al detalle, con sus señales. Cada mensaje se parte en segmentos
         // («sacá el gin» / «y sumame un rutini malbec»): la señal de quitar, cambiar o sumar sólo vale para lo que nombra el MISMO segmento.
-        $signal_messages = [];
-        foreach ($customer_messages_after as $body) {
-            foreach (self::split_message_segments((string) $body) as $segment) {
-                $signal_messages[] = self::message_signals($segment);
-            }
-        }
+        $signal_messages = self::segment_signals($customer_messages_after);
 
         // Segmentos que piden quitar o cambiar algo (sólo esos pueden justificar una omisión), ya tokenizados.
         $order_messages  = [];
         // Segmentos que piden QUITAR: ahí cualquier palabra cruda del nombre del renglón cuenta como «lo nombró» (sin filtro de rareza).
         $remove_messages = [];
+        // Segmentos de quitar que NO se atribuyen por palabra: sólo los de verbo explícito y propios (no heredados ni débiles).
+        $strong_remove_messages = [];
+        // Segmentos que mencionan sin ninguna señal (ni quitar, cambiar o agregar), no son pregunta ni recordatorio: salvaguarda de mención.
+        $mention_messages = [];
         foreach ($signal_messages as $signals) {
             if ($signals['change']) {
                 $order_messages[] = $signals['tokens'];
             }
             if ($signals['remove']) {
                 $remove_messages[] = $signals['tokens'];
+                if (! $signals['weak_only'] && ! $signals['inherited']) {
+                    $strong_remove_messages[] = $signals['tokens'];
+                }
+            } elseif (! $signals['change'] && ! $signals['add'] && ! $signals['question'] && ! $signals['reminder']) {
+                $mention_messages[] = $signals['tokens'];
             }
         }
 
@@ -298,7 +315,7 @@ class WhatsappOrderRetentionHelper
             $known_words = array_merge($known_words, self::raw_name_tokens((string) $new_name));
         }
         $unattributed_removal = false;
-        foreach ($remove_messages as $remove_tokens) {
+        foreach ($strong_remove_messages as $remove_tokens) {
             if (! self::covered_by_any($known_words, $remove_tokens)) {
                 $unattributed_removal = true;
                 break;
@@ -389,6 +406,14 @@ class WhatsappOrderRetentionHelper
                 continue;
             }
 
+            // Salvaguarda de mención (ronda 5): el cliente nombró este renglón en un segmento sin señal (ni quitar, ni cambiar, ni agregar)
+            // y que no es pregunta («el gin dejalo, gracias»). Puede ser un «déjalo» (quitar) o un «dejalo» (mantener): no se sabe, va a
+            // pendientes en vez de re-agregarse con un total completo. Una palabra compartida con otro renglón («malbec») no identifica.
+            if (self::is_silently_mentioned((string) $previous_line['name'], $id, $previous['lines'], $new_names, $mention_messages)) {
+                $doubtful[] = self::doubt_pending_text((string) $previous_line['name'], self::REMOVAL_PENDING_SUFFIX);
+                continue;
+            }
+
             // Salvaguarda: el cliente pidió quitar algo que no se pudo atribuir a ningún renglón. No se re-agrega con un total
             // completo: este renglón omitido va a pendientes para confirmar si sigue.
             if ($unattributed_removal) {
@@ -425,8 +450,14 @@ class WhatsappOrderRetentionHelper
         $tokens = BusquedaHibridaDeArticulosHelper::tokens($body);
         $joined = implode(' ', $tokens);
 
-        $remove = (bool) preg_match(self::REMOVE_PATTERN, $joined);
-        $change = $remove || (bool) preg_match(self::CHANGE_PATTERN, $joined);
+        // ¿Es una pregunta? Termina en «?» o empieza con una palabra interrogativa. Una pregunta nunca es una orden débil ni una mención muda.
+        $question = substr(rtrim($body), -1) === '?' || (! empty($tokens) && in_array($tokens[0], self::QUESTION_STARTERS, true));
+
+        $strong_remove = (bool) preg_match(self::REMOVE_PATTERN, $joined);
+        $weak_remove   = (bool) preg_match(self::WEAK_REMOVE_PATTERN, $joined)
+            || (! $question && (bool) preg_match(self::TRAILING_NO_PATTERN, $joined));
+        $remove        = $strong_remove || $weak_remove;
+        $change        = $remove || (bool) preg_match(self::CHANGE_PATTERN, $joined);
 
         // Sin las órdenes de quitar: lo que queda decide si hay un verbo de pedido o de agregar.
         $without_removal = trim(preg_replace('/\bno quiero\b|\bya no\b|\bmejor no\b/u', ' ', $joined));
@@ -442,7 +473,48 @@ class WhatsappOrderRetentionHelper
             }
         }
 
-        return ['tokens' => $tokens, 'change' => $change, 'remove' => $remove, 'add' => $add, 'quantity' => $quantity];
+        return [
+            'tokens' => $tokens, 'change' => $change, 'remove' => $remove, 'add' => $add, 'quantity' => $quantity,
+            'question' => $question, 'weak_only' => $remove && ! $strong_remove, 'inherited' => false,
+            // «falto el rutini»: el cliente avisa que se olvidó algo; es un pedido de incluirlo, no una mención muda.
+            'reminder' => (bool) preg_match('/\bfalt\w*/u', $joined),
+        ];
+    }
+
+    /**
+     * Segmentos de TODOS los mensajes del cliente con sus señales, aplicando la herencia de las enumeraciones: un segmento que no
+     * tiene señal propia (ni quitar, ni cambiar, ni agregar), no es pregunta y no es un recordatorio («te faltó…») hereda la señal
+     * del segmento anterior del MISMO mensaje: «sacá el fernet y el gin» → «y el gin» también quita. «sacá el gin y sumame un rutini»
+     * no hereda en el segundo: tiene señal propia de agregar.
+     *
+     * @param  array<int,string>  $customer_messages  Mensajes del cliente posteriores al detalle, uno por elemento.
+     * @return array<int,array>  Una entrada por segmento (ver `message_signals`), con `inherited` = true si la señal es heredada.
+     */
+    protected static function segment_signals(array $customer_messages): array
+    {
+        $all = [];
+
+        foreach ($customer_messages as $body) {
+            $previous = null;
+
+            foreach (self::split_message_segments((string) $body) as $segment) {
+                $signals = self::message_signals($segment);
+
+                $has_own_signal = $signals['remove'] || $signals['change'] || $signals['add'];
+                if (! $has_own_signal && ! $signals['question'] && ! $signals['reminder'] && $previous !== null
+                    && ($previous['remove'] || $previous['change'] || $previous['add'])) {
+                    $signals['remove']    = $previous['remove'];
+                    $signals['change']    = $previous['change'];
+                    $signals['add']       = $previous['add'];
+                    $signals['inherited'] = true;
+                }
+
+                $previous = $signals;
+                $all[]    = $signals;
+            }
+        }
+
+        return $all;
     }
 
     /**
@@ -533,6 +605,52 @@ class WhatsappOrderRetentionHelper
         }
 
         return empty($segments) ? [$body] : $segments;
+    }
+
+    /**
+     * ¿Algún segmento sin señal nombra a este renglón con una palabra cruda que sólo él tiene entre los renglones del pedido?
+     *
+     * Se excluyen las palabras que comparte con otro renglón (anterior o nuevo de la marca): «la de malbec» no nombra a «El Enemigo
+     * Malbec» en particular. «gin» sí identifica al Gin Bombay si es el único gin del pedido, aunque haya cuatro en el catálogo.
+     *
+     * @param  string  $name  Nombre del renglón omitido.
+     * @param  int  $id  Id del renglón omitido.
+     * @param  array<int,array>  $previous_lines  Renglones del detalle anterior (con `id` y `name`).
+     * @param  array<int,string>  $new_names  Nombres de los renglones nuevos de la marca.
+     * @param  array<int,array<int,string>>  $mention_messages  Tokens de los segmentos sin señal.
+     * @return bool
+     */
+    protected static function is_silently_mentioned(string $name, int $id, array $previous_lines, array $new_names, array $mention_messages): bool
+    {
+        if (empty($mention_messages)) {
+            return false;
+        }
+
+        // Palabras crudas de los demás renglones del pedido.
+        $others = [];
+        foreach ($previous_lines as $other_line) {
+            if ((int) $other_line['id'] !== $id) {
+                $others = array_merge($others, self::raw_name_tokens((string) $other_line['name']));
+            }
+        }
+        foreach ($new_names as $new_name) {
+            $others = array_merge($others, self::raw_name_tokens((string) $new_name));
+        }
+
+        $own_words = [];
+        foreach (self::raw_name_tokens($name) as $word) {
+            if (! in_array($word, $others, true)) {
+                $own_words[] = $word;
+            }
+        }
+
+        foreach ($mention_messages as $tokens) {
+            if (self::covered_by_any($own_words, $tokens)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
