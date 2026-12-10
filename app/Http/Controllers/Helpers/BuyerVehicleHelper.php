@@ -109,24 +109,33 @@ class BuyerVehicleHelper
             }
         }
 
+        // Primero se ordena y se recorta (el orden no depende de articles_count); el conteo de repuestos,
+        // que es la parte cara, se calcula sólo para las filas que quedan.
         $rows = [];
         foreach ($groups as $group) {
-            $has_model = $group['model_id'] !== null;
             $rows[] = [
                 'brand' => $group['brand'],
                 'model' => $group['model'],
                 'year' => $group['year'],
                 'buyers_count' => count($group['buyers']),
-                'in_catalog' => $has_model,
-                'articles_count' => $has_model && $group['year'] !== null
-                    ? count(VehicleFitmentHelper::article_ids($owner_id, $group['model_id'], $group['year'])) : 0,
+                'in_catalog' => $group['model_id'] !== null,
+                'articles_count' => 0,
+                'model_id' => $group['model_id'],
             ];
         }
         usort($rows, function ($left, $right) {
             return [$right['buyers_count'], $left['brand'], $left['model'], (int) $left['year']]
                 <=> [$left['buyers_count'], $right['brand'], $right['model'], (int) $right['year']];
         });
+        $rows = array_slice($rows, 0, 200);
+        foreach ($rows as &$row) {
+            if ($row['model_id'] !== null && $row['year'] !== null) {
+                $row['articles_count'] = count(VehicleFitmentHelper::article_ids($owner_id, $row['model_id'], $row['year']));
+            }
+            unset($row['model_id']);
+        }
+        unset($row);
 
-        return ['rows' => array_slice($rows, 0, 200), 'total_buyers' => count($buyers)];
+        return ['rows' => $rows, 'total_buyers' => count($buyers)];
     }
 }

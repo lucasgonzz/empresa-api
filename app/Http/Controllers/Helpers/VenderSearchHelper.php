@@ -350,7 +350,7 @@ class VenderSearchHelper
             // La regla de barra exacta de variante conserva prioridad más abajo.
             $normalized_match = $remaining_keywords && $normalized_code !== ''
                 && (CodigosDeProveedor::matches_normalized($article, $normalized_code, $provider_id)
-                    || in_array((int) $article->id, $reference_ids, true));
+                    || (!$provider_id && in_array((int) $article->id, $reference_ids, true)));
             if ($normalized_match) {
                 $remaining_keywords = [];
             }
