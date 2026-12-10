@@ -206,12 +206,14 @@ class DeleteSaleHelper {
 	 * @param  \App\Models\Sale  $model            Venta a dar de baja.
 	 * @param  mixed             $instance         Controlador que dispara, para las notificaciones.
 	 * @param  bool              $compensar_caja   Si crea los movimientos que revierten lo que la venta metio en caja (default true).
+	 * @param  array|null        $motivo           Motivo de la baja (SaleDeletionReasonHelper::motivo_desde_request()); null si quien
+	 *                                             llama no lo tiene (pedido cancelado, asistente): igual se registra quien y cuando.
 	 * @return bool  true si la venta se dio de baja; false si ya estaba eliminada y no se hizo nada.
 	 */
-	static function eliminar_venta($model, $instance, $compensar_caja = true) {
+	static function eliminar_venta($model, $instance, $compensar_caja = true, $motivo = null) {
         // El mismo candado de emitir evita borrar la venta mientras ARCA procesa su factura.
         $ventas_fiscales = [$model->id];
-        return CandadoDeFacturaHelper::ventas($ventas_fiscales, function () use ($model, $instance, $compensar_caja) {
+        return CandadoDeFacturaHelper::ventas($ventas_fiscales, function () use ($model, $instance, $compensar_caja, $motivo) {
 
 		/*
 			🔴 Transaccion + candado sobre la fila de la venta (auditoria de stock, 5/9/2026).
@@ -231,7 +233,7 @@ class DeleteSaleHelper {
 			`OrderController::update()`), Laravel anida con un savepoint y el lock se sostiene hasta
 			el commit de afuera.
 		*/
-		return DB::transaction(function () use ($model, $instance, $compensar_caja) {
+		return DB::transaction(function () use ($model, $instance, $compensar_caja, $motivo) {
 
             if ($model->order_id) {
                 \App\Http\Controllers\Helpers\Order\ReservaStockWebHelper::bloquear_configuracion($model->user_id);
@@ -279,7 +281,7 @@ class DeleteSaleHelper {
                 \App\Http\Controllers\Helpers\Afip\FacturaDeVentaHelper::rechazar($motivo_fiscal);
             }
 
-			Self::ejecutar_baja($viva, $instance, $compensar_caja);
+			Self::ejecutar_baja($viva, $instance, $compensar_caja, $motivo);
 
 			return true;
 		});
@@ -293,9 +295,10 @@ class DeleteSaleHelper {
 	 * @param  \App\Models\Sale  $model
 	 * @param  mixed             $instance
 	 * @param  bool              $compensar_caja
+	 * @param  array|null        $motivo  Motivo de la baja, o null (ver eliminar_venta()).
 	 * @return void
 	 */
-	static function ejecutar_baja($model, $instance, $compensar_caja) {
+	static function ejecutar_baja($model, $instance, $compensar_caja, $motivo = null) {
 
 		Log::info('Se quiere eliminar sale N° '.$model->num.'. id: '.$model->id.'. Por el empleado: '.Auth()->user()->name.', doc: '.Auth()->user()->doc_number);
 		if (!is_null($model->client)) {
@@ -398,6 +401,13 @@ class DeleteSaleHelper {
                 \App\Models\Order::where('id', $model->order_id)->where('reserva_stock_web_consumida', false)->update(['reserva_stock_web_liberada' => true]);
             }
         }
+
+		/*
+			🔴 Motivo y autor de la baja (misión ventas-eliminadas-y-devoluciones): se registran ACÁ, adentro de la
+			transacción y del candado, inmediatamente antes del delete(). Si algo de la baja falla, la transacción
+			se deshace y no queda el motivo de una venta que sigue viva.
+		*/
+		SaleDeletionReasonHelper::registrar_baja($model, $motivo);
 
 		$model->delete();
 
