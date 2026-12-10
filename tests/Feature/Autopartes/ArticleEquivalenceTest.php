@@ -306,4 +306,48 @@ class ArticleEquivalenceTest extends AutopartesTestCase
         $this->assertSame([$keep], array_map('intval', array_column($response->json('reference_codes'), 'id')));
         $this->assertSame(['guardar1'], $this->normalized_codes($a->id));
     }
+
+    /**
+     * Desvincular desde el artículo que RECIBIÓ la copia (B) no puede borrar el código original manual de A:
+     * se borra la copia `link` de B, A conserva su código y ya no son equivalentes.
+     *
+     * @return void
+     */
+    public function test_desvincular_desde_el_que_recibio_la_copia_conserva_el_codigo_manual_del_otro(): void
+    {
+        $a = $this->make_article('Embrague A');
+        $b = $this->make_article('Embrague B');
+        $this->add_code($a->id, '5U0 413 031');
+        $this->postJson("/api/article/{$a->id}/equivalents", ['article_id' => $b->id])->assertOk();
+        $this->assertSame(['5u0413031'], $this->normalized_codes($b->id));
+
+        $this->deleteJson("/api/article/{$b->id}/equivalents/{$a->id}")->assertOk();
+
+        $this->assertSame(['5u0413031'], $this->normalized_codes($a->id));
+        $this->assertSame('manual', DB::table('article_reference_codes')->where('article_id', $a->id)->value('source'));
+        $this->assertSame([], $this->normalized_codes($b->id));
+        $this->assertSame([], $this->equivalent_ids($a->id));
+        $this->assertSame([], $this->equivalent_ids($b->id));
+    }
+
+    /**
+     * Mismo escenario desvinculando desde A (el dueño del código original): se borra la copia `link` de B y A
+     * conserva el suyo.
+     *
+     * @return void
+     */
+    public function test_desvincular_desde_el_dueno_del_codigo_borra_la_copia_del_otro(): void
+    {
+        $a = $this->make_article('Embrague A');
+        $b = $this->make_article('Embrague B');
+        $this->add_code($a->id, '5U0 413 031');
+        $this->postJson("/api/article/{$a->id}/equivalents", ['article_id' => $b->id])->assertOk();
+
+        $this->deleteJson("/api/article/{$a->id}/equivalents/{$b->id}")->assertOk();
+
+        $this->assertSame(['5u0413031'], $this->normalized_codes($a->id));
+        $this->assertSame('manual', DB::table('article_reference_codes')->where('article_id', $a->id)->value('source'));
+        $this->assertSame([], $this->normalized_codes($b->id));
+        $this->assertSame([], $this->equivalent_ids($a->id));
+    }
 }
