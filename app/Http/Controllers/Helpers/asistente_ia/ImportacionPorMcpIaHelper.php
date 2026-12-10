@@ -166,7 +166,7 @@ class ImportacionPorMcpIaHelper
             // 7. Los valores en blanco permitidos: sólo de columnas que están mapeadas.
             $advertencias = [];
 
-            $blank_flags = self::flags_de_valores_en_blanco($input, $columnas, $advertencias);
+            $blank_flags = self::flags_de_valores_en_blanco($input, $columnas, $advertencias, $dueno->id);
 
             // 8. Una importación a la vez por negocio: InitExcelImport lo comprueba y el candado cierra la carrera de dos pedidos simultáneos.
             $candado = CupoDeExcelIaHelper::tomar_candado($dueno->id, 'importacion', (int) config('proteccion_asistente.mcp_excel.segundos_descarga', 60) + self::SEGUNDOS_DE_CONVERSION_DEL_CANDADO);
@@ -701,15 +701,21 @@ class ImportacionPorMcpIaHelper
     }
 
     /**
-     * Los flags de «permitir valores en blanco»: {clave: true} sólo para las claves pedidas que estén mapeadas (un flag prendido sobre una
-     * columna que no se lee quedaría esperando a otra importación).
+     * Los flags de «permitir valores en blanco»: {clave: true} para cada clave pedida que esté mapeada, igual que
+     * AiExcelImportController::resolver_blank_flags con la casilla de la pantalla (sólo las columnas que se leen del Excel; un flag
+     * sobre una columna que no se lee quedaría esperando a otra importación). El motor decide después qué vacía de verdad.
+     *
+     * Avisos (nunca falsos):
+     *  - una clave pedida que no está en el Excel (o no se mapeó): no hay nada que vaciar;
+     *  - una clave mapeada que el motor NO vacía: ahí una celda vacía no borra el dato, como en la pantalla.
      *
      * @param  array  $input
      * @param  array  $columnas  Mapa clave → índice.
-     * @param  array  $advertencias  (por referencia) Se le suma un aviso por cada clave pedida que no se puede vaciar.
+     * @param  array  $advertencias  (por referencia) Un aviso por cada clave pedida que no se pudo cumplir.
+     * @param  int|null  $owner_id  El negocio (para los mínimos por depósito).
      * @return array<string, bool>
      */
-    protected static function flags_de_valores_en_blanco(array $input, array $columnas, array &$advertencias = [])
+    protected static function flags_de_valores_en_blanco(array $input, array $columnas, array &$advertencias = [], $owner_id = null)
     {
         $flags = [];
 
@@ -718,7 +724,7 @@ class ImportacionPorMcpIaHelper
             return $flags;
         }
 
-        $vaciables = self::claves_que_se_pueden_vaciar();
+        $vaciables = self::claves_que_se_pueden_vaciar($owner_id);
 
         foreach ($input['permitir_valores_en_blanco'] as $clave) {
 
@@ -729,21 +735,19 @@ class ImportacionPorMcpIaHelper
                 continue;
             }
 
-            if (!in_array($clave, $vaciables, true)) {
+            if (!isset($columnas[$clave])) {
 
-                // El motor sólo vacía las columnas de ActualizarBBDD::COLUMNAS_QUE_ACEPTAN_NULL: lo demás se ignora y se avisa.
-                $advertencias[] = 'La columna «' . $clave . '» no se vacía: una celda vacía deja el dato como está. Hoy sólo se puede vaciar: ' . implode(', ', $vaciables) . '.';
+                $advertencias[] = 'La columna «' . $clave . '» no está en el Excel (o no se mapeó): no hay nada que vaciar.';
 
                 continue;
             }
 
-            if (isset($columnas[$clave])) {
+            // Se marca igual que la pantalla; el aviso dice si el motor la vacía.
+            $flags[$clave] = true;
 
-                $flags[$clave] = true;
+            if (!in_array($clave, $vaciables, true)) {
 
-            } else {
-
-                $advertencias[] = 'La columna «' . $clave . '» no está en el Excel (o no se mapeó): no hay nada que vaciar.';
+                $advertencias[] = 'La columna «' . $clave . '» no se vacía: en ella una celda vacía no borra el dato (igual que en la pantalla). Las que se vacían (las numéricas pasan a 0) son: ' . implode(', ', self::etiquetas_de_vaciables($vaciables)) . '.';
             }
         }
 
@@ -751,12 +755,20 @@ class ImportacionPorMcpIaHelper
     }
 
     /**
-     * Las claves de columna cuya celda vacía SÍ vacía el dato en el motor de importación: las columnas de la base que acepta
-     * ActualizarBBDD::COLUMNAS_QUE_ACEPTAN_NULL ('stock_min') traducidas a la clave de la columna del Excel ('stock_minimo').
+     * Las claves de columna cuya celda vacía, con el flag prendido, SÍ vacía el dato en el motor de importación. Lista auditada sobre
+     * ProcessRow / ActualizarBBDD / StockEnLote (misión mcp-listas-excel, ronda 3):
+     *  - stock_minimo: ActualizarBBDD::COLUMNAS_QUE_ACEPTAN_NULL ('stock_min') guarda el NULL (ProcessRow:1206 + get_modified_fields);
+     *  - min_<depósito>: ProcessRow::debe_vaciar_minimo_de_sucursal (:3983, :4001, :4023) y el pivote del depósito;
+     *  - descuentos, descuentos_montos: ProcessRow:6102, :6122 (vacían los descuentos del artículo) y :6289, :6322 (no los conservan);
+     *  - recargos, recargos_montos: ProcessRow:6846, :6860;
+     *  - costo, u_individuales, medida: las numéricas pasan a 0 (get_modified_fields, «Campos numéricos pasan a 0»; medido con el motor real).
+     *    OJO: precio y margen_de_ganancia NO (Misión 44 descarta un cero ahí).
+     * El resto (nombre, descripción, marca, contenido…) llega al motor con NULL y ActualizarBBDD lo descarta.
      *
+     * @param  int|null  $owner_id  El negocio (para los depósitos). Sin él, sólo las claves fijas.
      * @return array<int, string>
      */
-    public static function claves_que_se_pueden_vaciar()
+    public static function claves_que_se_pueden_vaciar($owner_id = null)
     {
         // Columna de la base → clave de columna del importador (la inversa del prop_key de ProcessRow).
         $de_columna_a_clave = ['stock_min' => 'stock_minimo'];
@@ -768,7 +780,42 @@ class ImportacionPorMcpIaHelper
             $claves[] = isset($de_columna_a_clave[$columna]) ? $de_columna_a_clave[$columna] : $columna;
         }
 
+        $claves = array_merge($claves, ['descuentos', 'descuentos_montos', 'recargos', 'recargos_montos', 'costo', 'u_individuales', 'medida']);
+
+        if (!is_null($owner_id)) {
+
+            foreach (Address::where('user_id', (int) $owner_id)->get() as $deposito) {
+
+                $claves[] = 'min_' . str_replace(' ', '_', strtolower((string) $deposito->street));
+            }
+        }
+
         return $claves;
+    }
+
+    /**
+     * Las claves de vaciables para el texto de un aviso (los mínimos por depósito se resumen en uno).
+     *
+     * @param  array<int, string>  $vaciables
+     * @return array<int, string>
+     */
+    protected static function etiquetas_de_vaciables(array $vaciables)
+    {
+        $etiquetas = [];
+
+        foreach ($vaciables as $clave) {
+
+            if (strpos($clave, 'min_') === 0) {
+
+                $etiquetas['min_deposito'] = 'min_<depósito>';
+
+                continue;
+            }
+
+            $etiquetas[$clave] = $clave;
+        }
+
+        return array_values($etiquetas);
     }
 
     /**
