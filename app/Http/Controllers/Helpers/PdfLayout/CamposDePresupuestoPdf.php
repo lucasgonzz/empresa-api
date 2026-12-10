@@ -92,7 +92,7 @@ class CamposDePresupuestoPdf implements FuenteDeCamposPdf
             case 'tot_ajuste_del_total':
                 return $this->documento->renglon_ajuste_del_total();
             case 'tot_total':
-                return $this->documento->texto_total();
+                return $this->documento->iva_totals_lines() ?? $this->documento->texto_total();
 
             case CatalogoDeCamposPdf::KEY_TEXTO_LIBRE:
                 return CamposDeVentaPdf::texto_libre($campo);

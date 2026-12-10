@@ -6,6 +6,7 @@ use App\Exceptions\CobroDePresupuestoInvalidoException;
 use App\Http\Controllers\CommonLaravel\Helpers\GeneralHelper;
 use App\Http\Controllers\CommonLaravel\ImageController;
 use App\Http\Controllers\Helpers\Budget\BudgetCobroHelper;
+use App\Http\Controllers\Helpers\Budget\BudgetPdfIva;
 use App\Http\Controllers\Helpers\Budget\BudgetDuplicarHelper;
 use App\Http\Controllers\Helpers\Budget\CobroPresupuestoEsquemaHelper;
 use App\Http\Controllers\Helpers\BudgetHelper;
@@ -231,6 +232,8 @@ class BudgetController extends Controller
             BudgetHelper::attachServices($model, $request->services);
             BudgetHelper::attachPromocionVinotecas($model, $request->promocion_vinotecas);
             BudgetHelper::attachCombos($model, $request->combos);
+            // Capturar después de adjuntar para cotejar contra el precio realmente persistido.
+            BudgetPdfIva::capture($model, $request->all());
 
             BudgetHelper::checkStatus($this->fullModel('Budget', $model->id), $previus_articles);
 
@@ -623,6 +626,7 @@ class BudgetController extends Controller
                 orden que la edición de una venta. Ver CuentaCorrienteLock.
             */
             CuentaCorrienteLock::bloquear('client', [$model->client_id, $request->client_id]);
+            BudgetPdfIva::lock_snapshot_for_update($model);
 
             /*
                 Se lee el estado GUARDADO antes de pisarlo con el del request: es lo que despues permite
@@ -744,6 +748,8 @@ class BudgetController extends Controller
                 los combos ya tienen que estar adjuntados.
             */
             BudgetHelper::attachCombos($model, $request->combos);
+            // Capturar después de adjuntar para cotejar contra el precio realmente persistido.
+            BudgetPdfIva::capture($model, $request->all());
 
             /*
                 La validacion del total que `store()` hace con estos mismos numeros: la diferencia
