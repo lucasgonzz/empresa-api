@@ -1,0 +1,187 @@
+<?php
+
+namespace App\Services\AsistenteIa\Mcp;
+
+use App\Services\BusquedaPorCodigoDeBarrasService;
+
+/**
+ * Baja un Excel (.xlsx) de una URL https pública para `importar_articulos_excel` (misión mcp-listas-excel, 10/12/2026).
+ *
+ * 🔴 SSRF. La URL la manda un cliente MCP: si pudiera apuntar a la red interna del servidor (127.0.0.1, 10.x, la metadata de
+ * la nube 169.254.169.254), el sistema serviría de ventana hacia adentro. Por eso NO se escribe una descarga nueva: se hereda la
+ * de BusquedaPorCodigoDeBarrasService::descargar() —DNS público, IP fijada con CURLOPT_RESOLVE contra el rebinding, redirecciones
+ * seguidas a mano y validadas salto por salto, cuerpo leído en streaming hasta un tope— y acá sólo se ENDURECE la regla de qué URL
+ * se acepta (url_permitida) y se cambia qué se acepta como respuesta (es_del_tipo, tope_de_bytes). Mismo molde que
+ * DimensionPageReader (que baja páginas web con la misma guarda).
+ *
+ * Las reglas de este descargador: sólo https, puerto vacío o 443, sin `usuario:clave@`, host que no sea localhost ni `*.localhost`,
+ * `*.local` ni `*.internal`, y TODAS las IPs a las que resuelve el host públicas (la guarda heredada). Content-Type aceptados: lo que
+ * manda un bucket o Google Drive para un .xlsx. La verificación real del archivo (la firma `PK\x03\x04`) la hace quien lo usa.
+ *
+ * Se resuelve por el contenedor (`app()->makeWith(DescargadorDeExcelMcp::class, ['owner' => $dueno])`) para que los tests lo
+ * reemplacen por uno con DNS de prueba: nada sale a internet.
+ *
+ * IMPORTANTE: sintaxis de PHP 7.4 estricto.
+ */
+class DescargadorDeExcelMcp extends BusquedaPorCodigoDeBarrasService
+{
+    /** Los Content-Type con los que se sirve un .xlsx (o un binario genérico, que es lo que mandan algunos buckets). */
+    const TIPOS_ACEPTADOS = [
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'application/octet-stream',
+        'binary/octet-stream',
+        'application/zip',
+        'application/x-zip-compressed',
+    ];
+
+    /** Sufijos de host que son de red interna aunque el nombre "parezca" público. */
+    const SUFIJOS_INTERNOS = ['.local', '.internal'];
+
+    /**
+     * @param  \App\Models\User|null  $owner
+     */
+    public function __construct($owner)
+    {
+        parent::__construct($owner);
+
+        // El reloj de esta descarga es el de la config (segundos_descarga), no el presupuesto de 60 s de la búsqueda de fotos.
+        $this->vence_en = microtime(true) + (int) config('proteccion_asistente.mcp_excel.segundos_descarga', 60);
+    }
+
+    /**
+     * Baja el Excel de la URL.
+     *
+     * @param  string  $url
+     * @return array  {bytes: string} si se bajó, o {error: string} con el motivo en castellano.
+     */
+    public function bajar($url)
+    {
+        $url = trim((string) $url);
+
+        // Se valida ANTES de pedir nada: una URL prohibida no genera ningún pedido saliente.
+        if (is_null($this->url_permitida($url))) {
+
+            return ['error' => 'No puedo bajar el Excel de esa URL: tiene que ser https a un sitio público (sin usuario, sin puerto raro y no una dirección interna).'];
+        }
+
+        $this->descartes = [];
+
+        $bytes = $this->descargar($url, 'excel', (int) config('proteccion_asistente.mcp_excel.segundos_descarga', 60));
+
+        if (is_null($bytes)) {
+
+            return ['error' => $this->motivo_del_fallo()];
+        }
+
+        return ['bytes' => $bytes];
+    }
+
+    /**
+     * Sólo https a un host público (ver la clase). Sobreescribe la regla heredada, que también deja pasar http y el puerto 80.
+     * Se aplica en el primer pedido y en cada redirección.
+     *
+     * @param  string  $url
+     * @return string|null  La IP validada a la que conectarse, o null si no se puede salir a esa URL.
+     */
+    public function url_permitida($url)
+    {
+        $partes = @parse_url((string) $url);
+
+        if (!is_array($partes) || !isset($partes['scheme'], $partes['host'])) {
+
+            return null;
+        }
+
+        if (strtolower($partes['scheme']) !== 'https') {
+
+            return null;
+        }
+
+        if (isset($partes['port']) && (int) $partes['port'] !== 443) {
+
+            return null;
+        }
+
+        $host = $this->host_normalizado((string) $partes['host']);
+
+        foreach (self::SUFIJOS_INTERNOS as $sufijo) {
+
+            if (substr($host, -strlen($sufijo)) === $sufijo) {
+
+                return null;
+            }
+        }
+
+        return parent::url_permitida($url);
+    }
+
+    /**
+     * Acepta como respuesta un .xlsx o un binario genérico (ver TIPOS_ACEPTADOS); para lo demás, la regla heredada.
+     *
+     * @param  string  $tipo_de_contenido  En minúsculas.
+     * @param  string  $tipo
+     * @return bool
+     */
+    protected function es_del_tipo($tipo_de_contenido, $tipo)
+    {
+        if ($tipo !== 'excel') {
+
+            return parent::es_del_tipo($tipo_de_contenido, $tipo);
+        }
+
+        // Sin parámetros: "application/zip; charset=binary" es application/zip.
+        $solo_el_tipo = trim(explode(';', (string) $tipo_de_contenido)[0]);
+
+        return in_array($solo_el_tipo, self::TIPOS_ACEPTADOS, true);
+    }
+
+    /**
+     * El tope de bytes del Excel (mcp_excel.max_bytes_archivo); para lo demás, el heredado.
+     *
+     * @param  string  $tipo
+     * @return int
+     */
+    protected function tope_de_bytes($tipo)
+    {
+        if ($tipo !== 'excel') {
+
+            return parent::tope_de_bytes($tipo);
+        }
+
+        return (int) config('proteccion_asistente.mcp_excel.max_bytes_archivo', 20971520);
+    }
+
+    /**
+     * Traduce el último descarte de la descarga a un motivo para quien llamó a la tool.
+     *
+     * @return string
+     */
+    protected function motivo_del_fallo()
+    {
+        $ultimo = count($this->descartes) ? (string) end($this->descartes) : '';
+
+        if (strpos($ultimo, 'pesa más') !== false) {
+
+            $megas = round($this->tope_de_bytes('excel') / 1048576, 1);
+
+            return 'El archivo pesa más del tope de ' . $megas . ' MB. Achicalo (por ejemplo, sólo las filas que cambiaron) y volvé a pedirlo.';
+        }
+
+        if (strpos($ultimo, 'destino no permitido') !== false) {
+
+            return 'No puedo bajar el Excel: la dirección (o una redirección) no es un sitio https público.';
+        }
+
+        if (strpos($ultimo, 'Content-Type') !== false) {
+
+            return 'La URL no devuelve un Excel (.xlsx). Si es un link de Google Drive, usá el de descarga directa; si no, mandá el archivo en archivo_base64.';
+        }
+
+        if (strpos($ultimo, 'sin presupuesto') !== false) {
+
+            return 'La descarga tardó demasiado y se cortó. Probá de nuevo o mandá el archivo en archivo_base64.';
+        }
+
+        return 'No pude bajar el Excel de esa URL (no respondió o respondió con un error).';
+    }
+}
