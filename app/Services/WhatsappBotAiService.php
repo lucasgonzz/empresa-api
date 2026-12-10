@@ -6,6 +6,7 @@ use App\Http\Controllers\Helpers\AiTokenUsageHelper;
 use App\Http\Controllers\Helpers\CotizacionEnvioGuardHelper;
 use App\Http\Controllers\Helpers\WhatsappAgentPromosHelper;
 use App\Http\Controllers\Helpers\WhatsappMultiItemSearchHelper;
+use App\Http\Controllers\Helpers\WhatsappOrderTotalHelper;
 use App\Http\Controllers\Helpers\WhatsappTurnCatalogHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ModelosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ProveedorIaHelper;
@@ -445,6 +446,15 @@ SUMMARY;
      */
     private const SEARCH_BEFORE_PROMISING_RULE = 'Si el cliente pide un producto que no está en el catálogo de abajo, no prometas verificarlo ni confirmarlo después (no existe un «después»): respondé sólo con una línea [BUSCAR:<producto>] por cada producto que pidió (hasta 3) y el sistema te vuelve a llamar con lo que encuentre. Es una marca interna: se saca del mensaje, no la menciones.';
 
+    /**
+     * K1 (asistente-diario-20261210): el total o subtotal de un presupuesto o pedido lo calcula el SISTEMA. El modelo escribía la lista
+     * y la suma de memoria («subtotal $351.000» con 3 de 6 vinos en Truvari) y el filtro de envío borraba el total cuando por fin
+     * lo daba. Con esta marca el modelo sólo nombra los renglones (Ref y cantidad) y el sistema escribe el detalle y el subtotal de
+     * productos con los precios del catálogo (`WhatsappOrderTotalHelper`). Va en la parte fija, junto a las marcas, por el mismo
+     * motivo que la de J6: una capa al final movería el cierre del prompt de todos los negocios.
+     */
+    private const ORDER_TOTAL_RULE = 'Si el cliente pide el total o un presupuesto, o armás un pedido con productos del catálogo de abajo, no escribas la lista de productos ni sumes vos: escribí una frase corta y terminá con una línea [TOTAL:art<Ref>x<cantidad>, art<Ref>x<cantidad>, ...] con TODOS los productos que lleva el pedido hasta ahora (no sólo los de este mensaje), usando la Ref de cada producto del catálogo. El sistema agrega debajo el detalle con los precios y el subtotal de productos, aunque el envío todavía no esté definido: no escribas ningún total ni subtotal vos. En los productos que dicen «Precio por: caja de N» la cantidad de la marca es en CAJAS; si el cliente pidió unidades sueltas de un producto que sólo se vende por caja, no lo pongas en la marca y dejá esa consulta marcada con [CONSULTA:...]. Si el pedido incluye una promo o un combo, no uses la marca: dejá la cotización marcada con [CONSULTA:cotizar promo o combo]. Si el cliente dice que falta algo o cambia una cantidad, volvé a mandar la marca con el pedido completo. Es una marca interna: se saca del mensaje, no la menciones.';
+
     /** La marca [BUSCAR:<producto>] con la tolerancia de las otras marcas (letras separadas, markdown, cierre faltante). Grupo 1 = lo que se busca. */
     private const SEARCH_MARKER_PATTERN = '/\s*[*_`]*\[\s*B\s*U\s*S\s*C\s*A\s*R\s*:([^\[\]\n]*)\]*[*_`]*/iu';
 
@@ -490,7 +500,7 @@ Marcas internas para que el sistema deje anotado lo que quedó pendiente. Son l�
 - Si el cliente ya dijo que quiere llevar productos concretos (aunque todavía te falte algún dato, como el nombre) y dejás el pedido armado para que se lo confirmen, terminá tu respuesta con una línea que diga exactamente [PEDIDO:<productos y cantidades, y el nombre del cliente si lo dio>].
 - Cada vez que le digas al cliente que vas a consultar, averiguar o confirmar algo que no sabés (por ejemplo "lo consulto y te confirmo"), o si el cliente pide hablar con una persona, esa respuesta tiene que terminar con una línea que diga exactamente [CONSULTA:<qué hay que averiguar, en pocas palabras>].
 - La marca va solo si el texto de ESTA respuesta promete eso. Si tu respuesta saluda, agradece ("de nada"), se despide o contesta con la información que tenés, no pongas ninguna marca, aunque antes hayas prometido algo: lo de antes ya quedó anotado o ya lo atendió una persona.
-Poné como mucho una marca de [PEDIDO:...] o [CONSULTA:...] por respuesta (las de [FOTO:...] pueden ser varias), siempre después del texto y en una línea sola. Si también corresponde [FOTO:...], cada marca va en su propia línea. Las únicas marcas que existen son [PEDIDO:...], [CONSULTA:...] y [FOTO:...]: no inventes otras.
+Poné como mucho una marca de [PEDIDO:...] o [CONSULTA:...] por respuesta (las de [FOTO:...] pueden ser varias), siempre después del texto y en una línea sola. Si también corresponde [FOTO:...], cada marca va en su propia línea. Las únicas marcas que existen son [PEDIDO:...], [CONSULTA:...], [FOTO:...] y [TOTAL:...]: no inventes otras.
 RULE;
 
     /**
@@ -714,7 +724,10 @@ RULE;
             $system_prompt = $this->build_system_prompt($config, count(self::human_replies_texts($history)) > 0);
             // El `$config` viaja hasta el armado del payload porque ahí se decide si las
             // imágenes entrantes van como bloques de visión o como texto (`ai_vision_enabled`).
-            $messages = $this->build_messages_payload($history, $articles, $owner_user, $config, $carried_articles, $photo_urls, $promos_layer['block'], $strict_mode, $agreed_articles, $sold_out_articles);
+            // K1: el pedido que armó el sistema en su último detalle viaja como nota interna, para que «te faltó el rutini» se rearme desde los renglones.
+            $order_note   = WhatsappOrderTotalHelper::previous_order_note($history, (int) $chat->user_id);
+            $turn_block   = $order_note === '' ? $promos_layer['block'] : ($promos_layer['block'] === '' ? $order_note : $promos_layer['block'] . "\n\n" . $order_note);
+            $messages = $this->build_messages_payload($history, $articles, $owner_user, $config, $carried_articles, $photo_urls, $turn_block, $strict_mode, $agreed_articles, $sold_out_articles);
 
             /*
              * Si el payload terminó llevando una foto (visión prendida y el cliente mandó una), se
@@ -770,6 +783,13 @@ RULE;
             $reintento_por_promesa = false;
             $texto_del_modelo = $this->completar_busquedas_y_promesas($texto_del_modelo, $messages, $system_prompt, $eleccion, $model, $chat, $proceso, $auth_user_id, $owner_user, $reintento_por_promesa);
 
+            // K1: la marca [TOTAL:...] se saca ANTES que las demás (split_markers borraría una marca desconocida sin procesarla) y,
+            // con marca, el modelo no puede dejar un total suyo escrito: el único número es el del sistema.
+            $total_del_pedido = WhatsappOrderTotalHelper::extract_marker($texto_del_modelo);
+            if ($total_del_pedido['hubo_marca']) {
+                $texto_del_modelo = WhatsappOrderTotalHelper::strip_model_totals($total_del_pedido['texto']);
+            }
+
             // Regla de venta (misión agente-regla-de-venta): con regla cargada el sistema saca del texto la marca
             // [CONSULTA:regla de venta] ANTES de las marcas de seguimiento (así no deriva); sin regla, el texto es el de siempre.
             $venta = $this->sales_rule_text($config) !== ''
@@ -816,6 +836,11 @@ RULE;
             // Regla de venta del comercio (misión agente-regla-de-venta): la agrega el SISTEMA, literal, después del
             // bloque de envío, cuando el modelo marcó que el cliente preguntó cómo se vende.
             $resultado = $this->agregar_regla_de_venta($resultado, $config, $history, $venta['marco'], $venta['otra_marca'], $chat);
+
+            // K1: el detalle y el subtotal del pedido, escritos por el sistema DESPUÉS del filtro (no se filtran).
+            if ($total_del_pedido['hubo_marca']) {
+                $resultado = $this->agregar_total_del_pedido($resultado, $total_del_pedido, (int) $chat->user_id, $owner_user, (string) $promos_layer['block'] . "\n" . $pending_customer_messages . "\n" . $texto_del_modelo);
+            }
 
             if ($resultado['body'] === '') {
                 // El modelo contestó, pero la respuesta entera eran marcadores ([FOTO:...] y/o una marca de
@@ -1813,6 +1838,8 @@ RULE;
         $blocks[] = self::FOLLOW_UP_RULE;
         // J6: buscar antes de prometer verificar (parte fija, junto a las marcas).
         $blocks[] = self::SEARCH_BEFORE_PROMISING_RULE;
+        // K1: el total del pedido lo calcula el sistema (marca [TOTAL:...]).
+        $blocks[] = self::ORDER_TOTAL_RULE;
 
         $business_name = $this->business_name($config);
         if ($business_name !== '') {
@@ -1955,6 +1982,45 @@ RULE;
         }
 
         $resultado['body'] = trim($resultado['body']) === '' ? $bloque : rtrim($resultado['body']) . "\n\n" . $bloque;
+
+        return $resultado;
+    }
+
+    /**
+     * K1 (asistente-diario-20261210). Agrega al final del mensaje el detalle del pedido y su subtotal de productos, calculados por el
+     * sistema con los precios del catálogo. Va después del filtro de cotizaciones y de las reglas de envío y de venta, así que ninguno lo
+     * toca. Los artículos cotizados pasan a ser los PRIMEROS de `catalog_article_ids` para que el turno siguiente los recuerde.
+     * Si algún renglón no se pudo cotizar, no hay subtotal y el chat queda con seguimiento «Cotizar renglón del pedido».
+     *
+     * @param array $resultado Resultado de `generar_respuesta()` hasta acá (body, follow_up, follow_up_note, catalog_article_ids...).
+     * @param array $marca Lo que devolvió `WhatsappOrderTotalHelper::extract_marker()`.
+     * @param int $owner_id Dueño del catálogo.
+     * @param \App\Models\User|null $owner_user Dueño del bot (para saber qué artículos se venden por caja).
+     * @param string $context_text Bloque de promos del turno, mensajes del cliente y texto del modelo: de ahí se detecta si el pedido menciona una promo o combo.
+     *
+     * @return array El mismo resultado con el bloque agregado.
+     */
+    private function agregar_total_del_pedido(array $resultado, array $marca, int $owner_id, $owner_user = null, string $context_text = ''): array
+    {
+        // Artículos por caja (su renglón lo dice) y promos o combos (no tienen Ref: el subtotal quedaría sin ellas).
+        $boxes     = $this->box_presentations_for_catalog(array_map(function ($line) {
+            return ['id' => $line['id']];
+        }, $marca['renglones']), $owner_user);
+        $has_promo = (bool) preg_match('/\bpromo(?:s|ci[oó]n|ciones)?\b|\bcombos?\b|\bmix(?:es)?\b|^- (?:Promo|Combo):/imu', $context_text);
+
+        $pedido = WhatsappOrderTotalHelper::build_block($marca['renglones'], $owner_id, (int) $marca['ilegibles'], $boxes, $has_promo);
+
+        $resultado['body'] = trim($resultado['body']) === '' ? $pedido['block'] : rtrim($resultado['body']) . "\n\n" . $pedido['block'];
+
+        $resultado['catalog_article_ids'] = array_slice(
+            array_values(array_unique(array_merge($pedido['article_ids'], (array) $resultado['catalog_article_ids']))),
+            0,
+            WhatsappTurnCatalogHelper::CARRIED_MAX
+        );
+
+        if ($pedido['incompleto']) {
+            list($resultado['follow_up'], $resultado['follow_up_note']) = WhatsappOrderTotalHelper::follow_up_for_incomplete($resultado['follow_up'], $resultado['follow_up_note'], self::FOLLOW_UP_NOTE_LIMIT);
+        }
 
         return $resultado;
     }

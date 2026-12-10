@@ -64,10 +64,16 @@ class PagosIaHelper {
      *                                    cortar con «abrila en Tesorería». Con varias se sigue
      *                                    preguntando: elegir una al azar movería la plata de otra caja.
      *                                    El pago y la tarea con gasto siguen como siempre.
+     *                                    Misión asistente-diario-20261210 (K2), sólo con este criterio: una caja
+     *                                    que no acepta el método es un error (antes se aceptaba en silencio), la
+     *                                    caja que la persona nombró no se cambia por la de por defecto, y si el
+     *                                    sistema eligió la de por defecto habiendo alternativas la tarjeta lo dice.
+     * @param  string  $texto_de_la_persona  Último mensaje de la persona (opcional, al final por compatibilidad): sirve
+     *                                       para detectar la caja que nombró. Sólo lo mira el criterio de Gastos.
      * @return array  ['ok' => true, 'filas' => [...], 'renglones' => [...], 'resumen' => string,
      *                'aviso_de_caja' => string|null], o la respuesta negativa de RespuestaDeCargaIa.
      */
-    static function validar(ContextoDeCargaIa $contexto, $pagos, $total, $moneda_id, $criterio_de_gastos = false) {
+    static function validar(ContextoDeCargaIa $contexto, $pagos, $total, $moneda_id, $criterio_de_gastos = false, $texto_de_la_persona = '') {
 
         $aviso_de_caja = null;
 
@@ -223,6 +229,29 @@ class PagosIaHelper {
 
             $faltan = [];
 
+            /*
+             * K2 (asistente-diario-20261210): la caja que la persona nombró en su último mensaje. Sólo en un gasto y con UNA
+             * fila que no sea cheque (con varias filas no se sabe a cuál se refería: no se adivina).
+             */
+            $caja_nombrada = null;
+            $filas_de_caja = 0;
+
+            if ($criterio_de_gastos) {
+
+                foreach ($filas as $fila) {
+
+                    if (is_null($fila['cheque'])) {
+
+                        $filas_de_caja++;
+                    }
+                }
+
+                if ($filas_de_caja === 1) {
+
+                    $caja_nombrada = self::caja_nombrada_por_la_persona((string) $texto_de_la_persona, $ofrecibles, $calles);
+                }
+            }
+
             foreach ($filas as $indice => $fila) {
 
                 /*
@@ -257,6 +286,12 @@ class PagosIaHelper {
                         );
                     }
 
+                    // K2: una caja que el modelo mandó explícita y no acepta el método ya no se acepta en silencio.
+                    if ($criterio_de_gastos && !self::la_caja_acepta($caja, (int) $fila['metodo']->id)) {
+
+                        return self::error_de_caja_que_no_acepta($caja, $fila['metodo'], $ofrecibles, $opciones_de_cajas, $calles);
+                    }
+
                 } else {
 
                     $caja = OpcionesDeCargaIaHelper::caja_por_defecto($contexto, $fila['metodo']->id, $moneda_id, $ofrecibles, $cajas);
@@ -282,6 +317,39 @@ class PagosIaHelper {
                         $faltan[] = 'a qué caja va el pago con '.$fila['metodo']->name;
 
                         continue;
+                    }
+
+                    // K2: la caja la eligió el sistema (la de por defecto): si había otra posible, la tarjeta lo dice.
+                    if ($criterio_de_gastos) {
+
+                        $aviso_por_defecto = self::aviso_de_caja_por_defecto($caja, $fila['metodo'], $ofrecibles, $calles);
+
+                        if (!is_null($aviso_por_defecto)) {
+
+                            $aviso_de_caja = is_null($aviso_de_caja) ? $aviso_por_defecto : $aviso_de_caja.' '.$aviso_por_defecto;
+                        }
+                    }
+                }
+
+                /*
+                 * K2 (Ferre Total, 10/12/2026): la persona confirmó «MOSTRADOR 1 GALICIA TRANSFERENCIA» y la tarjeta salió con la caja
+                 * por defecto del método (QR MERCADO PAGO) sin decirlo. Si la persona nombró una caja y la que se iba a usar es otra,
+                 * es un error ANTES de armar la tarjeta: el modelo la vuelve a proponer con el caja_id que la persona eligió.
+                 */
+                if ($criterio_de_gastos && !is_null($caja_nombrada) && is_null($fila['cheque'])) {
+
+                    if (!self::la_caja_acepta($caja_nombrada, (int) $fila['metodo']->id)) {
+
+                        return self::error_de_caja_que_no_acepta($caja_nombrada, $fila['metodo'], $ofrecibles, $opciones_de_cajas, $calles);
+                    }
+
+                    if ((int) $caja_nombrada->id !== (int) $caja->id) {
+
+                        return RespuestaDeCargaIa::error(
+                            'La persona eligió la caja «'.OpcionesDeCargaIaHelper::nombre_de_caja($caja_nombrada, $calles).'» (caja_id '.(int) $caja_nombrada->id.') y la propuesta iba a «'
+                            .OpcionesDeCargaIaHelper::nombre_de_caja($caja, $calles).'». Volvé a proponer con caja_id '.(int) $caja_nombrada->id.'.',
+                            ['cajas' => $opciones_de_cajas]
+                        );
                     }
                 }
 
@@ -848,6 +916,160 @@ class PagosIaHelper {
         }
 
         return $aceptan;
+    }
+
+    /**
+     * K2: ¿la caja acepta ese método de pago? Misma semántica que `cajas_que_aceptan_el_metodo()` (una caja sin métodos
+     * cargados acepta todos).
+     *
+     * @param  \App\Models\Caja  $caja
+     * @param  int  $metodo_id
+     * @return bool
+     */
+    protected static function la_caja_acepta($caja, $metodo_id) {
+
+        return count(self::cajas_que_aceptan_el_metodo([$caja], $metodo_id)) > 0;
+    }
+
+    /**
+     * K2: el error «esta caja no acepta este método», con lo que acepta y qué cajas sí lo aceptan, y las cajas ofrecibles
+     * con su forma de siempre (la misma que `consultar_opciones_de_carga`).
+     *
+     * @param  \App\Models\Caja  $caja  La caja que no lo acepta.
+     * @param  \App\Models\CurrentAcountPaymentMethod  $metodo
+     * @param  array  $ofrecibles  Cajas ofrecibles.
+     * @param  array  $opciones_de_cajas  Opciones de caja ya armadas para la respuesta.
+     * @param  array  $calles  calles_de_sucursales().
+     * @return array  Respuesta de error de RespuestaDeCargaIa.
+     */
+    protected static function error_de_caja_que_no_acepta($caja, $metodo, array $ofrecibles, array $opciones_de_cajas, array $calles) {
+
+        $acepta = OpcionesDeCargaIaHelper::metodos_que_acepta($caja);
+
+        $nombres_que_si = [];
+
+        foreach (self::cajas_que_aceptan_el_metodo($ofrecibles, (int) $metodo->id) as $que_si) {
+
+            $nombres_que_si[] = '«'.OpcionesDeCargaIaHelper::nombre_de_caja($que_si, $calles).'» (caja_id '.(int) $que_si->id.')';
+        }
+
+        return RespuestaDeCargaIa::error(
+            'La caja «'.OpcionesDeCargaIaHelper::nombre_de_caja($caja, $calles).'» no acepta '.$metodo->name.' (acepta: '.(is_array($acepta) ? implode(', ', $acepta) : 'todos los métodos').').'
+            .(count($nombres_que_si) ? ' Las que aceptan '.$metodo->name.': '.implode(', ', $nombres_que_si).'.' : ''),
+            ['cajas' => $opciones_de_cajas]
+        );
+    }
+
+    /**
+     * K2: el aviso de la tarjeta cuando la caja la eligió el SISTEMA (la de por defecto del método) y había al menos otra caja
+     * ofrecible que acepta el método. Sin alternativa no hay nada que avisar (null). El renglón Pago no cambia de formato.
+     *
+     * @param  \App\Models\Caja  $caja  La caja por defecto resuelta.
+     * @param  \App\Models\CurrentAcountPaymentMethod  $metodo
+     * @param  array  $ofrecibles  Cajas ofrecibles.
+     * @param  array  $calles  calles_de_sucursales().
+     * @return string|null
+     */
+    protected static function aviso_de_caja_por_defecto($caja, $metodo, array $ofrecibles, array $calles) {
+
+        $hay_alternativa = false;
+
+        foreach (self::cajas_que_aceptan_el_metodo($ofrecibles, (int) $metodo->id) as $candidata) {
+
+            if ((int) $candidata->id !== (int) $caja->id) {
+
+                $hay_alternativa = true;
+            }
+        }
+
+        if (!$hay_alternativa) {
+
+            return null;
+        }
+
+        return 'La caja la eligió el sistema: '.$metodo->name.' va a «'.OpcionesDeCargaIaHelper::nombre_de_caja($caja, $calles)
+            .'» (su caja por defecto). Si es otra, decímelo antes de confirmar.';
+    }
+
+    /**
+     * K2: la caja ofrecible cuyo nombre completo aparece en el texto de la persona, o null si no aparece ninguna o es ambiguo.
+     *
+     * Se compara sin acentos, sin mayúsculas y con la puntuación y los espacios colapsados, buscando el nombre COMPLETO (con
+     * bordes de palabra). Si aparecen varios nombres, gana el más largo (un nombre contenido en otro es el mismo pedido); dos
+     * nombres distintos que no se contienen, o dos cajas con el mismo nombre, son ambiguos y no se aplica nada.
+     *
+     * @param  string  $texto
+     * @param  array  $ofrecibles  Cajas ofrecibles.
+     * @param  array  $calles  calles_de_sucursales().
+     * @return \App\Models\Caja|null
+     */
+    protected static function caja_nombrada_por_la_persona($texto, array $ofrecibles, array $calles) {
+
+        $texto_normalizado = ' '.self::normalizar_para_comparar($texto).' ';
+
+        if (trim($texto_normalizado) === '') {
+
+            return null;
+        }
+
+        // Candidatas que aparecen: [caja, nombre normalizado].
+        $encontradas = [];
+
+        foreach ($ofrecibles as $caja) {
+
+            $variantes = [self::normalizar_para_comparar((string) $caja->name), self::normalizar_para_comparar(OpcionesDeCargaIaHelper::nombre_de_caja($caja, $calles))];
+
+            foreach ($variantes as $nombre) {
+
+                if ($nombre !== '' && strpos($texto_normalizado, ' '.$nombre.' ') !== false) {
+
+                    $encontradas[] = ['caja' => $caja, 'nombre' => $nombre];
+                    break;
+                }
+            }
+        }
+
+        if (!count($encontradas)) {
+
+            return null;
+        }
+
+        // La de nombre más largo.
+        usort($encontradas, function ($a, $b) {
+
+            return strlen($b['nombre']) <=> strlen($a['nombre']);
+        });
+
+        $ganadora = $encontradas[0];
+
+        foreach ($encontradas as $otra) {
+
+            if ((int) $otra['caja']->id === (int) $ganadora['caja']->id) {
+
+                continue;
+            }
+
+            // Otra caja cuyo nombre no está contenido en el de la ganadora (o es idéntico): ambiguo.
+            if (strpos(' '.$ganadora['nombre'].' ', ' '.$otra['nombre'].' ') === false || $otra['nombre'] === $ganadora['nombre']) {
+
+                return null;
+            }
+        }
+
+        return $ganadora['caja'];
+    }
+
+    /**
+     * K2: texto en minúsculas, sin acentos, con todo lo que no sea letra o número convertido en un espacio y sin espacios dobles.
+     *
+     * @param  string  $texto
+     * @return string
+     */
+    protected static function normalizar_para_comparar($texto) {
+
+        $ascii = strtolower(\Illuminate\Support\Str::ascii((string) $texto));
+
+        return trim((string) preg_replace('/[^a-z0-9]+/', ' ', $ascii));
     }
 
     protected static function vacio($valor) {
