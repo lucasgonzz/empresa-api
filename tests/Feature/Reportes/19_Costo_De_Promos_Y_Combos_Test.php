@@ -128,7 +128,7 @@ class Costo_De_Promos_Y_Combos_Test extends EmpresaTestCase
             $montos[round((float) $registro['monto'], 2).''] = $registro['descripcion'];
         }
 
-        $this->assertStringContainsString('zz Articulo del costo', $montos['200']);
+        $this->assertStringContainsString('Artículo x2.00 — ', $montos['200']);
         $this->assertStringContainsString('zz Promo del costo', $montos['180']);
         $this->assertStringContainsString(' x3 — ', $montos['180']);
         $this->assertStringContainsString('zz Combo del costo', $montos['90']);
