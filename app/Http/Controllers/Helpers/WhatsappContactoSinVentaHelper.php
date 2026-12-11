@@ -346,6 +346,20 @@ class WhatsappContactoSinVentaHelper
     }
 
     /**
+     * true si lo que escribió el cliente habla de un día, de «hoy» o «mañana», de la hora o del horario del comercio.
+     *
+     * @param  string  $texto
+     * @return bool
+     */
+    public static function habla_de_dias_u_horarios($texto)
+    {
+        return preg_match(
+            '/\b(?:hoy|manana|pasado|horarios?|horas?|abren|abris|abrimos|abre|abierto|cierran|cerrado|cierra|atienden|atiende|lunes|martes|miercoles|jueves|viernes|sabados?|domingos?|semana|feriado|tarde|noche|temprano|entrega|retiro|retirar|pasar|paso)\b/u',
+            self::normalizar($texto)
+        ) === 1;
+    }
+
+    /**
      * La nota interna que va en el último mensaje del turno con la fecha y la hora del comercio (K4).
      *
      * «[Nota interna del sistema] Hoy es miércoles 09/12/2026, 13:25 (hora del comercio). Mañana es jueves 10/12. Horario de hoy: 8 a 13.
@@ -353,11 +367,18 @@ class WhatsappContactoSinVentaHelper
      * variable del turno (no en el system) para no romper el caché del prompt.
      *
      * @param  int  $user_id  El dueño del bot.
-     * @return string  La nota, o '' si no se pudo armar.
+     * @param  string  $mensajes_del_cliente  Lo que el cliente escribió y falta contestar.
+     * @return string  La nota, o '' si no hace falta o no se pudo armar.
      */
-    public static function nota_de_fecha_y_horario($user_id)
+    public static function nota_de_fecha_y_horario($user_id, $mensajes_del_cliente = '')
     {
         try {
+
+            // Sólo cuando el cliente habla de días u horarios: en el resto de los turnos el payload queda byte por byte como antes.
+            if (!self::habla_de_dias_u_horarios($mensajes_del_cliente)) {
+
+                return '';
+            }
 
             $lector = BusinessHoursReader::for_user_o_instancia((int) $user_id);
 

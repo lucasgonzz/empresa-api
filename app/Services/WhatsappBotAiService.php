@@ -737,7 +737,7 @@ RULE;
             $order_note   = WhatsappOrderTotalHelper::previous_order_note($history, (int) $chat->user_id);
             $turn_block   = $order_note === '' ? $promos_layer['block'] : ($promos_layer['block'] === '' ? $order_note : $promos_layer['block'] . "\n\n" . $order_note);
             // K4: qué día y qué hora es en el comercio (y el horario de hoy y de mañana si está cargado), para no decir «mañana sábado» un miércoles.
-            $fecha_note   = WhatsappContactoSinVentaHelper::nota_de_fecha_y_horario((int) $config->user_id);
+            $fecha_note   = WhatsappContactoSinVentaHelper::nota_de_fecha_y_horario((int) $config->user_id, (string) $pending_customer_messages);
             $turn_block   = $fecha_note === '' ? $turn_block : ($turn_block === '' ? $fecha_note : $turn_block . "\n\n" . $fecha_note);
             $messages = $this->build_messages_payload($history, $articles, $owner_user, $config, $carried_articles, $photo_urls, $turn_block, $strict_mode, $agreed_articles, $sold_out_articles);
 
