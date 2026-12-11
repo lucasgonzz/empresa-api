@@ -899,15 +899,11 @@ class AsistenteIaService
         }
 
         /*
-         * Bajas de asistente-diario-20261211: un acuse o saludo suelto (L7, L8) no se contesta con otra pregunta ni repitiendo lo anterior, y un
-         * «agregame…» sin venta ni presupuesto a la vista pregunta a qué (K10). Sólo notas: nunca arman ni confirman nada. No en un turno de tarea.
+         * Baja de asistente-diario-20261211 (L7, L8): un acuse o saludo suelto no se contesta con otra pregunta ni repitiendo lo anterior. Sólo una
+         * nota: nunca arma ni confirma nada. No en un turno de tarea. (La nota de «agregar sin contexto», K10, se retiró en la revisión 2.)
          */
         if ($this->turno_desatendido !== true) {
             $nota_de_cortesia = \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::nota_de_cortesia($conversation, $assistant_message);
-
-            if (is_null($nota_de_cortesia)) {
-                $nota_de_cortesia = \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::nota_de_agregar_sin_contexto($conversation, $assistant_message);
-            }
 
             if (! is_null($nota_de_cortesia)) {
                 $messages = $this->con_nota_en_el_ultimo_user($messages, $nota_de_cortesia);

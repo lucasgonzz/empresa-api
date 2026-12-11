@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 /**
- * PEDIDOS CORTOS DEL DUEÑO (misión asistente-diario-20261211: L2, y las bajas L7/L8 y K10).
+ * PEDIDOS CORTOS DEL DUEÑO (misión asistente-diario-20261211: L2, y las bajas L7/L8).
  *
  * Reúne las notas que viajan pegadas al último mensaje de la persona cuando el pedido es tan corto que el modelo no tiene a qué agarrarse,
  * y la guarda que corrige el texto en que el modelo inventa una falla técnica. Nunca lanza: si algo falla, no hay nota y el turno sigue como
@@ -329,96 +329,6 @@ class PedidosCortosIaHelper
         } catch (\Throwable $e) {
 
             Log::warning('PedidosCortosIaHelper: no se pudo armar la nota de cortesía; el turno sigue sin ella.', ['error' => $e->getMessage()]);
-
-            return null;
-        }
-    }
-
-    /**
-     * La nota para un «agregame…» sin ninguna venta ni presupuesto a la vista en la charla (K10).
-     *
-     * 🔴 EL CASO REAL: «Me podés agregar 1/2 de arena y 2 cemento y 2 calero» en una conversación sin nada en curso: el asistente armó algo en vez de
-     * preguntar a qué iba. Aplica si el pedido EMPIEZA con agregar/sumar («agregame», «agregale», «sumame», «Me podés agregar…»), y en los últimos 6
-     * mensajes de la charla no hay una tarjeta de venta o presupuesto viva (o confirmada en los últimos 30 minutos) ni se habla de un presupuesto o
-     * una venta: con «mostrame el presupuesto 3» y después «agregale 2 de cemento» se sabe a qué va y no hay nota.
-     *
-     * @param  \App\Models\AiConversation  $conversation
-     * @param  \App\Models\AiMessage  $assistant  El assistant que se está generando.
-     * @return string|null
-     */
-    public static function nota_de_agregar_sin_contexto(AiConversation $conversation, AiMessage $assistant)
-    {
-        try {
-
-            $ultimo = self::ultimo_de_la_persona($conversation, $assistant);
-
-            if (is_null($ultimo)) {
-
-                return null;
-            }
-
-            $pedido = self::normalizar($ultimo->contenido);
-
-            if (!preg_match('/^(?:(?:me|te)\s+)?(?:(?:podes|podrias|puedes)\s+)?(?:agregame|agregale|agregar|agrega|sumame|sumale|sumar|suma)\b/u', $pedido)) {
-
-                return null;
-            }
-
-            /*
-             * R1 (revisión 1): sólo aplica cuando lo que se agrega son ARTÍCULOS CON CANTIDADES y el propio pedido no dice a qué va. Si nombra un
-             * presupuesto, una venta, un pedido, el stock, los precios, un cliente, un proveedor, una categoría o un comprobante («al presupuesto 45»),
-             * o trae un porcentaje, no hay nota; y sin ninguna cantidad («Agregá un cliente nuevo») tampoco.
-             */
-            if (preg_match('/\b(?:presupuestos?|ventas?|pedidos?|stock|precios?|clientes?|proveedor(?:es)?|categorias?|marcas?|listas?|facturas?|comprobantes?|remitos?|recibos?|depositos?|sucursal(?:es)?|n|nro|numero)\b|%|\bal\s+\d/u', $pedido)
-                || !preg_match('/\d/', $pedido)) {
-
-                return null;
-            }
-
-            // Los últimos 6 mensajes de la charla, sin el que se está generando.
-            $recientes = AiMessage::where('ai_conversation_id', $conversation->id)
-                                  ->where('id', '<', $assistant->id)
-                                  ->orderBy('id', 'DESC')
-                                  ->limit(6)
-                                  ->get(['id', 'rol', 'contenido']);
-
-            foreach ($recientes as $mensaje) {
-
-                // El pedido de ahora ya dice «agregar»: se mira lo anterior (y lo del asistente) por si habla de una venta o un presupuesto.
-                if ((int) $mensaje->id === (int) $ultimo->id) {
-
-                    continue;
-                }
-
-                if (preg_match('/\b(?:presupuesto|venta|ventas|pedido|factura|comprobante)\b/u', self::normalizar($mensaje->contenido))) {
-
-                    return null;
-                }
-            }
-
-            $en_curso = AiMessageAction::where('ai_conversation_id', $conversation->id)
-                                       ->whereIn('tipo', [AiMessageAction::TIPO_VENTA, AiMessageAction::TIPO_PRESUPUESTO])
-                                       ->whereIn('ai_message_id', $recientes->pluck('id')->all())
-                                       ->where(function ($vivas) {
-                                           $vivas->where('estado', AiMessageAction::ESTADO_PROPUESTA)
-                                                 ->orWhere(function ($confirmadas) {
-                                                     $confirmadas->where('estado', AiMessageAction::ESTADO_CONFIRMADA)
-                                                                 ->where('updated_at', '>=', Carbon::now()->subMinutes(self::MINUTOS_DE_LA_EDICION));
-                                                 });
-                                       })
-                                       ->exists();
-
-            if ($en_curso) {
-
-                return null;
-            }
-
-            return '[El sistema: la persona pide agregar algo sin decir a qué, y en esta charla no hay una venta ni un presupuesto en curso. '
-                . 'Preguntá en una línea si va a un presupuesto (cuál) o es una venta nueva; no armes nada todavía.]';
-
-        } catch (\Throwable $e) {
-
-            Log::warning('PedidosCortosIaHelper: no se pudo armar la nota de agregar sin contexto; el turno sigue sin ella.', ['error' => $e->getMessage()]);
 
             return null;
         }

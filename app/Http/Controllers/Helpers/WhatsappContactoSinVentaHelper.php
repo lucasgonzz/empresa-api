@@ -80,20 +80,6 @@ class WhatsappContactoSinVentaHelper
                 return null;
             }
 
-            // R1: un chat vinculado a un cliente, o con el teléfono de un cliente del dueño, es un cliente aunque el número también esté cargado como proveedor.
-            if (!is_null($chat->client_id) && (int) $chat->client_id > 0) {
-
-                return null;
-            }
-
-            foreach (Client::where('user_id', (int) $chat->user_id)->whereNotNull('phone')->where('phone', '!=', '')->pluck('phone') as $telefono_del_cliente) {
-
-                if (WhatsappPhoneHelper::matches($telefono_del_cliente, $chat->phone)) {
-
-                    return null;
-                }
-            }
-
             $candidatos = Provider::where('user_id', (int) $chat->user_id)
                                   ->whereNotNull('phone')
                                   ->where('phone', '!=', '')
@@ -103,6 +89,13 @@ class WhatsappContactoSinVentaHelper
             foreach ($candidatos as $proveedor) {
 
                 if (WhatsappPhoneHelper::matches($proveedor->phone, $chat->phone)) {
+
+                    // R1: un chat vinculado a un cliente, o con el teléfono de un cliente del dueño, es un cliente aunque el número también esté cargado
+                    // como proveedor. Sólo se mira cuando YA hay un proveedor que coincide (no se leen los teléfonos de los clientes en cada job).
+                    if (self::es_tambien_un_cliente($chat)) {
+
+                        return null;
+                    }
 
                     return $proveedor;
                 }
@@ -117,6 +110,30 @@ class WhatsappContactoSinVentaHelper
         }
 
         return null;
+    }
+
+    /**
+     * true si el chat está vinculado a un cliente o su teléfono es el de un Client del mismo dueño.
+     *
+     * @param  \App\Models\WhatsappChat  $chat
+     * @return bool
+     */
+    protected static function es_tambien_un_cliente(WhatsappChat $chat)
+    {
+        if (!is_null($chat->client_id) && (int) $chat->client_id > 0) {
+
+            return true;
+        }
+
+        foreach (Client::where('user_id', (int) $chat->user_id)->whereNotNull('phone')->where('phone', '!=', '')->pluck('phone') as $telefono_del_cliente) {
+
+            if (WhatsappPhoneHelper::matches($telefono_del_cliente, $chat->phone)) {
+
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

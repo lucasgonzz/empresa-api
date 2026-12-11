@@ -250,16 +250,8 @@ class PropuestaGastoIaHelper {
 
         $clave = is_null($concepto) ? self::clave_de_nueva($alta) : self::clave_de_la_subcategoria($contexto, $concepto);
 
-        /*
-         * L1: los gastos que la persona pidió juntos en un mismo mensaje conviven (no se pisan por compartir subcategoría); si hay una
-         * corrección ambigua entre varias tarjetas vivas, se pregunta cuál en vez de elegir una.
-         */
-        $convivencia = self::resolver_convivencia($contexto, $mensaje, $clave, $monto, $reemplaza_a, $subcategoria, $moneda_id);
-
-        if (RespuestaDeCargaIa::es_negativa($convivencia)) {
-
-            return $convivencia;
-        }
+        // L1 (revisión 2): conviven sólo con es_otro_gasto=true; con reemplaza_a se toca sólo esa; si no, la misma clave reemplaza como siempre.
+        $no_reemplazar = self::tarjetas_que_conviven($contexto, $clave, $reemplaza_a, EntradaDeCargaIa::valor($input, 'es_otro_gasto'));
 
         $creada = AccionesIaHelper::crear(
             $contexto,
@@ -270,7 +262,7 @@ class PropuestaGastoIaHelper {
             ['titulo' => 'Gasto', 'renglones' => $renglones, 'aviso' => count($avisos) ? implode(' ', $avisos) : null],
             $reemplaza_a,
             null,
-            $convivencia['no_reemplazar']
+            $no_reemplazar
         );
 
         $resumen = 'Gasto '.$subcategoria.' '.FormatoIaHelper::monto($monto, $moneda_id).' · '.$pagos['resumen'].' · '.FormatoIaHelper::fecha_con_dia($fecha);
@@ -282,264 +274,99 @@ class PropuestaGastoIaHelper {
          * (HerramientasDeCarga::quizas_auto_confirmar); un gasto sobre una subcategoría que ya existe
          * sigue como siempre.
          */
-        return AccionesIaHelper::respuesta_de_propuesta($creada, $resumen, is_null($alta) ? [] : ['requiere_confirmacion' => true]);
-    }
+        $extra = is_null($alta) ? [] : ['requiere_confirmacion' => true];
 
-    /**
-     * Los importes argentinos que trae un texto: 7.500 / 7 500 / 7500 / 1.650,50 / 1650,5 (miles con punto o espacio, centavos con coma).
-     *
-     * @param  string  $texto
-     * @return array<int, float>
-     */
-    protected static function importes_de_un_texto($texto) {
+        // Revisión 2: si reemplazó una tarjeta de otro monto en este turno, el modelo lo sabe y puede volver a proponerla como otro gasto.
+        $aviso_de_reemplazo = self::aviso_de_reemplazo_de_otro_monto($creada, $mensaje, $monto, $moneda_id);
 
-        $importes = [];
+        if (!is_null($aviso_de_reemplazo)) {
 
-        if (preg_match_all('/\d{1,3}(?:[.\s]\d{3})+(?:,\d{1,2})?|\d+(?:,\d{1,2})?/u', (string) $texto, $coincidencias)) {
-
-            foreach ($coincidencias[0] as $crudo) {
-
-                // Se parte la parte entera de los centavos, y de la entera se sacan los separadores de miles.
-                $partes = explode(',', $crudo, 2);
-                $entero = preg_replace('/[.\s]/u', '', $partes[0]);
-                $importes[] = (float) ($entero.(isset($partes[1]) ? '.'.$partes[1] : ''));
-            }
+            $extra['aviso_de_reemplazo'] = $aviso_de_reemplazo;
         }
 
-        return $importes;
+        return AccionesIaHelper::respuesta_de_propuesta($creada, $resumen, $extra);
     }
 
     /**
-     * true si el texto es una CORRECCIÓN de un monto y no un pedido de gastos distintos (R1, revisión 1 de asistente-diario-20261211).
+     * Qué tarjetas vivas de la misma clave NO se reemplazan (revisión 2 de asistente-diario-20261211): decisión ESTRUCTURAL, sin leer el texto de la persona.
      *
-     * 🔴 «No, eran 6000, no 5000» y «la de azúcar era 1700, no 1650» traen dos importes en un mismo mensaje, igual que «7500 de hojas y 1650 de azúcar»; lo que
-     * los distingue es el patrón de corrección: «era»/«eran», un «no» pegado a un número, «en vez de», «sino», «mejor». Con un patrón así los importes NO se
-     * toman como gastos pedidos juntos.
-     *
-     * @param  string  $texto  Lo que escribió la persona.
-     * @return bool
-     */
-    protected static function es_una_correccion($texto) {
-
-        $normalizado = mb_strtolower(strtr((string) $texto, ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'Á' => 'a', 'É' => 'e', 'Í' => 'i', 'Ó' => 'o', 'Ú' => 'u']), 'UTF-8');
-
-        return preg_match('/\b(?:era|eran)\b|\bno\s+(?:(?:el|la|de|en|era|eran|es|son|fue|fueron)\s+)?\$?\s*\d|en vez de|\bsino\b|\bmejor\b|\bme equivoque\b/u', $normalizado) === 1;
-    }
-
-    /**
-     * Los importes que la persona escribió en cada uno de sus últimos mensajes (L1, asistente-diario-20261211).
-     *
-     * 🔴 EL CASO REAL (Ferre Total, conversación 152): «necesito poner en gastos de hoy 7500 de hojas y 1650 de azucar». Dos gastos de la
-     * misma subcategoría tienen la misma clave y el segundo reemplazaba al primero. Lo que distingue ese caso de una corrección («no, era
-     * 6000») es que la persona dijo los DOS importes en un mismo mensaje: eso se mide acá, por mensaje.
-     *
-     * @param  \App\Models\AiMessage  $mensaje  El assistant que propone (se miran los mensajes de la persona anteriores a él).
-     * @return array<int, array<int, float>>  Una lista de importes por cada mensaje de la persona (de las últimas 24 h, hasta 20).
-     */
-    protected static function montos_dichos_por_mensaje(AiMessage $mensaje) {
-
-        $mensajes = AiMessage::where('ai_conversation_id', $mensaje->ai_conversation_id)
-                              ->where('rol', 'user')
-                              ->where('id', '<', $mensaje->id)
-                              ->where('created_at', '>=', Carbon::now()->subHours(AiMessageAction::HORAS_VENCIMIENTO))
-                              ->orderBy('id', 'DESC')
-                              ->limit(20)
-                              ->get(['id', 'contenido']);
-
-        $por_mensaje = [];
-
-        foreach ($mensajes as $mensaje_de_la_persona) {
-
-            // R1: un mensaje que CORRIGE («no, eran 6000, no 5000») no pide dos gastos: sus importes no cuentan como dichos juntos.
-            $por_mensaje[] = self::es_una_correccion((string) $mensaje_de_la_persona->contenido) ? [] : self::importes_de_un_texto((string) $mensaje_de_la_persona->contenido);
-        }
-
-        return $por_mensaje;
-    }
-
-    /**
-     * true si los dos importes aparecen en un MISMO mensaje de la persona.
-     *
-     * @param  array<int, array<int, float>>  $por_mensaje  El resultado de montos_dichos_por_mensaje().
-     * @param  float  $uno
-     * @param  float  $otro
-     * @return bool
-     */
-    protected static function dichos_en_un_mismo_mensaje(array $por_mensaje, $uno, $otro) {
-
-        foreach ($por_mensaje as $importes) {
-
-            $tiene_uno = false;
-            $tiene_otro = false;
-
-            foreach ($importes as $importe) {
-
-                if (abs($importe - (float) $uno) < 0.005) {
-                    $tiene_uno = true;
-                }
-
-                if (abs($importe - (float) $otro) < 0.005) {
-                    $tiene_otro = true;
-                }
-            }
-
-            if ($tiene_uno && $tiene_otro) {
-
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * Qué tarjetas vivas del mismo gasto conviven con la nueva y cuáles se reemplazan (L1, asistente-diario-20261211).
-     *
-     *  - Con `reemplaza_a` explícito de una tarjeta viva de esta misma clave y OTRAS vivas con esa clave: sólo se reemplaza la nombrada
-     *    (las demás son otros gastos pedidos juntos).
-     *  - Sin `reemplaza_a`: una viva con el MISMO monto es un duplicado y se reemplaza (como siempre); una viva con OTRO monto que la
-     *    persona dijo junto con éste en un mismo mensaje es una HERMANA y no se toca; el resto son correcciones posibles. Con dos o más
-     *    correcciones posibles no se adivina cuál es: la herramienta pregunta (error con las tarjetas) en vez de perder un gasto o duplicarlo.
+     * 🔴 Detectar por palabras si dos gastos son «pedidos juntos» o una «corrección» falla para los dos lados («cambiá el de 5000 por 6000» dejaba dos tarjetas
+     * confirmables; «los gastos de hoy eran 7500 de hojas y 1650 de azúcar» perdía uno). Por eso:
+     *  - por defecto la misma clave reemplaza a la viva, como siempre (cero riesgo de duplicar);
+     *  - con `es_otro_gasto` = true la nueva NO reemplaza a ninguna de las vivas de la misma clave (conviven): el modelo lo manda desde el segundo gasto cuando
+     *    la persona pidió varios gastos distintos;
+     *  - con `reemplaza_a` (una tarjeta viva de esta clave) manda `reemplaza_a`: sólo ésa se reemplaza y las otras vivas de la clave se quedan.
      *
      * @param  ContextoDeCargaIa  $contexto
-     * @param  \App\Models\AiMessage  $mensaje  El assistant que propone.
      * @param  string  $clave  La clave de la tarjeta nueva.
-     * @param  float  $monto  El monto del gasto nuevo.
      * @param  mixed  $reemplaza_a  Lo que mandó el modelo en `reemplaza_a`.
-     * @param  string  $subcategoria  El nombre de la subcategoría (para el mensaje).
-     * @param  int  $moneda_id
-     * @return array  ['ok' => true, 'no_reemplazar' => int[]] o la respuesta negativa de RespuestaDeCargaIa.
+     * @param  mixed  $es_otro_gasto  Lo que mandó el modelo en `es_otro_gasto`.
+     * @return int[]  Ids de tarjetas vivas que no se tocan.
      */
-    protected static function resolver_convivencia(ContextoDeCargaIa $contexto, AiMessage $mensaje, $clave, $monto, $reemplaza_a, $subcategoria, $moneda_id) {
+    protected static function tarjetas_que_conviven(ContextoDeCargaIa $contexto, $clave, $reemplaza_a, $es_otro_gasto) {
 
-        $sin_cambios = ['ok' => true, 'no_reemplazar' => []];
+        $reemplaza_a = (int) $reemplaza_a;
+        $es_otro_gasto = $es_otro_gasto === true || $es_otro_gasto === 1 || $es_otro_gasto === '1' || (is_string($es_otro_gasto) && strtolower($es_otro_gasto) === 'true');
+
+        if ($reemplaza_a <= 0 && !$es_otro_gasto) {
+
+            return [];
+        }
 
         $vivas = AiMessageAction::where('ai_conversation_id', $contexto->conversation->id)
                                 ->where('tipo', AiMessageAction::TIPO_GASTO)
                                 ->where('estado', AiMessageAction::ESTADO_PROPUESTA)
                                 ->where('clave', mb_substr((string) $clave, 0, 100))
-                                ->orderBy('id')
-                                ->get();
+                                ->pluck('id')
+                                ->all();
 
-        if (!count($vivas)) {
+        $vivas = array_map('intval', $vivas);
 
-            return $sin_cambios;
-        }
-
-        $reemplaza_a = (int) $reemplaza_a;
-
-        // Una corrección explícita: sólo la nombrada, si es una de las vivas de esta clave; las otras se quedan.
         if ($reemplaza_a > 0) {
 
-            $nombrada_es_de_esta_clave = false;
-
-            foreach ($vivas as $viva) {
-
-                if ((int) $viva->id === $reemplaza_a) {
-                    $nombrada_es_de_esta_clave = true;
-                }
-            }
-
-            if (!$nombrada_es_de_esta_clave) {
-
-                return $sin_cambios;
-            }
-
-            $se_quedan = [];
-
-            foreach ($vivas as $viva) {
-
-                if ((int) $viva->id !== $reemplaza_a) {
-                    $se_quedan[] = (int) $viva->id;
-                }
-            }
-
-            return ['ok' => true, 'no_reemplazar' => $se_quedan];
+            // Sólo si la nombrada es una de las vivas de esta clave; si no, se reemplaza como siempre.
+            return in_array($reemplaza_a, $vivas, true) ? array_values(array_diff($vivas, [$reemplaza_a])) : [];
         }
 
-        /*
-         * R1: si el último mensaje de la persona es una CORRECCIÓN («la de azúcar era 1700, no 1650»), la tarjeta que se corrige es la que tiene el monto
-         * que se niega: se reemplaza sólo ésa y las demás siguen vivas. Con cero o varias coincidencias no se adivina (sigue la lógica de abajo).
-         */
-        $ultimo_de_la_persona = self::ultimo_texto_de_la_persona($mensaje);
+        return $vivas;
+    }
 
-        if (self::es_una_correccion($ultimo_de_la_persona)) {
+    /**
+     * El aviso para el modelo cuando la propuesta reemplazó una tarjeta de OTRO monto del mismo turno (revisión 2): si eran dos gastos distintos, tiene que volver
+     * a proponer el reemplazado con `es_otro_gasto` = true. No crea nada solo.
+     *
+     * @param  array  $creada  Lo que devolvió AccionesIaHelper::crear().
+     * @param  \App\Models\AiMessage  $mensaje  El assistant que propone.
+     * @param  float  $monto  El monto de la tarjeta nueva.
+     * @param  int  $moneda_id
+     * @return string|null
+     */
+    protected static function aviso_de_reemplazo_de_otro_monto(array $creada, AiMessage $mensaje, $monto, $moneda_id) {
 
-            $dichos = self::importes_de_un_texto($ultimo_de_la_persona);
+        if (!count($creada['reemplazadas'])) {
 
-            $nombradas = [];
+            return null;
+        }
 
-            foreach ($vivas as $viva) {
+        $montos = [];
 
-                $monto_de_la_viva = is_array($viva->datos) && isset($viva->datos['amount']) ? (float) $viva->datos['amount'] : 0.0;
+        foreach (AiMessageAction::whereIn('id', $creada['reemplazadas'])->where('ai_message_id', $mensaje->id)->get() as $reemplazada) {
 
-                foreach ($dichos as $dicho) {
+            $monto_viejo = is_array($reemplazada->datos) && isset($reemplazada->datos['amount']) ? (float) $reemplazada->datos['amount'] : 0.0;
 
-                    if (abs($dicho - $monto_de_la_viva) < 0.005 && abs($monto_de_la_viva - (float) $monto) >= 0.005) {
+            if (abs($monto_viejo - (float) $monto) >= 0.005) {
 
-                        $nombradas[(int) $viva->id] = true;
-                    }
-                }
-            }
-
-            if (count($nombradas) === 1) {
-
-                $se_quedan = [];
-
-                foreach ($vivas as $viva) {
-
-                    if (!isset($nombradas[(int) $viva->id])) {
-                        $se_quedan[] = (int) $viva->id;
-                    }
-                }
-
-                return ['ok' => true, 'no_reemplazar' => $se_quedan];
+                $montos[] = FormatoIaHelper::monto($monto_viejo, $moneda_id);
             }
         }
 
-        $por_mensaje = self::montos_dichos_por_mensaje($mensaje);
+        if (!count($montos)) {
 
-        $hermanas = [];
-        $correcciones_posibles = [];
-
-        foreach ($vivas as $viva) {
-
-            $monto_de_la_viva = is_array($viva->datos) && isset($viva->datos['amount']) ? (float) $viva->datos['amount'] : 0.0;
-
-            $es_otro_monto = abs($monto_de_la_viva - (float) $monto) >= 0.005;
-
-            if ($es_otro_monto && self::dichos_en_un_mismo_mensaje($por_mensaje, $monto_de_la_viva, $monto)) {
-
-                $hermanas[] = (int) $viva->id;
-
-                continue;
-            }
-
-            $correcciones_posibles[] = $viva;
+            return null;
         }
 
-        // Dos o más tarjetas que podrían ser la corregida y ninguna elegida: se pregunta cuál.
-        if (count($correcciones_posibles) >= 2) {
-
-            $opciones = [];
-            $texto = [];
-
-            foreach ($correcciones_posibles as $viva) {
-
-                $monto_de_la_viva = is_array($viva->datos) && isset($viva->datos['amount']) ? (float) $viva->datos['amount'] : 0.0;
-
-                $opciones[] = ['tarjeta_id' => (int) $viva->id, 'monto' => $monto_de_la_viva];
-                $texto[] = 'tarjeta_id '.(int) $viva->id.' ('.FormatoIaHelper::monto($monto_de_la_viva, $moneda_id).')';
-            }
-
-            return RespuestaDeCargaIa::error(
-                'Hay '.count($correcciones_posibles).' tarjetas de gasto de «'.$subcategoria.'» esperando: '.implode(', ', $texto).'. No armé ninguna tarjeta nueva. '
-                .'Si estás corrigiendo una, volvé a llamar con reemplaza_a = su tarjeta_id; si es otro gasto, que la persona diga el monto.',
-                ['tarjetas' => $opciones]
-            );
-        }
-
-        return ['ok' => true, 'no_reemplazar' => $hermanas];
+        return 'Reemplacé la tarjeta de ' . implode(' y la de ', $montos) . ' (misma subcategoría). Si eran dos gastos distintos pedidos juntos, volvé a proponer '
+            . 'el reemplazado con es_otro_gasto=true; si era una corrección del monto, está bien así.';
     }
 
     /**
