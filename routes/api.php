@@ -521,6 +521,7 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
     Route::get('provider-price-offer/article/{article_id}', 'ProviderPriceOfferController@index_by_article');
 
     Route::put('sale/{sale_id}/delivery-info', 'SaleController@update_delivery_info');
+    Route::put('sale/{sale_id}/client', 'SaleController@update_client');
     Route::get('sale/{sale_id}/ticket-2-logo', 'SaleController@ticket_logo_raster');
     // Ticket de comandera armado con un diseño de ticket (misión diseno-ticket-comandera,
     // 9/10/2026): los bytes ESC/POS (o el texto, con formato=texto) que el Ticket 2.0 manda a la

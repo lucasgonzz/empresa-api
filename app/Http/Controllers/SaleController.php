@@ -2419,6 +2419,40 @@ class SaleController extends Controller
     }
 
     /**
+     * Cambia o agrega SÓLO el cliente de una venta ya cobrada de contado (misión
+     * venta-cobrada-cambiar-cliente). Toda la regla vive en CambioDeClienteDeVentaCobradaHelper.
+     *
+     * @param Request $request Campo: client_id (el cliente al que se pasa la venta).
+     * @param int|string $sale_id Id de la venta.
+     * @return \Illuminate\Http\JsonResponse 200 {model}; 404 {message}; 409/422 con el rechazo del helper.
+     */
+    function update_client(Request $request, $sale_id)
+    {
+        return \App\Http\Controllers\Helpers\Afip\CandadoDeFacturaHelper::ventas([$sale_id], function () use ($request, $sale_id) {
+
+            $sale = Sale::where('user_id', $this->userId())
+                ->where('id', $sale_id)
+                ->first();
+
+            if (is_null($sale)) {
+
+                return response()->json(['message' => 'La venta no existe o ya fue eliminada.'], 404);
+            }
+
+            $rechazo = \App\Http\Controllers\Helpers\sale\CambioDeClienteDeVentaCobradaHelper::motivo($sale, $request->client_id);
+
+            if (!is_null($rechazo)) {
+
+                return response()->json($rechazo['body'], $rechazo['status']);
+            }
+
+            \App\Http\Controllers\Helpers\sale\CambioDeClienteDeVentaCobradaHelper::cambiar($sale, \App\Models\Client::find((int) $request->client_id), $this);
+
+            return response()->json(['model' => $this->fullModel('Sale', $sale->id)], 200);
+        });
+    }
+
+    /**
      * El ticket de comandera de la venta armado con un diseño de ticket (misión
      * diseno-ticket-comandera, 9/10/2026, contrato §3.6): los bytes ESC/POS en base64 que el Ticket
      * 2.0 manda a la impresora, o el texto para la vista previa del diseñador (`formato=texto`).
