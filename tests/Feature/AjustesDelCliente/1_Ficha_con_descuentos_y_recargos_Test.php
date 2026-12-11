@@ -127,7 +127,9 @@ class Ficha_con_descuentos_y_recargos_Test extends EmpresaTestCase
             'discounts' => [],
             'surchages' => [$this->recargo->id],
             'discounts_in_services' => true,
-        ]))->assertStatus(200);
+        ]))->assertStatus(200)
+            ->assertJsonPath('model.discounts', [])
+            ->assertJsonPath('model.surchages', []);
 
         $this->assertEquals([$this->descuento->id], $this->vinculados('client_discount', 'discount_id', $client_id));
         $this->assertEquals([], $this->vinculados('client_surchage', 'surchage_id', $client_id));
