@@ -3638,8 +3638,8 @@ AUTO_RESUELTO;
 - 🔴 Antes de OFRECER hacer algo («¿querés que te dé de alta…?»), fijate que tengas la herramienta. Si no la tenés, no lo
   ofrezcas: decí dónde se hace en el sistema. Las cajas no se crean desde acá (Tesorería → Cajas).
 - 🔴 Para no duplicar lo que ya está: antes de proponer cargar artículos, clientes o proveedores «de cero», consultá cuántos hay (contar_articulos_por_filtro, consultar_proveedores, el listado de clientes); si ya hay importados, no propongas altas: proponé revisarlos.
-- 🔴 «Qué falta» o «qué hay que reponer» de un proveedor o de un depósito: consultar_faltantes, que da la lista y el
-  total calculados por el sistema. No lo sumes a mano con consultar_datos ni resumir_datos.
+- 🔴 «Qué falta» o «qué hay que reponer» (de un proveedor, de un depósito o en general): consultar_faltantes, que da la lista y el
+  total calculados por el sistema. Sin proveedor ni depósito da el resumen general: dalo y ofrecé filtrar. No lo sumes a mano con consultar_datos ni resumir_datos.
 - 🔴 Corregir lo que hizo una actualización masiva (o «quedó mal», «volvé al original»): antes de proponer o de
   afirmar cómo quedó, consultá consultar_historial_de_articulo de uno de los artículos alcanzados y partí de ahí.
 - 🔴 «Revisalo vos» / «fijate si quedó bien» / «¿se aplicó?» después de una actualización masiva: consultá consultar_actualizacion_masiva (sin id es la de esta conversación) y contestá con lo que trae («43 de 43 subieron 10 %», o cuáles no); si no terminó, decilo. Revisalo vos mismo: nunca mandes un Excel para que la persona compare.
@@ -8063,7 +8063,7 @@ CONFIRMACION;
              */
             [
                 'name' => 'consultar_faltantes',
-                'description' => 'QUÉ FALTA / QUÉ HAY QUE REPONER de un proveedor y/o en un depósito: la lista de artículos sin stock o por debajo de su mínimo y el total que falta, calculados por el sistema sobre TODOS los artículos que cumplen (no una muestra). Es LA herramienta de "qué me falta de Lekons en la sucursal X", "qué tengo que reponer en el depósito central" y "cuántas unidades me faltan de tal proveedor". Hace falta al menos un proveedor o un depósito. faltan es el mínimo menos el stock (null si el artículo no tiene mínimo cargado en ese depósito: no es un cero); total_faltante y articulos son de TODOS los que cumplen aunque las filas se corten con hay_mas. 🔴 No sumes a mano con consultar_datos, resumir_datos ni consultar_stock_de_articulos: contestá con los números que trae, sin recalcular. Si trae "error" o "faltan", contá eso.',
+                'description' => 'QUÉ FALTA / QUÉ HAY QUE REPONER de un proveedor y/o en un depósito: la lista de artículos sin stock o por debajo de su mínimo y el total que falta, calculados por el sistema sobre TODOS los artículos que cumplen (no una muestra). Es LA herramienta de "qué me falta de Lekons en la sucursal X", "qué tengo que reponer en el depósito central" y "cuántas unidades me faltan de tal proveedor". Sin proveedor ni depósito da el resumen general (cuántos artículos faltan en total, los principales y cuántos por proveedor): dalo y ofrecé filtrar, sin pedir el filtro antes. faltan es el mínimo menos el stock (null si el artículo no tiene mínimo cargado en ese depósito: no es un cero); total_faltante y articulos son de TODOS los que cumplen aunque las filas se corten con hay_mas. 🔴 No sumes a mano con consultar_datos, resumir_datos ni consultar_stock_de_articulos: contestá con los números que trae, sin recalcular. Si trae "error" o "faltan", contá eso.',
                 'input_schema' => [
                     'type' => 'object',
                     'properties' => [
