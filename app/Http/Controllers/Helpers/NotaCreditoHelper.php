@@ -83,6 +83,27 @@ class NotaCreditoHelper {
 	}
 
 	/**
+	 * Saca de una consulta sobre `current_acounts` las notas de crédito cuya venta está eliminada
+	 * (misión venta-eliminada-con-devolucion, 11/12/2026). Lo usan los cuatro lectores de devoluciones:
+	 * Estado de resultados, PerformanceHelper, CajaReportsHelper y el recolector del mostrador.
+	 *
+	 * Es un filtro de lectura: restaurar la venta las vuelve a contar sin escribir nada. Las notas sin
+	 * venta (`sale_id` null) y las de ventas vivas siguen contando.
+	 *
+	 * @param  \Illuminate\Database\Eloquent\Builder|\Illuminate\Database\Query\Builder  $query
+	 * @return \Illuminate\Database\Eloquent\Builder|\Illuminate\Database\Query\Builder  La misma consulta.
+	 */
+	static function excluir_notas_de_ventas_eliminadas($query) {
+
+		return $query->whereNotExists(function ($subquery) {
+			$subquery->select(DB::raw(1))
+					->from('sales')
+					->whereColumn('sales.id', 'current_acounts.sale_id')
+					->whereNotNull('sales.deleted_at');
+		});
+	}
+
+	/**
 	 * Al borrar una nota de credito de la cuenta corriente, deshace lo que esa NC habia devuelto:
 	 * baja `returned_amount` en la venta y saca del stock lo que la NC habia repuesto.
 	 *
