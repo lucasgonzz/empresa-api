@@ -105,7 +105,8 @@ class SaleWhatsappSenderService
         $pdf_url = $this->build_pdf_url($sale);
         $filename = 'venta-'.($sale->num ?: $sale->id).'.pdf';
         $client_name = (! is_null($sale->client) && ! empty($sale->client->name)) ? $sale->client->name : 'Cliente';
-        $business_name = trim((string) ($config->user->name ?: '')) ?: 'nuestro negocio';
+        // Nombre comercial (company_name) si hay, si no el name del dueño, si no 'nuestro negocio'.
+        $business_name = $this->nombre_del_negocio($config->user);
 
         $send_service = new WhatsappBotSendService();
 
@@ -217,7 +218,8 @@ class SaleWhatsappSenderService
         $chat = $this->resolve_chat_del_cliente($client, $owner_id, $config, $sin_telefono);
 
         $client_name = ! empty($client->name) ? $client->name : 'Cliente';
-        $business_name = trim((string) ($config->user->name ?: '')) ?: 'nuestro negocio';
+        // Nombre comercial (company_name) si hay, si no el name del dueño, si no 'nuestro negocio'.
+        $business_name = $this->nombre_del_negocio($config->user);
 
         $send_service = new WhatsappBotSendService();
 
@@ -366,7 +368,7 @@ class SaleWhatsappSenderService
     }
 
     /**
-     * El nombre del negocio como lo firman los mensajes de comprobante: el `name` del dueño, como
+     * El nombre del negocio como lo firman los mensajes de comprobante: el `company_name` del dueño (si no hay, su `name`), como
      * send_sale(). Público para que la tarjeta muestre el mismo.
      *
      * @param  \App\Models\User|null  $owner
@@ -374,7 +376,14 @@ class SaleWhatsappSenderService
      */
     public function nombre_del_negocio($owner)
     {
-        $nombre = is_null($owner) ? '' : trim((string) $owner->name);
+        // Nombre comercial primero (company_name), después el del dueño (name): misma regla que PropuestaPromocionWhatsappIaHelper.
+        $nombre = '';
+        if (! is_null($owner)) {
+            $nombre = trim((string) $owner->company_name);
+            if ($nombre === '') {
+                $nombre = trim((string) $owner->name);
+            }
+        }
 
         return $nombre === '' ? 'nuestro negocio' : $nombre;
     }
@@ -633,6 +642,14 @@ class SaleWhatsappSenderService
     {
         $base_url = rtrim((string) (! is_null($sale->user) ? $sale->user->api_url : ''), '/');
 
-        return PdfLinkHelper::con_token($base_url.'/sale/pdf/'.$sale->id, 'sale', $sale->id, $sale->user_id);
+        $url = $base_url.'/sale/pdf/'.$sale->id;
+
+        // Si la venta tiene una factura autorizada se pide ESA (como hace el botón wa.me de la SPA); va antes del token.
+        $afip_ticket_id = $sale->id_de_factura_autorizada();
+        if (! is_null($afip_ticket_id)) {
+            $url .= '?afip_ticket_id='.$afip_ticket_id;
+        }
+
+        return PdfLinkHelper::con_token($url, 'sale', $sale->id, $sale->user_id);
     }
 }
