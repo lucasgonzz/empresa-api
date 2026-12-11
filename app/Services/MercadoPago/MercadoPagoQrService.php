@@ -2,8 +2,10 @@
 
 namespace App\Services\MercadoPago;
 
+use App\Http\Controllers\Helpers\Afip\PuntoFiscalDelMedioDePagoHelper;
 use App\Http\Controllers\Helpers\MercadoPagoCredentialsHelper;
 use App\Models\Address;
+use App\Models\AfipInformation;
 use App\Models\Caja;
 use App\Models\CurrentAcountPaymentMethod;
 use App\Models\MercadoPagoQrCaja;
@@ -342,7 +344,7 @@ class MercadoPagoQrService
     /**
      * Forma `QrCaja` del contrato con el SPA:
      * `{id, name, caja_id, caja_name, address_id, address_name, qr_image_url, qr_template_url,
-     * qr_code, activo}`.
+     * qr_code, activo, afip_information_id, afip_information_name}`.
      *
      * Se arma a mano (y no con el `toArray()` del modelo) para que no viajen los ids internos de
      * Mercado Pago ni la cuenta: el SPA no los necesita.
@@ -356,6 +358,9 @@ class MercadoPagoQrService
         $caja    = $qr->caja;
         $address = $qr->address;
 
+        // Se decide con la relación: un punto borrado después de asignado se informa como "sin punto".
+        $punto = $qr->afip_information;
+
         return [
             'id'              => (int) $qr->id,
             'name'            => $qr->name,
@@ -367,7 +372,51 @@ class MercadoPagoQrService
             'qr_template_url' => $qr->qr_template_url,
             'qr_code'         => $qr->qr_code,
             'activo'          => !empty($mp_user_id_conectado) && (string) $qr->mp_user_id === (string) $mp_user_id_conectado,
+            'afip_information_id'   => $punto ? (int) $punto->id : null,
+            'afip_information_name' => $punto ? ($punto->description ?: $punto->razon_social) . ' — PV ' . $punto->punto_venta : null,
         ];
+    }
+
+    /**
+     * Asigna o quita el punto de venta de ARCA de un QR. No habla con Mercado Pago.
+     *
+     * @param int $owner_id Comercio (owner).
+     * @param int $qr_id QR a editar.
+     * @param mixed $valor Id del punto de venta; null, 0 o '' lo quitan.
+     * @return MercadoPagoQrCaja El QR guardado, con `caja`, `address` y `afip_information`.
+     * @throws MercadoPagoQrException 404 si el QR no es del comercio; 422 si el punto no es del
+     *                                negocio o es de otra sucursal que la del QR.
+     */
+    public function actualizar_punto_de_venta_del_qr($owner_id, $qr_id, $valor)
+    {
+        $qr = MercadoPagoQrCaja::where('user_id', (int) $owner_id)->where('id', (int) $qr_id)->first();
+
+        if (!$qr) {
+            throw new MercadoPagoQrException('El QR no existe.', 404);
+        }
+
+        $guardado    = $qr->afip_information_id;
+        $normalizado = PuntoFiscalDelMedioDePagoHelper::normalizar_al_editar($valor, $guardado, (int) $owner_id);
+
+        if (!$normalizado['valido']) {
+            throw new MercadoPagoQrException($normalizado['motivo'], 422);
+        }
+
+        $punto_id = $normalizado['valor'];
+
+        // La sucursal sólo se controla cuando el valor cambia: lo ya guardado no se revalida.
+        if (!is_null($punto_id) && $punto_id !== (int) $guardado && !is_null($qr->address_id)) {
+            $punto = AfipInformation::find($punto_id);
+
+            if ($punto && !empty($punto->address_id) && (int) $punto->address_id !== (int) $qr->address_id) {
+                throw new MercadoPagoQrException('Ese punto de venta es de otra sucursal que la del QR.', 422);
+            }
+        }
+
+        $qr->afip_information_id = $punto_id;
+        $qr->save();
+
+        return $qr->load('caja', 'address', 'afip_information');
     }
 
     /**
@@ -926,7 +975,9 @@ class MercadoPagoQrService
      *
      * @param int $owner_id Comercio (owner).
      * @param int|null $employee_id Usuario autenticado (dueño o empleado) que cobra.
-     * @param array $datos `{total, caja_id?, address_id?, description?}`.
+     * @param array $datos `{total, caja_id?, address_id?, description?, qr_id?}`. `qr_id` es el QR
+     *                     que el SPA cree que se va a usar: si no es el que se resuelve acá, no se
+     *                     cobra (el SPA ya puso el punto de venta de otro QR).
      * @return MercadoPagoQrCobro Con `qr` y `sale` cargadas.
      * @throws MercadoPagoQrException
      */
@@ -945,7 +996,22 @@ class MercadoPagoQrService
         $caja_id    = isset($datos['caja_id']) && is_numeric($datos['caja_id']) && (int) $datos['caja_id'] > 0 ? (int) $datos['caja_id'] : null;
         $address_id = isset($datos['address_id']) && is_numeric($datos['address_id']) && (int) $datos['address_id'] > 0 ? (int) $datos['address_id'] : null;
 
+        /*
+            🔴 El SPA tiene un espejo de resolver_qr() (resolver_qr_de_la_venta, en
+            utils/punto_de_venta_del_qr.js): si se cambia uno de los dos, cambiar el otro.
+        */
         $qr = $this->resolver_qr($owner_id, $caja_id, $address_id, $conexion['mp_user_id']);
+
+        $qr_esperado = isset($datos['qr_id']) && is_numeric($datos['qr_id']) ? (int) $datos['qr_id'] : 0;
+
+        // Antes del candado, de cancelar pendientes y de crear el cobro: no se toca nada.
+        if ($qr_esperado > 0 && $qr_esperado !== (int) $qr->id) {
+            throw new MercadoPagoQrException(
+                'La configuración de los QR cambió. Volvé a tocar "Cobrar con QR".',
+                422,
+                ['qr_cambio' => true]
+            );
+        }
 
         $descripcion = isset($datos['description']) && !is_array($datos['description']) ? trim((string) $datos['description']) : '';
 
@@ -1683,6 +1749,8 @@ class MercadoPagoQrService
                 'id'           => (int) $qr->id,
                 'name'         => $qr->name,
                 'qr_image_url' => $qr->qr_image_url,
+                // Valor crudo de la columna: el SPA lo valida contra su catálogo de puntos de venta.
+                'afip_information_id' => is_null($qr->afip_information_id) ? null : (int) $qr->afip_information_id,
             ] : null,
             'created_at'                       => $cobro->created_at ? $cobro->created_at->toJSON() : null,
             'current_acount_payment_method_id' => $metodo,
