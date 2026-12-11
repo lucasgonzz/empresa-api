@@ -377,8 +377,10 @@ class AsistenteIaService
      *     onboarding en curso y temas que faltan según la base.
      *   - 'falla_inventada' (misión asistente-diario-20261211, L2): «el proceso no llegó a ejecutarse… la memoria se cortó» en un turno que no
      *     pidió ninguna herramienta: no hubo nada que fallara. Sólo reintento, sin aviso que reemplace.
+     *   - 'tarea_que_ofrece' (misión asistente-diario-20261211, L5): el turno de una tarea programada termina con «¿Querés que lo consulte
+     *     ahora?»: nadie va a contestar, hay que hacerlo. Reintento con la nota «nadie va a contestar»; si insiste, sale sin esa última oración.
      */
-    const GUARDAS_DE_VERACIDAD = ['carga_sin_propuesta', 'soporte', 'anotacion', 'promesa', VentaConDatosInventadosIaHelper::GUARDA, 'solo_anotacion', OnboardingCierreFalsoIaHelper::GUARDA, FotoPrometidaIaHelper::GUARDA, \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::GUARDA_FALLA_INVENTADA];
+    const GUARDAS_DE_VERACIDAD = ['carga_sin_propuesta', 'soporte', 'anotacion', 'promesa', VentaConDatosInventadosIaHelper::GUARDA, 'solo_anotacion', OnboardingCierreFalsoIaHelper::GUARDA, FotoPrometidaIaHelper::GUARDA, \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::GUARDA_FALLA_INVENTADA, \App\Http\Controllers\Helpers\asistente_ia\TareaProgramadaEnLaCharlaIaHelper::GUARDA_TAREA_QUE_OFRECE];
 
     /**
      * Los pares (tipo, id, texto) que dejaron las tools de la respuesta que se está generando, sin
@@ -894,6 +896,18 @@ class AsistenteIaService
                 $messages = $this->con_nota_en_el_ultimo_user($messages, $nota_de_correccion_corta);
                 $toco_una_carga = true;
             }
+        }
+
+        /*
+         * K3 de asistente-diario-20261211: un «sí» a la pregunta con que terminó el resultado de una tarea programada (por ejemplo «¿Querés
+         * que sume el detalle por método de pago al aviso de las 21:00?»). La nota le dice de qué tarea venía y que la edite con
+         * reprogramar_tarea_del_asistente en vez de volver a correrla. Es un cambio de tarea: el turno corre con el modelo Profundo.
+         */
+        $nota_del_si_a_la_tarea = \App\Http\Controllers\Helpers\asistente_ia\TareaProgramadaEnLaCharlaIaHelper::nota_del_si_a_la_tarea($conversation, $assistant_message);
+
+        if (! is_null($nota_del_si_a_la_tarea)) {
+            $messages = $this->con_nota_en_el_ultimo_user($messages, $nota_del_si_a_la_tarea);
+            $toco_una_carga = true;
         }
 
         /*
@@ -5199,6 +5213,11 @@ CONFIRMACION;
             return FotoPrometidaIaHelper::dice_que_manda_una_foto($saneado) && empty($this->adjuntos);
         }
 
+        /* L5 de asistente-diario-20261211: la tarea programada que termina ofreciendo consultar en vez de hacerlo. */
+        if ($guarda === \App\Http\Controllers\Helpers\asistente_ia\TareaProgramadaEnLaCharlaIaHelper::GUARDA_TAREA_QUE_OFRECE) {
+            return $this->turno_desatendido === true && \App\Http\Controllers\Helpers\asistente_ia\TareaProgramadaEnLaCharlaIaHelper::ofrece_hacer($saneado);
+        }
+
         /* L2 de asistente-diario-20261211: una falla técnica que no existió (el turno no pidió ninguna herramienta). */
         if ($guarda === \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::GUARDA_FALLA_INVENTADA) {
             return count($herramientas_pedidas) === 0
@@ -5250,6 +5269,10 @@ CONFIRMACION;
             return \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::nota_para_reintentar_la_falla();
         }
 
+        if ($guarda === \App\Http\Controllers\Helpers\asistente_ia\TareaProgramadaEnLaCharlaIaHelper::GUARDA_TAREA_QUE_OFRECE) {
+            return \App\Http\Controllers\Helpers\asistente_ia\TareaProgramadaEnLaCharlaIaHelper::nota_para_reintentar();
+        }
+
         return CargaSinPropuestaIaHelper::nota_para_reintentar();
     }
 
@@ -5291,6 +5314,11 @@ CONFIRMACION;
         /* Sin aviso que reemplace: si el reintento tampoco contestó, el texto queda como está. */
         if ($guarda === 'solo_anotacion' || $guarda === \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::GUARDA_FALLA_INVENTADA) {
             return (string) $texto;
+        }
+
+        /* L5: si el reintento tampoco hizo el plan B, sale sin la última oración, la que ofrece (el resto de la respuesta queda). */
+        if ($guarda === \App\Http\Controllers\Helpers\asistente_ia\TareaProgramadaEnLaCharlaIaHelper::GUARDA_TAREA_QUE_OFRECE) {
+            return \App\Http\Controllers\Helpers\asistente_ia\TareaProgramadaEnLaCharlaIaHelper::sin_el_ofrecimiento($texto);
         }
 
         return CargaSinPropuestaIaHelper::texto_honesto($texto);
@@ -6413,13 +6441,18 @@ CONFIRMACION;
      * sin esperar (misión agente-memoria-y-sin-techo, 30/10/2026). Es la ÚNICA costura: el loop, el
      * presupuesto, la llamada de cierre y queda_tiempo_para_reintentar() leen la hora por acá, y un test
      * la pisa con una subclase anónima que suma segundos en cada llamada al proveedor. En producción es
-     * exactamente time().
+     * exactamente la hora real.
+     *
+     * L5 de asistente-diario-20261211: se lee con Carbon (`Carbon::now()`, que en producción es la hora real igual que time()) y no con
+     * time(). El alta del mensaje (`created_at`) ya se escribe con Carbon: con un reloj fijado en un test (`Carbon::setTestNow`), time()
+     * seguía la hora real y el turno de WhatsApp se medía como si llevara días esperando («no quedó tiempo para la llamada de cierre»),
+     * así que ninguna ronda de herramientas llegaba a su segunda vuelta. Con la misma fuente de hora en las dos puntas el transcurrido es el real.
      *
      * @return int
      */
     protected function ahora(): int
     {
-        return time();
+        return \Carbon\Carbon::now()->getTimestamp();
     }
 
     /**
@@ -6821,7 +6854,11 @@ CONFIRMACION;
 
             return 'Este turno no lo escribió el dueño: lo disparó tu tarea programada «' . $contexto['titulo'] . '» de las ' . $contexto['hora']
                 . '. El dueño no está mirando: tu respuesta le llega sola por WhatsApp (o queda en esta conversación). Hacé lo que dice la instrucción con consultas. '
-                . 'No podés cargar, confirmar, enviar ni guardar nada; si hace falta su sí, terminá con UNA pregunta concreta. Corto, para leer en el teléfono.';
+                . 'No podés cargar, confirmar, enviar ni guardar nada. Nadie va a contestar antes de que termines: si la instrucción pide un dato, conseguilo ahora '
+                . '(si la primera consulta no alcanza, probá otra o seguí el plan B de la instrucción). No ofrezcas consultar ni preguntes si querés que lo hagas. '
+                . 'Una pregunta al dueño sólo para algo que únicamente él decide (cargar, mandar, cambiar la tarea). '
+                . 'Ahora son las ' . \App\Http\Controllers\Helpers\asistente_ia\TareasDelAsistenteIaHelper::ahora()->format('H:i')
+                . ' (saludá según la hora: buen día hasta las 12, buenas tardes hasta las 20, buenas noches después). Corto, para leer en el teléfono.';
         }
 
         $partes = [];
