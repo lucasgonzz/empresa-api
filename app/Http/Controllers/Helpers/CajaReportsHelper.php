@@ -174,6 +174,10 @@ class CajaReportsHelper {
 											// devoluciones-compras-y-rediseno, 1/10/2026) no es
 											// una devolución de un cliente.
 											->whereNull('provider_id');
+
+		// Tampoco las devoluciones de ventas eliminadas (vuelven a contar si la venta se restaura).
+		NotaCreditoHelper::excluir_notas_de_ventas_eliminadas($notas_de_credito);
+
 		if (!is_null($until_date) && $until_date != 0) {
             $notas_de_credito = $notas_de_credito->whereDate('created_at', '>=', $from_date)
                             					->whereDate('created_at', '<=', $until_date);

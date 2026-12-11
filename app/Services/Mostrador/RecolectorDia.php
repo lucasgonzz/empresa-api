@@ -2,6 +2,7 @@
 
 namespace App\Services\Mostrador;
 
+use App\Http\Controllers\Helpers\NotaCreditoHelper;
 use App\Models\Sale;
 use App\Models\User;
 use Carbon\Carbon;
@@ -268,7 +269,7 @@ class RecolectorDia extends RecolectorBase
      */
     protected function devoluciones(User $owner, Carbon $inicio, Carbon $fin): array
     {
-        $notas = DB::table('current_acounts')
+        $consulta = DB::table('current_acounts')
             ->leftJoin('credit_accounts', 'credit_accounts.id', '=', 'current_acounts.credit_account_id')
             ->where('current_acounts.user_id', $owner->id)
             ->where('current_acounts.status', 'nota_credito')
@@ -281,7 +282,10 @@ class RecolectorDia extends RecolectorBase
             ->whereRaw(
                 '(CASE WHEN credit_accounts.id IS NOT NULL THEN COALESCE(credit_accounts.moneda_id, ?) ELSE COALESCE(current_acounts.moneda_id, ?) END) <> 2',
                 [self::MONEDA_PESOS, self::MONEDA_PESOS]
-            )
+            );
+
+        // Tampoco las devoluciones de ventas eliminadas (vuelven a contar si la venta se restaura).
+        $notas = NotaCreditoHelper::excluir_notas_de_ventas_eliminadas($consulta)
             ->get(['current_acounts.id', 'current_acounts.haber']);
 
         $total = 0.0;

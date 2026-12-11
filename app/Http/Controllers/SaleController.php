@@ -1650,6 +1650,14 @@ class SaleController extends Controller
 
             Log::info('destroy sale id '.$id.': rechazado. '.$motivo);
 
+            /*
+             * Un freno por devoluciones en cuenta corriente no es un problema de facturación: viaja con
+             * su propia clave y sin `error_venta_facturada` (misión venta-eliminada-con-devolucion).
+             */
+            if ($motivo === DeleteSaleHelper::motivo_por_devoluciones_en_cuenta_corriente($model)) {
+                return response()->json(['message' => $motivo, 'error_venta_con_devoluciones' => true], 422);
+            }
+
             return response()->json(['message' => $motivo, 'error_venta_facturada' => true], 422);
         }
 

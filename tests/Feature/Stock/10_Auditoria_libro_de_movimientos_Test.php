@@ -77,7 +77,7 @@ class Auditoria_libro_de_movimientos_Test extends AuditoriaStockTestCase
         $this->assertEquals(15.0, $this->stock($articulo));
 
         /* Devolución por Devoluciones con "regresar stock" pero SIN "actualizar unidades devueltas". */
-        $this->postJson('api/devoluciones', $this->payload_devolucion($venta, $articulo, 2))->assertStatus(201);
+        $this->postJson('api/devoluciones', $this->payload_devolucion($venta, $articulo, 2, ['generar_current_acount' => 0]))->assertStatus(201);
 
         $this->assertEquals(17.0, $this->stock($articulo), 'La devolución tenía que reponer 2.');
 
@@ -178,7 +178,7 @@ class Auditoria_libro_de_movimientos_Test extends AuditoriaStockTestCase
         ]);
 
         /* Devolución sin registrar en el renglón, como en producción. */
-        $this->postJson('api/devoluciones', $this->payload_devolucion($venta, $articulo, 2))->assertStatus(201);
+        $this->postJson('api/devoluciones', $this->payload_devolucion($venta, $articulo, 2, ['generar_current_acount' => 0]))->assertStatus(201);
         $this->assertEquals(17.0, $this->stock($articulo));
 
         $this->deleteJson('api/sale/'.$venta->id)->assertStatus(200);
