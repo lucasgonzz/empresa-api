@@ -227,7 +227,23 @@ class Test_L5_Tarea_hace_el_plan_b_y_el_si_edita_Test extends TareasDelAsistente
      */
     protected function resultado_con_pregunta_sellado()
     {
-        $ejecucion = $this->resultado_listo('Resumen de ventas del día', self::PREGUNTA_K3, '17:00');
+        // La tarea del caso real es DIARIA (el aviso de las 21:00): sólo una tarea activa se puede reprogramar (la de una sola vez ya se completó).
+        $tarea = $this->tarea_del_asistente([
+            'titulo'               => 'Resumen de ventas del día',
+            'recurrencia'          => 'diaria',
+            'hora'                 => '17:00',
+            'proxima_ejecucion_at' => '2026-11-27 17:00:00',
+        ]);
+
+        $this->turno_listo($tarea, '2026-11-27 16:58:00', self::PREGUNTA_K3);
+
+        $this->ahora('2026-11-27 17:01:00');
+
+        $this->despertar();
+
+        $ejecucion = $this->ejecuciones($tarea->id)[0];
+
+        $this->assertSame('lista', $ejecucion->estado, 'El turno terminado tiene que quedar lista para entregar.');
 
         $this->sellar($ejecucion, 'plantilla')->assertStatus(200)->assertJson(['ok' => true]);
 
