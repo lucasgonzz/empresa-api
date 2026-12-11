@@ -143,11 +143,21 @@ class OrderProductionHelper {
 
 					$num_venta = !is_null($venta->num) ? $venta->num : $venta->id;
 
-					$rechazo = 'No se puede eliminar la orden de producción N° '.$num_orden.': su venta N° '.$num_venta.' tiene un comprobante de ARCA asociado, y mientras lo tenga la orden no se puede borrar. '.$motivo;
+					/*
+						El motivo puede no ser fiscal: una devolución en la cuenta corriente también frena
+						(misión venta-eliminada-con-devolucion), y en ese caso no se habla de ARCA.
+					*/
+					$es_por_devoluciones = $motivo === DeleteSaleHelper::motivo_por_devoluciones_en_cuenta_corriente($venta);
+
+					if ($es_por_devoluciones) {
+						$rechazo = 'No se puede eliminar la orden de producción N° '.$num_orden.': su venta N° '.$num_venta.' tiene devoluciones en la cuenta corriente. '.$motivo;
+					} else {
+						$rechazo = 'No se puede eliminar la orden de producción N° '.$num_orden.': su venta N° '.$num_venta.' tiene un comprobante de ARCA asociado, y mientras lo tenga la orden no se puede borrar. '.$motivo;
+					}
 
 					Log::info('eliminar_orden: orden id '.$order_production->id.' rechazada. '.$rechazo);
 
-					return ['rechazo' => $rechazo, 'error_venta_facturada' => true, 'movimientos' => []];
+					return ['rechazo' => $rechazo, 'error_venta_facturada' => !$es_por_devoluciones, 'movimientos' => []];
 				}
 			}
 
