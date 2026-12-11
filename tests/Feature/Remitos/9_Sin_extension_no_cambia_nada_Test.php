@@ -129,7 +129,7 @@ class Sin_extension_no_cambia_nada_Test extends RemitosTestCase
         ])->assertStatus(200);
 
         /* Devolver. */
-        $this->devolver_de_venta($con_marca, $e['b'], 3, 1, 200)->assertStatus(201);
+        $this->devolver_de_venta($con_marca, $e['b'], 3, 1, 200, ['generar_current_acount' => 0])->assertStatus(201);
 
         /* Borrar. */
         $this->deleteJson('api/sale/'.$normal->id)->assertStatus(200);
@@ -206,7 +206,7 @@ class Sin_extension_no_cambia_nada_Test extends RemitosTestCase
             'articles' => [['id' => $e['a']->id, 'add_delivered_amount' => 1, 'article_variant_id' => 0]],
         ])->assertStatus(200);
 
-        $this->devolver_de_venta($normal, $e['a'], 5, 1, 100)->assertStatus(201);
+        $this->devolver_de_venta($normal, $e['a'], 5, 1, 100, ['generar_current_acount' => 0])->assertStatus(201);
 
         $this->deleteJson('api/sale/'.$normal->id)->assertStatus(200);
 
