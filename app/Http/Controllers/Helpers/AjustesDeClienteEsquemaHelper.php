@@ -3,7 +3,6 @@
 namespace App\Http\Controllers\Helpers;
 
 use App\Http\Controllers\Helpers\client\AjustesDeVentaDelClienteHelper;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -86,12 +85,16 @@ class AjustesDeClienteEsquemaHelper {
         }
 
         $filter = function ($relation) {
-            $enabled_owners = DB::table('extencion_empresa_user')
-                ->join('extencion_empresas', 'extencion_empresas.id', '=', 'extencion_empresa_user.extencion_empresa_id')
-                ->where('extencion_empresas.slug', AjustesDeVentaDelClienteHelper::EXTENSION)
-                ->select('extencion_empresa_user.user_id');
-
-            $relation->whereIn($relation->getRelated()->qualifyColumn('user_id'), $enabled_owners);
+            // La ficha y el ajuste tienen que pertenecer al mismo dueño habilitado.
+            $relation->whereExists(function ($query) use ($relation) {
+                $query->from('clients')
+                    ->join('extencion_empresa_user', 'extencion_empresa_user.user_id', '=', 'clients.user_id')
+                    ->join('extencion_empresas', 'extencion_empresas.id', '=', 'extencion_empresa_user.extencion_empresa_id')
+                    ->where('extencion_empresas.slug', AjustesDeVentaDelClienteHelper::EXTENSION)
+                    ->whereColumn('clients.id', $relation->getQualifiedForeignPivotKeyName())
+                    ->whereColumn('clients.user_id', $relation->getRelated()->qualifyColumn('user_id'))
+                    ->select('clients.id');
+            });
         };
 
         return ['discounts' => $filter, 'surchages' => $filter];
