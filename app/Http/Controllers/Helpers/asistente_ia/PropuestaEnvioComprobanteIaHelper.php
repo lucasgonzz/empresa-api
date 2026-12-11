@@ -1099,15 +1099,8 @@ class PropuestaEnvioComprobanteIaHelper
             foreach ((array) ComercioCityMailHelper::payload_de_venta($modelo, false)->links as $link) {
 
                 if (isset($link['url']) && strpos((string) $link['url'], '/sale/pdf/' . (int) $modelo->id . '?') !== false) {
-                    $url_del_mail = (string) $link['url'];
-                    $posicion_del_token = strrpos($url_del_mail, '&t=');
-
-                    // Se suma `afip_ticket_id` justo antes del token (el link del mail ya trae `?pdf_column_profile_id=`).
-                    if (! is_null($afip_ticket_id) && $posicion_del_token !== false) {
-                        $url_del_mail = substr($url_del_mail, 0, $posicion_del_token) . '&afip_ticket_id=' . $afip_ticket_id . substr($url_del_mail, $posicion_del_token);
-                    }
-
-                    return $url_del_mail;
+                    // Ya trae `afip_ticket_id` (si hay factura) desde ComercioCityMailHelper::payload_de_venta().
+                    return (string) $link['url'];
                 }
             }
 
