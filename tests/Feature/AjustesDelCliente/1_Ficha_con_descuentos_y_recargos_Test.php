@@ -136,6 +136,27 @@ class Ficha_con_descuentos_y_recargos_Test extends EmpresaTestCase
         $this->assertFalse(Client::findOrFail($client_id)->discounts_in_services);
     }
 
+    /** @test */
+    public function la_ficha_ignora_vinculos_historicos_de_otro_comercio_habilitado()
+    {
+        $client_id = $this->postJson('api/client', $this->payload_cliente())
+            ->assertStatus(201)->json('model.id');
+
+        DB::table('extencion_empresa_user')->insert([
+            'user_id' => self::OTRO_COMERCIO,
+            'extencion_empresa_id' => $this->extension->id,
+        ]);
+        $discount = Discount::create([
+            'name' => 'zz Descuento ajeno vinculado desde una versión anterior',
+            'percentage' => 10,
+            'user_id' => self::OTRO_COMERCIO,
+        ]);
+        Client::findOrFail($client_id)->discounts()->attach($discount->id);
+
+        $this->getJson('api/client/'.$client_id)->assertStatus(200)
+            ->assertJsonPath('model.discounts', []);
+    }
+
     /**
      * El payload del form genérico de clientes, con las claves de ajustes solo si se piden.
      *
