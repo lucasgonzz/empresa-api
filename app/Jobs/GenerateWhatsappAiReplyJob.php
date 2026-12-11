@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Http\Controllers\Helpers\AgentesIaHelper;
 use App\Http\Controllers\Helpers\WhatsappChatHelper;
+use App\Http\Controllers\Helpers\WhatsappContactoSinVentaHelper;
 use App\Http\Controllers\Helpers\WhatsappTurnCatalogHelper;
 use App\Models\Article;
 use App\Models\WhatsappChat;
@@ -145,6 +146,28 @@ class GenerateWhatsappAiReplyJob implements ShouldQueue
             // contestaba encima. El eco del celular sólo cancelaba el job en curso; el próximo mensaje del cliente reagendaba al agente.
             if (WhatsappChatHelper::una_persona_atendio_hace_poco($chat)) {
                 Log::channel('daily')->debug('GenerateWhatsappAiReplyJob: omitido (una persona del comercio está atendiendo).', [
+                    'chat_id' => $this->chat_id,
+                ]);
+
+                return;
+            }
+
+            // 🔴 L6 (asistente-diario-20261211): si el teléfono del chat es el de un PROVEEDOR del comercio («Mañana andamos por la zona avisame si
+            // necesitan algo»), no es un cliente: sin llamar al modelo se deja una respuesta neutra y el chat queda como consulta para el comercio.
+            // Una vez: si ya se le contestó (o el chat ya está en consulta) el agente se calla.
+            $proveedor = WhatsappContactoSinVentaHelper::proveedor_del_chat($chat);
+
+            if (! is_null($proveedor)) {
+                if (! WhatsappContactoSinVentaHelper::ya_se_le_contesto_al_proveedor($chat)) {
+                    $this->responder_sin_modelo($config, WhatsappContactoSinVentaHelper::RESPUESTA_A_PROVEEDOR, WhatsappContactoSinVentaHelper::nota_del_proveedor($proveedor));
+                }
+
+                return;
+            }
+
+            // 🔴 L7: si el agente ya se despidió y el cliente sólo contesta otra cortesía («Igualmente», «Perfecto, muchas gracias»), no se vuelve a contestar.
+            if (WhatsappContactoSinVentaHelper::solo_hay_cortesia_tras_una_despedida($chat)) {
+                Log::channel('daily')->debug('GenerateWhatsappAiReplyJob: omitido (el cliente sólo cierra con una cortesía después de la despedida del agente).', [
                     'chat_id' => $this->chat_id,
                 ]);
 
@@ -323,6 +346,36 @@ class GenerateWhatsappAiReplyJob implements ShouldQueue
             // 🔴 SALGA POR DONDE SALGA (guard temprano, respuesta vacía, token que cambió, borrador humano,
             // excepción o publicación del borrador) el turno termina y la viñeta se apaga.
             $this->cerrar_progreso($scheduler);
+        }
+    }
+
+    /**
+     * Deja una respuesta del agente que NO sale del modelo (la neutra para un proveedor, L6), marcada como consulta para el comercio, por el mismo
+     * camino de siempre: borrador `a_confirmar` con el lock del chat y las mismas condiciones, y el auto-envío respeta la demora y el modo
+     * borrador de cada comercio.
+     *
+     * @param \App\Models\WhatsappBotConfig $config
+     * @param string $texto La respuesta.
+     * @param string $nota El detalle del seguimiento («Mensaje de proveedor: <nombre>»).
+     *
+     * @return void
+     */
+    private function responder_sin_modelo($config, string $texto, string $nota): void
+    {
+        $extra = WhatsappChatHelper::follow_up_columns(WhatsappChat::FOLLOW_UP_CONSULTA, $nota);
+
+        $message = DB::transaction(function () use ($config, $texto, $extra) {
+            $chat = WhatsappChat::whereKey($this->chat_id)->lockForUpdate()->first();
+            if (! $chat || $chat->ai_schedule_token !== $this->schedule_token || ! $chat->can_generate_ai($config)
+                || $chat->is_esperando_aprobacion() || ! $this->has_unanswered_inbound($chat)) {
+                return null;
+            }
+
+            return WhatsappChatHelper::store_pending_ai_message($chat, $texto, $extra);
+        });
+
+        if ($message) {
+            (new WhatsappAiAutoSendScheduler())->schedule_for_message($message, $config);
         }
     }
 
