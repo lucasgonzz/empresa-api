@@ -375,8 +375,10 @@ class AsistenteIaService
      *     persona pidió o preguntó algo. Va al final: no tiene aviso que reemplace, solo el reintento;
      *   - 'onboarding_cierre' (misión onboarding-pausa-y-temas-20261125): «ya no me quedan preguntas» con el
      *     onboarding en curso y temas que faltan según la base.
+     *   - 'falla_inventada' (misión asistente-diario-20261211, L2): «el proceso no llegó a ejecutarse… la memoria se cortó» en un turno que no
+     *     pidió ninguna herramienta: no hubo nada que fallara. Sólo reintento, sin aviso que reemplace.
      */
-    const GUARDAS_DE_VERACIDAD = ['carga_sin_propuesta', 'soporte', 'anotacion', 'promesa', VentaConDatosInventadosIaHelper::GUARDA, 'solo_anotacion', OnboardingCierreFalsoIaHelper::GUARDA, FotoPrometidaIaHelper::GUARDA];
+    const GUARDAS_DE_VERACIDAD = ['carga_sin_propuesta', 'soporte', 'anotacion', 'promesa', VentaConDatosInventadosIaHelper::GUARDA, 'solo_anotacion', OnboardingCierreFalsoIaHelper::GUARDA, FotoPrometidaIaHelper::GUARDA, \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::GUARDA_FALLA_INVENTADA];
 
     /**
      * Los pares (tipo, id, texto) que dejaron las tools de la respuesta que se está generando, sin
@@ -878,6 +880,20 @@ class AsistenteIaService
 
         if ($corrige_una_tarjeta) {
             $toco_una_carga = true;
+        }
+
+        /*
+         * L2 de asistente-diario-20261211 (Truvari, conversación 148): «Ponele el 25, no el 20.» después de editar un artículo. El pedido no
+         * nombra el artículo ni el campo; la nota le dice cuál es (el de la edición más nueva de la charla) y que lo arme ya. Es una carga:
+         * el turno corre con el modelo Profundo. Sólo con las herramientas de carga a mano.
+         */
+        if ($con_acciones) {
+            $nota_de_correccion_corta = \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::nota_de_correccion_corta($conversation, $assistant_message);
+
+            if (! is_null($nota_de_correccion_corta)) {
+                $messages = $this->con_nota_en_el_ultimo_user($messages, $nota_de_correccion_corta);
+                $toco_una_carga = true;
+            }
         }
 
         /*
@@ -5183,6 +5199,12 @@ CONFIRMACION;
             return FotoPrometidaIaHelper::dice_que_manda_una_foto($saneado) && empty($this->adjuntos);
         }
 
+        /* L2 de asistente-diario-20261211: una falla técnica que no existió (el turno no pidió ninguna herramienta). */
+        if ($guarda === \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::GUARDA_FALLA_INVENTADA) {
+            return count($herramientas_pedidas) === 0
+                && \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::afirma_una_falla_tecnica($saneado);
+        }
+
         return false;
     }
 
@@ -5224,6 +5246,10 @@ CONFIRMACION;
             return FotoPrometidaIaHelper::nota_para_reintentar();
         }
 
+        if ($guarda === \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::GUARDA_FALLA_INVENTADA) {
+            return \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::nota_para_reintentar_la_falla();
+        }
+
         return CargaSinPropuestaIaHelper::nota_para_reintentar();
     }
 
@@ -5263,7 +5289,7 @@ CONFIRMACION;
         }
 
         /* Sin aviso que reemplace: si el reintento tampoco contestó, el texto queda como está. */
-        if ($guarda === 'solo_anotacion') {
+        if ($guarda === 'solo_anotacion' || $guarda === \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::GUARDA_FALLA_INVENTADA) {
             return (string) $texto;
         }
 
