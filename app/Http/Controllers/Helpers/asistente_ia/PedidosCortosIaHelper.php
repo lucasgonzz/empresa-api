@@ -278,6 +278,142 @@ class PedidosCortosIaHelper
     }
 
     /**
+     * La nota para un acuse o un saludo suelto («👌», «Buen dia», «Gracias») que contesta una respuesta que no preguntaba nada (L7 y L8).
+     *
+     * 🔴 LOS CASOS REALES: San Cayetano 147-148 («👌» → el asistente volvió con otra pregunta) y San Blas 567-568 («Buen dia» después de una cuenta →
+     * repitió el saldo). Si el pedido es sólo una cortesía (SaludoOAcuseIaHelper), NO es una afirmación que confirme algo («dale», «sí», «ok»), el
+     * último mensaje del asistente no terminaba preguntando y la conversación no tiene tarjetas esperando, el modelo contesta en una línea sin repetir
+     * lo anterior ni preguntar qué necesita. Con un asistente anterior que preguntó, o con una tarjeta viva, el acuse CONTESTA algo: no hay nota.
+     *
+     * @param  \App\Models\AiConversation  $conversation
+     * @param  \App\Models\AiMessage  $assistant  El assistant que se está generando.
+     * @return string|null
+     */
+    public static function nota_de_cortesia(AiConversation $conversation, AiMessage $assistant)
+    {
+        try {
+
+            $ultimo = self::ultimo_de_la_persona($conversation, $assistant);
+
+            if (is_null($ultimo)
+                || !SaludoOAcuseIaHelper::es_saludo_o_acuse($ultimo->contenido)
+                || ConfirmacionDeterministaIaHelper::es_afirmacion($ultimo->contenido)) {
+
+                return null;
+            }
+
+            $anterior = AiMessage::where('ai_conversation_id', $conversation->id)
+                                 ->where('rol', 'assistant')
+                                 ->where('id', '<', $assistant->id)
+                                 ->orderBy('id', 'DESC')
+                                 ->first(['id', 'contenido']);
+
+            // Sin respuesta anterior es un saludo de apertura: se contesta normal.
+            if (is_null($anterior) || trim((string) $anterior->contenido) === '' || TarjetaPrometidaIaHelper::termina_preguntando((string) $anterior->contenido, true)) {
+
+                return null;
+            }
+
+            $hay_tarjetas_vivas = AiMessageAction::where('ai_conversation_id', $conversation->id)
+                                                 ->where('estado', AiMessageAction::ESTADO_PROPUESTA)
+                                                 ->exists();
+
+            if ($hay_tarjetas_vivas) {
+
+                return null;
+            }
+
+            return '[El sistema: la persona sólo saluda, agradece o hace un acuse. Contestá en una línea cordial; no repitas tu respuesta anterior, '
+                . 'no la vuelvas a consultar y no preguntes qué necesita.]';
+
+        } catch (\Throwable $e) {
+
+            Log::warning('PedidosCortosIaHelper: no se pudo armar la nota de cortesía; el turno sigue sin ella.', ['error' => $e->getMessage()]);
+
+            return null;
+        }
+    }
+
+    /**
+     * La nota para un «agregame…» sin ninguna venta ni presupuesto a la vista en la charla (K10).
+     *
+     * 🔴 EL CASO REAL: «Me podés agregar 1/2 de arena y 2 cemento y 2 calero» en una conversación sin nada en curso: el asistente armó algo en vez de
+     * preguntar a qué iba. Aplica si el pedido EMPIEZA con agregar/sumar («agregame», «agregale», «sumame», «Me podés agregar…»), y en los últimos 6
+     * mensajes de la charla no hay una tarjeta de venta o presupuesto viva (o confirmada en los últimos 30 minutos) ni se habla de un presupuesto o
+     * una venta: con «mostrame el presupuesto 3» y después «agregale 2 de cemento» se sabe a qué va y no hay nota.
+     *
+     * @param  \App\Models\AiConversation  $conversation
+     * @param  \App\Models\AiMessage  $assistant  El assistant que se está generando.
+     * @return string|null
+     */
+    public static function nota_de_agregar_sin_contexto(AiConversation $conversation, AiMessage $assistant)
+    {
+        try {
+
+            $ultimo = self::ultimo_de_la_persona($conversation, $assistant);
+
+            if (is_null($ultimo)) {
+
+                return null;
+            }
+
+            $pedido = self::normalizar($ultimo->contenido);
+
+            if (!preg_match('/^(?:(?:me|te)\s+)?(?:(?:podes|podrias|puedes)\s+)?(?:agregame|agregale|agregar|agrega|sumame|sumale|sumar|suma)\b/u', $pedido)) {
+
+                return null;
+            }
+
+            // Los últimos 6 mensajes de la charla, sin el que se está generando.
+            $recientes = AiMessage::where('ai_conversation_id', $conversation->id)
+                                  ->where('id', '<', $assistant->id)
+                                  ->orderBy('id', 'DESC')
+                                  ->limit(6)
+                                  ->get(['id', 'rol', 'contenido']);
+
+            foreach ($recientes as $mensaje) {
+
+                // El pedido de ahora ya dice «agregar»: se mira lo anterior (y lo del asistente) por si habla de una venta o un presupuesto.
+                if ((int) $mensaje->id === (int) $ultimo->id) {
+
+                    continue;
+                }
+
+                if (preg_match('/\b(?:presupuesto|venta|ventas|pedido|factura|comprobante)\b/u', self::normalizar($mensaje->contenido))) {
+
+                    return null;
+                }
+            }
+
+            $en_curso = AiMessageAction::where('ai_conversation_id', $conversation->id)
+                                       ->whereIn('tipo', [AiMessageAction::TIPO_VENTA, AiMessageAction::TIPO_PRESUPUESTO])
+                                       ->whereIn('ai_message_id', $recientes->pluck('id')->all())
+                                       ->where(function ($vivas) {
+                                           $vivas->where('estado', AiMessageAction::ESTADO_PROPUESTA)
+                                                 ->orWhere(function ($confirmadas) {
+                                                     $confirmadas->where('estado', AiMessageAction::ESTADO_CONFIRMADA)
+                                                                 ->where('updated_at', '>=', Carbon::now()->subMinutes(self::MINUTOS_DE_LA_EDICION));
+                                                 });
+                                       })
+                                       ->exists();
+
+            if ($en_curso) {
+
+                return null;
+            }
+
+            return '[El sistema: la persona pide agregar algo sin decir a qué, y en esta charla no hay una venta ni un presupuesto en curso. '
+                . 'Preguntá en una línea si va a un presupuesto (cuál) o es una venta nueva; no armes nada todavía.]';
+
+        } catch (\Throwable $e) {
+
+            Log::warning('PedidosCortosIaHelper: no se pudo armar la nota de agregar sin contexto; el turno sigue sin ella.', ['error' => $e->getMessage()]);
+
+            return null;
+        }
+    }
+
+    /**
      * true si el texto afirma una falla técnica («el proceso no llegó a ejecutarse», «la memoria se cortó», «no pude… por un error técnico»).
      *
      * 🔴 Sólo se las lee como inventadas cuando el turno no pidió ninguna herramienta (eso lo decide el servicio): sin herramientas no hubo qué
