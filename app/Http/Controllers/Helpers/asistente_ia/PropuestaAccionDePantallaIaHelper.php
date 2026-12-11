@@ -11,6 +11,9 @@ use App\Models\AiMessage;
 use App\Models\AiMessageAction;
 use App\Models\Budget;
 use App\Models\Client;
+use App\Models\Sale;
+use App\Http\Controllers\Helpers\sale\CambioDeClienteDeVentaCobradaHelper;
+use App\Http\Controllers\Helpers\SaleHelper;
 use App\Models\Order;
 use App\Models\ProviderOrder;
 use App\Models\ProviderOrderStatus;
@@ -702,6 +705,100 @@ class PropuestaAccionDePantallaIaHelper
     }
 
     /**
+     * La venta del dueño a la que apunta el primer parámetro ligado del router (id o modelo), o null.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  array  $parametros_ligados  Los {param} que ligó el router.
+     * @return \App\Models\Sale|null
+     */
+    protected static function venta_del_dueno(ContextoDeCargaIa $contexto, array $parametros_ligados)
+    {
+        $ligado = reset($parametros_ligados);
+        $venta_id = is_object($ligado) ? (int) $ligado->id : (int) $ligado;
+
+        return Sale::where('user_id', $contexto->owner_id)->where('id', $venta_id)->first();
+    }
+
+    /**
+     * Chequeo previo de `PUT api/sale/{sale_id}/client`: si la venta o el cliente no sirven, el error se
+     * dice ahora y no queda tarjeta. Sólo lee. Si todo sirve devuelve la descripción de la tarjeta.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  array  $parametros_ligados
+     * @param  array  $cuerpo
+     * @return array|string|null  Respuesta negativa, la descripción de la tarjeta, o null (no se encontró la venta: lo dice el router al confirmar).
+     */
+    protected static function cambio_de_cliente_de_venta(ContextoDeCargaIa $contexto, array $parametros_ligados, array $cuerpo)
+    {
+        $venta = self::venta_del_dueno($contexto, $parametros_ligados);
+
+        if (is_null($venta)) {
+
+            return null;
+        }
+
+        $client_id = $cuerpo['client_id'] ?? null;
+
+        $rechazo = CambioDeClienteDeVentaCobradaHelper::motivo($venta, $client_id);
+
+        if (!is_null($rechazo)) {
+
+            return RespuestaDeCargaIa::error($rechazo['body']['message'].' No se cambió nada.');
+        }
+
+        $anterior = !is_null($venta->client_id) ? Client::find($venta->client_id) : null;
+        $nuevo = Client::find((int) $client_id);
+
+        return 'Cambiar el cliente de la venta N° '.(!is_null($venta->num) ? $venta->num : $venta->id)
+            .': de '.(!is_null($anterior) ? $anterior->name : 'sin cliente').' a '.$nuevo->name;
+    }
+
+    /**
+     * Chequeo previo de `PUT api/sale/{sale}`: si la venta no se puede editar (por ejemplo ya movió una
+     * caja), se frena antes de dejar tarjeta. Si el cuerpo trae un `client_id` y ése sí se puede cambiar
+     * por el camino acotado, el error le indica ese camino al modelo.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  array  $parametros_ligados
+     * @param  array  $cuerpo
+     * @return array|null  La respuesta negativa si hay que frenar; null si sigue.
+     */
+    protected static function venta_que_no_se_puede_editar(ContextoDeCargaIa $contexto, array $parametros_ligados, array $cuerpo)
+    {
+        $venta = self::venta_del_dueno($contexto, $parametros_ligados);
+
+        if (is_null($venta)) {
+
+            return null;
+        }
+
+        $motivo = SaleHelper::motivo_por_el_que_no_se_puede_editar($venta);
+
+        if (is_null($motivo)) {
+
+            return null;
+        }
+
+        $mensaje = $motivo;
+
+        if (!empty($cuerpo['client_id']) && (int) $cuerpo['client_id'] !== (int) $venta->client_id) {
+
+            $rechazo = CambioDeClienteDeVentaCobradaHelper::motivo($venta, $cuerpo['client_id']);
+
+            if (is_null($rechazo)) {
+
+                $mensaje .= ' Pero sí se le puede cambiar sólo el cliente: proponé la acción PUT api/sale/{sale_id}/client con client_id '.(int) $cuerpo['client_id'].'.';
+
+            } else {
+
+                $mensaje .= ' Tampoco se le puede cambiar sólo el cliente: '.$rechazo['body']['message'];
+            }
+        }
+
+        return RespuestaDeCargaIa::error($mensaje.' No se cambió nada.');
+    }
+
+    /**
      * Lo común a las dos propuestas: las validaciones, la tarjeta y la respuesta.
      *
      * @param  ContextoDeCargaIa  $contexto
@@ -797,6 +894,30 @@ class PropuestaAccionDePantallaIaHelper
 
             if (RespuestaDeCargaIa::es_negativa($compra_vacia)) {
                 return $compra_vacia;
+            }
+        }
+
+        // Cambiar sólo el cliente de una venta cobrada, o editarla entera: se explica ANTES de dejar tarjeta
+        // (misión venta-cobrada-cambiar-cliente; el caso 66040 fallaba recién al confirmar).
+        if ($declaracion['accion'] === 'SaleController@update_client') {
+
+            $cambio_de_cliente = self::cambio_de_cliente_de_venta($contexto, $resuelta['parametros'], $cuerpo);
+
+            if (RespuestaDeCargaIa::es_negativa($cambio_de_cliente)) {
+                return $cambio_de_cliente;
+            }
+
+            if (is_string($cambio_de_cliente)) {
+                $descripcion = $cambio_de_cliente;
+            }
+        }
+
+        if ($declaracion['accion'] === 'SaleController@update') {
+
+            $edicion_de_venta = self::venta_que_no_se_puede_editar($contexto, $resuelta['parametros'], $cuerpo);
+
+            if (RespuestaDeCargaIa::es_negativa($edicion_de_venta)) {
+                return $edicion_de_venta;
             }
         }
 
