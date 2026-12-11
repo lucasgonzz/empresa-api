@@ -942,6 +942,7 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
     Route::get('/mercado-pago/qr', 'MercadoPagoQrController@index');
     Route::put('/mercado-pago/qr/config', 'MercadoPagoQrController@update_config');
     Route::post('/mercado-pago/qr/cajas', 'MercadoPagoQrController@store_qr');
+    Route::put('/mercado-pago/qr/cajas/{id}', 'MercadoPagoQrController@update_qr');
     Route::delete('/mercado-pago/qr/cajas/{id}', 'MercadoPagoQrController@destroy_qr');
     Route::get('/mercado-pago/qr/cobros', 'MercadoPagoQrController@index_cobros');
     Route::post('/mercado-pago/qr/cobros', 'MercadoPagoQrController@store_cobro');
