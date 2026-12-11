@@ -60,6 +60,8 @@ class User extends Authenticatable
         'recargos_en_precios_personalizados' => 'boolean',
         // Opción del negocio: línea informativa del descuento por medio de pago en el ticket de venta.
         'sale_ticket_show_payment_discount' => 'boolean',
+        // Opción del negocio: elegir el punto de venta fiscal según el medio de pago (apagada por defecto).
+        'auto_afip_information_by_payment_method' => 'boolean',
         // Preferencia del negocio: con qué valor arranca «Total de las facturas» en una compra nueva.
         'provider_order_total_from_afip_tickets_default' => 'boolean',
         // Autopartes: un artículo sin vehículos propios toma los de sus equivalentes (encendida por defecto).

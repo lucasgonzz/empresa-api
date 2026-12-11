@@ -438,6 +438,17 @@ class UserController extends Controller
         }
 
         /**
+         * Opción del negocio: elegir el punto de venta fiscal según el medio de pago de la venta.
+         * Es del dueño y sólo la cambia el dueño, con el mismo guard (y el mismo motivo) que la
+         * opción de arriba: un empleado no se la apaga al guardar su formulario y un request sin
+         * la clave no la cambia.
+         */
+        if ($owner_user && is_null($model->owner_id) && $request->has('auto_afip_information_by_payment_method')) {
+            $owner_user->auto_afip_information_by_payment_method = $request->boolean('auto_afip_information_by_payment_method');
+            $owner_user->save();
+        }
+
+        /**
          * Preferencia del negocio: con qué valor arranca «Total de las facturas» en una compra
          * nueva. La aplica la SPA al abrir el formulario; acá sólo se guarda.
          *
