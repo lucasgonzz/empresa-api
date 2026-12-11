@@ -147,6 +147,14 @@ class LinkDePdfIaHelper
             ? '/sale/pdf/' . (int) $modelo->id
             : '/budget/pdf/' . (int) $modelo->id . '/' . self::FLAGS_PRESUPUESTO . self::query_del_diseno_del_presupuesto($owner_id);
 
+        // Venta con factura autorizada: el link pide ESA (afip_ticket_id) y no el comprobante X (error #172).
+        if ($tipo === self::TIPO_VENTA) {
+            $afip_ticket_id = $modelo->id_de_factura_autorizada();
+            if (! is_null($afip_ticket_id)) {
+                $ruta .= '?afip_ticket_id=' . $afip_ticket_id;
+            }
+        }
+
         // El token va al final, después del `?pdf_column_profile_id=` si lo hay (con_token elige `?` o `&`).
         $link = PdfLinkHelper::con_token(
             $base . $ruta,

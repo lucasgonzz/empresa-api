@@ -1093,14 +1093,23 @@ class PropuestaEnvioComprobanteIaHelper
              * con `pdf_column_profile_id` y su token), así el dueño ve el que le llega al cliente. Si el
              * mail no arma ese link (no hay ninguna opción de PDF cargada), el de siempre de la venta.
              */
+            // Factura autorizada de la venta (si la hay): el PDF tiene que ser ESA y no el comprobante X.
+            $afip_ticket_id = $modelo->id_de_factura_autorizada();
+
             foreach ((array) ComercioCityMailHelper::payload_de_venta($modelo, false)->links as $link) {
 
                 if (isset($link['url']) && strpos((string) $link['url'], '/sale/pdf/' . (int) $modelo->id . '?') !== false) {
+                    // Ya trae `afip_ticket_id` (si hay factura) desde ComercioCityMailHelper::payload_de_venta().
                     return (string) $link['url'];
                 }
             }
 
-            return PdfLinkHelper::con_token($base . '/sale/pdf/' . (int) $modelo->id, 'sale', (int) $modelo->id, (int) $modelo->user_id);
+            $url_de_la_venta = $base . '/sale/pdf/' . (int) $modelo->id;
+            if (! is_null($afip_ticket_id)) {
+                $url_de_la_venta .= '?afip_ticket_id=' . $afip_ticket_id;
+            }
+
+            return PdfLinkHelper::con_token($url_de_la_venta, 'sale', (int) $modelo->id, (int) $modelo->user_id);
         }
 
         if ($tipo === self::TIPO_PRESUPUESTO) {

@@ -1076,7 +1076,15 @@ class RecordatorioCobroSenderService
             return null;
         }
 
-        return PdfLinkHelper::con_token($api_url.'/sale/pdf/'.$venta->id, 'sale', $venta->id, $venta->user_id);
+        $url = $api_url.'/sale/pdf/'.$venta->id;
+
+        // Con factura autorizada el link pide ESA (afip_ticket_id) y no el comprobante X (error #172); va antes del token.
+        $afip_ticket_id = $venta->id_de_factura_autorizada();
+        if (! is_null($afip_ticket_id)) {
+            $url .= '?afip_ticket_id='.$afip_ticket_id;
+        }
+
+        return PdfLinkHelper::con_token($url, 'sale', $venta->id, $venta->user_id);
     }
 
     /**

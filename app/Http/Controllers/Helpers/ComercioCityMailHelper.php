@@ -142,10 +142,14 @@ class ComercioCityMailHelper
          * `credit_account` porque la cantidad (30) es mayor a cero.
          */
         if ($pdf_profile) {
+            // Factura autorizada de la venta (si la hay): el link abre ESA y no el comprobante X (error #172). Va antes del token.
+            $afip_ticket_id = $sale->id_de_factura_autorizada();
+            $parametro_de_factura = is_null($afip_ticket_id) ? '' : '&afip_ticket_id='.$afip_ticket_id;
+
             $links[] = [
                 'text' => 'Ver comprobante en ComercioCity',
                 'url'  => PdfLinkHelper::con_token(
-                    $sale->user->api_url.'/sale/pdf/'.$sale->id.'?pdf_column_profile_id='.$pdf_profile->id,
+                    $sale->user->api_url.'/sale/pdf/'.$sale->id.'?pdf_column_profile_id='.$pdf_profile->id.$parametro_de_factura,
                     'sale',
                     $sale->id,
                     $sale->user_id
