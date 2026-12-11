@@ -19,7 +19,7 @@ use Illuminate\Support\Facades\Log;
  *   - leer la reacción del payload de Kapso (`extract_reaction`), en el formato nativo y en el legado;
  *   - aplicarla a la respuesta del agente que atiende a los CLIENTES del comercio (`apply_to_agent_message`).
  *
- * La del asistente personal del dueño la aplica `asistente_ia\ReaccionDelAsistenteHelper`, que usa la
+ * La del agente personal del dueño la aplica `asistente_ia\ReaccionDelAsistenteHelper`, que usa la
  * clasificación de acá.
  *
  * 🔴 UNA REACCIÓN NUNCA ES UN MENSAJE. El webhook la desvía ANTES de `parse_inbound_message()` y de

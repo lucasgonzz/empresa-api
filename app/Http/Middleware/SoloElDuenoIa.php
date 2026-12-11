@@ -34,7 +34,7 @@ class SoloElDuenoIa
         // El historial conserva su respuesta de recurso inexistente para accesos delegados.
         if (($modo === 'privado' && MostradorHelper::sesion_restringida_para_asistente($request))
             || ($modo === 'sesion_propia' && MostradorHelper::sesion_restringida_para_asistente($request))) {
-            return response()->json(['message' => 'El asistente personal es privado.'], 403);
+            return response()->json(['message' => 'El agente personal es privado.'], 403);
         }
 
         if (!MostradorHelper::puede_ver()) {
