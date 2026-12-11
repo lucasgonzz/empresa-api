@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\Helpers;
 
+use App\Http\Controllers\Helpers\client\AjustesDeVentaDelClienteHelper;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -72,7 +74,10 @@ class AjustesDeClienteEsquemaHelper {
     /**
      * Relaciones para el `with()` de `Client::scopeWithAll()`, o nada si faltan las tablas.
      *
-     * @return array<int,string>
+     * Devuelve relaciones vacías para comercios sin extensión. Las SPA anteriores siguen
+     * leyendo estas claves y podrían activar los vínculos antes de actualizarse.
+     *
+     * @return array<string,\Closure>
      */
     static function relaciones_de_cliente() {
 
@@ -80,7 +85,16 @@ class AjustesDeClienteEsquemaHelper {
             return [];
         }
 
-        return ['discounts', 'surchages'];
+        $filter = function ($relation) {
+            $enabled_owners = DB::table('extencion_empresa_user')
+                ->join('extencion_empresas', 'extencion_empresas.id', '=', 'extencion_empresa_user.extencion_empresa_id')
+                ->where('extencion_empresas.slug', AjustesDeVentaDelClienteHelper::EXTENSION)
+                ->select('extencion_empresa_user.user_id');
+
+            $relation->whereIn($relation->getRelated()->qualifyColumn('user_id'), $enabled_owners);
+        };
+
+        return ['discounts' => $filter, 'surchages' => $filter];
     }
 
     /**
