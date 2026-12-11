@@ -48,7 +48,8 @@ class OrderProductionHelper {
 	 * @param  mixed                        $instance          Controlador que dispara, para las notificaciones de la baja de cada venta.
 	 * @return array  [
 	 *                  'rechazo'               => string|null  Mensaje para el 422, o null si se borró.
-	 *                  'error_venta_facturada' => bool         true si el rechazo es por un comprobante de ARCA.
+	 *                  'error_venta_facturada' => bool|null    true si el rechazo es por un comprobante de ARCA, false si es por
+	 *                                                          devoluciones en cuenta corriente, null (no viaja) si es por cobros.
 	 *                  'movimientos'           => \App\Models\CurrentAcount[]  Movimientos de la orden que se borraron (vacío si hubo rechazo).
 	 *                ]
 	 */
@@ -179,7 +180,7 @@ class OrderProductionHelper {
 
 					Log::info('eliminar_orden: orden id '.$order_production->id.' rechazada. '.$rechazo);
 
-					return ['rechazo' => $rechazo, 'error_venta_facturada' => false, 'movimientos' => []];
+					return ['rechazo' => $rechazo, 'error_venta_facturada' => null, 'movimientos' => []];
 				}
 			}
 
