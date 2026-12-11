@@ -478,17 +478,17 @@ SUMMARY;
     private const COTIZACION_NOTA = 'Cotizar envío y total';
 
     /**
-     * Capa de prompt que acompaña al filtro de cotizaciones (sólo con `derivar_cotizacion_envio` prendida). 🔴 Baja
-     * la cantidad de recortes, pero no alcanza sola: la red es `CotizacionEnvioGuardHelper`, que mira el
-     * texto que sale y no depende de que el modelo obedezca ni de que marque (aun así es un filtro por patrones: no es una garantía absoluta).
-     */
-    /**
      * L6 y L7 de asistente-diario-20261211: quien escribe puede no ser un cliente (un distribuidor, un viajante que ofrece una visita o mercadería) y un
      * cliente que sólo agradece después de la despedida no necesita otra despedida. Parte FIJA del prompt, antes de las capas opcionales (no mueve el
      * prefijo que fijan los tests 21 y 28).
      */
     private const NOT_A_CUSTOMER_RULE = 'Si quien escribe no es un cliente sino alguien que le ofrece algo al comercio (una visita, mercadería, servicios, un viajante o distribuidor), no le ofrezcas productos ni precios: agradecé en una frase y terminá con [CONSULTA:mensaje de proveedor o vendedor]. Si el cliente sólo agradece o se despide y vos ya te despediste, contestá con una sola palabra amable o nada más que un emoji; no vuelvas a despedirte ni preguntes nada.';
 
+    /**
+     * Capa de prompt que acompaña al filtro de cotizaciones (sólo con `derivar_cotizacion_envio` prendida). 🔴 Baja
+     * la cantidad de recortes, pero no alcanza sola: la red es `CotizacionEnvioGuardHelper`, que mira el
+     * texto que sale y no depende de que el modelo obedezca ni de que marque (aun así es un filtro por patrones: no es una garantía absoluta).
+     */
     private const COTIZACION_RULE = 'No informes costo de envío, peaje, envío gratis ni totales con envío. Si el cliente lo pide, decile que el costo de envío y el total los confirma el equipo y terminá con [CONSULTA:cotizar envío y total].';
 
     /**

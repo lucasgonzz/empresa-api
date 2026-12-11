@@ -286,6 +286,47 @@ class PropuestaGastoIaHelper {
     }
 
     /**
+     * Los importes argentinos que trae un texto: 7.500 / 7 500 / 7500 / 1.650,50 / 1650,5 (miles con punto o espacio, centavos con coma).
+     *
+     * @param  string  $texto
+     * @return array<int, float>
+     */
+    protected static function importes_de_un_texto($texto) {
+
+        $importes = [];
+
+        if (preg_match_all('/\d{1,3}(?:[.\s]\d{3})+(?:,\d{1,2})?|\d+(?:,\d{1,2})?/u', (string) $texto, $coincidencias)) {
+
+            foreach ($coincidencias[0] as $crudo) {
+
+                // Se parte la parte entera de los centavos, y de la entera se sacan los separadores de miles.
+                $partes = explode(',', $crudo, 2);
+                $entero = preg_replace('/[.\s]/u', '', $partes[0]);
+                $importes[] = (float) ($entero.(isset($partes[1]) ? '.'.$partes[1] : ''));
+            }
+        }
+
+        return $importes;
+    }
+
+    /**
+     * true si el texto es una CORRECCIÓN de un monto y no un pedido de gastos distintos (R1, revisión 1 de asistente-diario-20261211).
+     *
+     * 🔴 «No, eran 6000, no 5000» y «la de azúcar era 1700, no 1650» traen dos importes en un mismo mensaje, igual que «7500 de hojas y 1650 de azúcar»; lo que
+     * los distingue es el patrón de corrección: «era»/«eran», un «no» pegado a un número, «en vez de», «sino», «mejor». Con un patrón así los importes NO se
+     * toman como gastos pedidos juntos.
+     *
+     * @param  string  $texto  Lo que escribió la persona.
+     * @return bool
+     */
+    protected static function es_una_correccion($texto) {
+
+        $normalizado = mb_strtolower(strtr((string) $texto, ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'Á' => 'a', 'É' => 'e', 'Í' => 'i', 'Ó' => 'o', 'Ú' => 'u']), 'UTF-8');
+
+        return preg_match('/\b(?:era|eran)\b|\bno\s+(?:(?:el|la|de|en|era|eran|es|son|fue|fueron)\s+)?\$?\s*\d|en vez de|\bsino\b|\bmejor\b|\bme equivoque\b/u', $normalizado) === 1;
+    }
+
+    /**
      * Los importes que la persona escribió en cada uno de sus últimos mensajes (L1, asistente-diario-20261211).
      *
      * 🔴 EL CASO REAL (Ferre Total, conversación 152): «necesito poner en gastos de hoy 7500 de hojas y 1650 de azucar». Dos gastos de la
@@ -309,21 +350,8 @@ class PropuestaGastoIaHelper {
 
         foreach ($mensajes as $mensaje_de_la_persona) {
 
-            $importes = [];
-
-            // Importes argentinos: 7.500 / 7 500 / 7500 / 1.650,50 / 1650,5 (el miles con punto o espacio, los centavos con coma).
-            if (preg_match_all('/\d{1,3}(?:[.\s]\d{3})+(?:,\d{1,2})?|\d+(?:,\d{1,2})?/u', (string) $mensaje_de_la_persona->contenido, $coincidencias)) {
-
-                foreach ($coincidencias[0] as $crudo) {
-
-                    // Se parte la parte entera de los centavos, y de la entera se sacan los separadores de miles.
-                    $partes = explode(',', $crudo, 2);
-                    $entero = preg_replace('/[.\s]/u', '', $partes[0]);
-                    $importes[] = (float) ($entero.(isset($partes[1]) ? '.'.$partes[1] : ''));
-                }
-            }
-
-            $por_mensaje[] = $importes;
+            // R1: un mensaje que CORRIGE («no, eran 6000, no 5000») no pide dos gastos: sus importes no cuentan como dichos juntos.
+            $por_mensaje[] = self::es_una_correccion((string) $mensaje_de_la_persona->contenido) ? [] : self::importes_de_un_texto((string) $mensaje_de_la_persona->contenido);
         }
 
         return $por_mensaje;
@@ -427,6 +455,46 @@ class PropuestaGastoIaHelper {
             }
 
             return ['ok' => true, 'no_reemplazar' => $se_quedan];
+        }
+
+        /*
+         * R1: si el último mensaje de la persona es una CORRECCIÓN («la de azúcar era 1700, no 1650»), la tarjeta que se corrige es la que tiene el monto
+         * que se niega: se reemplaza sólo ésa y las demás siguen vivas. Con cero o varias coincidencias no se adivina (sigue la lógica de abajo).
+         */
+        $ultimo_de_la_persona = self::ultimo_texto_de_la_persona($mensaje);
+
+        if (self::es_una_correccion($ultimo_de_la_persona)) {
+
+            $dichos = self::importes_de_un_texto($ultimo_de_la_persona);
+
+            $nombradas = [];
+
+            foreach ($vivas as $viva) {
+
+                $monto_de_la_viva = is_array($viva->datos) && isset($viva->datos['amount']) ? (float) $viva->datos['amount'] : 0.0;
+
+                foreach ($dichos as $dicho) {
+
+                    if (abs($dicho - $monto_de_la_viva) < 0.005 && abs($monto_de_la_viva - (float) $monto) >= 0.005) {
+
+                        $nombradas[(int) $viva->id] = true;
+                    }
+                }
+            }
+
+            if (count($nombradas) === 1) {
+
+                $se_quedan = [];
+
+                foreach ($vivas as $viva) {
+
+                    if (!isset($nombradas[(int) $viva->id])) {
+                        $se_quedan[] = (int) $viva->id;
+                    }
+                }
+
+                return ['ok' => true, 'no_reemplazar' => $se_quedan];
+            }
         }
 
         $por_mensaje = self::montos_dichos_por_mensaje($mensaje);

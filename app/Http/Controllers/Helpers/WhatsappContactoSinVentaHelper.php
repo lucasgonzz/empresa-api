@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Helpers;
 
+use App\Models\Client;
 use App\Models\Provider;
 use App\Models\WhatsappChat;
 use App\Models\WhatsappChatMessage;
@@ -38,21 +39,29 @@ class WhatsappContactoSinVentaHelper
     const NOTA_DE_PROVEEDOR = 'Mensaje de proveedor: ';
 
     /**
-     * Las frases que, solas o juntas, forman un cierre de cortesía (normalizadas: minúsculas, sin tildes ni signos). Las más largas primero,
-     * para que «muchas gracias» no se coma «gracias» a medias.
+     * Las frases de AGRADECIMIENTO o DESPEDIDA (normalizadas: minúsculas, sin tildes ni signos). Un cierre de cortesía tiene que traer al menos una. Las más
+     * largas primero, para que «muchas gracias» no se coma «gracias» a medias.
      */
-    const FRASES_DE_CIERRE = [
-        'que tengas un buen dia', 'que tengas buen dia', 'que tengas buenas tardes', 'que tengas buena tarde', 'que tengas buenas noches',
-        'que tengas buena noche', 'que descanses', 'buen fin de semana', 'gracias a vos', 'a vos tambien', 'muchas gracias', 'mil gracias',
-        'hasta luego', 'hasta manana', 'nos vemos', 'buenas tardes', 'buenas noches', 'un abrazo', 'buen dia', 'igualmente', 'buenisimo',
-        'perfecto', 'gracias', 'saludos', 'abrazo', 'genial', 'okey', 'dale', 'listo', 'joya', 'chau', 'chao', 'igual', 'a vos', 'ok',
+    const FRASES_FUERTES = [
+        'cualquier cosa me escribis', 'cualquier cosa escribime', 'cualquier cosa avisame', 'estamos en contacto', 'que tengas un buen dia',
+        'que tengas buen dia', 'que tengas buenas tardes', 'que tengas buena tarde', 'que tengas buenas noches', 'que tengas buena noche',
+        'que descanses', 'buen fin de semana', 'gracias a vos', 'a vos tambien', 'muchas gracias', 'mil gracias', 'hasta luego', 'hasta manana',
+        'nos vemos', 'un abrazo', 'igualmente', 'de nada', 'gracias', 'saludos', 'abrazo', 'chau', 'chao', 'igual', 'a vos',
     ];
 
-    /** Frases (normalizadas) que hacen de la saliente del agente una despedida si no pregunta nada. */
-    const FRASES_DE_DESPEDIDA = [
-        'que tengas', 'cualquier cosa me escribis', 'cualquier cosa escribime', 'cualquier cosa avisame', 'cualquier cosa nos escribis',
-        'estamos en contacto', 'hasta luego', 'saludos', 'buen dia', 'buenas tardes', 'buenas noches', 'de nada',
+    /**
+     * Las frases SUELTAS que acompañan un cierre pero solas NO lo son: un saludo («buen día») o un «dale» / «ok» / «perfecto» es el cliente que sigue la
+     * charla o que acepta una oferta, no el que se despide.
+     */
+    const FRASES_DEBILES = [
+        'buenas tardes', 'buenas noches', 'buenisimo', 'perfecto', 'buen dia', 'genial', 'okey', 'dale', 'listo', 'joya', 'ok',
     ];
+
+    /** Hasta cuántos minutos atrás tiene que ser la despedida del agente para que el cierre del cliente no se conteste (2 h). */
+    const MINUTOS_DE_LA_DESPEDIDA = 120;
+
+    /** Las palabras con las que un proveedor ya atendido pide algo como si fuera un cliente (precio, producto, stock, comprar…). */
+    const PEDIDO_DE_CLIENTE = '/\b(?:precios?|cuanto|cuesta|sale|salen|tenes|tienen|hay|stock|quiero|necesito|necesitamos|comprar|pedido|pedir|presupuesto|llevar|envio|envios)\b/u';
 
     /**
      * El proveedor del dueño del chat cuyo teléfono coincide con el del chat (últimos 10 dígitos), o null.
@@ -69,6 +78,20 @@ class WhatsappContactoSinVentaHelper
             if (trim((string) $chat->phone) === '') {
 
                 return null;
+            }
+
+            // R1: un chat vinculado a un cliente, o con el teléfono de un cliente del dueño, es un cliente aunque el número también esté cargado como proveedor.
+            if (!is_null($chat->client_id) && (int) $chat->client_id > 0) {
+
+                return null;
+            }
+
+            foreach (Client::where('user_id', (int) $chat->user_id)->whereNotNull('phone')->where('phone', '!=', '')->pluck('phone') as $telefono_del_cliente) {
+
+                if (WhatsappPhoneHelper::matches($telefono_del_cliente, $chat->phone)) {
+
+                    return null;
+                }
             }
 
             $candidatos = Provider::where('user_id', (int) $chat->user_id)
@@ -131,6 +154,27 @@ class WhatsappContactoSinVentaHelper
     }
 
     /**
+     * true si lo que el cliente escribió y falta contestar pide productos o precios como lo haría un cliente (R1): a un proveedor ya atendido con la
+     * respuesta neutra eso se le contesta normal; si sólo insiste («¿viste mi mensaje?») sigue callado.
+     *
+     * @param  \App\Models\WhatsappChat  $chat
+     * @return bool
+     */
+    public static function pide_como_un_cliente(WhatsappChat $chat)
+    {
+        $ultima_saliente = WhatsappChatMessage::where('whatsapp_chat_id', (int) $chat->id)->where('direction', 'out')->orderBy('id', 'DESC')->first();
+
+        $entrantes = WhatsappChatMessage::where('whatsapp_chat_id', (int) $chat->id)
+                                        ->where('direction', 'in')
+                                        ->when(!is_null($ultima_saliente), function ($consulta) use ($ultima_saliente) {
+                                            return $consulta->where('id', '>', (int) $ultima_saliente->id);
+                                        })
+                                        ->pluck('body');
+
+        return preg_match(self::PEDIDO_DE_CLIENTE, self::normalizar(implode(' ', $entrantes->all()))) === 1;
+    }
+
+    /**
      * El texto sin acentos, en minúsculas, sin signos ni emojis y con los espacios colapsados.
      *
      * @param  string  $texto
@@ -146,10 +190,46 @@ class WhatsappContactoSinVentaHelper
     }
 
     /**
-     * true si el texto es sólo un cierre de cortesía: «Igualmente», «Perfecto, muchas gracias», «👍», «Gracias a vos, que tengas buen día».
+     * Consume del texto normalizado, de a una, las frases de cierre (fuertes y débiles). Devuelve si el texto entero eran frases y si hubo alguna fuerte.
      *
-     * Lista cerrada de frases (FRASES_DE_CIERRE), solas o combinadas, sin ninguna otra palabra: «Gracias, ¿tienen envío?» NO es un cierre.
-     * Un texto de sólo emojis o signos (con algo escrito) sí.
+     * @param  string  $resto  El texto normalizado.
+     * @return array{0: bool, 1: bool}  [todo era cierre, hubo un agradecimiento o despedida]
+     */
+    protected static function consumir_frases($resto)
+    {
+        $hubo_fuerte = false;
+
+        while ($resto !== '') {
+
+            $consumio = false;
+
+            foreach (array_merge(self::FRASES_FUERTES, self::FRASES_DEBILES) as $frase) {
+
+                if ($resto === $frase || strpos($resto, $frase . ' ') === 0) {
+
+                    $hubo_fuerte = $hubo_fuerte || in_array($frase, self::FRASES_FUERTES, true);
+                    $resto = trim(substr($resto, strlen($frase)));
+                    $consumio = true;
+
+                    break;
+                }
+            }
+
+            if (!$consumio) {
+
+                return [false, $hubo_fuerte];
+            }
+        }
+
+        return [true, $hubo_fuerte];
+    }
+
+    /**
+     * true si el texto del CLIENTE es sólo un cierre de cortesía: un agradecimiento o una despedida («Igualmente», «Perfecto, muchas gracias», un 👍).
+     *
+     * 🔴 R1: un saludo («Buen día», «Buenas tardes») o un «dale» / «ok» / «perfecto» / «listo» SOLOS no son un cierre: son el cliente que vuelve a escribir o que acepta
+     * una oferta, y se contestan. Hace falta al menos un agradecimiento o una despedida, sin ninguna otra palabra («Gracias, ¿tienen envío?» no es un cierre).
+     * Un texto de sólo emojis o signos sí.
      *
      * @param  string  $texto
      * @return bool
@@ -171,32 +251,16 @@ class WhatsappContactoSinVentaHelper
             return true;
         }
 
-        while ($resto !== '') {
+        list($todo_era_cierre, $hubo_fuerte) = self::consumir_frases($resto);
 
-            $consumio = false;
-
-            foreach (self::FRASES_DE_CIERRE as $frase) {
-
-                if ($resto === $frase || strpos($resto, $frase . ' ') === 0) {
-
-                    $resto = trim(substr($resto, strlen($frase)));
-                    $consumio = true;
-
-                    break;
-                }
-            }
-
-            if (!$consumio) {
-
-                return false;
-            }
-        }
-
-        return true;
+        return $todo_era_cierre && $hubo_fuerte;
     }
 
     /**
-     * true si el texto que mandó el agente fue un cierre: una cortesía o una despedida que no pregunta nada.
+     * true si TODO lo que mandó el agente fue una despedida: sólo frases de cortesía de cierre (con al menos un agradecimiento o despedida) y, a lo sumo, el
+     * nombre del cliente tras una coma («De nada, Diego. Que tengas buen día.»).
+     *
+     * 🔴 R1: no alcanza con CONTENER un saludo («¡Buen día! Tenemos cemento a $5.000. Si querés te lo reservo.» no es una despedida).
      *
      * @param  string  $texto
      * @return bool
@@ -205,33 +269,17 @@ class WhatsappContactoSinVentaHelper
     {
         $original = trim((string) $texto);
 
-        if ($original === '' || mb_strpos($original, '?') !== false) {
+        if ($original === '' || mb_strpos($original, '?') !== false || mb_strlen($original) > 140) {
 
             return false;
         }
 
-        if (self::es_cierre_de_cortesia($original)) {
+        // El nombre del cliente tras una coma («De nada, Diego.») no cuenta como otra cosa que cortesía.
+        $sin_el_nombre = (string) preg_replace('/,\s+\p{Lu}[\p{L}]{1,15}(?=[.,!\s]|$)/u', '', $original, 1);
 
-            return true;
-        }
+        list($todo_era_cierre, $hubo_fuerte) = self::consumir_frases(self::normalizar($sin_el_nombre));
 
-        // Una despedida es corta: «Cualquier cosa avisame, que tengas buen día» sí; un párrafo con precios y «saludos» al final no.
-        if (mb_strlen($original) > 140) {
-
-            return false;
-        }
-
-        $normalizado = self::normalizar($original);
-
-        foreach (self::FRASES_DE_DESPEDIDA as $frase) {
-
-            if (strpos($normalizado, $frase) !== false) {
-
-                return true;
-            }
-        }
-
-        return false;
+        return $todo_era_cierre && $hubo_fuerte;
     }
 
     /**
@@ -253,6 +301,12 @@ class WhatsappContactoSinVentaHelper
                                                   ->first();
 
             if (is_null($ultima_saliente) || (string) $ultima_saliente->source !== 'ia' || (string) $ultima_saliente->ai_status === 'a_confirmar') {
+
+                return false;
+            }
+
+            // R1: la despedida tiene que ser reciente: un saludo de días después siempre se contesta.
+            if (is_null($ultima_saliente->created_at) || Carbon::parse($ultima_saliente->created_at)->lt(Carbon::now()->subMinutes(self::MINUTOS_DE_LA_DESPEDIDA))) {
 
                 return false;
             }

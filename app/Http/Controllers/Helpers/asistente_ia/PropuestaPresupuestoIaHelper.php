@@ -12,6 +12,7 @@ use App\Models\Budget;
 use App\Models\Client;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 
 /**
  * El presupuesto que propone el asistente (misión asistente-capacidades-y-hilos, 22/9/2026): el
@@ -400,6 +401,13 @@ class PropuestaPresupuestoIaHelper
 
             $items[] = $nuevo;
         }
+
+        /*
+         * Los renglones que no se copiaron se cuentan contra el PIVOTE y no contra la relación: un artículo borrado del todo (la fila ya no está en
+         * `articles`) desaparece de `$budget->articles` y no sumaría a `$omitidos`.
+         */
+        $en_el_pivote = (int) DB::table('article_budget')->where('budget_id', (int) $budget->id)->count();
+        $omitidos = max($omitidos, $en_el_pivote - count($renglones));
 
         $aviso = 'Copiado del presupuesto N° ' . (int) $budget->num . ' con precios de hoy.';
 

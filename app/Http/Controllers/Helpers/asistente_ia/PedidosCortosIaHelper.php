@@ -364,6 +364,17 @@ class PedidosCortosIaHelper
                 return null;
             }
 
+            /*
+             * R1 (revisión 1): sólo aplica cuando lo que se agrega son ARTÍCULOS CON CANTIDADES y el propio pedido no dice a qué va. Si nombra un
+             * presupuesto, una venta, un pedido, el stock, los precios, un cliente, un proveedor, una categoría o un comprobante («al presupuesto 45»),
+             * o trae un porcentaje, no hay nota; y sin ninguna cantidad («Agregá un cliente nuevo») tampoco.
+             */
+            if (preg_match('/\b(?:presupuestos?|ventas?|pedidos?|stock|precios?|clientes?|proveedor(?:es)?|categorias?|marcas?|listas?|facturas?|comprobantes?|remitos?|recibos?|depositos?|sucursal(?:es)?|n|nro|numero)\b|%|\bal\s+\d/u', $pedido)
+                || !preg_match('/\d/', $pedido)) {
+
+                return null;
+            }
+
             // Los últimos 6 mensajes de la charla, sin el que se está generando.
             $recientes = AiMessage::where('ai_conversation_id', $conversation->id)
                                   ->where('id', '<', $assistant->id)

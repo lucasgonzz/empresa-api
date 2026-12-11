@@ -160,9 +160,14 @@ class GenerateWhatsappAiReplyJob implements ShouldQueue
             if (! is_null($proveedor)) {
                 if (! WhatsappContactoSinVentaHelper::ya_se_le_contesto_al_proveedor($chat)) {
                     $this->responder_sin_modelo($config, WhatsappContactoSinVentaHelper::RESPUESTA_A_PROVEEDOR, WhatsappContactoSinVentaHelper::nota_del_proveedor($proveedor));
+
+                    return;
                 }
 
-                return;
+                // R1: un proveedor ya atendido que después pide productos o precios recibe respuesta normal; si sólo insiste, sigue callado.
+                if (! WhatsappContactoSinVentaHelper::pide_como_un_cliente($chat)) {
+                    return;
+                }
             }
 
             // 🔴 L7: si el agente ya se despidió y el cliente sólo contesta otra cortesía («Igualmente», «Perfecto, muchas gracias»), no se vuelve a contestar.
