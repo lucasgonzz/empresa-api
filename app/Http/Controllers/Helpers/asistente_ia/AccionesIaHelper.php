@@ -57,13 +57,16 @@ class AccionesIaHelper {
      * @param  array  $presentacion  {titulo, renglones: [{etiqueta, valor}], aviso}
      * @param  mixed  $reemplaza_a  Id de una tarjeta anterior de la conversación, o null.
      * @param  string|null  $referencia_updated_at  pendings.updated_at para los cambios en una tarea.
+     * @param  array  $no_reemplazar  Ids de tarjetas vivas que NO se reemplazan aunque compartan la clave (misión
+     *                                asistente-diario-20261211, L1: dos gastos de la misma subcategoría que la persona pidió juntos
+     *                                conviven). Opcional y al final: ningún otro llamador lo pasa.
      * @return array  ['accion' => AiMessageAction, 'reemplazadas' => int[], 'confirmada_parecida' => array|null]
      */
-    static function crear(ContextoDeCargaIa $contexto, AiMessage $mensaje, $tipo, $clave, array $datos, array $presentacion, $reemplaza_a = null, $referencia_updated_at = null) {
+    static function crear(ContextoDeCargaIa $contexto, AiMessage $mensaje, $tipo, $clave, array $datos, array $presentacion, $reemplaza_a = null, $referencia_updated_at = null, array $no_reemplazar = []) {
 
         $clave = mb_substr((string) $clave, 0, 100);
 
-        return DB::transaction(function () use ($contexto, $mensaje, $tipo, $clave, $datos, $presentacion, $reemplaza_a, $referencia_updated_at) {
+        return DB::transaction(function () use ($contexto, $mensaje, $tipo, $clave, $datos, $presentacion, $reemplaza_a, $referencia_updated_at, $no_reemplazar) {
 
             $accion = AiMessageAction::create([
                 'ai_conversation_id'    => $contexto->conversation->id,
@@ -83,8 +86,15 @@ class AccionesIaHelper {
             $anteriores = AiMessageAction::where('ai_conversation_id', $contexto->conversation->id)
                                         ->where('id', '!=', $accion->id)
                                         ->where('estado', AiMessageAction::ESTADO_PROPUESTA)
-                                        ->where(function ($q) use ($clave, $reemplaza_a) {
-                                            $q->where('clave', $clave);
+                                        ->where(function ($q) use ($clave, $reemplaza_a, $no_reemplazar) {
+                                            // La misma clave reemplaza, salvo las tarjetas que conviven (L1).
+                                            $q->where(function ($misma_clave) use ($clave, $no_reemplazar) {
+                                                $misma_clave->where('clave', $clave);
+
+                                                if (count($no_reemplazar)) {
+                                                    $misma_clave->whereNotIn('id', array_map('intval', $no_reemplazar));
+                                                }
+                                            });
 
                                             if ($reemplaza_a > 0) {
                                                 $q->orWhere('id', $reemplaza_a);

@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Http\Controllers\Helpers\AiTokenUsageHelper;
 use App\Http\Controllers\Helpers\CotizacionEnvioGuardHelper;
 use App\Http\Controllers\Helpers\WhatsappAgentPromosHelper;
+use App\Http\Controllers\Helpers\WhatsappContactoSinVentaHelper;
 use App\Http\Controllers\Helpers\WhatsappMultiItemSearchHelper;
 use App\Http\Controllers\Helpers\WhatsappOrderRetentionHelper;
 use App\Http\Controllers\Helpers\WhatsappOrderTotalHelper;
@@ -477,6 +478,13 @@ SUMMARY;
     private const COTIZACION_NOTA = 'Cotizar envío y total';
 
     /**
+     * L6 y L7 de asistente-diario-20261211: quien escribe puede no ser un cliente (un distribuidor, un viajante que ofrece una visita o mercadería) y un
+     * cliente que sólo agradece después de la despedida no necesita otra despedida. Parte FIJA del prompt, antes de las capas opcionales (no mueve el
+     * prefijo que fijan los tests 21 y 28).
+     */
+    private const NOT_A_CUSTOMER_RULE = 'Si quien escribe no es un cliente sino alguien que le ofrece algo al comercio (una visita, mercadería, servicios, un viajante o distribuidor), no le ofrezcas productos ni precios: agradecé en una frase y terminá con [CONSULTA:mensaje de proveedor o vendedor]. Si el cliente sólo agradece o se despide y vos ya te despediste, contestá con una sola palabra amable o nada más que un emoji; no vuelvas a despedirte ni preguntes nada.';
+
+    /**
      * Capa de prompt que acompaña al filtro de cotizaciones (sólo con `derivar_cotizacion_envio` prendida). 🔴 Baja
      * la cantidad de recortes, pero no alcanza sola: la red es `CotizacionEnvioGuardHelper`, que mira el
      * texto que sale y no depende de que el modelo obedezca ni de que marque (aun así es un filtro por patrones: no es una garantía absoluta).
@@ -728,6 +736,9 @@ RULE;
             // K1: el pedido que armó el sistema en su último detalle viaja como nota interna, para que «te faltó el rutini» se rearme desde los renglones.
             $order_note   = WhatsappOrderTotalHelper::previous_order_note($history, (int) $chat->user_id);
             $turn_block   = $order_note === '' ? $promos_layer['block'] : ($promos_layer['block'] === '' ? $order_note : $promos_layer['block'] . "\n\n" . $order_note);
+            // K4: qué día y qué hora es en el comercio (y el horario de hoy y de mañana si está cargado), para no decir «mañana sábado» un miércoles.
+            $fecha_note   = WhatsappContactoSinVentaHelper::nota_de_fecha_y_horario((int) $config->user_id, (string) $pending_customer_messages);
+            $turn_block   = $fecha_note === '' ? $turn_block : ($turn_block === '' ? $fecha_note : $turn_block . "\n\n" . $fecha_note);
             $messages = $this->build_messages_payload($history, $articles, $owner_user, $config, $carried_articles, $photo_urls, $turn_block, $strict_mode, $agreed_articles, $sold_out_articles);
 
             /*
@@ -1857,6 +1868,8 @@ RULE;
         $blocks[] = self::SEARCH_BEFORE_PROMISING_RULE;
         // K1: el total del pedido lo calcula el sistema (marca [TOTAL:...]).
         $blocks[] = self::ORDER_TOTAL_RULE;
+        // L6/L7: a quien no es un cliente no se le vende, y una cortesía después de la despedida no se contesta con otra.
+        $blocks[] = self::NOT_A_CUSTOMER_RULE;
 
         $business_name = $this->business_name($config);
         if ($business_name !== '') {

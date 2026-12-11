@@ -283,7 +283,7 @@ class EntregaDeResultadosDeTareasIaHelper
 
     /**
      * true si ya alcanza con lo guardado: hay resultados por entregar, la persona sólo escribió un saludo o un
-     * acuse («Buenas», «Dale») y alguno de los resultados termina en una pregunta. En ese caso el turno entrega
+     * acuse («Buenas», «Gracias») y alguno de los resultados termina en una pregunta. En ese caso el turno entrega
      * el texto guardado solo y NO llama al modelo (que, viendo la misma pregunta en su contexto, la volvía a
      * escribir entera: San Blas, mensaje 132). Misión asistente-diario-20261201 (P4a).
      *
@@ -294,6 +294,16 @@ class EntregaDeResultadosDeTareasIaHelper
     public static function alcanza_con_lo_guardado(array $pendientes, $pedido): bool
     {
         if (!count($pendientes) || !SaludoOAcuseIaHelper::es_saludo_o_acuse($pedido)) {
+
+            return false;
+        }
+
+        /*
+         * K3 de asistente-diario-20261211: un «sí», «dale» u «ok» CONTESTA la pregunta con que terminó lo guardado (San Cayetano: «¿Querés que
+         * sume el detalle por método de pago…?» → «Si» devolvía la misma pregunta). Eso va al modelo, con la nota de la tarea. Los saludos
+         * y los agradecimientos («Buenas», «Gracias») siguen con el atajo.
+         */
+        if (ConfirmacionDeterministaIaHelper::es_afirmacion($pedido)) {
 
             return false;
         }

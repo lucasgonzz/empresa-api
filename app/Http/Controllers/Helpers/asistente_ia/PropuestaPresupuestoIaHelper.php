@@ -12,6 +12,7 @@ use App\Models\Budget;
 use App\Models\Client;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 
 /**
  * El presupuesto que propone el asistente (misión asistente-capacidades-y-hilos, 22/9/2026): el
@@ -89,7 +90,7 @@ class PropuestaPresupuestoIaHelper
      * @param  ContextoDeCargaIa  $contexto
      * @param  \App\Models\AiMessage  $mensaje  El assistant que propone.
      * @param  array  $input  items*, cliente*, lista_de_precios, descuento_porcentaje,
-     *                        observaciones, sucursal, reemplaza_a
+     *                        observaciones, sucursal, reemplaza_a, presupuesto_origen (K8: el N° del presupuesto que se rehace)
      * @return array
      */
     public static function proponer(ContextoDeCargaIa $contexto, AiMessage $mensaje, array $input): array
@@ -107,6 +108,27 @@ class PropuestaPresupuestoIaHelper
         if (is_null($contexto->owner)) {
 
             return RespuestaDeCargaIa::error('No pude resolver el dueño de la cuenta. Probá de nuevo en unos segundos.');
+        }
+
+        /*
+         * K8 (asistente-diario-20261211): rehacer un presupuesto vencido o viejo desde otro. Sus renglones se copian por id (sin volver a
+         * buscar ni pedir nombres que ya estaban) y se fusionan con lo que se agrega o cambia; el cliente, si no vino, es el del viejo.
+         */
+        $origen = self::origen_del_presupuesto($contexto, $input);
+
+        if (RespuestaDeCargaIa::es_negativa($origen)) {
+
+            return $origen;
+        }
+
+        if (!is_null($origen)) {
+
+            $input['items'] = $origen['items'];
+
+            if (EntradaDeCargaIa::vacio(EntradaDeCargaIa::valor($input, 'cliente')) && $origen['client_id'] > 0) {
+
+                $input['cliente'] = $origen['client_id'];
+            }
         }
 
         /** Lo que falta para armar el presupuesto, para preguntarlo todo en un solo mensaje. */
@@ -219,6 +241,12 @@ class PropuestaPresupuestoIaHelper
 
         $extra = [];
 
+        // K8: la tarjeta dice de dónde salieron los renglones (y que los precios son los de hoy).
+        if (!is_null($origen)) {
+
+            $presentacion['aviso'] = trim((string) $presentacion['aviso'] . ' ' . $origen['aviso']);
+        }
+
         if (!is_null($interpretacion)) {
 
             $presentacion = self::con_lo_interpretado($presentacion, $interpretacion);
@@ -255,6 +283,140 @@ class PropuestaPresupuestoIaHelper
             . ' · ' . FormatoIaHelper::monto($totales['total']);
 
         return AccionesIaHelper::respuesta_de_propuesta($creada, $resumen, $extra);
+    }
+
+    /**
+     * Los renglones del presupuesto que se rehace (K8, asistente-diario-20261211), fusionados con lo que el pedido agrega o cambia.
+     *
+     * 🔴 EL CASO REAL (San Blas, conversación 56, mensajes 542-544): rehacer un presupuesto vencido con artículos de más. El asistente volvió a
+     * buscar cada artículo por nombre y pidió nombres que ya estaban: leer los renglones viejos exigía varias vueltas de `consultar_datos`.
+     * Con `presupuesto_origen` (el N° del presupuesto) los renglones se copian por id con su cantidad; los precios son los de HOY (es el sentido de
+     * rehacer uno vencido). En `items` el pedido manda sólo lo que se agrega o cambia: el mismo artículo (por id o por el nombre que tenía) se
+     * queda con la cantidad del pedido, y lo nuevo va al final. Los artículos borrados del viejo no se copian y la tarjeta lo dice.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  array  $input  El input de proponer_presupuesto.
+     * @return array|null  null si no se pidió rehacer ninguno; la respuesta negativa si no existe;
+     *                     o `{items, client_id, aviso}` con los renglones ya fusionados.
+     */
+    protected static function origen_del_presupuesto(ContextoDeCargaIa $contexto, array $input)
+    {
+        $numero = EntradaDeCargaIa::valor($input, 'presupuesto_origen');
+
+        if (EntradaDeCargaIa::vacio($numero)) {
+
+            return null;
+        }
+
+        $budget = is_numeric($numero)
+            ? Budget::where('user_id', $contexto->owner_id)->where('num', (int) $numero)->with('articles')->first()
+            : null;
+
+        if (is_null($budget)) {
+
+            return RespuestaDeCargaIa::error('No encontré el presupuesto N° ' . trim((string) $numero) . '. Decime el número tal cual figura en Presupuestos.');
+        }
+
+        /** Los renglones del viejo, en orden, con el nombre que tenían (para reconocer el mismo artículo dicho por nombre). */
+        $renglones = [];
+
+        /** Cuántos artículos del viejo ya no existen (borrados): no se copian. */
+        $omitidos = 0;
+
+        foreach ($budget->articles as $article) {
+
+            if (!is_null($article->deleted_at)) {
+
+                $omitidos++;
+
+                continue;
+            }
+
+            $renglones[] = [
+                'articulo_id' => (int) $article->id,
+                'cantidad'    => (float) $article->pivot->amount,
+                'nombre'      => ConsultasSistemaIaHelper::normalize_text((string) $article->name),
+            ];
+        }
+
+        $del_pedido = EntradaDeCargaIa::valor($input, 'items');
+        $del_pedido = is_array($del_pedido) ? array_values($del_pedido) : [];
+
+        /** Los renglones nuevos o cambiados que no son de ningún artículo del viejo, al final. */
+        $nuevos = [];
+
+        foreach ($del_pedido as $item) {
+
+            if (!is_array($item)) {
+
+                continue;
+            }
+
+            $item_id = isset($item['articulo_id']) && is_numeric($item['articulo_id']) ? (int) $item['articulo_id'] : 0;
+            $item_nombre = isset($item['articulo']) ? ConsultasSistemaIaHelper::normalize_text((string) $item['articulo']) : '';
+
+            $indice_del_viejo = null;
+
+            foreach ($renglones as $indice => $renglon) {
+
+                if (($item_id > 0 && $renglon['articulo_id'] === $item_id) || ($item_id === 0 && $item_nombre !== '' && $renglon['nombre'] === $item_nombre)) {
+
+                    $indice_del_viejo = $indice;
+
+                    break;
+                }
+            }
+
+            if (is_null($indice_del_viejo)) {
+
+                $nuevos[] = $item;
+
+                continue;
+            }
+
+            // El mismo artículo: gana lo que pidió ahora (la cantidad y, si vino, el precio dictado).
+            $renglones[$indice_del_viejo]['cantidad'] = isset($item['cantidad']) && is_numeric($item['cantidad']) ? (float) $item['cantidad'] : $renglones[$indice_del_viejo]['cantidad'];
+
+            if (isset($item['precio_unitario'])) {
+
+                $renglones[$indice_del_viejo]['precio_unitario'] = $item['precio_unitario'];
+            }
+        }
+
+        $items = [];
+
+        foreach ($renglones as $renglon) {
+
+            $item = ['articulo_id' => $renglon['articulo_id'], 'cantidad' => $renglon['cantidad']];
+
+            if (isset($renglon['precio_unitario'])) {
+
+                $item['precio_unitario'] = $renglon['precio_unitario'];
+            }
+
+            $items[] = $item;
+        }
+
+        foreach ($nuevos as $nuevo) {
+
+            $items[] = $nuevo;
+        }
+
+        /*
+         * Los renglones que no se copiaron se cuentan contra el PIVOTE y no contra la relación: un artículo borrado del todo (la fila ya no está en
+         * `articles`) desaparece de `$budget->articles` y no sumaría a `$omitidos`.
+         */
+        $en_el_pivote = (int) DB::table('article_budget')->where('budget_id', (int) $budget->id)->count();
+        $omitidos = max($omitidos, $en_el_pivote - count($renglones));
+
+        $aviso = 'Copiado del presupuesto N° ' . (int) $budget->num . ' con precios de hoy.';
+
+        if ($omitidos > 0) {
+
+            $aviso .= ' No se copiaron ' . $omitidos . ($omitidos === 1 ? ' artículo que ya no existe.' : ' artículos que ya no existen.');
+        }
+
+        return ['items' => $items, 'client_id' => (int) $budget->client_id, 'aviso' => $aviso];
     }
 
     /**

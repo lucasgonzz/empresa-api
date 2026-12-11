@@ -84,12 +84,22 @@ class BusquedaPorPalabrasIaHelper
         // La columna del código propio (sku) con el prefijo de tabla de provider_code; null si no se busca en artículos.
         $columna_sku = self::columna_sku($columnas);
 
-        return $query->where(function ($sub) use ($texto, $palabras, $columnas, $nombre, $compacto_de_la_frase, $numero_partido, $columna_sku) {
+        // K6 (asistente-diario-20261211): un número suelto («619») también es el «6/19» del nombre; ver numero_suelto().
+        $numero_suelto = self::numero_suelto($texto);
+
+        return $query->where(function ($sub) use ($texto, $palabras, $columnas, $nombre, $compacto_de_la_frase, $numero_partido, $columna_sku, $numero_suelto) {
 
             // La frase entera, como siempre, y en forma compacta si es un código.
-            $sub->where(function ($frase) use ($texto, $columnas, $compacto_de_la_frase, $numero_partido, $columna_sku) {
+            $sub->where(function ($frase) use ($texto, $columnas, $compacto_de_la_frase, $numero_partido, $columna_sku, $numero_suelto, $nombre) {
 
                 self::alguna_columna($frase, $texto, $columnas);
+
+                // K6: el número suelto contra el NOMBRE sin separadores («PIEDRAS 6/19» → «piedras619»). Sólo el nombre: contra los códigos
+                // un número corto encajaba en cualquier cosa (el problema del 16/10 con los números cortos).
+                if (!is_null($numero_suelto)) {
+
+                    $frase->orWhereRaw(self::sql_compacto($nombre) . ' LIKE ?', ['%' . $numero_suelto . '%']);
+                }
 
                 if (!is_null($compacto_de_la_frase)) {
 
@@ -119,6 +129,21 @@ class BusquedaPorPalabrasIaHelper
                         $compacto = $codigos_compactos < self::MAXIMO_DE_CODIGOS_COMPACTOS ? self::compacto($palabra) : null;
 
                         if (is_null($compacto)) {
+
+                            // K6: una palabra que es un número de 3 a 6 dígitos («piedra 619») también es el «6/19» del NOMBRE.
+                            $numero_de_la_palabra = self::numero_suelto($palabra);
+
+                            if (!is_null($numero_de_la_palabra)) {
+
+                                $todas->where(function ($numero) use ($nombre, $palabra, $numero_de_la_palabra) {
+
+                                    self::donde_la_palabra($numero, $nombre, $palabra);
+
+                                    $numero->orWhereRaw(self::sql_compacto($nombre) . ' LIKE ?', ['%' . $numero_de_la_palabra . '%']);
+                                });
+
+                                continue;
+                            }
 
                             self::donde_la_palabra($todas, $nombre, $palabra);
 
@@ -223,6 +248,12 @@ class BusquedaPorPalabrasIaHelper
 
         $numero_partido = self::numero_partido($texto);
 
+        // K6: un número suelto de 3 a 6 dígitos cuenta como la frase si es el «6/19» (entero, con borde) del nombre.
+        $numero_suelto = self::numero_suelto($texto);
+
+        // L4: el nombre en singular o plural igual al dicho («ADOBES» = «ADOBE») cuenta como la frase en la primera columna (el nombre).
+        $columna_del_nombre = count($columnas) ? array_values($columnas)[0] : null;
+
         $con_la_frase = [];
 
         foreach ($candidatos as $candidato) {
@@ -251,12 +282,150 @@ class BusquedaPorPalabrasIaHelper
 
                     $con_la_frase[] = $candidato;
 
-                    break;
+                    continue 2;
+                }
+            }
+
+            if (!is_null($columna_del_nombre) && isset($candidato->{$columna_del_nombre})) {
+
+                $nombre_del_candidato = (string) $candidato->{$columna_del_nombre};
+
+                if (self::mismo_nombre_salvo_plural($nombre_del_candidato, $texto)
+                    || (!is_null($numero_suelto) && self::contiene_el_numero_separado(self::normalizar($nombre_del_candidato), $numero_suelto))) {
+
+                    $con_la_frase[] = $candidato;
                 }
             }
         }
 
         return $con_la_frase;
+    }
+
+    /**
+     * true si el nombre es lo que dijo la persona salvo el plural: palabra por palabra iguales, o una es la otra más «s» / «es».
+     *
+     * 🔴 EL CASO REAL (L4, San Cayetano, conversación 67): «ADOBES» no encontraba «ADOBE» para un ajuste de stock: el plural no es un
+     * pedazo del singular, así que entre «ADOBE» y «ADOBE CEMENTO» no había candidato único y la comparación exacta tampoco igualaba
+     * plural con singular. «ADOBE CEMENTO» NO es lo mismo que «ADOBES» (sobra una palabra).
+     *
+     * @param  string  $nombre  El nombre cargado.
+     * @param  string  $texto  Lo que dijo la persona.
+     * @return bool
+     */
+    public static function mismo_nombre_salvo_plural($nombre, $texto)
+    {
+        $del_nombre = self::palabras_sin_recortar($nombre);
+        $del_texto  = self::palabras_sin_recortar($texto);
+
+        if (!count($del_nombre) || count($del_nombre) !== count($del_texto)) {
+
+            return false;
+        }
+
+        foreach ($del_nombre as $indice => $palabra) {
+
+            $otra = $del_texto[$indice];
+
+            if ($palabra === $otra) {
+
+                continue;
+            }
+
+            $es_plural_de_la_otra = $palabra === $otra . 's' || $palabra === $otra . 'es' || $otra === $palabra . 's' || $otra === $palabra . 'es';
+
+            // Sólo palabras de letras: un código o una medida («3m», «10mm») no tiene plural.
+            if (!$es_plural_de_la_otra || !preg_match('/^\p{L}+$/u', $palabra) || !preg_match('/^\p{L}+$/u', $otra)) {
+
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Las palabras que importan de un texto, en orden, SIN recortar el plural (las mismas que palabras() menos el recorte de la «s»).
+     *
+     * @param  string  $texto
+     * @return array<int, string>
+     */
+    protected static function palabras_sin_recortar($texto)
+    {
+        $partes = preg_split('/[\s,;]+/u', self::sin_simbolos(mb_strtolower(trim((string) $texto))), -1, PREG_SPLIT_NO_EMPTY);
+
+        $palabras = [];
+
+        foreach ($partes as $parte) {
+
+            $parte = trim(self::normalizar($parte), "\"'“”‘’.:()¿?¡!");
+
+            if ($parte === '' || in_array($parte, self::PALABRAS_VACIAS, true)) {
+
+                continue;
+            }
+
+            $palabras[] = $parte;
+        }
+
+        return $palabras;
+    }
+
+    /**
+     * El texto, si es un número suelto de 3 a 6 dígitos («619»); null si no. Es lo que se busca también como el «6/19» de un nombre.
+     *
+     * @param  string  $texto
+     * @return string|null
+     */
+    protected static function numero_suelto($texto)
+    {
+        $limpio = trim((string) $texto);
+
+        return preg_match('/^\d{3,6}$/', $limpio) === 1 ? $limpio : null;
+    }
+
+    /**
+     * true si el nombre (ya normalizado) trae ENTERO el número dado partido por separadores: «6/19», «6-19», «6.19» o «6 19» son «619», pero
+     * «6/190» (que son 6190) y «61» no.
+     *
+     * Se recorren los renglones del nombre separados por espacios: cada uno que es sólo dígitos y separadores (`/ - .`) aporta sus dígitos, y
+     * varios seguidos se juntan («6 19»). Con borde: la secuencia tiene que ser EXACTAMENTE el número, no una parte de uno más largo.
+     *
+     * @param  string  $nombre_normalizado
+     * @param  string  $digitos  El número sin separadores.
+     * @return bool
+     */
+    protected static function contiene_el_numero_separado($nombre_normalizado, $digitos)
+    {
+        $tokens = preg_split('/[\s,;()]+/u', (string) $nombre_normalizado, -1, PREG_SPLIT_NO_EMPTY);
+
+        $cantidad = count($tokens);
+
+        for ($desde = 0; $desde < $cantidad; $desde++) {
+
+            $acumulado = '';
+
+            for ($hasta = $desde; $hasta < $cantidad; $hasta++) {
+
+                if (!preg_match('/^\d+(?:[\/.\-]\d+)*$/', $tokens[$hasta])) {
+
+                    break;
+                }
+
+                $acumulado .= preg_replace('/[\/.\-]/', '', $tokens[$hasta]);
+
+                if ($acumulado === (string) $digitos) {
+
+                    return true;
+                }
+
+                if (strlen($acumulado) >= strlen((string) $digitos)) {
+
+                    break;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -297,6 +466,12 @@ class BusquedaPorPalabrasIaHelper
                     $compacto = self::compacto($palabra);
 
                     if (!is_null($compacto) && self::contiene_con_borde(self::sin_separadores($nombre), $compacto)) {
+
+                        continue;
+                    }
+
+                    // K6: «619» es el «6/19» del nombre (entero, no «6/190» ni «61»).
+                    if (!is_null(self::numero_suelto($palabra)) && self::contiene_el_numero_separado($nombre, $palabra)) {
 
                         continue;
                     }
