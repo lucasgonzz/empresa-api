@@ -2309,6 +2309,17 @@ class AsistenteIaService
         $final_text = $this->con_los_bloques_de_envio($final_text, $assistant_message);
 
         /*
+         * L1 de asistente-diario-20261211: el texto nunca dice más tarjetas de las que quedaron vivas («Dejé dos tarjetas» con una sola).
+         * Cuenta las tarjetas de ESTE mensaje que esperan el sí o ya se confirmaron (una reemplazada no está viva).
+         */
+        $final_text = TarjetaPrometidaIaHelper::con_la_cantidad_aclarada(
+            $final_text,
+            AiMessageAction::where('ai_message_id', $assistant_message->id)
+                ->whereIn('estado', [AiMessageAction::ESTADO_PROPUESTA, AiMessageAction::ESTADO_CONFIRMADA])
+                ->count()
+        );
+
+        /*
          * A8 de la misión asistente-truvari-pedidos-fallidos: por WhatsApp, el markdown que WhatsApp no
          * entiende (**x**, ## títulos) pasa a su formato (*x*). Antes de las menciones, que cruzan el
          * texto final. El sistema y el MCP, tal cual.
