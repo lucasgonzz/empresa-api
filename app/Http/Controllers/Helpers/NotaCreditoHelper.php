@@ -7,6 +7,7 @@ use App\Http\Controllers\Helpers\Devoluciones\VarianteEnNotaCreditoEsquemaHelper
 use App\Http\Controllers\Stock\StockMovementController;
 use App\Models\Article;
 use App\Models\ConceptoStockMovement;
+use App\Models\Sale;
 use Illuminate\Support\Facades\DB;
 
 
@@ -45,6 +46,40 @@ class NotaCreditoHelper {
 		}
 
 		return null;
+	}
+
+	/**
+	 * Motivo por el que una nota de crédito de una venta ELIMINADA no se borra, o null si se puede
+	 * (misión venta-eliminada-con-devolucion, 11/12/2026). Son datos de antes de que la venta con
+	 * devolución en cuenta corriente quedara frenada.
+	 *
+	 * 🔴 La baja de la venta ya neteó el stock contando lo que la nota había repuesto: borrar ahora la
+	 * nota lo descontaría otra vez y quedaría una unidad abajo por cada unidad devuelta. El camino es
+	 * restaurar la venta, borrar la nota y volver a eliminar la venta.
+	 *
+	 * No va dentro de motivo_por_el_que_no_se_puede_eliminar() porque ImportacionDeSoporteService usa
+	 * ese método con el sentido de «facturada».
+	 *
+	 * @param  \App\Models\CurrentAcount  $nota_credito
+	 * @return string|null
+	 */
+	static function motivo_por_venta_eliminada($nota_credito) {
+
+		if (is_null($nota_credito->sale_id)) {
+			return null;
+		}
+
+		// Solo la encuentra si está eliminada (soft delete).
+		$venta = Sale::onlyTrashed()->whereKey($nota_credito->sale_id)->first();
+
+		if (is_null($venta)) {
+			return null;
+		}
+
+		// Numero visible de la venta: `num`, o el id si no tiene numero.
+		$num_venta = !is_null($venta->num) ? $venta->num : $venta->id;
+
+		return 'Esta nota de crédito es de la venta N° '.$num_venta.', que está eliminada. Para sacarla, restaurá la venta desde la papelera, eliminá la nota de crédito y volvé a eliminar la venta.';
 	}
 
 	/**
