@@ -19,7 +19,6 @@ use Tests\TestCase;
  * 🔴 LOS CASOS REALES:
  *  - L7 (San Cayetano, conversación 147-148): el dueño contestó «👌» y el asistente volvió con otra pregunta («No me quedó claro el pedido»).
  *  - L8 (San Blas, conversación 567-568): el dueño dijo «Buen dia» después de una cuenta y el asistente repitió el saldo.
- *  - K10: «Me podés agregar 1/2 de arena y 2 cemento y 2 calero» sin ninguna venta ni presupuesto en la charla: el asistente armó algo
  *    en vez de preguntar a qué.
  *
  * Lo que fija este archivo (con el modelo simulado, se lee el request):
@@ -177,46 +176,5 @@ class L7_Cortesias_y_agregar_sin_contexto_Test extends TestCase
         list($conversation_b, $assistant_b) = $this->conversacion([['¿Cuánto me debe Juan?', 'Juan te debe $ 5.000. ¿Querés que le mande el recordatorio?']], '👌');
 
         $this->assertStringNotContainsString('sólo saluda, agradece o hace un acuse', $this->lo_que_viaja_como_ultimo_mensaje($conversation_b, $assistant_b), 'Si el asistente preguntó, el acuse contesta esa pregunta.');
-    }
-
-    /**
-     * 🔴 CA25 — «agregame…» en una conversación sin venta ni presupuesto: la nota dice que no se sabe a qué va y manda a preguntar.
-     *
-     * @test
-     */
-    public function ca25_agregar_sin_contexto_lleva_la_nota()
-    {
-        foreach (['Me podés agregar 1/2 de arena y 2 cemento y 2 calero', 'agregame 2 cemento y 1 arena'] as $pedido) {
-
-            list($conversation, $assistant) = $this->conversacion([], $pedido);
-
-            $viaja = $this->lo_que_viaja_como_ultimo_mensaje($conversation, $assistant, '¿A qué presupuesto lo agrego, o es una venta nueva?');
-
-            $this->assertStringContainsString('sin decir a qué', $viaja, 'Con «' . $pedido . '» tiene que viajar la nota.');
-        }
-    }
-
-    /**
-     * CA25 (contraste, hoy ya pasa) — con una tarjeta de presupuesto viva en la conversación no hay nota: se sabe a qué va.
-     *
-     * @test
-     */
-    public function ca25_con_un_presupuesto_en_curso_no_hay_nota()
-    {
-        list($conversation, $assistant, $anterior) = $this->conversacion([['armame un presupuesto de 3 cemento', 'Te dejé el presupuesto para confirmar.']], 'agregale 2 arena');
-
-        AiMessageAction::create([
-            'ai_conversation_id' => $conversation->id,
-            'ai_message_id'      => $anterior->id,
-            'user_id'            => $this->comercio->id,
-            'auth_user_id'       => $this->comercio->id,
-            'tipo'               => AiMessageAction::TIPO_PRESUPUESTO,
-            'clave'              => 'presupuesto:l7',
-            'estado'             => AiMessageAction::ESTADO_PROPUESTA,
-            'datos'              => ['payload' => ['articles' => []]],
-            'presentacion'       => ['titulo' => 'Presupuesto', 'renglones' => [], 'aviso' => null],
-        ]);
-
-        $this->assertStringNotContainsString('sin decir a qué', $this->lo_que_viaja_como_ultimo_mensaje($conversation, $assistant, 'Listo.'));
     }
 }

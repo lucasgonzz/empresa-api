@@ -222,7 +222,7 @@ class L1_Varios_gastos_en_un_turno_y_metodo_dicho_Test extends EmpresaTestCase
         list($conversation, $assistant) = $this->turno_de_los_dos_gastos();
 
         $primera = $this->gasto($conversation, $assistant, 7500);
-        $segunda = $this->gasto($conversation, $assistant, 1650);
+        $segunda = $this->gasto($conversation, $assistant, 1650, ['es_otro_gasto' => true]);
 
         $this->assertTrue($primera['ok'], json_encode($primera, JSON_UNESCAPED_UNICODE));
         $this->assertTrue($segunda['ok'], json_encode($segunda, JSON_UNESCAPED_UNICODE));
@@ -255,7 +255,7 @@ class L1_Varios_gastos_en_un_turno_y_metodo_dicho_Test extends EmpresaTestCase
         $nueva = ['subcategoria_nueva' => 'Gastos de oficina L1', 'categoria' => 'Servicios L1'];
 
         $primera = $this->gasto($conversation, $assistant, 7500, $nueva);
-        $segunda = $this->gasto($conversation, $assistant, 1650, $nueva);
+        $segunda = $this->gasto($conversation, $assistant, 1650, array_merge($nueva, ['es_otro_gasto' => true]));
 
         $this->assertTrue($primera['ok'], json_encode($primera, JSON_UNESCAPED_UNICODE));
         $this->assertTrue($segunda['ok'], json_encode($segunda, JSON_UNESCAPED_UNICODE));
@@ -298,38 +298,44 @@ class L1_Varios_gastos_en_un_turno_y_metodo_dicho_Test extends EmpresaTestCase
     }
 
     /**
-     * 🔴 CA4 — Con las dos tarjetas de CA1 vivas, en un turno nuevo «la de azúcar era 1700» sin `reemplaza_a` es ambiguo: la
-     * herramienta no crea nada y pide `reemplaza_a` nombrando las dos tarjetas. Con `reemplaza_a` = la de 1650 sólo ésa se
-     * reemplaza y la de 7500 sigue viva.
+     * 🔴 CA4 (contrato nuevo, revisión 2) — Sin `es_otro_gasto` la segunda propuesta de la misma subcategoría REEMPLAZA a la viva (igual que antes) y el resultado
+     * le dice al modelo, explícito, qué tarjeta reemplazó y cómo volver a proponerla como otro gasto. No se crea nada solo.
      *
      * @test
      */
-    public function ca4_corregir_con_dos_hermanas_vivas_pregunta_y_con_reemplaza_a_toca_solo_esa()
+    public function ca4_sin_el_flag_el_segundo_reemplaza_y_el_resultado_avisa_al_modelo()
     {
         list($conversation, $assistant) = $this->turno_de_los_dos_gastos();
 
         $primera = $this->gasto($conversation, $assistant, 7500);
         $segunda = $this->gasto($conversation, $assistant, 1650);
 
-        // Turno nuevo: la persona corrige uno de los dos.
+        $this->assertSame(AiMessageAction::ESTADO_REEMPLAZADA, $this->estado($primera['tarjeta_id']), 'Sin el flag, la misma clave reemplaza.');
+        $this->assertSame(AiMessageAction::ESTADO_PROPUESTA, $this->estado($segunda['tarjeta_id']));
+
+        $texto = json_encode($segunda, JSON_UNESCAPED_UNICODE);
+        $this->assertStringContainsString('es_otro_gasto', $texto, 'El resultado le dice al modelo cómo volver a proponerla.');
+        $this->assertStringContainsString('7.500', $texto, 'Y nombra el monto de la tarjeta reemplazada.');
+    }
+
+    /**
+     * 🔴 CA4 (reemplaza_a) — Con las dos tarjetas conviviendo, una corrección con `reemplaza_a` = la de 1650 reemplaza sólo ésa; la de 7500 sigue viva.
+     *
+     * @test
+     */
+    public function ca4_con_reemplaza_a_se_toca_solo_esa_tarjeta()
+    {
+        list($conversation, $assistant) = $this->turno_de_los_dos_gastos();
+
+        $primera = $this->gasto($conversation, $assistant, 7500);
+        $segunda = $this->gasto($conversation, $assistant, 1650, ['es_otro_gasto' => true]);
+
         $assistant->contenido = 'Dejé dos tarjetas para confirmar.';
         $assistant->estado    = 'listo';
         $assistant->save();
 
         AiMessage::create(['ai_conversation_id' => $conversation->id, 'rol' => 'user', 'contenido' => 'la de azúcar era 1700', 'estado' => 'listo']);
         $turno_2 = AiMessage::create(['ai_conversation_id' => $conversation->id, 'rol' => 'assistant', 'estado' => 'pendiente', 'acciones_habilitadas' => true]);
-
-        $cantidad_antes = AiMessageAction::where('ai_conversation_id', $conversation->id)->count();
-
-        $ambigua = $this->gasto($conversation, $turno_2, 1700);
-
-        $this->assertFalse($ambigua['ok'], 'Con dos tarjetas posibles no se elige una: ' . json_encode($ambigua, JSON_UNESCAPED_UNICODE));
-        $this->assertSame($cantidad_antes, AiMessageAction::where('ai_conversation_id', $conversation->id)->count(), 'No se creó ninguna tarjeta.');
-        $this->assertStringContainsString((string) $primera['tarjeta_id'], json_encode($ambigua));
-        $this->assertStringContainsString((string) $segunda['tarjeta_id'], json_encode($ambigua));
-        $this->assertStringContainsString('reemplaza_a', (string) $ambigua['error']);
-        $this->assertSame(AiMessageAction::ESTADO_PROPUESTA, $this->estado($primera['tarjeta_id']));
-        $this->assertSame(AiMessageAction::ESTADO_PROPUESTA, $this->estado($segunda['tarjeta_id']));
 
         $corregida = $this->gasto($conversation, $turno_2, 1700, ['reemplaza_a' => $segunda['tarjeta_id']]);
 
@@ -355,17 +361,23 @@ class L1_Varios_gastos_en_un_turno_y_metodo_dicho_Test extends EmpresaTestCase
     }
 
     /** Un bloque de herramienta de proponer_gasto en efectivo. */
-    protected function bloque_de_gasto($monto)
+    protected function bloque_de_gasto($monto, $otro_gasto = false)
     {
+        $input = [
+            'subcategoria_id' => $this->concepto->id,
+            'monto'           => $monto,
+            'pagos'           => [$this->fila_de_efectivo()],
+        ];
+
+        if ($otro_gasto) {
+            $input['es_otro_gasto'] = true;
+        }
+
         return [
             'type'  => 'tool_use',
             'id'    => 'toolu_l1_' . uniqid(),
             'name'  => 'proponer_gasto',
-            'input' => [
-                'subcategoria_id' => $this->concepto->id,
-                'monto'           => $monto,
-                'pagos'           => [$this->fila_de_efectivo()],
-            ],
+            'input' => $input,
         ];
     }
 
@@ -422,7 +434,7 @@ class L1_Varios_gastos_en_un_turno_y_metodo_dicho_Test extends EmpresaTestCase
         $texto = 'Dejé dos tarjetas para confirmar: 7.500 de hojas y 1.650 de azúcar, en efectivo.';
 
         $this->el_modelo_contesta([
-            $this->respuesta('tool_use', [$this->bloque_de_gasto(7500), $this->bloque_de_gasto(1650)]),
+            $this->respuesta('tool_use', [$this->bloque_de_gasto(7500), $this->bloque_de_gasto(1650, true)]),
             $this->respuesta('end_turn', [['type' => 'text', 'text' => $texto]]),
         ]);
 
