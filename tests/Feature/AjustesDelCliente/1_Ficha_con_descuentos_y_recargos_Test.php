@@ -123,12 +123,12 @@ class Ficha_con_descuentos_y_recargos_Test extends EmpresaTestCase
 
         User::findOrFail($this->user_id())->extencions()->detach($this->extension->id);
 
-        $this->putJson('api/client/'.$client_id, $this->payload_cliente([
+        $response = $this->putJson('api/client/'.$client_id, $this->payload_cliente([
             'discounts' => [],
             'surchages' => [$this->recargo->id],
             'discounts_in_services' => true,
-        ]))->assertStatus(200)
-            ->assertJsonPath('model.discounts', [])
+        ]))->assertStatus(200);
+        $response->assertJsonPath('model.discounts', [])
             ->assertJsonPath('model.surchages', []);
 
         $this->assertEquals([$this->descuento->id], $this->vinculados('client_discount', 'discount_id', $client_id));
