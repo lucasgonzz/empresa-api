@@ -56,6 +56,29 @@ class PropuestaGastoIaHelper {
          */
         $subcategoria_nueva = $subcategoria_id > 0 ? '' : EntradaDeCargaIa::texto($input, 'subcategoria_nueva');
 
+        /*
+         * Misión asistente-diario-20261213-b (N3): el NOMBRE que el modelo le anuncia a la persona se contrasta con el id que mandó.
+         * Ferre Total: «ABL en IMPUESTOS MUNICIPALES» y la tarjeta salió en HONORARIOS CONTADOR (el id corrido por uno en la lista
+         * alfabética), y el modelo lo vio en el resumen pero no lo corrigió. Ahora manda el nombre; si no coincide con el id se usa
+         * la subcategoría que se llama así y se le avisa al modelo (`aviso_subcategoria`); si no existe ninguna, se pregunta y no
+         * se arma tarjeta. Sin `subcategoria` (ni con `subcategoria_nueva`, que gana) el comportamiento es el de siempre.
+         */
+        $aviso_subcategoria = null;
+        $anunciada = $subcategoria_nueva === '' ? EntradaDeCargaIa::texto($input, 'subcategoria') : '';
+
+        if ($anunciada !== '') {
+
+            $contrastada = self::contrastar_subcategoria_anunciada($contexto, $subcategoria_id, $anunciada);
+
+            if (RespuestaDeCargaIa::es_negativa($contrastada)) {
+
+                return $contrastada;
+            }
+
+            $subcategoria_id = $contrastada['subcategoria_id'];
+            $aviso_subcategoria = $contrastada['aviso'];
+        }
+
         $faltan = [];
 
         if ($subcategoria_id <= 0 && $subcategoria_nueva === '') {
@@ -152,7 +175,7 @@ class PropuestaGastoIaHelper {
                 );
             }
 
-            return PropuestaTareaIaHelper::proponer_desde_carga_futura($contexto, $mensaje, [
+            $tarea = PropuestaTareaIaHelper::proponer_desde_carga_futura($contexto, $mensaje, [
                 'detalle'            => $observaciones !== '' ? $observaciones : (string) $concepto->name,
                 'fecha'              => $fecha,
                 'expense_concept_id' => (int) $concepto->id,
@@ -162,6 +185,13 @@ class PropuestaGastoIaHelper {
                 'clave'              => 'tarea_nueva:gasto:'.$concepto->id,
                 'reemplaza_a'        => $reemplaza_a,
             ]);
+
+            if (!is_null($aviso_subcategoria) && is_array($tarea)) {
+
+                $tarea['aviso_subcategoria'] = $aviso_subcategoria;
+            }
+
+            return $tarea;
         }
 
         $importe_iva = 0;
@@ -275,6 +305,12 @@ class PropuestaGastoIaHelper {
          * sigue como siempre.
          */
         $extra = is_null($alta) ? [] : ['requiere_confirmacion' => true];
+
+        // N3: la subcategoría que se usó no es la del id que mandó el modelo: lo sabe y se lo cuenta a la persona.
+        if (!is_null($aviso_subcategoria)) {
+
+            $extra['aviso_subcategoria'] = $aviso_subcategoria;
+        }
 
         // Revisión 2: si reemplazó una tarjeta de otro monto en este turno, el modelo lo sabe y puede volver a proponerla como otro gasto.
         $aviso_de_reemplazo = self::aviso_de_reemplazo_de_otro_monto($creada, $mensaje, $monto, $moneda_id);
@@ -756,6 +792,165 @@ class PropuestaGastoIaHelper {
             'payload'   => PropuestaGenericaIaHelper::payload_de_alta($declaracion, $validado['payload']),
             'pedidos'   => $validado['pedidos'],
         ];
+    }
+
+    /**
+     * Contrasta el nombre de subcategoría que anunció el modelo con el id que mandó (misión asistente-diario-20261213-b, N3).
+     *
+     *  - Sin id: la subcategoría que se llama así; si no existe, `faltan` con la lista (acá no se crea nada: crear es subcategoria_nueva).
+     *  - Con id y un nombre que coincide con el de ese id (normalizado): se sigue con ese id, sin aviso.
+     *  - Con id y un nombre que no coincide: si hay UNA del dueño con ese nombre se usa ésa y se devuelve el aviso; si no hay ninguna,
+     *    `faltan` con la lista y sin tarjeta.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  int  $subcategoria_id  El id que mandó el modelo (0 si no mandó).
+     * @param  string  $anunciada  El nombre que le anuncia a la persona.
+     * @return array  ['subcategoria_id' => int, 'aviso' => string|null] o la respuesta negativa.
+     */
+    protected static function contrastar_subcategoria_anunciada(ContextoDeCargaIa $contexto, $subcategoria_id, $anunciada) {
+
+        $subcategoria_id = (int) $subcategoria_id;
+
+        $del_id = $subcategoria_id > 0
+            ? ExpenseConcept::where('user_id', $contexto->owner_id)->where('id', $subcategoria_id)->with('expense_category')->first()
+            : null;
+
+        $existentes = self::subcategorias_que_se_llaman($contexto->owner_id, $anunciada);
+
+        /*
+         * Ronda 3 (revisión 2): primero lo EXACTO. Si alguna subcategoría se llama como lo anunciado (o «Categoría · Subcategoría») y el id es
+         * una de ellas, el id vale. Si el id es otra, manda la exacta (con aviso), y con dos o más se pregunta. Recién sin ninguna exacta
+         * vale el «contenido»: «IMPUESTOS» (id) está contenido en «IMPUESTOS MUNICIPALES», pero si ésa existe, es la que se nombró.
+         */
+        if (count($existentes)) {
+
+            foreach ($existentes as $exacta) {
+
+                if ((int) $exacta->id === $subcategoria_id) {
+
+                    return ['subcategoria_id' => $subcategoria_id, 'aviso' => null];
+                }
+            }
+
+        } elseif (!is_null($del_id) && self::contenido_en_lo_anunciado($del_id->name, $anunciada)) {
+
+            // Ronda 2: sin exacta, el id vale si el nombre de su subcategoría está CONTENIDO en lo anunciado («Honorarios del contador»).
+            return ['subcategoria_id' => $subcategoria_id, 'aviso' => null];
+        }
+
+        // Ronda 2: con DOS o más con ese nombre no se elige cualquiera: se pregunta cuál (con la categoría de cada una).
+        if (count($existentes) > 1) {
+
+            $opciones = [];
+
+            foreach ($existentes as $concepto) {
+
+                $opciones[] = [
+                    'id'           => (int) $concepto->id,
+                    'subcategoria' => (string) $concepto->name,
+                    'categoria'    => is_null($concepto->expense_category) ? null : (string) $concepto->expense_category->name,
+                ];
+            }
+
+            return RespuestaDeCargaIa::faltan(
+                ['cuál de las subcategorías de gasto "' . $anunciada . '" (hay más de una con ese nombre)'],
+                ['subcategorias' => $opciones]
+            );
+        }
+
+        if (count($existentes) === 1) {
+
+            $existente = $existentes[0];
+
+            $aviso = null;
+
+            if ($subcategoria_id > 0) {
+
+                $aviso = 'Usé ' . OpcionesDeCargaIaHelper::nombre_de_subcategoria($existente) . ', la que nombraste: el id ' . $subcategoria_id
+                    . (is_null($del_id) ? ' no es de ninguna subcategoría tuya' : ' era ' . OpcionesDeCargaIaHelper::nombre_de_subcategoria($del_id)) . '.';
+            }
+
+            return ['subcategoria_id' => (int) $existente->id, 'aviso' => $aviso];
+        }
+
+        $falta = $subcategoria_id > 0
+            ? 'qué subcategoría de gasto es: nombraste "' . $anunciada . '" y el id ' . $subcategoria_id . (is_null($del_id) ? ' no existe' : ' es "' . $del_id->name . '"')
+            : 'qué subcategoría de gasto es: no hay ninguna llamada "' . $anunciada . '"';
+
+        return RespuestaDeCargaIa::faltan(
+            [$falta],
+            ['subcategorias' => OpcionesDeCargaIaHelper::subcategorias_de_gasto($contexto->owner_id, ''), 'si_no_esta' => self::SI_NO_ESTA]
+        );
+    }
+
+    /**
+     * Las palabras de un nombre para compararlo: normalizadas y sin los conectores («de», «del», «la»…).
+     *
+     * @param  string  $texto
+     * @return array<int, string>
+     */
+    protected static function palabras_para_comparar($texto) {
+
+        $palabras = [];
+
+        foreach (explode(' ', self::normalizado($texto)) as $palabra) {
+
+            if ($palabra !== '' && !in_array($palabra, ['de', 'del', 'la', 'las', 'el', 'los', 'y', 'e'], true)) {
+
+                $palabras[] = $palabra;
+            }
+        }
+
+        return $palabras;
+    }
+
+    /**
+     * ¿Todas las palabras del nombre de la subcategoría están en lo anunciado? Cubre «Categoría · Subcategoría» y «del/de la».
+     *
+     * @param  string  $nombre
+     * @param  string  $anunciada
+     * @return bool
+     */
+    protected static function contenido_en_lo_anunciado($nombre, $anunciada) {
+
+        $del_nombre = self::palabras_para_comparar($nombre);
+
+        return count($del_nombre) > 0 && count(array_diff($del_nombre, self::palabras_para_comparar($anunciada))) === 0;
+    }
+
+    /**
+     * TODAS las subcategorías del dueño que se llaman como lo anunciado: igual al nombre, o a «Categoría · Subcategoría» (sin conectores).
+     *
+     * @param  int  $owner_id
+     * @param  string  $anunciada
+     * @return array<int, \App\Models\ExpenseConcept>
+     */
+    protected static function subcategorias_que_se_llaman($owner_id, $anunciada) {
+
+        $buscado = self::palabras_para_comparar($anunciada);
+
+        if (!count($buscado)) {
+
+            return [];
+        }
+
+        $encontradas = [];
+
+        foreach (ExpenseConcept::where('user_id', (int) $owner_id)->with('expense_category')->get() as $concepto) {
+
+            $nombre = self::palabras_para_comparar($concepto->name);
+
+            $con_categoria = is_null($concepto->expense_category)
+                ? $nombre
+                : array_merge(self::palabras_para_comparar($concepto->expense_category->name), $nombre);
+
+            if ($nombre === $buscado || $con_categoria === $buscado) {
+
+                $encontradas[] = $concepto;
+            }
+        }
+
+        return $encontradas;
     }
 
     /**

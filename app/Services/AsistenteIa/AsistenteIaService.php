@@ -3471,7 +3471,7 @@ AUTO_RESUELTO;
   más de uno, el tipo de comprobante si
   no se deduce— y nunca le preguntes «¿querés que busque la venta?» ni si querés seguir con la
   factura: ya te lo pidió.
-  Y el LINK del PDF de una venta o de un presupuesto lo pasás con consultar_link_de_pdf: es
+  Y el LINK del PDF de una venta, de un presupuesto o del recibo de un pago de cuenta corriente lo pasás con consultar_link_de_pdf: es
   el mismo que se comparte por WhatsApp desde la pantalla.
   Lo que antes quedaba afuera —editar una venta o un presupuesto ya cargados, confirmar o
   anular un presupuesto, cobrar o entregar un cheque ya cargado, endosar un cheque que te
@@ -7806,18 +7806,23 @@ CONFIRMACION;
              */
             [
                 'name' => 'consultar_link_de_pdf',
-                'description' => 'Devuelve el LINK del PDF de una venta o de un presupuesto: el mismo que comparte el botón de WhatsApp de la pantalla. Es la respuesta a "pasame el PDF", "mandame el comprobante" y "dame el link". El número es el que la persona ve (N° de venta o de presupuesto), no un id interno. Pasá el link TAL CUAL: no lo acortes, no lo cambies y no armes uno por tu cuenta con otra ruta, porque las otras no existen o son de otra cosa. Si la respuesta trae "error", contá ese motivo tal cual y NO inventes un link.',
+                'description' => 'Devuelve el LINK del PDF de una venta, de un presupuesto o del RECIBO de un pago de cuenta corriente de un cliente (tipo recibo, con el N° de pago o de recibo que ve la persona, p. ej. "Pago N° 2871"): el mismo que comparte el botón de WhatsApp de la pantalla. Es la respuesta a "pasame el PDF", "pasame el comprobante en PDF", "mandame el comprobante" y "dame el link". El número es el que la persona ve (N° de venta, de presupuesto o de recibo), no un id interno. Si el N° de recibo se repite en varios clientes la respuesta trae error con la lista (cliente, fecha, importe): preguntá de cuál es y volvé a llamar con cliente_id. Pasá el link TAL CUAL: no lo acortes, no lo cambies y no armes uno por tu cuenta con otra ruta, porque las otras no existen o son de otra cosa. Si la respuesta trae "error", contá ese motivo tal cual y NO inventes un link.',
                 'input_schema' => [
                     'type' => 'object',
                     'properties' => [
                         'tipo'   => [
                             'type'        => 'string',
-                            'enum'        => ['venta', 'presupuesto'],
-                            'description' => 'De qué comprobante es el PDF.',
+                            'enum'        => ['venta', 'presupuesto', 'recibo'],
+                            'description' => 'De qué comprobante es el PDF. recibo: el recibo de un pago de cuenta corriente de un cliente.',
                         ],
                         'numero' => [
                             'type'        => 'integer',
                             'description' => 'El número del comprobante, como lo ve la persona en la pantalla.',
+                        ],
+                        // Misión asistente-diario-20261213-b (P3): al final, por el prefijo del caché.
+                        'cliente_id' => [
+                            'type'        => 'integer',
+                            'description' => 'Solo con tipo recibo, cuando el N° de recibo está repetido en varios clientes: el id del cliente (de la lista que devolvió el error).',
                         ],
                     ],
                     'required' => ['tipo', 'numero'],
@@ -7832,7 +7837,8 @@ CONFIRMACION;
                         (int) $owner_id,
                         ($conversation instanceof AiConversation) ? $conversation : null,
                         isset($input['tipo']) ? (string) $input['tipo'] : '',
-                        isset($input['numero']) ? $input['numero'] : null
+                        isset($input['numero']) ? $input['numero'] : null,
+                        isset($input['cliente_id']) ? $input['cliente_id'] : null
                     );
                 },
             ],
