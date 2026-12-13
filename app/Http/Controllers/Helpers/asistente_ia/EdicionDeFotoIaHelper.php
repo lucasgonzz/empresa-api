@@ -330,6 +330,19 @@ class EdicionDeFotoIaHelper
             return RespuestaDeCargaIa::error('El logo ya no está guardado en el sistema: pedile a la persona que lo mande de nuevo.');
         }
 
+        // El logo también se mide ANTES de abrirlo: un logo gigante tumba el turno con un fatal que ningún catch agarra.
+        $medidas_del_logo = @getimagesizefromstring($binario_del_logo);
+
+        if ($medidas_del_logo === false) {
+
+            return RespuestaDeCargaIa::error('No pude leer el logo: pedile a la persona que lo mande de nuevo (mejor en PNG).');
+        }
+
+        if (!FotoAMedidaIaHelper::alcanza_la_memoria($binario_del_logo, (int) $medidas_del_logo[0], (int) $medidas_del_logo[1])) {
+
+            return RespuestaDeCargaIa::error('El logo es más grande de lo que el sistema puede procesar ahora (' . (int) $medidas_del_logo[0] . ' × ' . (int) $medidas_del_logo[1] . ' px). Pedile a la persona un logo más chico (por ejemplo de 1000 px de lado).');
+        }
+
         $ancho = (int) $base['ancho'];
         $alto = (int) $base['alto'];
 
