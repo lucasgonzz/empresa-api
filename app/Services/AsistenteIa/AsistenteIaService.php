@@ -5172,6 +5172,11 @@ CONFIRMACION;
                 return false;
             }
 
+            /* Ronda 2 de asistente-diario-20261213: con una herramienta de fotos en el turno, «la imagen quedó guardada…» habla de la foto que armó. */
+            if (count(array_intersect(CapacidadNegadaIaHelper::HERRAMIENTAS_DE_FOTO, $herramientas_pedidas)) > 0) {
+                return false;
+            }
+
             return AnotacionPrometidaIaHelper::dice_que_lo_anota($saneado) && ! $this->hubo_herramienta_ok(HerramientasDeContexto::GUARDAR);
         }
 
