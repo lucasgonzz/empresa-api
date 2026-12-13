@@ -30,14 +30,26 @@ class CapacidadNegadaIaHelper
     /** Lo que reemplaza la oración que niega el módulo de Combos en una vinoteca. */
     const TEXTO_HONESTO_COMBO = 'En este negocio los combos son promos de vinoteca: decime el nombre y la busco en Promociones.';
 
-    /** Lo que reemplaza la oración que manda a ver «la tarjeta del sistema» por WhatsApp. */
-    const TEXTO_HONESTO_TARJETA = 'Por acá no ves la tarjeta: si querés te mando la foto, o contestame sí para confirmar.';
+    /**
+     * Lo que reemplaza la oración que manda a ver «la tarjeta del sistema» por WhatsApp. No promete nada que el turno no haya
+     * hecho: le dice a la persona cómo seguir por acá.
+     */
+    const TEXTO_HONESTO_TARJETA = 'Por acá no ves la tarjeta: contestame sí para confirmar, o pedime que te muestre la foto.';
 
-    /** Lo que reemplaza la oración que dice que no se puede recortar, poner el logo o mostrar la foto. */
-    const TEXTO_HONESTO_FOTO = 'Esto sí lo puedo hacer: pedímelo de nuevo y lo armo.';
+    /**
+     * Las herramientas de foto que ya existen: si el turno llamó a cualquiera, la persona ya vio el resultado de intentarlo
+     * (con sus motivos: sin imagen cargada, tope de adjuntos) y la negación puede ser verdadera.
+     */
+    const HERRAMIENTAS_DE_FOTO = [
+        'recortar_foto', 'poner_marca_de_agua', 'mostrar_foto_de_la_conversacion',
+        'mostrar_imagenes_de_articulos', 'ajustar_foto_a_medida', 'buscar_imagen_de_bebida',
+    ];
 
-    /** Las tres herramientas de foto: si el turno pidió alguna, la persona ya vio el resultado de intentarlo. */
-    const HERRAMIENTAS_DE_FOTO = ['recortar_foto', 'poner_marca_de_agua', 'mostrar_foto_de_la_conversacion'];
+    /**
+     * Un motivo de los que las herramientas piden decir (sin imagen cargada, tope de adjuntos, foto vencida), sobre el texto
+     * normalizado: con uno de éstos «no puedo mandarte la foto» es una negativa VERDADERA.
+     */
+    const MOTIVO_VERDADERO = '/\b(?:porque|ya que|no tiene|sin (?:foto|imagen|fotos)|ninguna|primer[oa]s|ultim[oa]s|maximo|tope|limite|hasta \d+|\d+ horas|mas de \d+|vencid[oa]s?|pasaron|no hay (?:foto|imagen))\b/';
 
     /**
      * «No tengo el módulo de Combos», «el módulo de Combos no está activo», sobre el texto normalizado
@@ -55,7 +67,7 @@ class CapacidadNegadaIaHelper
     const NIEGA_MARCA_DE_AGUA = '/\bno (?:tengo|hay) (?:una |ninguna )?(?:forma|manera|herramienta|como|funcion|opcion) (?:de|para) (?:[a-z]+ ){0,3}(?:marca de agua|logo)\b|\bno puedo (?:poner|ponerle|superponer|agregar|agregarle|sumar|sumarle|colocar|aplicar|pegar|insertar) (?:[a-z]+ ){0,3}(?:marca de agua|logo)\b/';
 
     /** «Desde acá no puedo adjuntarte la imagen», «no puedo mostrarte la foto». Sólo por WhatsApp. */
-    const NIEGA_MOSTRAR = '/\bdesde aca no puedo (?:adjuntar|mandar|enviar|mostrar)|\bno puedo (?:adjuntar|mostrar|mandar|enviar)(?:te|le)? (?:la |esa |tu |una |las )?(?:foto|fotos|imagen|imagenes)\b/';
+    const NIEGA_MOSTRAR = '/\bdesde aca no puedo (?:adjuntar|mandar|enviar|mostrar)(?:te|le)?(?: [a-z]+){0,3} (?:foto|fotos|imagen|imagenes)\b|\bno puedo (?:adjuntar|mostrar|mandar|enviar)(?:te|le)? (?:la |esa |tu |una |las )?(?:foto|fotos|imagen|imagenes)\b/';
 
     /**
      * true si alguna oración niega el módulo de Combos.
@@ -92,8 +104,11 @@ class CapacidadNegadaIaHelper
      */
     public static function niega_editar_o_mostrar_fotos($saneado, $es_whatsapp)
     {
-        return VeracidadDelTurnoIaHelper::alguna_oracion($saneado, function ($oracion) use ($es_whatsapp) {
-            return self::oracion_niega_foto($oracion, $es_whatsapp);
+        // Con un motivo verdadero en el texto (sin imagen, tope de adjuntos, más de 48 horas) mostrar/adjuntar no se toca.
+        $con_motivo = (bool) preg_match(self::MOTIVO_VERDADERO, VeracidadDelTurnoIaHelper::normalizar($saneado));
+
+        return VeracidadDelTurnoIaHelper::alguna_oracion($saneado, function ($oracion) use ($es_whatsapp, $con_motivo) {
+            return self::oracion_niega_foto($oracion, $es_whatsapp && !$con_motivo);
         });
     }
 
@@ -163,7 +178,8 @@ class CapacidadNegadaIaHelper
     }
 
     /**
-     * El texto sin las oraciones que niegan poder editar o mostrar la foto, con el aviso verdadero.
+     * El texto de la respuesta que insistió con «no puedo» sobre fotos. Queda como está: reemplazarlo por «esto sí lo puedo
+     * hacer» prometería algo que el turno no hizo, y la oración puede ser verdadera.
      *
      * @param  string  $texto
      * @param  bool  $es_whatsapp
@@ -171,9 +187,7 @@ class CapacidadNegadaIaHelper
      */
     public static function sin_la_negacion_de_fotos($texto, $es_whatsapp)
     {
-        return VeracidadDelTurnoIaHelper::sin_las_oraciones($texto, function ($oracion) use ($es_whatsapp) {
-            return self::oracion_niega_foto($oracion, $es_whatsapp);
-        }, self::TEXTO_HONESTO_FOTO);
+        return (string) $texto;
     }
 
     /**
