@@ -1342,7 +1342,7 @@ class HerramientasDeCarga
             ],
             [
                 'name'         => 'proponer_stock_en_deposito',
-                'description'  => 'Arma la tarjeta para dejar el stock de un artículo en UN depósito puntual, por el mismo camino que la edición de stock por sucursal del Listado. 🔴 El `modo` es obligatorio de entender bien: "sumar" le agrega esa cantidad a lo que ya hay, "restar" se la saca, y "fijar" lo deja exactamente en ese número. "Sumale 10 en el depósito" es modo sumar con cantidad 10, NO fijar 10. Es la única forma de ABRIRLE un depósito a un artículo que todavía no tiene stock ahí. Si el negocio no tiene depósitos o tiene una sola sucursal, no mandes deposito ni preguntes a cuál va: la tarjeta deja el stock TOTAL del artículo con el mismo modo. Nunca inventes el nombre de un depósito: van solo los que devuelve consultar_stock_por_deposito. Si la respuesta trae "faltan", preguntá eso; si trae "error", contá ese motivo tal cual: un error NO es una carga hecha.',
+                'description'  => 'Arma la tarjeta para dejar el stock de un artículo en UN depósito puntual, por el mismo camino que la edición de stock por sucursal del Listado. 🔴 El `modo` es obligatorio de entender bien: "sumar" le agrega esa cantidad a lo que ya hay, "restar" se la saca, y "fijar" lo deja exactamente en ese número. "Sumale 10 en el depósito" es modo sumar con cantidad 10, NO fijar 10. Es la única forma de ABRIRLE un depósito a un artículo que todavía no tiene stock ahí. Si el negocio no tiene depósitos o tiene una sola sucursal, no mandes deposito ni preguntes a cuál va: la tarjeta deja el stock TOTAL del artículo con el mismo modo. Nunca inventes el nombre de un depósito: van solo los que devuelve consultar_stock_por_deposito. 🔴 «Dejá todo en X», «que quede sólo en X», «todo a X», «pasá el stock de A a B dejando A en cero» → los_demas_en_cero true (todos los demás depósitos del artículo quedan en 0 en la MISMA tarjeta), o modo "juntar" si no dice cuánto (el depósito queda con la suma de todos). Si hacés una sola parte, decí qué depósitos quedaron como estaban (la respuesta trae otros_depositos). Si la respuesta trae "faltan", preguntá eso; si trae "error", contá ese motivo tal cual: un error NO es una carga hecha.',
                 'input_schema' => [
                     'type'       => 'object',
                     'properties' => [
@@ -1354,6 +1354,10 @@ class HerramientasDeCarga
                             'type'        => 'integer',
                             'description' => 'Id del artículo, solo si otra herramienta lo devolvió.',
                         ],
+                        'los_demas_en_cero' => [
+                            'type'        => 'boolean',
+                            'description' => 'true para dejar todos los demás depósitos del artículo en 0 en la misma tarjeta («dejá todo en Corralón»). Con un solo depósito se ignora.',
+                        ],
                         'deposito'    => [
                             'type'        => 'string',
                             'description' => 'Nombre del depósito o sucursal, como los devuelve consultar_stock_por_deposito. Si el negocio no tiene depósitos o tiene una sola sucursal, no lo mandes: la tarjeta deja el stock total del artículo.',
@@ -1364,8 +1368,8 @@ class HerramientasDeCarga
                         ],
                         'modo'        => [
                             'type'        => 'string',
-                            'enum'        => ['sumar', 'restar', 'fijar'],
-                            'description' => 'Qué hacer con la cantidad. Si no lo mandás se toma "fijar".',
+                            'enum'        => ['sumar', 'restar', 'fijar', 'juntar'],
+                            'description' => 'Qué hacer con la cantidad. Si no lo mandás se toma "fijar". "juntar" no lleva cantidad: el depósito queda con la suma de todos los depósitos del artículo y los demás en 0.',
                         ],
                         'reemplaza_a' => self::esquema_de_reemplazo(),
                     ],
@@ -1376,7 +1380,7 @@ class HerramientasDeCarga
                      * como "ya está"). Con depósitos y sin mandarlo, la respuesta trae "faltan". Un
                      * cliente MCP viejo que lo manda sigue andando igual.
                      */
-                    'required'   => ['cantidad', 'modo'],
+                    'required'   => ['modo'],
                 ],
             ],
             [
