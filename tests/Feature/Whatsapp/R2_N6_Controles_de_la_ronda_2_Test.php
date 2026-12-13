@@ -68,8 +68,8 @@ class R2_N6_Controles_de_la_ronda_2_Test extends N6_No_contradice_lo_que_escribi
     public function r2_una_frase_que_no_afirma_stock_no_calla_al_agente()
     {
         $chat = $this->chat_con([
-            ['in', 'cliente', 'tienen de 3 1/2?', 600],
-            ['out', 'celular', 'Hola! Hay que esperar el envío hasta el lunes', 300],
+            ['in', 'cliente', 'tienen de 3 1/2?', 1200],
+            ['out', 'celular', 'Hola! Hay que esperar el envío hasta el lunes', 700],
             ['in', 'cliente', 'Genial! Cuánto salen?', 0],
         ]);
 
@@ -82,8 +82,8 @@ class R2_N6_Controles_de_la_ronda_2_Test extends N6_No_contradice_lo_que_escribi
     public function r2_lo_dicho_de_un_articulo_no_calla_la_respuesta_sobre_otro()
     {
         $chat = $this->chat_con([
-            ['in', 'cliente', 'tenés tornillos de 3 1/2?', 900],
-            ['out', 'celular', 'Sí, tenemos. Sale $5.000 el de 3 1/2', 600],
+            ['in', 'cliente', 'tenés tornillos de 3 1/2?', 1500],
+            ['out', 'celular', 'Sí, tenemos. Sale $5.000 el de 3 1/2', 700],
             ['in', 'cliente', 'y el tornillo 8x1?', 0],
         ]);
 
@@ -96,8 +96,8 @@ class R2_N6_Controles_de_la_ronda_2_Test extends N6_No_contradice_lo_que_escribi
     public function r2_tengo_que_fijarme_no_afirma_stock()
     {
         $chat = $this->chat_con([
-            ['in', 'cliente', 'tienen de 3 1/2?', 600],
-            ['out', 'celular', 'Tengo que fijarme y te aviso', 300],
+            ['in', 'cliente', 'tienen de 3 1/2?', 1200],
+            ['out', 'celular', 'Tengo que fijarme y te aviso', 700],
             ['in', 'cliente', 'Dale, avisame', 0],
         ]);
 

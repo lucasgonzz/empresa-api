@@ -863,14 +863,26 @@ RULE;
             }
 
             /*
-             * N6 (asistente-diario-20261213-b): si una persona del negocio dijo hace poco que hay y la respuesta niega o deriva el stock, el
-             * agente NO contesta: el chat queda para quien ya lo atiende (el job no guarda ni manda una respuesta vacía). La sugerencia que
-             * pide una persona con el botón no se calla: ella decide qué hacer con el borrador.
+             * N6 (asistente-diario-20261213-b): si una persona del negocio dijo hace poco (60 min) que hay y la respuesta niega o deriva el stock
+             * DEL MISMO ARTÍCULO, el agente NO contesta: el chat queda para quien ya lo atiende (el job no guarda ni manda una respuesta vacía).
+             * La sugerencia que pide una persona con el botón no se calla: ella decide qué hacer con el borrador. Como no es un silencio mudo,
+             * queda en el log con su motivo (marcar el chat como «consulta» exigiría tocar el job: ver el informe de la misión).
              */
-            if ($proceso !== 'whatsapp_sugerencia' && $resultado['body'] !== ''
-                && WhatsappLoQueDijoElComercioHelper::contradice(WhatsappLoQueDijoElComercioHelper::ultimo_dicho($history), $resultado['body'])) {
-                Log::channel('daily')->info('WhatsappBotAiService: la respuesta contradice lo que escribió una persona del negocio; no se contesta.', ['chat_id' => $chat->id]);
-                return $this->empty_response('contradice_al_comercio');
+            if ($proceso !== 'whatsapp_sugerencia' && $resultado['body'] !== '') {
+                $ultimo_dicho = WhatsappLoQueDijoElComercioHelper::ultimo_dicho($history);
+                $nombres_del_catalogo = [];
+                foreach ($catalog_articles as $articulo_del_turno) {
+                    $nombres_del_catalogo[] = (string) $this->article_field($articulo_del_turno, 'name', '');
+                }
+                if (WhatsappLoQueDijoElComercioHelper::contradice($ultimo_dicho, $resultado['body'], $nombres_del_catalogo)) {
+                    Log::channel('daily')->info('WhatsappBotAiService: la respuesta contradice lo que escribió una persona del negocio sobre el mismo artículo; no se contesta (queda para quien atiende el chat).', [
+                        'chat_id' => $chat->id,
+                        'motivo'  => 'contradice_al_comercio',
+                        'dicho'   => $ultimo_dicho['texto'],
+                        'minutos' => $ultimo_dicho['minutos'],
+                    ]);
+                    return $this->empty_response('contradice_al_comercio');
+                }
             }
 
             if ($resultado['body'] === '') {
