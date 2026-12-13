@@ -10,6 +10,7 @@ use App\Http\Controllers\Helpers\asistente_ia\ConfirmacionPorTextoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\RenglonesResueltosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ConsultasDeCargaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ContextoDeCargaIa;
+use App\Http\Controllers\Helpers\asistente_ia\EdicionDeFotoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\EntradaDeCargaIa;
 use App\Http\Controllers\Helpers\asistente_ia\OpcionesDeCargaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\FiltroDeArticulosIaHelper;
@@ -2121,6 +2122,48 @@ class HerramientasDeCarga
             ],
         ];
 
+        /*
+         * Misión asistente-diario-20261213 (M4, M5 y M6), AL FINAL de la lista por la regla del prefijo del caché y en este orden:
+         * mostrar la foto que el asistente encontró o armó, recortar una foto y ponerle el logo como marca de agua. Las tres
+         * dejan un imagen_id nuevo, un link y el adjunto para verla por el canal; ninguna toca el negocio (la confirmación de
+         * dejarla en un artículo es proponer_foto_articulo). Ver EdicionDeFotoIaHelper.
+         */
+        $definiciones[] = [
+            'name'         => 'mostrar_foto_de_la_conversacion',
+            'description'  => 'Le MANDA a la persona, adjunta a tu respuesta, una foto que ya está en la conversación (la foto que encontraste en internet, la que ajustaste, recortaste o a la que le pusiste el logo, o la última que mandó ella) y te devuelve sus medidas en píxeles (ancho, alto) y su peso. Usala cuando pida ver la foto, "mostrame la que encontraste", "cuánto mide", "mandame cómo quedó". Sin imagen_id toma la de la tarjeta de foto pendiente, si no la última que armaste vos y si no la última que mandó la persona. 🔴 Por WhatsApp NO hay tarjetas ni pantallas del sistema: nunca mandes a ver la tarjeta, mandá la foto con esta herramienta y decí sus medidas. Si trae "error", contá ese motivo tal cual.',
+            'input_schema' => ['type' => 'object', 'properties' => [
+                'imagen_id' => ['type' => 'integer', 'description' => 'Opcional: el id de la foto, si no es la que corresponde por defecto (el que devolvió otra herramienta).'],
+            ], 'required' => []],
+        ];
+
+        $definiciones[] = [
+            'name'         => 'recortar_foto',
+            'description'  => 'RECORTA una foto de la conversación y devuelve la foto nueva (imagen_id nuevo, medidas, link y adjunto para verla). Dos formas: (1) por bordes: arriba, abajo, izquierda y/o derecha, en % de la foto (0 a ' . EdicionDeFotoIaHelper::RECORTE_MAXIMO_POR_BORDE . ' por borde; arriba+abajo e izquierda+derecha tienen que dar menos de ' . EdicionDeFotoIaHelper::RECORTE_SUMA_MAXIMA_POR_EJE . '); (2) igualar_a_articulo_id (+ quitar_de): recorta a la PROPORCIÓN de la foto principal de ese artículo ("que quede del mismo tamaño que la principal"), sacando lo que sobra de arriba, abajo, izquierda, derecha o parejo. Nunca agranda ni deforma, y la original no se toca. Sin imagen_id toma la última foto que mandó la persona. Para dejarla en un artículo usá después proponer_foto_articulo con el imagen_id nuevo (esa tarjeta es la confirmación). 🔴 Nunca digas que no podés recortar una foto: con esta herramienta podés. Si la foto principal no se puede leer, trae un error que pide cuánto recortar: preguntáselo. Si trae "error", contá ese motivo tal cual.',
+            'input_schema' => ['type' => 'object', 'properties' => [
+                'imagen_id'             => ['type' => 'integer', 'description' => 'Opcional: el id de la foto, si no es la última que mandó la persona.'],
+                'arriba'                => ['type' => 'number', 'description' => 'Porcentaje de la foto que se saca de ARRIBA (0 a ' . EdicionDeFotoIaHelper::RECORTE_MAXIMO_POR_BORDE . ').'],
+                'abajo'                 => ['type' => 'number', 'description' => 'Porcentaje que se saca de ABAJO (0 a ' . EdicionDeFotoIaHelper::RECORTE_MAXIMO_POR_BORDE . ').'],
+                'izquierda'             => ['type' => 'number', 'description' => 'Porcentaje que se saca de la IZQUIERDA (0 a ' . EdicionDeFotoIaHelper::RECORTE_MAXIMO_POR_BORDE . ').'],
+                'derecha'               => ['type' => 'number', 'description' => 'Porcentaje que se saca de la DERECHA (0 a ' . EdicionDeFotoIaHelper::RECORTE_MAXIMO_POR_BORDE . ').'],
+                'igualar_a_articulo_id' => ['type' => 'integer', 'description' => 'Opcional: el id de un artículo; la foto se recorta a la proporción de su foto principal. No lo mezcles con los porcentajes.'],
+                'quitar_de'             => ['type' => 'string', 'enum' => ['arriba', 'abajo', 'izquierda', 'derecha', 'parejo'], 'description' => 'Con igualar_a_articulo_id: de qué lado sale lo que sobra. Si no lo dicen, parejo.'],
+            ], 'required' => []],
+        ];
+
+        $definiciones[] = [
+            'name'         => 'poner_marca_de_agua',
+            'description'  => 'Le SUPERPONE el LOGO que mandó la persona (con transparencia) a una foto y devuelve la foto nueva (imagen_id nuevo, medidas, link y adjunto para que vea cómo queda). La base es un imagen_id (foto de la conversación) o un articulo_id (su foto principal). El logo es logo_imagen_id o, si no lo mandás, la última foto que mandó la persona. posicion: abajo_derecha (default), abajo_izquierda, arriba_derecha, arriba_izquierda o centro; opacidad ' . EdicionDeFotoIaHelper::OPACIDAD_MINIMA . ' a ' . EdicionDeFotoIaHelper::OPACIDAD_MAXIMA . ' (default ' . EdicionDeFotoIaHelper::OPACIDAD_POR_DEFECTO . '); tamano ' . EdicionDeFotoIaHelper::TAMANO_MINIMO . ' a ' . EdicionDeFotoIaHelper::TAMANO_MAXIMO . ' % del ancho de la foto (default ' . EdicionDeFotoIaHelper::TAMANO_POR_DEFECTO . '). La foto no cambia de tamaño. Para que quede en el artículo usá después proponer_foto_articulo con el imagen_id nuevo (esa tarjeta es la confirmación: nunca digas que ya quedó puesta antes). Si el logo es un JPG con fondo, se ve un recuadro: pedile el logo en PNG sin fondo. 🔴 Nunca digas que no podés poner un logo o una marca de agua: con esta herramienta podés. Si trae "error", contá ese motivo tal cual.',
+            'input_schema' => ['type' => 'object', 'properties' => [
+                'imagen_id'      => ['type' => 'integer', 'description' => 'La foto de la conversación que lleva la marca (si no mandás articulo_id).'],
+                'articulo_id'    => ['type' => 'integer', 'description' => 'El id del artículo cuya foto principal lleva la marca (si no mandás imagen_id).'],
+                'articulo'       => ['type' => 'string', 'description' => 'Opcional: el nombre del artículo, si no tenés su id.'],
+                'logo_imagen_id' => ['type' => 'integer', 'description' => 'El id del logo (una foto de la conversación). Si no lo mandás, la última foto que mandó la persona.'],
+                'posicion'       => ['type' => 'string', 'enum' => array_keys(EdicionDeFotoIaHelper::POSICIONES), 'description' => 'Dónde va el logo. Si no lo dicen, abajo_derecha.'],
+                'opacidad'       => ['type' => 'integer', 'description' => 'Opacidad del logo en % (' . EdicionDeFotoIaHelper::OPACIDAD_MINIMA . ' a ' . EdicionDeFotoIaHelper::OPACIDAD_MAXIMA . ').'],
+                'tamano'         => ['type' => 'integer', 'description' => 'Ancho del logo en % del ancho de la foto (' . EdicionDeFotoIaHelper::TAMANO_MINIMO . ' a ' . EdicionDeFotoIaHelper::TAMANO_MAXIMO . ').'],
+            ], 'required' => []],
+        ];
+
         if ($con_whatsapp) {
 
             foreach (self::definiciones_de_whatsapp() as $definicion) {
@@ -2863,6 +2906,19 @@ class HerramientasDeCarga
                     ($assistant_message instanceof AiMessage) ? $assistant_message : null,
                     $input
                 ));
+
+            /*
+             * Misión asistente-diario-20261213 (M4, M5 y M6): mostrar una foto de la conversación, recortarla y ponerle el logo.
+             * Sin tarjeta: arman una imagen nueva, su link y el adjunto (ver EdicionDeFotoIaHelper).
+             */
+            case 'mostrar_foto_de_la_conversacion':
+                return self::resultado(EdicionDeFotoIaHelper::mostrar($contexto, ($assistant_message instanceof AiMessage) ? $assistant_message : null, $input));
+
+            case 'recortar_foto':
+                return self::resultado(EdicionDeFotoIaHelper::recortar($contexto, ($assistant_message instanceof AiMessage) ? $assistant_message : null, $input));
+
+            case 'poner_marca_de_agua':
+                return self::resultado(EdicionDeFotoIaHelper::poner_marca_de_agua($contexto, ($assistant_message instanceof AiMessage) ? $assistant_message : null, $input));
 
             case 'confirmar_carga_pendiente':
                 return self::resultado(ConfirmacionPorTextoIaHelper::confirmar($conversation, $assistant_message, EntradaDeCargaIa::valor($input, 'tarjeta_id')));

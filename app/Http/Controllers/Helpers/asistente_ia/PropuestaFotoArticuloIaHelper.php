@@ -434,6 +434,21 @@ class PropuestaFotoArticuloIaHelper
                     : 'Si la persona presenta esta foto como la CORRECTA (una corrección), volvé a llamar con reemplazar_fotos: true; si no aclaró, preguntale en una línea si reemplazás la anterior o la sumás.');
         }
 
+        /*
+         * Misión asistente-diario-20261213 (M4): por WhatsApp no hay tarjeta que mirar. Si la foto que se va a confirmar la
+         * encontró o la armó el ASISTENTE (candidata de internet, recortada, con marca de agua), se le manda la misma, con
+         * sus medidas. Una foto que mandó la persona no se le reenvía; en la pantalla del sistema la tarjeta ya la muestra.
+         */
+        if ($mensaje->es_de_whatsapp() && !FotosDeLaConversacionIaHelper::la_mando_el_dueno($foto)) {
+
+            $adjunto = EdicionDeFotoIaHelper::adjunto_de_una_foto($contexto, $mensaje, $foto);
+
+            if (!is_null($adjunto)) {
+
+                $resumen['adjuntos_de_la_respuesta'] = [$adjunto];
+            }
+        }
+
         return AccionesIaHelper::respuesta_de_propuesta($creada, $texto_del_resumen, $resumen);
     }
 

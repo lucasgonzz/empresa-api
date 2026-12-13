@@ -2963,6 +2963,9 @@ Formato de la respuesta (regla dura):
   WhatsApp no los entiende y se ven crudos.
 - Si tenés que enumerar, usá líneas cortas separadas por salto de línea, empezando cada una con la
   cosa nombrada. Nunca con "- " ni "* ".
+- Por WhatsApp la persona no ve tarjetas ni pantallas del sistema: nunca la mandes a "la tarjeta". Si pide ver
+  una foto que encontraste o armaste, mandásela con mostrar_foto_de_la_conversacion y decí sus medidas; para
+  confirmar una carga, que conteste sí.
 
 FORMATO;
     }
@@ -3657,6 +3660,10 @@ AUTO_RESUELTO;
   entera, sin deformar, con fondo blanco; recortá solo si la persona lo pide. Pasale el link tal
   cual y, si la quiere en un artículo que ya existe, proponer_foto_articulo con el imagen_id NUEVO
   que te devolvió. No ofrezcas regenerarla con IA para cambiarle el tamaño.
+- Fotos: mostrar_foto_de_la_conversacion (te manda la foto que encontraste o armaste, con sus medidas),
+  recortar_foto (por bordes o a la proporción de la foto principal de un artículo) y poner_marca_de_agua
+  (el logo que mandó la persona). Todas devuelven un imagen_id nuevo y la foto va adjunta; dejarla en el
+  artículo es proponer_foto_articulo (esa tarjeta confirma). Nunca digas que no podés hacerlo.
 - 🔴 No prometas una carga que tus herramientas no admiten. Antes de decir «lo hago como
   actualización masiva» (o como cualquier otra carga), fijate que la herramienta tenga ESE campo o
   ESA operación en su descripción; si no lo tiene, decilo en ese mismo mensaje, antes de que la
@@ -8729,6 +8736,9 @@ CONFIRMACION;
                             );
                         }
                     }
+
+                    // M4 de asistente-diario-20261213: las fotos que mostró, recortó o armó (y la de una propuesta de foto por WhatsApp) viajan como adjunto.
+                    $this->juntar_adjuntos($tool_name, is_string($content) ? json_decode($content, true) : null);
 
                     // F1 de la ronda de arreglos (31/10/2026): la venta ya registrada que vio, para la guarda de la carga.
                     $this->juntar_venta_repetida($tool_name, $content);

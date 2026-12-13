@@ -289,7 +289,7 @@ class FotoAMedidaIaHelper
      * @param  mixed  $imagen_id
      * @return AiMessageImagen|null
      */
-    protected static function foto(ContextoDeCargaIa $contexto, $imagen_id)
+    public static function foto(ContextoDeCargaIa $contexto, $imagen_id)
     {
         if (!($contexto->conversation instanceof AiConversation)) {
 
@@ -337,7 +337,7 @@ class FotoAMedidaIaHelper
      * @param  \Intervention\Image\Image  $imagen
      * @return AiMessageImagen|null
      */
-    protected static function guardar_en_la_conversacion($mensaje, $owner_id, $imagen)
+    public static function guardar_en_la_conversacion($mensaje, $owner_id, $imagen)
     {
         if (!($mensaje instanceof AiMessage) || is_null($mensaje->id)) {
 
@@ -397,7 +397,7 @@ class FotoAMedidaIaHelper
      * @param  int  $alto
      * @return array
      */
-    protected static function guardar_link(ContextoDeCargaIa $contexto, $mensaje, $imagen, $formato, $ancho, $alto)
+    public static function guardar_link(ContextoDeCargaIa $contexto, $mensaje, $imagen, $formato, $ancho, $alto)
     {
         if (!Schema::hasTable('ai_archivos')) {
 
