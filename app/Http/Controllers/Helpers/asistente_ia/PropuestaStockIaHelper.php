@@ -2292,8 +2292,11 @@ class PropuestaStockIaHelper
             }
         }
 
-        // (c) UNO y seguro.
-        if (count($quedan) !== 1 || !BusquedaPorPalabrasIaHelper::es_seguro((string) $quedan[0]->name, $texto)) {
+        // (c) UNO, seguro y SIN medidas de más: el que queda tiene que pasar todos los filtros (ronda 2, revisión 1: con la oferta descartada
+        // quedaba sólo el «14X2 1/2» y se tomaba sin preguntar).
+        if (count($quedan) !== 1
+            || !BusquedaPorPalabrasIaHelper::es_seguro((string) $quedan[0]->name, $texto)
+            || count(BusquedaPorPalabrasIaHelper::numeros_de_mas((string) $quedan[0]->name, $texto))) {
 
             return null;
         }
