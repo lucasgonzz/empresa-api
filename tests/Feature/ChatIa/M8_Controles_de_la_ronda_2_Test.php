@@ -466,4 +466,64 @@ class M8_Controles_de_la_ronda_2_Test extends TestCase
         $this->assertSame((int) $nueva->id, (int) AiMessageAction::findOrFail($t['tarjeta_id'])->datos['imagen_id']);
         $this->assertNotSame((int) $r['imagen_id'], (int) $nueva->id);
     }
+
+    /**
+     * Revisión 2: recortar NO consume la original. Después del recorte se puede volver a ella por su imagen_id.
+     *
+     * @test
+     */
+    public function despues_de_recortar_la_original_sigue_disponible_por_su_imagen_id()
+    {
+        $barril = $this->articulo('zz-m8 BARRIL 4');
+
+        list($conversation, $asistente_1) = $this->conversacion(AiMessage::CANAL_WHATSAPP, 'listo');
+        $original = $this->foto_en($this->mensaje($conversation, 'user', 'listo', 'Recortala'), 300, 400, '#0000cc');
+
+        $this->herramienta($conversation, $asistente_1, 'recortar_foto', ['arriba' => 20]);
+
+        $this->mensaje($conversation, 'user', 'listo', 'No, poné la original');
+        $asistente_2 = $this->mensaje($conversation, 'assistant', 'pendiente');
+
+        $t = $this->herramienta($conversation, $asistente_2, 'proponer_foto_articulo', ['articulo_id' => $barril->id, 'imagen_id' => $original->id]);
+
+        $this->assertTrue(!empty($t['ok']), json_encode($t, JSON_UNESCAPED_UNICODE));
+        $this->assertSame((int) $original->id, (int) AiMessageAction::findOrFail($t['tarjeta_id'])->datos['imagen_id']);
+        $this->assertNull($original->fresh()->gestionada_at, 'La original no queda marcada como usada.');
+    }
+
+    /**
+     * Revisión 2: una tarjeta de foto pendiente con la foto del dueño se puede confirmar aunque después se la haya recortado.
+     *
+     * @test
+     */
+    public function la_tarjeta_pendiente_con_la_original_se_confirma_despues_de_recortarla()
+    {
+        User::where('id', $this->comercio->id)->update(['agente_confianza' => 'cauteloso']);
+        $this->comercio = User::find($this->comercio->id);
+
+        $barril = $this->articulo('zz-m8 BARRIL 5');
+
+        list($conversation, $asistente_1) = $this->conversacion(AiMessage::CANAL_WHATSAPP, 'pendiente');
+        $original = $this->foto_en($this->mensaje($conversation, 'user', 'listo', 'Ponésela al barril'), 300, 400, '#0000cc');
+
+        $tarjeta = $this->herramienta($conversation, $asistente_1, 'proponer_foto_articulo', ['articulo_id' => $barril->id, 'imagen_id' => $original->id]);
+        $this->assertTrue(!empty($tarjeta['ok']), json_encode($tarjeta, JSON_UNESCAPED_UNICODE));
+        $this->assertSame('propuesta', AiMessageAction::findOrFail($tarjeta['tarjeta_id'])->estado);
+
+        $recorte = $this->herramienta($conversation, $asistente_1, 'recortar_foto', ['imagen_id' => $original->id, 'arriba' => 20]);
+        $this->assertTrue(!empty($recorte['ok']), json_encode($recorte, JSON_UNESCAPED_UNICODE));
+
+        // La tarjeta se confirma cuando el mensaje que la armó ya está listo.
+        $asistente_1->contenido = 'Te dejé la tarjeta para confirmar.';
+        $asistente_1->estado = 'listo';
+        $asistente_1->save();
+
+        $this->actingAs($this->comercio);
+
+        $resultado = \App\Http\Controllers\Helpers\asistente_ia\EjecutorAccionesIaHelper::confirmar($conversation, (int) $tarjeta['tarjeta_id'], $this->comercio, function () {
+            return 1;
+        });
+
+        $this->assertSame(200, $resultado['status'], json_encode($resultado, JSON_UNESCAPED_UNICODE));
+    }
 }
