@@ -18,6 +18,7 @@ use App\Http\Controllers\Helpers\asistente_ia\AvisosDeTurnosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\BloquesIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ColumnasDeLaAppIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\BusquedaPorCodigoDeBarrasIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\CargaSinPropuestaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ConfianzaDelAgenteIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ConfirmacionDeterministaIaHelper;
@@ -380,7 +381,7 @@ class AsistenteIaService
      *   - 'tarea_que_ofrece' (misión asistente-diario-20261211, L5): el turno de una tarea programada termina con «¿Querés que lo consulte
      *     ahora?»: nadie va a contestar, hay que hacerlo. Reintento con la nota «nadie va a contestar»; si insiste, sale sin esa última oración.
      */
-    const GUARDAS_DE_VERACIDAD = ['carga_sin_propuesta', 'soporte', 'anotacion', 'promesa', VentaConDatosInventadosIaHelper::GUARDA, 'solo_anotacion', OnboardingCierreFalsoIaHelper::GUARDA, FotoPrometidaIaHelper::GUARDA, \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::GUARDA_FALLA_INVENTADA, \App\Http\Controllers\Helpers\asistente_ia\TareaProgramadaEnLaCharlaIaHelper::GUARDA_TAREA_QUE_OFRECE];
+    const GUARDAS_DE_VERACIDAD = ['carga_sin_propuesta', 'soporte', 'anotacion', 'promesa', VentaConDatosInventadosIaHelper::GUARDA, 'solo_anotacion', OnboardingCierreFalsoIaHelper::GUARDA, FotoPrometidaIaHelper::GUARDA, \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::GUARDA_FALLA_INVENTADA, \App\Http\Controllers\Helpers\asistente_ia\TareaProgramadaEnLaCharlaIaHelper::GUARDA_TAREA_QUE_OFRECE, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_COMBO, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_TARJETA, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_FOTO];
 
     /**
      * Los pares (tipo, id, texto) que dejaron las tools de la respuesta que se está generando, sin
@@ -3858,13 +3859,11 @@ VARIAS;
             if (! PermisosIaHelper::tiene_extencion($owner, $slug)) {
 
                 /*
-                 * Misión asistente-truvari-pedidos-fallidos (13/11/2026, F6): en una vinoteca el dueño
-                 * llama «combos» o «promos» a las promociones de vinoteca (botón Promos del Listado),
-                 * que no son el módulo Combos. Sin esta aclaración el modelo contestó «no veo los
-                 * combos» sin buscarlas.
+                 * Misión asistente-diario-20261213 (M3): en una vinoteca «combo» NO es un módulo apagado: es una promo de vinoteca.
+                 * Listarlo como apagado hizo que el modelo contestara «no tengo el módulo de Combos» sin buscar (Truvari, conv 1201).
                  */
                 if ($slug === PermisosIaHelper::EXTENCION_COMBOS && PermisosIaHelper::tiene_extencion($owner, 'vinoteca')) {
-                    $texto .= '; las promos de vinoteca, que el dueño puede llamar combos o promos, sí se consultan con consultar_datos, entidad promocion_vinoteca y sí se arman (ver la línea de promos de vinoteca)';
+                    continue;
                 }
 
                 $apagados[] = $texto;
@@ -3893,6 +3892,12 @@ VARIAS;
         if (PermisosIaHelper::tiene_extencion($owner, 'vinoteca')) {
 
             $linea_de_promos = "- 🔴 Promos de vinoteca (el dueño las llama promo, mix o combo): se CONSULTAN con consultar_datos (entidad promocion_vinoteca) y se CREAN o se EDITAN con proponer_accion_de_pantalla (POST api/promocion-vinoteca / PUT api/promocion-vinoteca/{promocion_vinoteca}; mirá las indicaciones de la ruta con que_acciones_de_pantalla_hay). Un pedido de «armá una promo / un mix / un combo» en una vinoteca es CREAR una promo de vinoteca: pedí lo que falte (nombre, precio, artículos con su cantidad por promo y cuántas promos armar) y proponela; al confirmar descuenta del stock las botellas que trae. Nunca contestes «no lo puedo armar».\n";
+
+            // M3 de asistente-diario-20261213: sin el módulo Combos, «combo» es esta promo; no se contesta que falta el módulo.
+            if (! PermisosIaHelper::tiene_extencion($owner, PermisosIaHelper::EXTENCION_COMBOS)) {
+
+                $linea_de_promos .= "- Este negocio no usa el módulo Combos y no le hace falta: lo que el dueño llama combo, mix o promo es una promo de vinoteca. Nunca contestes que no tenés el módulo de Combos: buscala por su nombre con consultar_datos (entidad promocion_vinoteca); para habilitarla o deshabilitarla, proponer_accion_de_pantalla (PUT api/promocion-vinoteca/{id}).\n";
+            }
         }
 
         if (! count($apagados)) {
@@ -5236,6 +5241,29 @@ CONFIRMACION;
                 && \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::afirma_una_falla_tecnica($saneado);
         }
 
+        /*
+         * Misión asistente-diario-20261213 (M3, M4, M6): «no tengo el módulo de Combos» en una vinoteca sin haber buscado la promo,
+         * «la podés ver en la tarjeta del sistema» por WhatsApp y «no puedo recortar / poner el logo / adjuntar la foto» sin haberlo probado.
+         */
+        if ($guarda === CapacidadNegadaIaHelper::GUARDA_COMBO) {
+            $dueno_de_la_charla = User::find($conversation->user_id);
+
+            return ! in_array('consultar_datos', $herramientas_pedidas, true)
+                && ! is_null($dueno_de_la_charla)
+                && PermisosIaHelper::tiene_extencion($dueno_de_la_charla, 'vinoteca')
+                && ! PermisosIaHelper::tiene_extencion($dueno_de_la_charla, PermisosIaHelper::EXTENCION_COMBOS)
+                && CapacidadNegadaIaHelper::niega_el_modulo_de_combos($saneado);
+        }
+
+        if ($guarda === CapacidadNegadaIaHelper::GUARDA_TARJETA) {
+            return $assistant_message->es_de_whatsapp() && CapacidadNegadaIaHelper::manda_a_la_tarjeta($saneado);
+        }
+
+        if ($guarda === CapacidadNegadaIaHelper::GUARDA_FOTO) {
+            return count(array_intersect(CapacidadNegadaIaHelper::HERRAMIENTAS_DE_FOTO, $herramientas_pedidas)) === 0
+                && CapacidadNegadaIaHelper::niega_editar_o_mostrar_fotos($saneado, $assistant_message->es_de_whatsapp());
+        }
+
         return false;
     }
 
@@ -5285,6 +5313,18 @@ CONFIRMACION;
             return \App\Http\Controllers\Helpers\asistente_ia\TareaProgramadaEnLaCharlaIaHelper::nota_para_reintentar();
         }
 
+        if ($guarda === CapacidadNegadaIaHelper::GUARDA_COMBO) {
+            return CapacidadNegadaIaHelper::nota_combo();
+        }
+
+        if ($guarda === CapacidadNegadaIaHelper::GUARDA_TARJETA) {
+            return CapacidadNegadaIaHelper::nota_tarjeta();
+        }
+
+        if ($guarda === CapacidadNegadaIaHelper::GUARDA_FOTO) {
+            return CapacidadNegadaIaHelper::nota_foto();
+        }
+
         return CargaSinPropuestaIaHelper::nota_para_reintentar();
     }
 
@@ -5321,6 +5361,18 @@ CONFIRMACION;
 
         if ($guarda === FotoPrometidaIaHelper::GUARDA) {
             return FotoPrometidaIaHelper::sin_la_foto_prometida($texto);
+        }
+
+        if ($guarda === CapacidadNegadaIaHelper::GUARDA_COMBO) {
+            return CapacidadNegadaIaHelper::sin_la_negacion_de_combos($texto);
+        }
+
+        if ($guarda === CapacidadNegadaIaHelper::GUARDA_TARJETA) {
+            return CapacidadNegadaIaHelper::sin_la_tarjeta_del_sistema($texto);
+        }
+
+        if ($guarda === CapacidadNegadaIaHelper::GUARDA_FOTO) {
+            return CapacidadNegadaIaHelper::sin_la_negacion_de_fotos($texto, $assistant_message instanceof AiMessage && $assistant_message->es_de_whatsapp());
         }
 
         /* Sin aviso que reemplace: si el reintento tampoco contestó, el texto queda como está. */
