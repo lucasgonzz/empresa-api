@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Helpers\asistente_ia;
 use App\Http\Controllers\Helpers\ArticleHelper;
 use App\Http\Controllers\Helpers\ConsultasSistemaIaHelper;
 use App\Http\Controllers\Helpers\MasiveUpdateHelper;
+use App\Http\Controllers\Helpers\PriceTypeHelper;
 use App\Http\Controllers\Helpers\article\CodigoDeProveedorEnMasivaHelper;
 use App\Http\Controllers\Helpers\article\PermisoStockPorSucursalHelper;
 use App\Http\Controllers\Helpers\article\StockMinimoMaximoEnMasivaHelper;
@@ -88,6 +89,22 @@ class PropuestaActualizacionMasivaIaHelper
 
     /** El campo de la IA para el precio cargado a mano (CAMPOS_NUMERICOS). */
     const CAMPO_PRECIO_MANUAL = 'precio_manual';
+
+    /**
+     * El margen de UNA lista de precio (misión asistente-diario-20261213-b, N1). No es una columna de `articles`: vive en el
+     * pivote `article_price_type` y el motor de la masiva ya lo sabe cambiar con las claves
+     * `{set|increment|decrement}_percentage_gain_lista_{id}` (PrecioPorListaEnMasivaHelper).
+     */
+    const CAMPO_MARGEN_EN_LISTA = 'margen_en_lista';
+
+    /**
+     * Los cambios que sí admite una tarjeta con un filtro por margen o precio fijo de lista: ninguno hace un análisis previo con
+     * FiltroDeArticulosIaHelper::query() SIN el filtro por lista (contarían el catálogo entero). Son el margen de la lista y los
+     * sí/no que no están en CAMBIOS_QUE_SE_PUEDEN_ESTIMAR.
+     */
+    const CAMBIOS_CON_FILTRO_POR_LISTA = [
+        'margen_en_lista', 'en_tienda', 'destacado', 'en_oferta', 'precio_pausado', 'es_insumo', 'disponible_tienda_nube',
+    ];
 
     /**
      * Los campos numéricos que la IA puede cambiar → propiedad del artículo (la `key` del
@@ -243,12 +260,16 @@ class PropuestaActualizacionMasivaIaHelper
             return RespuestaDeCargaIa::faltan(['qué cambio hay que aplicarles a esos artículos']);
         }
 
-        $traducido = FiltroDeArticulosIaHelper::traducir($filtros, $contexto->owner_id);
+        // Misión asistente-diario-20261213-b (N1): el margen y el precio fijo de una lista también valen para la masiva.
+        $traducido = FiltroDeArticulosIaHelper::traducir($filtros, $contexto->owner_id, true);
 
         if (RespuestaDeCargaIa::es_negativa($traducido)) {
 
             return $traducido;
         }
+
+        // Las condiciones por lista (vacías si el filtro no usa ninguna).
+        $por_lista = isset($traducido['por_lista']) && is_array($traducido['por_lista']) ? $traducido['por_lista'] : [];
 
         $cambios_traducidos = self::traducir_cambios($cambios, $contexto->owner_id, $contexto);
 
@@ -284,7 +305,28 @@ class PropuestaActualizacionMasivaIaHelper
             return RespuestaDeCargaIa::error('El stock mínimo o máximo va en una tarjeta aparte de un cambio de precio: primero uno y después el otro.');
         }
 
-        $total = FiltroDeArticulosIaHelper::contar($contexto->owner_id, $traducido['filter_form'], $traducido['imagen']);
+        /*
+         * Con un filtro por lista, la tarjeta admite sólo cambios que no hacen un análisis previo con query() sin ese filtro
+         * (ver CAMBIOS_CON_FILTRO_POR_LISTA): así ningún análisis cuenta el catálogo entero.
+         */
+        if (count($por_lista)) {
+
+            foreach ($cambios as $cambio) {
+
+                $campo_del_cambio = mb_strtolower(EntradaDeCargaIa::texto($cambio, 'campo'));
+
+                if (!in_array($campo_del_cambio, self::CAMBIOS_CON_FILTRO_POR_LISTA, true)) {
+
+                    return RespuestaDeCargaIa::error(
+                        'Con un filtro por el margen o el precio fijo de una lista la masiva sólo cambia el margen de una lista o activa/desactiva '
+                        . 'en tienda, destacado, en oferta, precio pausado, es insumo y disponible en Tienda Nube; para ' . $campo_del_cambio
+                        . ' usá otro filtro (por ejemplo por categoría, proveedor o marca).'
+                    );
+                }
+            }
+        }
+
+        $total = FiltroDeArticulosIaHelper::contar($contexto->owner_id, $traducido['filter_form'], $traducido['imagen'], $por_lista);
 
         if ($total === 0) {
 
@@ -425,6 +467,17 @@ class PropuestaActualizacionMasivaIaHelper
             'cambios_legibles' => $cambios_traducidos['legibles'],
             'total_estimado'   => $total,
         ];
+
+        /*
+         * Misión asistente-diario-20261213-b (N1): con un filtro por lista la tarjeta lleva las condiciones y los ids de los
+         * alcanzados (el filtro por lista no viaja por ColumnFiltersHelper: al confirmar se encola por ids). Sin filtro por lista
+         * estas dos claves no existen y el camino es el de siempre.
+         */
+        if (count($por_lista)) {
+
+            $datos['por_lista'] = $por_lista;
+            $datos['articulo_ids'] = FiltroDeArticulosIaHelper::ids($contexto->owner_id, $traducido['filter_form'], $traducido['imagen'], null, 0, $por_lista);
+        }
 
         /*
          * Misión asistente-altas-y-conversacion (16/10/2026, D3, demo3 S07/S08): "subile el costo 8 %
@@ -1099,7 +1152,32 @@ class PropuestaActualizacionMasivaIaHelper
          * de nuevo: es un conteo, no una masiva, y evita el "confirmé 214 y tocó 400".
          */
         $estimado = isset($datos['total_estimado']) ? (int) $datos['total_estimado'] : 0;
-        $fresco   = FiltroDeArticulosIaHelper::contar($contexto->owner_id, $filter_form, $imagen);
+
+        // N1 (asistente-diario-20261213-b): las condiciones por lista de la tarjeta (una tarjeta vieja no las trae).
+        $por_lista = isset($datos['por_lista']) && is_array($datos['por_lista']) ? $datos['por_lista'] : [];
+
+        /*
+         * Con filtro por lista, los alcanzados son los de la tarjeta QUE SIGUEN cumpliendo el filtro: los que entraron después no
+         * estaban en lo que vio la persona, y los que dejaron de cumplir ya no corresponden.
+         */
+        $ids_de_la_tarjeta = [];
+
+        if (count($por_lista)) {
+
+            $ids_de_la_tarjeta = FiltroDeArticulosIaHelper::query($contexto->owner_id, $filter_form, $imagen, $por_lista)
+                ->whereIn('articles.id', isset($datos['articulo_ids']) && is_array($datos['articulo_ids']) ? array_map('intval', $datos['articulo_ids']) : [])
+                ->pluck('articles.id')
+                ->map(function ($id) {
+                    return (int) $id;
+                })
+                ->all();
+
+            $fresco = count($ids_de_la_tarjeta);
+
+        } else {
+
+            $fresco = FiltroDeArticulosIaHelper::contar($contexto->owner_id, $filter_form, $imagen);
+        }
 
         if ($estimado > 0 && abs($fresco - $estimado) > max(3, (int) ceil($estimado * 0.10))) {
 
@@ -1115,7 +1193,22 @@ class PropuestaActualizacionMasivaIaHelper
          * ids se resuelven en SQL (whereDoesntHave/whereHas) y se encolan como selección, con el
          * criterio legible en el historial.
          */
-        if (!count($filter_form) && !is_null($imagen)) {
+        if (count($por_lista)) {
+
+            // N1: por ids (los de la tarjeta que siguen cumpliendo), con el criterio legible en el historial.
+            $resultado = MasiveUpdateHelper::encolar_actualizacion(
+                'article',
+                false,
+                [],
+                $update_form,
+                $ids_de_la_tarjeta,
+                $contexto->owner_id,
+                $auth_user_id,
+                null,
+                self::criterio_de_filtro_por_lista($filter_form, $imagen, $por_lista)
+            );
+
+        } elseif (!count($filter_form) && !is_null($imagen)) {
 
             $ids = FiltroDeArticulosIaHelper::ids($contexto->owner_id, [], $imagen);
 
@@ -1179,6 +1272,54 @@ class PropuestaActualizacionMasivaIaHelper
         }
 
         return $resultado_de_la_tarjeta;
+    }
+
+    /**
+     * El criterio legible que queda en el historial de la masiva cuando se encola por ids con un filtro por lista (N1,
+     * asistente-diario-20261213-b): las condiciones por lista con su nombre (`margen_en_lista` / `precio_fijo_en_lista`), más los
+     * filtros de columna y de imagen de la tarjeta.
+     *
+     * @param  array  $filter_form  Filtros de columna de la tarjeta.
+     * @param  string|null  $imagen
+     * @param  array  $por_lista  Las condiciones de FiltroDeArticulosIaHelper::traducir().
+     * @return array  Lista de criterios {key, operator, value, type, ...}.
+     */
+    protected static function criterio_de_filtro_por_lista(array $filter_form, $imagen, array $por_lista)
+    {
+        $criterio = [];
+
+        foreach ($por_lista as $condicion) {
+
+            $nombres = [];
+
+            foreach ($condicion['listas'] as $lista) {
+
+                $nombres[] = $lista['nombre'];
+            }
+
+            $criterio[] = [
+                'key'      => $condicion['tipo'] === 'precio_fijo' ? 'precio_fijo_en_lista' : 'margen_en_lista',
+                'operator' => $condicion['operador'],
+                'value'    => $condicion['valor'],
+                'type'     => 'por_lista',
+                'lista'    => implode(', ', $nombres),
+            ];
+        }
+
+        foreach ($filter_form as $filtro_de_columna) {
+
+            if (is_array($filtro_de_columna)) {
+
+                $criterio[] = $filtro_de_columna;
+            }
+        }
+
+        if (!is_null($imagen)) {
+
+            $criterio[] = ['key' => 'imagen', 'operator' => $imagen, 'value' => true, 'type' => 'imagen'];
+        }
+
+        return $criterio;
     }
 
     // -------------------------------------------------------------------------------------------
@@ -1553,7 +1694,11 @@ class PropuestaActualizacionMasivaIaHelper
                 continue;
             }
 
-            if ($campo === self::CAMPO_PRECIO_FINAL) {
+            if ($campo === self::CAMPO_MARGEN_EN_LISTA) {
+
+                $traducido = self::cambio_de_margen_en_lista($operacion, $valor, EntradaDeCargaIa::texto($cambio, 'lista'), $owner_id, !empty($cambio['redondear']));
+
+            } elseif ($campo === self::CAMPO_PRECIO_FINAL) {
 
                 $traducido = self::cambio_precio_final($operacion, $valor, !empty($cambio['redondear']));
 
@@ -2117,6 +2262,90 @@ class PropuestaActualizacionMasivaIaHelper
         return [
             'form'  => $form,
             'texto' => $etiqueta . ($operacion === 'subir_porcentaje' ? ' sube ' : ' baja ') . self::valor_legible($numero, 'porcentaje') . ($redondear ? ' (redondeado)' : ''),
+        ];
+    }
+
+    /**
+     * El margen de UNA lista de precio (misión asistente-diario-20261213-b, N1): «ponele 50 % de margen en la lista general».
+     *
+     * Escribe el pivote de esa lista con las claves por lista que ya conoce el motor de la masiva
+     * (`{set|increment|decrement}_percentage_gain_lista_{id}`, PrecioPorListaEnMasivaHelper): el margen del artículo
+     * (`margen_de_ganancia`) no mueve las listas. Sólo en un negocio donde el margen se carga por lista
+     * (MargenesPorListaIaHelper::aplica()) y nunca en la lista «Precio final», cuyo margen es el del artículo.
+     *
+     * @param  string  $operacion  setear | subir_porcentaje | bajar_porcentaje
+     * @param  mixed  $valor  El porcentaje (setear admite 0; subir/bajar, mayor a 0).
+     * @param  string  $lista  El nombre de la lista tal como lo dijo la persona.
+     * @param  int  $owner_id
+     * @param  bool  $redondear
+     * @return array  ['form', 'texto'] o la respuesta negativa.
+     */
+    protected static function cambio_de_margen_en_lista($operacion, $valor, $lista, $owner_id, $redondear)
+    {
+        $owner = \App\Models\User::find((int) $owner_id);
+
+        $motivo = MargenesPorListaIaHelper::motivo_si_no_aplica($owner);
+
+        if (!is_null($motivo)) {
+
+            return RespuestaDeCargaIa::error('El margen por lista no se puede cambiar acá: ' . $motivo);
+        }
+
+        if (!in_array($operacion, ['setear', 'subir_porcentaje', 'bajar_porcentaje'], true)) {
+
+            return RespuestaDeCargaIa::error('Para el margen de una lista la operación tiene que ser setear, subir_porcentaje o bajar_porcentaje.');
+        }
+
+        if (!is_numeric($valor)) {
+
+            return RespuestaDeCargaIa::error('El valor del margen de la lista tiene que ser un número (el porcentaje: 50 es 50 %).');
+        }
+
+        $encontrada = MargenesPorListaIaHelper::lista_por_nombre($owner_id, $lista);
+
+        if (RespuestaDeCargaIa::es_negativa($encontrada)) {
+
+            return $encontrada;
+        }
+
+        if (PriceTypeHelper::es_lista_precio_final($encontrada)) {
+
+            return RespuestaDeCargaIa::error('La lista «' . $encontrada->name . '» es la de «Precio final»: su margen es el del artículo, usá margen_de_ganancia.');
+        }
+
+        $numero = $valor + 0;
+        $nombre = (string) $encontrada->name;
+
+        if ($operacion === 'setear') {
+
+            if ($numero < 0) {
+
+                return RespuestaDeCargaIa::error('El margen de la lista no puede quedar en un número negativo.');
+            }
+
+            return [
+                'form'  => ['type' => 'number', 'key' => 'set_percentage_gain_lista_' . (int) $encontrada->id, 'value' => $numero],
+                'texto' => 'Margen en la lista ' . $nombre . ' → ' . self::valor_legible($numero, 'porcentaje'),
+            ];
+        }
+
+        if ($numero <= 0) {
+
+            return RespuestaDeCargaIa::error('El porcentaje para subir o bajar el margen de la lista tiene que ser mayor a 0.');
+        }
+
+        $prefijo = $operacion === 'subir_porcentaje' ? 'increment_' : 'decrement_';
+
+        $form = ['type' => 'number', 'key' => $prefijo . 'percentage_gain_lista_' . (int) $encontrada->id, 'value' => $numero];
+
+        if ($redondear) {
+
+            $form['round'] = true;
+        }
+
+        return [
+            'form'  => $form,
+            'texto' => 'Margen en la lista ' . $nombre . ($operacion === 'subir_porcentaje' ? ' sube ' : ' baja ') . self::valor_legible($numero, 'porcentaje') . ($redondear ? ' (redondeado)' : ''),
         ];
     }
 
@@ -2792,7 +3021,9 @@ class PropuestaActualizacionMasivaIaHelper
             // Al final: misión agente-mejoras-uso-real (E2).
             [self::CAMPO_STOCK_MINIMO, self::CAMPO_STOCK_MAXIMO],
             // Al final: misión asistente-diario-20261202 (P2).
-            [self::CAMPO_CODIGO_DE_PROVEEDOR]
+            [self::CAMPO_CODIGO_DE_PROVEEDOR],
+            // Al final: misión asistente-diario-20261213-b (N1).
+            [self::CAMPO_MARGEN_EN_LISTA]
         );
     }
 

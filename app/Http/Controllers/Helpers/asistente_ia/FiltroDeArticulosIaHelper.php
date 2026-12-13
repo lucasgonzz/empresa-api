@@ -268,7 +268,7 @@ class FiltroDeArticulosIaHelper
                 if (!$permitir_por_lista) {
 
                     return RespuestaDeCargaIa::error(
-                        'El filtro ' . $campo . ' sirve solo para contar artículos (contar_articulos_por_filtro): una actualización masiva o una búsqueda de imágenes no se puede filtrar por el margen o el precio fijo de una lista.'
+                        'El filtro ' . $campo . ' sirve para contar, para el Excel y para una actualización masiva; la búsqueda de imágenes no se puede filtrar por el margen o el precio fijo de una lista.'
                     );
                 }
 
@@ -1038,11 +1038,12 @@ class FiltroDeArticulosIaHelper
      * @param  string|null  $imagen
      * @param  string|null  $orden  primeros_creados (default) | ultimos_creados
      * @param  int  $limite  0 = sin límite.
+     * @param  array  $por_lista  Las condiciones por lista de traducir() (N1, asistente-diario-20261213-b). Opcional.
      * @return array<int, int>
      */
-    public static function ids($owner_id, array $filter_form, $imagen = null, $orden = null, $limite = 0)
+    public static function ids($owner_id, array $filter_form, $imagen = null, $orden = null, $limite = 0, array $por_lista = [])
     {
-        $query = self::ordenar(self::query($owner_id, $filter_form, $imagen), $orden);
+        $query = self::ordenar(self::query($owner_id, $filter_form, $imagen, $por_lista), $orden);
 
         $limite = (int) $limite;
 
