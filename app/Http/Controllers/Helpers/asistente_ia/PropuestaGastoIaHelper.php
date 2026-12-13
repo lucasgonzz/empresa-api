@@ -815,14 +815,28 @@ class PropuestaGastoIaHelper {
             ? ExpenseConcept::where('user_id', $contexto->owner_id)->where('id', $subcategoria_id)->with('expense_category')->first()
             : null;
 
-        // Ronda 2: el id vale si el nombre de su subcategoría está CONTENIDO en lo anunciado («Impuestos · IMPUESTOS MUNICIPALES»,
-        // «Honorarios del contador»): una variante mínima no es un id equivocado.
-        if (!is_null($del_id) && self::contenido_en_lo_anunciado($del_id->name, $anunciada)) {
+        $existentes = self::subcategorias_que_se_llaman($contexto->owner_id, $anunciada);
 
+        /*
+         * Ronda 3 (revisión 2): primero lo EXACTO. Si alguna subcategoría se llama como lo anunciado (o «Categoría · Subcategoría») y el id es
+         * una de ellas, el id vale. Si el id es otra, manda la exacta (con aviso), y con dos o más se pregunta. Recién sin ninguna exacta
+         * vale el «contenido»: «IMPUESTOS» (id) está contenido en «IMPUESTOS MUNICIPALES», pero si ésa existe, es la que se nombró.
+         */
+        if (count($existentes)) {
+
+            foreach ($existentes as $exacta) {
+
+                if ((int) $exacta->id === $subcategoria_id) {
+
+                    return ['subcategoria_id' => $subcategoria_id, 'aviso' => null];
+                }
+            }
+
+        } elseif (!is_null($del_id) && self::contenido_en_lo_anunciado($del_id->name, $anunciada)) {
+
+            // Ronda 2: sin exacta, el id vale si el nombre de su subcategoría está CONTENIDO en lo anunciado («Honorarios del contador»).
             return ['subcategoria_id' => $subcategoria_id, 'aviso' => null];
         }
-
-        $existentes = self::subcategorias_que_se_llaman($contexto->owner_id, $anunciada);
 
         // Ronda 2: con DOS o más con ese nombre no se elige cualquiera: se pregunta cuál (con la categoría de cada una).
         if (count($existentes) > 1) {
