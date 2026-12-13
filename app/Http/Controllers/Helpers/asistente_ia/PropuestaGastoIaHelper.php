@@ -56,6 +56,29 @@ class PropuestaGastoIaHelper {
          */
         $subcategoria_nueva = $subcategoria_id > 0 ? '' : EntradaDeCargaIa::texto($input, 'subcategoria_nueva');
 
+        /*
+         * Misión asistente-diario-20261213-b (N3): el NOMBRE que el modelo le anuncia a la persona se contrasta con el id que mandó.
+         * Ferre Total: «ABL en IMPUESTOS MUNICIPALES» y la tarjeta salió en HONORARIOS CONTADOR (el id corrido por uno en la lista
+         * alfabética), y el modelo lo vio en el resumen pero no lo corrigió. Ahora manda el nombre; si no coincide con el id se usa
+         * la subcategoría que se llama así y se le avisa al modelo (`aviso_subcategoria`); si no existe ninguna, se pregunta y no
+         * se arma tarjeta. Sin `subcategoria` (ni con `subcategoria_nueva`, que gana) el comportamiento es el de siempre.
+         */
+        $aviso_subcategoria = null;
+        $anunciada = $subcategoria_nueva === '' ? EntradaDeCargaIa::texto($input, 'subcategoria') : '';
+
+        if ($anunciada !== '') {
+
+            $contrastada = self::contrastar_subcategoria_anunciada($contexto, $subcategoria_id, $anunciada);
+
+            if (RespuestaDeCargaIa::es_negativa($contrastada)) {
+
+                return $contrastada;
+            }
+
+            $subcategoria_id = $contrastada['subcategoria_id'];
+            $aviso_subcategoria = $contrastada['aviso'];
+        }
+
         $faltan = [];
 
         if ($subcategoria_id <= 0 && $subcategoria_nueva === '') {
@@ -152,7 +175,7 @@ class PropuestaGastoIaHelper {
                 );
             }
 
-            return PropuestaTareaIaHelper::proponer_desde_carga_futura($contexto, $mensaje, [
+            $tarea = PropuestaTareaIaHelper::proponer_desde_carga_futura($contexto, $mensaje, [
                 'detalle'            => $observaciones !== '' ? $observaciones : (string) $concepto->name,
                 'fecha'              => $fecha,
                 'expense_concept_id' => (int) $concepto->id,
@@ -162,6 +185,13 @@ class PropuestaGastoIaHelper {
                 'clave'              => 'tarea_nueva:gasto:'.$concepto->id,
                 'reemplaza_a'        => $reemplaza_a,
             ]);
+
+            if (!is_null($aviso_subcategoria) && is_array($tarea)) {
+
+                $tarea['aviso_subcategoria'] = $aviso_subcategoria;
+            }
+
+            return $tarea;
         }
 
         $importe_iva = 0;
@@ -275,6 +305,12 @@ class PropuestaGastoIaHelper {
          * sigue como siempre.
          */
         $extra = is_null($alta) ? [] : ['requiere_confirmacion' => true];
+
+        // N3: la subcategoría que se usó no es la del id que mandó el modelo: lo sabe y se lo cuenta a la persona.
+        if (!is_null($aviso_subcategoria)) {
+
+            $extra['aviso_subcategoria'] = $aviso_subcategoria;
+        }
 
         // Revisión 2: si reemplazó una tarjeta de otro monto en este turno, el modelo lo sabe y puede volver a proponerla como otro gasto.
         $aviso_de_reemplazo = self::aviso_de_reemplazo_de_otro_monto($creada, $mensaje, $monto, $moneda_id);
@@ -756,6 +792,57 @@ class PropuestaGastoIaHelper {
             'payload'   => PropuestaGenericaIaHelper::payload_de_alta($declaracion, $validado['payload']),
             'pedidos'   => $validado['pedidos'],
         ];
+    }
+
+    /**
+     * Contrasta el nombre de subcategoría que anunció el modelo con el id que mandó (misión asistente-diario-20261213-b, N3).
+     *
+     *  - Sin id: la subcategoría que se llama así; si no existe, `faltan` con la lista (acá no se crea nada: crear es subcategoria_nueva).
+     *  - Con id y un nombre que coincide con el de ese id (normalizado): se sigue con ese id, sin aviso.
+     *  - Con id y un nombre que no coincide: si hay UNA del dueño con ese nombre se usa ésa y se devuelve el aviso; si no hay ninguna,
+     *    `faltan` con la lista y sin tarjeta.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  int  $subcategoria_id  El id que mandó el modelo (0 si no mandó).
+     * @param  string  $anunciada  El nombre que le anuncia a la persona.
+     * @return array  ['subcategoria_id' => int, 'aviso' => string|null] o la respuesta negativa.
+     */
+    protected static function contrastar_subcategoria_anunciada(ContextoDeCargaIa $contexto, $subcategoria_id, $anunciada) {
+
+        $subcategoria_id = (int) $subcategoria_id;
+
+        $del_id = $subcategoria_id > 0
+            ? ExpenseConcept::where('user_id', $contexto->owner_id)->where('id', $subcategoria_id)->first()
+            : null;
+
+        if (!is_null($del_id) && self::normalizado($del_id->name) === self::normalizado($anunciada)) {
+
+            return ['subcategoria_id' => $subcategoria_id, 'aviso' => null];
+        }
+
+        $existente = self::subcategoria_existente($contexto->owner_id, $anunciada);
+
+        if (!is_null($existente)) {
+
+            $aviso = null;
+
+            if ($subcategoria_id > 0) {
+
+                $aviso = 'Usé ' . OpcionesDeCargaIaHelper::nombre_de_subcategoria($existente) . ', la que nombraste: el id ' . $subcategoria_id
+                    . (is_null($del_id) ? ' no es de ninguna subcategoría tuya' : ' era ' . OpcionesDeCargaIaHelper::nombre_de_subcategoria($del_id)) . '.';
+            }
+
+            return ['subcategoria_id' => (int) $existente->id, 'aviso' => $aviso];
+        }
+
+        $falta = $subcategoria_id > 0
+            ? 'qué subcategoría de gasto es: nombraste "' . $anunciada . '" y el id ' . $subcategoria_id . (is_null($del_id) ? ' no existe' : ' es "' . $del_id->name . '"')
+            : 'qué subcategoría de gasto es: no hay ninguna llamada "' . $anunciada . '"';
+
+        return RespuestaDeCargaIa::faltan(
+            [$falta],
+            ['subcategorias' => OpcionesDeCargaIaHelper::subcategorias_de_gasto($contexto->owner_id, ''), 'si_no_esta' => self::SI_NO_ESTA]
+        );
     }
 
     /**
