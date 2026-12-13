@@ -812,17 +812,41 @@ class PropuestaGastoIaHelper {
         $subcategoria_id = (int) $subcategoria_id;
 
         $del_id = $subcategoria_id > 0
-            ? ExpenseConcept::where('user_id', $contexto->owner_id)->where('id', $subcategoria_id)->first()
+            ? ExpenseConcept::where('user_id', $contexto->owner_id)->where('id', $subcategoria_id)->with('expense_category')->first()
             : null;
 
-        if (!is_null($del_id) && self::normalizado($del_id->name) === self::normalizado($anunciada)) {
+        // Ronda 2: el id vale si el nombre de su subcategoría está CONTENIDO en lo anunciado («Impuestos · IMPUESTOS MUNICIPALES»,
+        // «Honorarios del contador»): una variante mínima no es un id equivocado.
+        if (!is_null($del_id) && self::contenido_en_lo_anunciado($del_id->name, $anunciada)) {
 
             return ['subcategoria_id' => $subcategoria_id, 'aviso' => null];
         }
 
-        $existente = self::subcategoria_existente($contexto->owner_id, $anunciada);
+        $existentes = self::subcategorias_que_se_llaman($contexto->owner_id, $anunciada);
 
-        if (!is_null($existente)) {
+        // Ronda 2: con DOS o más con ese nombre no se elige cualquiera: se pregunta cuál (con la categoría de cada una).
+        if (count($existentes) > 1) {
+
+            $opciones = [];
+
+            foreach ($existentes as $concepto) {
+
+                $opciones[] = [
+                    'id'           => (int) $concepto->id,
+                    'subcategoria' => (string) $concepto->name,
+                    'categoria'    => is_null($concepto->expense_category) ? null : (string) $concepto->expense_category->name,
+                ];
+            }
+
+            return RespuestaDeCargaIa::faltan(
+                ['cuál de las subcategorías de gasto "' . $anunciada . '" (hay más de una con ese nombre)'],
+                ['subcategorias' => $opciones]
+            );
+        }
+
+        if (count($existentes) === 1) {
+
+            $existente = $existentes[0];
 
             $aviso = null;
 
@@ -843,6 +867,76 @@ class PropuestaGastoIaHelper {
             [$falta],
             ['subcategorias' => OpcionesDeCargaIaHelper::subcategorias_de_gasto($contexto->owner_id, ''), 'si_no_esta' => self::SI_NO_ESTA]
         );
+    }
+
+    /**
+     * Las palabras de un nombre para compararlo: normalizadas y sin los conectores («de», «del», «la»…).
+     *
+     * @param  string  $texto
+     * @return array<int, string>
+     */
+    protected static function palabras_para_comparar($texto) {
+
+        $palabras = [];
+
+        foreach (explode(' ', self::normalizado($texto)) as $palabra) {
+
+            if ($palabra !== '' && !in_array($palabra, ['de', 'del', 'la', 'las', 'el', 'los', 'y', 'e'], true)) {
+
+                $palabras[] = $palabra;
+            }
+        }
+
+        return $palabras;
+    }
+
+    /**
+     * ¿Todas las palabras del nombre de la subcategoría están en lo anunciado? Cubre «Categoría · Subcategoría» y «del/de la».
+     *
+     * @param  string  $nombre
+     * @param  string  $anunciada
+     * @return bool
+     */
+    protected static function contenido_en_lo_anunciado($nombre, $anunciada) {
+
+        $del_nombre = self::palabras_para_comparar($nombre);
+
+        return count($del_nombre) > 0 && count(array_diff($del_nombre, self::palabras_para_comparar($anunciada))) === 0;
+    }
+
+    /**
+     * TODAS las subcategorías del dueño que se llaman como lo anunciado: igual al nombre, o a «Categoría · Subcategoría» (sin conectores).
+     *
+     * @param  int  $owner_id
+     * @param  string  $anunciada
+     * @return array<int, \App\Models\ExpenseConcept>
+     */
+    protected static function subcategorias_que_se_llaman($owner_id, $anunciada) {
+
+        $buscado = self::palabras_para_comparar($anunciada);
+
+        if (!count($buscado)) {
+
+            return [];
+        }
+
+        $encontradas = [];
+
+        foreach (ExpenseConcept::where('user_id', (int) $owner_id)->with('expense_category')->get() as $concepto) {
+
+            $nombre = self::palabras_para_comparar($concepto->name);
+
+            $con_categoria = is_null($concepto->expense_category)
+                ? $nombre
+                : array_merge(self::palabras_para_comparar($concepto->expense_category->name), $nombre);
+
+            if ($nombre === $buscado || $con_categoria === $buscado) {
+
+                $encontradas[] = $concepto;
+            }
+        }
+
+        return $encontradas;
     }
 
     /**
