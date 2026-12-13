@@ -46,7 +46,7 @@ class P3_Link_del_recibo_de_pago_Test extends DescargaTestCase
     {
         parent::setUp();
 
-        config(['services.deepseek.api_key' => 'clave-deepseek-de-prueba-p3']);
+        config(['services.deepseek.api_key' => 'clave-deepseek-de-prueba-p3', 'app.VPS' => true]);
 
         $this->api_url_original = $this->dueno->api_url;
 
