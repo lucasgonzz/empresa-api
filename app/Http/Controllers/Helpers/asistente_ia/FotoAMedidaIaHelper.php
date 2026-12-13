@@ -86,6 +86,13 @@ class FotoAMedidaIaHelper
     const BYTES_POR_PIXEL = 5;
     const MARGEN_DE_MEMORIA = 1.5;
 
+    /**
+     * Sufijo del archivo de una foto que ARMÓ el asistente (ajustada, recortada, con marca de agua). Es lo que distingue, sin
+     * columna nueva, una foto editada de una candidata de internet colgada también del asistente (ronda 2 de
+     * asistente-diario-20261213): EdicionDeFotoIaHelper::ultima_foto_editada() y la marca del historial la buscan por acá.
+     */
+    const SUFIJO_DE_FOTO_EDITADA = '-editada';
+
     /** El color del relleno al encuadrar. */
     const FONDO = '#ffffff';
 
@@ -289,7 +296,7 @@ class FotoAMedidaIaHelper
      * @param  mixed  $imagen_id
      * @return AiMessageImagen|null
      */
-    protected static function foto(ContextoDeCargaIa $contexto, $imagen_id)
+    public static function foto(ContextoDeCargaIa $contexto, $imagen_id)
     {
         if (!($contexto->conversation instanceof AiConversation)) {
 
@@ -337,7 +344,7 @@ class FotoAMedidaIaHelper
      * @param  \Intervention\Image\Image  $imagen
      * @return AiMessageImagen|null
      */
-    protected static function guardar_en_la_conversacion($mensaje, $owner_id, $imagen)
+    public static function guardar_en_la_conversacion($mensaje, $owner_id, $imagen)
     {
         if (!($mensaje instanceof AiMessage) || is_null($mensaje->id)) {
 
@@ -352,7 +359,7 @@ class FotoAMedidaIaHelper
             $webp = (string) $imagen->encode('webp', self::CALIDAD);
 
             $orden = (int) AiMessageImagen::where('ai_message_id', $mensaje->id)->max('orden') + 1;
-            $path = 'asistente_imagenes/' . (int) $owner_id . '/' . (int) $mensaje->id . '/' . $orden . '.webp';
+            $path = 'asistente_imagenes/' . (int) $owner_id . '/' . (int) $mensaje->id . '/' . $orden . self::SUFIJO_DE_FOTO_EDITADA . '.webp';
 
             Storage::disk('local')->put($path, $webp);
 
@@ -397,7 +404,7 @@ class FotoAMedidaIaHelper
      * @param  int  $alto
      * @return array
      */
-    protected static function guardar_link(ContextoDeCargaIa $contexto, $mensaje, $imagen, $formato, $ancho, $alto)
+    public static function guardar_link(ContextoDeCargaIa $contexto, $mensaje, $imagen, $formato, $ancho, $alto)
     {
         if (!Schema::hasTable('ai_archivos')) {
 

@@ -60,6 +60,13 @@ class McpHerramientasHelper
          * solo podría contestar "no encontré esa foto".
          */
         'ajustar_foto_a_medida',
+        /*
+         * Misión asistente-diario-20261213 (M4, M5 y M6): mismo motivo, trabajan sobre fotos de la conversación
+         * (por MCP no hay) y dejan un link con token del cliente.
+         */
+        'mostrar_foto_de_la_conversacion',
+        'recortar_foto',
+        'poner_marca_de_agua',
     ];
 
     /** Prefijos de las tools que solo leen: van con readOnlyHint = true. */

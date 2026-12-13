@@ -66,6 +66,13 @@ class ImagenPrometidaIaHelper
          * mandó la persona, ajustada de tamaño, no de una imagen generada que se haya prometido.
          */
         'ajustar_foto_a_medida',
+        /*
+         * Misión asistente-diario-20261213 (M4, M5 y M6): las fotos que se muestran, se recortan o llevan marca de agua
+         * son fotos de la conversación editadas, no imágenes generadas que se hayan prometido.
+         */
+        'mostrar_foto_de_la_conversacion',
+        'recortar_foto',
+        'poner_marca_de_agua',
     ];
 
     /** Dónde va lo que se genera, en los patrones (se reemplaza por QUE_SE_PIDE / QUE_SE_GENERA y sus pares). */
