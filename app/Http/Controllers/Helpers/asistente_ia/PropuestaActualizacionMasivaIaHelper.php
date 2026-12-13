@@ -338,6 +338,50 @@ class PropuestaActualizacionMasivaIaHelper
             return RespuestaDeCargaIa::error(self::texto_de_tope_excedido($total));
         }
 
+        /*
+         * Ronda 2 (revisión 1, N1): «setear el margen de una lista» del motor BORRA el precio fijo de esa lista (setear_precio_final = 0 y
+         * final_price = null). La masiva del asistente no toca a los artículos que lo tienen: quedan afuera de la tarjeta (y de la
+         * confirmación), y un renglón lo dice. Va SOLA en su tarjeta: la exclusión valdría también para los otros cambios.
+         */
+        $ids_sin_precio_fijo = null;
+        $renglones_de_precio_fijo = [];
+        $listas_a_setear = self::listas_con_margen_a_setear($cambios_traducidos['update_form']);
+
+        if (count($listas_a_setear)) {
+
+            if (count($cambios) > 1) {
+
+                return RespuestaDeCargaIa::error('Setear el margen de una lista va en una tarjeta aparte: primero ese cambio y después los demás.');
+            }
+
+            $ids_sin_precio_fijo = FiltroDeArticulosIaHelper::ids($contexto->owner_id, $traducido['filter_form'], $traducido['imagen'], null, 0, $por_lista);
+
+            $todos_los_alcanzados = $ids_sin_precio_fijo;
+
+            $ids_sin_precio_fijo = array_values(array_diff($todos_los_alcanzados, self::ids_con_precio_fijo_en_listas($todos_los_alcanzados, $listas_a_setear)));
+
+            foreach ($listas_a_setear as $lista_id) {
+
+                $con_fijo = count(self::ids_con_precio_fijo_en_listas($todos_los_alcanzados, [$lista_id]));
+
+                if ($con_fijo > 0) {
+
+                    $nombre_de_la_lista = (string) \App\Models\PriceType::where('id', $lista_id)->value('name');
+
+                    $renglones_de_precio_fijo[] = $con_fijo === 1
+                        ? '1 artículo tiene precio fijo en ' . $nombre_de_la_lista . ' y no se toca'
+                        : $con_fijo . ' artículos tienen precio fijo en ' . $nombre_de_la_lista . ' y no se tocan';
+                }
+            }
+
+            if (!count($ids_sin_precio_fijo)) {
+
+                return RespuestaDeCargaIa::error('Ningún artículo cambia: todos los alcanzados tienen precio fijo en esa lista y el margen no los mueve. Revisá el filtro con la persona.');
+            }
+
+            $total = count($ids_sin_precio_fijo);
+        }
+
         // El código de proveedor conserva su límite propio (ver TOPE_CODIGO_DE_PROVEEDOR); va ANTES de calcular nada.
         if ($es_de_codigo_de_proveedor && $total > self::TOPE_CODIGO_DE_PROVEEDOR) {
 
@@ -417,6 +461,12 @@ class PropuestaActualizacionMasivaIaHelper
             $avisos[] = $renglon['valor'];
         }
 
+        foreach ($renglones_de_precio_fijo as $texto_de_precio_fijo) {
+
+            $renglones[] = ['etiqueta' => 'Atención', 'valor' => $texto_de_precio_fijo];
+            $avisos[] = $texto_de_precio_fijo;
+        }
+
         // Código de proveedor: cuántos cambian, los ejemplos y lo que no se cambia (con su motivo).
         if (!is_null($vista_de_codigos)) {
 
@@ -473,10 +523,12 @@ class PropuestaActualizacionMasivaIaHelper
          * alcanzados (el filtro por lista no viaja por ColumnFiltersHelper: al confirmar se encola por ids). Sin filtro por lista
          * estas dos claves no existen y el camino es el de siempre.
          */
-        if (count($por_lista)) {
+        if (count($por_lista) || !is_null($ids_sin_precio_fijo)) {
 
             $datos['por_lista'] = $por_lista;
-            $datos['articulo_ids'] = FiltroDeArticulosIaHelper::ids($contexto->owner_id, $traducido['filter_form'], $traducido['imagen'], null, 0, $por_lista);
+            $datos['articulo_ids'] = !is_null($ids_sin_precio_fijo)
+                ? $ids_sin_precio_fijo
+                : FiltroDeArticulosIaHelper::ids($contexto->owner_id, $traducido['filter_form'], $traducido['imagen'], null, 0, $por_lista);
         }
 
         /*
@@ -1162,15 +1214,20 @@ class PropuestaActualizacionMasivaIaHelper
          */
         $ids_de_la_tarjeta = [];
 
-        if (count($por_lista)) {
+        $va_por_ids = isset($datos['articulo_ids']) && is_array($datos['articulo_ids']);
+
+        if ($va_por_ids) {
 
             $ids_de_la_tarjeta = FiltroDeArticulosIaHelper::query($contexto->owner_id, $filter_form, $imagen, $por_lista)
-                ->whereIn('articles.id', isset($datos['articulo_ids']) && is_array($datos['articulo_ids']) ? array_map('intval', $datos['articulo_ids']) : [])
+                ->whereIn('articles.id', array_map('intval', $datos['articulo_ids']))
                 ->pluck('articles.id')
                 ->map(function ($id) {
                     return (int) $id;
                 })
                 ->all();
+
+            // Ronda 2: el que tiene precio fijo en una lista cuyo margen se setea no se pisa, tampoco si lo fijaron después de la tarjeta.
+            $ids_de_la_tarjeta = array_values(array_diff($ids_de_la_tarjeta, self::ids_con_precio_fijo_en_listas($ids_de_la_tarjeta, self::listas_con_margen_a_setear($update_form))));
 
             $fresco = count($ids_de_la_tarjeta);
 
@@ -1193,7 +1250,7 @@ class PropuestaActualizacionMasivaIaHelper
          * ids se resuelven en SQL (whereDoesntHave/whereHas) y se encolan como selección, con el
          * criterio legible en el historial.
          */
-        if (count($por_lista)) {
+        if ($va_por_ids) {
 
             // N1: por ids (los de la tarjeta que siguen cumpliendo), con el criterio legible en el historial.
             $resultado = MasiveUpdateHelper::encolar_actualizacion(
@@ -1272,6 +1329,55 @@ class PropuestaActualizacionMasivaIaHelper
         }
 
         return $resultado_de_la_tarjeta;
+    }
+
+    /**
+     * Los ids de las listas cuyo margen SETEA el update_form (`set_percentage_gain_lista_{id}`). Subir y bajar no están: ya respetan el
+     * precio fijo de la lista (ver PrecioPorListaEnMasivaHelper).
+     *
+     * @param  array  $update_form
+     * @return array<int, int>
+     */
+    protected static function listas_con_margen_a_setear(array $update_form)
+    {
+        $listas = [];
+
+        foreach ($update_form as $item) {
+
+            if (isset($item['key']) && is_string($item['key']) && preg_match('/^set_percentage_gain_lista_(\d+)$/', $item['key'], $partes)) {
+
+                $listas[] = (int) $partes[1];
+            }
+        }
+
+        return array_values(array_unique($listas));
+    }
+
+    /**
+     * De estos artículos, los que tienen el precio FIJADO A MANO (`setear_precio_final = 1`) en alguna de las listas dadas.
+     *
+     * @param  array<int, int>  $ids
+     * @param  array<int, int>  $listas
+     * @return array<int, int>
+     */
+    protected static function ids_con_precio_fijo_en_listas(array $ids, array $listas)
+    {
+        if (!count($ids) || !count($listas)) {
+
+            return [];
+        }
+
+        $con_precio_fijo = [];
+
+        foreach (array_chunk($ids, 1000) as $tanda) {
+
+            foreach (DB::table('article_price_type')->whereIn('article_id', $tanda)->whereIn('price_type_id', $listas)->where('setear_precio_final', 1)->pluck('article_id') as $id) {
+
+                $con_precio_fijo[] = (int) $id;
+            }
+        }
+
+        return array_values(array_unique($con_precio_fijo));
     }
 
     /**
