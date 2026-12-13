@@ -257,13 +257,14 @@ class Margen_por_lista_de_precios_Test extends TestCase
     }
 
     /**
-     * La masiva (y por lo tanto la búsqueda de imágenes) no acepta los filtros por lista: una masiva
-     * no puede filtrar por un pivote que no ve la pantalla.
+     * La masiva acepta el filtro por lista (misión asistente-diario-20261213-b, N1: arma una tarjeta con las condiciones y los
+     * ids de los alcanzados) y sigue sin aceptar el margen suelto en un negocio con listas. Antes rechazaba el filtro por lista
+     * con «sirve solo para contar»: el comportamiento cambió a propósito.
      *
      * @group chat-ia
      * @test
      */
-    public function la_masiva_no_acepta_los_filtros_por_lista_ni_el_margen_suelto()
+    public function la_masiva_acepta_el_filtro_por_lista_y_no_el_margen_suelto()
     {
         $conversation = AiConversation::create(['user_id' => $this->comercio->id, 'auth_user_id' => $this->comercio->id]);
 
@@ -281,8 +282,8 @@ class Margen_por_lista_de_precios_Test extends TestCase
             'cambios' => [['campo' => 'en_tienda', 'operacion' => 'activar']],
         ]);
 
-        $this->assertTrue(RespuestaDeCargaIa::es_negativa($por_lista));
-        $this->assertStringContainsString('sirve solo para contar', $por_lista['error']);
+        $this->assertFalse(RespuestaDeCargaIa::es_negativa($por_lista), json_encode($por_lista));
+        $this->assertArrayHasKey('tarjeta_id', $por_lista);
 
         $suelto = PropuestaActualizacionMasivaIaHelper::proponer($contexto, $assistant, [
             'filtros' => [['campo' => 'margen_de_ganancia', 'operador' => 'igual', 'valor' => 0]],
