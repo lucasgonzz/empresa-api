@@ -23,7 +23,7 @@ class AnotacionPrometidaIaHelper
     const AVISO = 'Ojo: esto no me quedó guardado en la memoria, así que en otra conversación no lo voy a saber.';
 
     /** Lo que afirma que lo guarda, normalizado. */
-    const AFIRMA = '/\b(?:me (?:lo|la|los|las) anoto|me anoto|(?:te |ya )?(?:lo|la|los|las) anoto|anoto (?:la|el|lo|los|las|esto|eso|que|como|tu|tus|esta|este)\b|(?:lo|la|los|las) dejo anotad[oa]s?|queda anotad[oa]|(?:lo|la) tengo anotad[oa]|(?:lo|la|los|las) guardo en (?:mi|la) memoria|me (?:lo|la) guardo|(?:lo|la|los|las) voy a recordar|(?:lo|la) recuerdo para (?:la proxima|las proximas|adelante)|(?:lo|la|los|las) (?:tengo|tendre|voy a tener) en cuenta(?: para la proxima| para las proximas| para adelante| de ahora en mas| desde ahora| en adelante)?)\b/';
+    const AFIRMA = '/\b(?:me (?:lo|la|los|las) anoto|me anoto|(?:te |ya )?(?:lo|la|los|las) anoto|anoto (?:la|el|lo|los|las|esto|eso|que|como|tu|tus|esta|este)\b|(?:lo|la|los|las) dejo anotad[oa]s?|queda anotad[oa]|(?:lo|la) tengo anotad[oa]|(?:lo|la|los|las) guardo en (?:mi|la) memoria|me (?:lo|la) guardo|(?:lo|la|los|las) voy a recordar|(?:lo|la) recuerdo para (?:la proxima|las proximas|adelante)|(?:lo|la|los|las) (?:tengo|tendre|voy a tener) en cuenta(?: para la proxima| para las proximas| para adelante| de ahora en mas| desde ahora| en adelante)?|guardad[oa]s? (?:como|de) referencia|(?:el|la|tu) (?:logo|imagen|foto|archivo) (?:quedo|queda) guardad[oa]|qued[oa] (?:el|la|tu) (?:logo|imagen|foto|archivo) guardad[oa])\b/';
 
     /*
      * 🔴 D4 de la revisión independiente (13/11/2026): «anoto» también es cargar. «Te anoto el gasto de $5000
