@@ -481,6 +481,8 @@ class M8_Controles_de_la_ronda_2_Test extends TestCase
 
         $this->herramienta($conversation, $asistente_1, 'recortar_foto', ['arriba' => 20]);
 
+        $this->assertNull($original->fresh()->gestionada_at, 'Recortar no marca la original como usada.');
+
         $this->mensaje($conversation, 'user', 'listo', 'No, poné la original');
         $asistente_2 = $this->mensaje($conversation, 'assistant', 'pendiente');
 
@@ -488,7 +490,6 @@ class M8_Controles_de_la_ronda_2_Test extends TestCase
 
         $this->assertTrue(!empty($t['ok']), json_encode($t, JSON_UNESCAPED_UNICODE));
         $this->assertSame((int) $original->id, (int) AiMessageAction::findOrFail($t['tarjeta_id'])->datos['imagen_id']);
-        $this->assertNull($original->fresh()->gestionada_at, 'La original no queda marcada como usada.');
     }
 
     /**

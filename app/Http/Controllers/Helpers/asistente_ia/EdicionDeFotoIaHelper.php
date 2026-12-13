@@ -261,9 +261,6 @@ class EdicionDeFotoIaHelper
             return $respuesta;
         }
 
-        // La original ya cumplió: deja de ser «la foto sin usar» que toma por defecto proponer_foto_articulo.
-        self::sellar([(int) $foto->id]);
-
         $respuesta['imagen_original'] = (int) $foto->id;
         $respuesta['tamano_original'] = $ancho_original . ' × ' . $alto_original . ' px';
         $respuesta['nota'] = 'La foto quedó en ' . $respuesta['ancho'] . ' × ' . $respuesta['alto'] . ' px, recortada sin agrandar ni deformar; va adjunta a tu respuesta '
@@ -392,9 +389,6 @@ class EdicionDeFotoIaHelper
             return $respuesta;
         }
 
-        // El logo (y la foto base, si era de la conversación) ya se usaron: no son el default de proponer_foto_articulo.
-        self::sellar([(int) $logo_foto->id, is_null($base['foto_id']) ? 0 : (int) $base['foto_id']]);
-
         $respuesta['logo_imagen_id'] = (int) $logo_foto->id;
         $respuesta['posicion'] = $posicion;
         $respuesta['opacidad'] = $opacidad;
@@ -508,26 +502,6 @@ class EdicionDeFotoIaHelper
         }
 
         return (count($ids) === 1 ? '[Foto que armaste]' : '[' . count($ids) . ' fotos que armaste]') . ' [imagen_id ' . implode(', ', $ids) . ']';
-    }
-
-    /**
-     * Marca fotos como usadas (gestionada_at) para que no sean «la última foto sin usar» por defecto. Ignora los ids <= 0.
-     *
-     * @param  array<int,int>  $ids
-     * @return void
-     */
-    protected static function sellar(array $ids)
-    {
-        $ids = array_values(array_filter($ids, function ($id) {
-            return (int) $id > 0;
-        }));
-
-        if (!count($ids)) {
-
-            return;
-        }
-
-        AiMessageImagen::whereIn('id', $ids)->whereNull('gestionada_at')->update(['gestionada_at' => Carbon::now()]);
     }
 
     // =====================================================================================
