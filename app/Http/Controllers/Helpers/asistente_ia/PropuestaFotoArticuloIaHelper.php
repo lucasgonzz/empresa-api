@@ -243,6 +243,17 @@ class PropuestaFotoArticuloIaHelper
             }
         } else {
             $foto = self::ultima_foto_sin_gestionar($contexto, $mensaje);
+
+            /*
+             * Ronda 2 de asistente-diario-20261213: «perfecto, ponésela al barril» después de un recorte o una marca de agua es la
+             * foto que armó el asistente, no la última del dueño (el logo o la original). La editada gana si es más nueva.
+             */
+            $editada = EdicionDeFotoIaHelper::ultima_foto_editada($contexto);
+
+            if (!is_null($editada) && (is_null($foto) || (int) $editada->id > (int) $foto->id)) {
+
+                $foto = $editada;
+            }
         }
 
         if (is_null($foto)) {

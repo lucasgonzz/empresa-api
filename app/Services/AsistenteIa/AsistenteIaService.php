@@ -22,6 +22,7 @@ use App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\CargaSinPropuestaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ConfianzaDelAgenteIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ConfirmacionDeterministaIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\EdicionDeFotoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\EnvioSinPropuestaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ImagenPrometidaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ImagenPorWhatsappIaHelper;
@@ -6348,6 +6349,13 @@ CONFIRMACION;
 
         if ($de_los_bloques !== '') {
             $contenido = rtrim($contenido) . "\n" . $de_los_bloques;
+        }
+
+        // Ronda 2 de asistente-diario-20261213: el imagen_id de las fotos que armó el asistente (recorte, marca de agua), para el turno siguiente.
+        $de_las_fotos_armadas = EdicionDeFotoIaHelper::marca_de_historial($message);
+
+        if ($de_las_fotos_armadas !== '') {
+            $contenido = rtrim($contenido) . "\n" . $de_las_fotos_armadas;
         }
 
         if (! $message->relationLoaded('acciones') || $message->acciones->isEmpty()) {
