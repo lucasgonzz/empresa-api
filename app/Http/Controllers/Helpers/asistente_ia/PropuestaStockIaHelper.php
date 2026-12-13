@@ -137,6 +137,12 @@ class PropuestaStockIaHelper
 
     const MODO_FIJAR = 'fijar';
 
+    /**
+     * Cuarto modo, sólo para consolidar (asistente-diario-20261213, M1): el depósito nombrado queda con la
+     * SUMA de todos los depósitos del artículo y los demás en 0. No lleva cantidad.
+     */
+    const MODO_JUNTAR = 'juntar';
+
     /** Tope de candidatos que se ofrecen cuando un nombre es ambiguo. */
     const TOPE_CANDIDATOS = 10;
 
@@ -464,6 +470,19 @@ class PropuestaStockIaHelper
         $depositos = self::depositos_del_dueno($contexto->owner_id);
 
         /*
+         * Misión asistente-diario-20261213 (M1): «juntar» es pasar todo a un depósito, así que necesita al menos
+         * dos. Con cero o una sucursal no hay con quién juntar: se dice, en vez de caer en "modo inválido".
+         * `los_demas_en_cero` con cero o un depósito sí se ignora (más abajo): no hay otros que poner en 0.
+         */
+        if (count($depositos) < 2 && EntradaDeCargaIa::texto($input, 'modo') === self::MODO_JUNTAR) {
+
+            return self::rechazo(
+                'este negocio no tiene más de una sucursal, así que no hay otros depósitos con quién juntar el stock. '
+                . 'Si querés dejar el artículo en un número, usá modo "fijar" con la cantidad.'
+            );
+        }
+
+        /*
          * 🔴 Misión alta-por-agente-margen-y-stock (29/9/2026): un negocio SIN depósitos ya no corta
          * con "el stock se edita sobre el total del artículo" —que el modelo leyó como "ya está" en
          * demo3 y le afirmó al dueño una carga que no existía—: arma la tarjeta del stock TOTAL.
@@ -500,6 +519,15 @@ class PropuestaStockIaHelper
         if (RespuestaDeCargaIa::es_negativa($deposito)) {
 
             return $deposito;
+        }
+
+        /*
+         * Misión asistente-diario-20261213 (M1): «dejá todo en X» / «pasá todo a X» es UNA tarjeta que deja el
+         * depósito nombrado con su número y todos los demás del artículo en 0.
+         */
+        if (self::pide_consolidar($input)) {
+
+            return self::proponer_stock_consolidado($contexto, $mensaje, $input, $articulo, $deposito);
         }
 
         $modo_y_cantidad = self::modo_y_cantidad($input, 'el stock de un depósito no puede quedar en un número negativo.');
@@ -591,7 +619,287 @@ class PropuestaStockIaHelper
         $resumen = self::nombre_de_articulo($articulo) . ' en ' . self::nombre_de_deposito($deposito)
             . ': ' . self::numero($actual) . ' → ' . self::numero($final) . self::en_cajas($final, $caja_de);
 
+        return AccionesIaHelper::respuesta_de_propuesta($creada, $resumen, self::extra_de_otros_depositos($depositos, $pivots, $deposito));
+    }
+
+    // =====================================================================================
+    // (b bis) Todo el stock en UN depósito (asistente-diario-20261213, M1)
+    // =====================================================================================
+
+    /**
+     * true si la persona pidió dejar todo en un depósito: modo `juntar` o `los_demas_en_cero` verdadero.
+     *
+     * @param  array  $input
+     * @return bool
+     */
+    protected static function pide_consolidar(array $input): bool
+    {
+        if (EntradaDeCargaIa::texto($input, 'modo') === self::MODO_JUNTAR) {
+
+            return true;
+        }
+
+        $valor = EntradaDeCargaIa::valor($input, 'los_demas_en_cero');
+
+        // El modelo a veces manda "true" como texto: se acepta el booleano y esas formas explícitas.
+        return $valor === true || in_array(strtolower(trim((string) $valor)), ['true', '1', 'si', 'sí'], true);
+    }
+
+    /**
+     * La tarjeta que deja TODO el stock del artículo en un depósito: el nombrado queda con su número y
+     * todos los demás depósitos del artículo en 0. Un renglón por depósito tocado y el total del artículo.
+     *
+     * Modos: `juntar` (el destino queda con la suma actual de todos), o sumar / restar / fijar sobre el
+     * destino como siempre. Un depósito sin fila en el pivot no se abre; sólo se abre el destino.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  \App\Models\AiMessage  $mensaje
+     * @param  array  $input
+     * @param  \App\Models\Article  $articulo
+     * @param  \App\Models\Address  $deposito  El destino, ya resuelto y con permiso.
+     * @return array
+     */
+    protected static function proponer_stock_consolidado(ContextoDeCargaIa $contexto, AiMessage $mensaje, array $input, Article $articulo, Address $deposito): array
+    {
+        $depositos = self::depositos_del_dueno($contexto->owner_id);
+
+        $pivots = self::pivots_del_articulo($articulo->id);
+
+        // Lo que se pidió: juntar no lleva cantidad; los demás modos sí y se validan como siempre.
+        $modo = EntradaDeCargaIa::texto($input, 'modo');
+
+        $cantidad = 0.0;
+
+        $caja_de = null;
+
+        $aviso_de_cajas = null;
+
+        if ($modo !== self::MODO_JUNTAR) {
+
+            $modo_y_cantidad = self::modo_y_cantidad($input, 'el stock de un depósito no puede quedar en un número negativo.');
+
+            if (RespuestaDeCargaIa::es_negativa($modo_y_cantidad)) {
+
+                return $modo_y_cantidad;
+            }
+
+            list($modo, $cantidad) = $modo_y_cantidad;
+
+            list($cantidad, $aviso_de_cajas, $caja_de) = self::cajas_dichas($contexto, $mensaje, $articulo, $cantidad);
+        }
+
+        // Los depósitos que se tocan: el destino y todos los demás con fila en el pivot.
+        $otros = self::otros_con_fila($depositos, $pivots, $deposito->id);
+
+        // Con el permiso por sucursal, ninguno de los otros puede ser ajeno: se nombra el primero que no puede.
+        foreach ($otros as $otro) {
+
+            if (!self::puede_en_deposito($contexto->persona, $otro->id)) {
+
+                return RespuestaDeCargaIa::error(
+                    'Tu usuario solo puede tocar el stock de la sucursal que tiene asignada, y para dejar todo en '
+                    . self::nombre_de_deposito($deposito) . ' habría que tocar ' . self::nombre_de_deposito($otro) . ', que no es esa.'
+                );
+            }
+        }
+
+        $actual = self::amount_de($pivots, $deposito->id);
+
+        $total_antes = self::stock_de_los_pivots($pivots);
+
+        $final = self::final_del_consolidado($modo, $cantidad, $actual, $total_antes);
+
+        if ($final < 0) {
+
+            return RespuestaDeCargaIa::error(
+                $modo === self::MODO_JUNTAR
+                    ? 'La suma del stock de todos los depósitos es ' . self::numero($total_antes) . ': no se puede juntar en un solo depósito un número negativo. Corregí primero los negativos.'
+                    : 'En ' . self::nombre_de_deposito($deposito) . ' quedaría en ' . self::numero($final) . ', y el stock de un depósito no puede quedar negativo.'
+            );
+        }
+
+        $abre_deposito = !array_key_exists((int) $deposito->id, $pivots);
+
+        $payload = self::payload_de_stock_en_deposito($articulo, $depositos, $pivots, $deposito->id, $final, true);
+
+        $renglones = [['etiqueta' => 'Artículo', 'valor' => self::nombre_de_articulo($articulo)]];
+
+        $renglones[] = [
+            'etiqueta' => self::nombre_de_deposito($deposito),
+            'valor'    => self::numero($actual) . ' → ' . self::numero($final) . self::en_cajas($final, $caja_de),
+        ];
+
+        $otros_ids = [];
+
+        foreach ($otros as $otro) {
+
+            $otros_ids[(string) (int) $otro->id] = 0;
+
+            $stock_otro = self::amount_de($pivots, $otro->id);
+
+            // Un depósito que ya está en 0 no cambia: no ensucia la tarjeta.
+            if (abs($stock_otro) > 0.0001) {
+
+                $renglones[] = ['etiqueta' => self::nombre_de_deposito($otro), 'valor' => self::numero($stock_otro) . ' → 0'];
+            }
+        }
+
+        $renglones[] = ['etiqueta' => 'Total del artículo', 'valor' => self::numero($total_antes) . ' → ' . self::numero($final)];
+
+        $aviso_total = abs($total_antes - $final) > 0.0001
+            ? 'El total del artículo pasa de ' . self::numero($total_antes) . ' a ' . self::numero($final) . '.'
+            : null;
+
+        $creada = AccionesIaHelper::crear(
+            $contexto,
+            $mensaje,
+            AiMessageAction::TIPO_STOCK_DEPOSITO,
+            self::clave_deposito($articulo->id, $deposito->id),
+            /*
+             * `esperado` guarda el PEDIDO (modo y cantidad) y la marca `los_demas_en_cero`: al confirmar se
+             * relee todo y se recalcula (ver ejecutar_stock_consolidado). `otros` son los depósitos que la
+             * tarjeta iba a dejar en 0, para poder decir si entre la tarjeta y el sí apareció otro.
+             */
+            ['payload' => $payload, 'esperado' => [
+                'article_id'        => (int) $articulo->id,
+                'address_id'        => (int) $deposito->id,
+                'modo'              => $modo,
+                'cantidad'          => $cantidad,
+                'final'             => $final,
+                'total_antes'       => round($total_antes, 2),
+                'los_demas_en_cero' => true,
+                'otros'             => $otros_ids,
+            ]],
+            [
+                'titulo'    => 'Stock en un solo depósito',
+                'renglones' => $renglones,
+                'aviso'     => self::juntar_avisos(
+                    self::juntar_avisos($abre_deposito
+                        ? 'Este artículo todavía no tenía stock en ' . self::nombre_de_deposito($deposito) . ': el depósito se le abre con esta carga.'
+                        : null, $aviso_total),
+                    $aviso_de_cajas
+                ),
+            ],
+            EntradaDeCargaIa::valor($input, 'reemplaza_a')
+        );
+
+        $resumen = self::nombre_de_articulo($articulo) . ': todo el stock en ' . self::nombre_de_deposito($deposito)
+            . ' (' . self::numero($actual) . ' → ' . self::numero($final) . '), los demás depósitos en 0. Total: '
+            . self::numero($total_antes) . ' → ' . self::numero($final);
+
         return AccionesIaHelper::respuesta_de_propuesta($creada, $resumen);
+    }
+
+    /**
+     * El stock que queda en el destino de una consolidación.
+     *
+     * @param  string  $modo  juntar | sumar | restar | fijar
+     * @param  float  $cantidad
+     * @param  float  $actual  Lo que el destino tiene ahora.
+     * @param  float  $total  La suma de todos los depósitos del artículo ahora.
+     * @return float
+     */
+    protected static function final_del_consolidado($modo, $cantidad, $actual, $total): float
+    {
+        if ($modo === self::MODO_JUNTAR) {
+
+            return round((float) $total, 2);
+        }
+
+        if ($modo === self::MODO_SUMAR) {
+
+            return round((float) $actual + (float) $cantidad, 2);
+        }
+
+        if ($modo === self::MODO_RESTAR) {
+
+            return round((float) $actual - (float) $cantidad, 2);
+        }
+
+        return round((float) $cantidad, 2);
+    }
+
+    /**
+     * Los depósitos del negocio, distintos del destino, en los que el artículo tiene fila en el pivot.
+     *
+     * @param  \Illuminate\Support\Collection|array  $depositos
+     * @param  array  $pivots
+     * @param  int  $destino_id
+     * @return array<int,\App\Models\Address>
+     */
+    protected static function otros_con_fila($depositos, array $pivots, $destino_id): array
+    {
+        $otros = [];
+
+        foreach ($depositos as $deposito) {
+
+            if ((int) $deposito->id !== (int) $destino_id && array_key_exists((int) $deposito->id, $pivots)) {
+
+                $otros[] = $deposito;
+            }
+        }
+
+        return $otros;
+    }
+
+    /**
+     * La suma del `amount` de todos los pivots.
+     *
+     * @param  array  $pivots
+     * @return float
+     */
+    protected static function stock_de_los_pivots(array $pivots): float
+    {
+        $total = 0.0;
+
+        foreach ($pivots as $pivot) {
+
+            $total += (float) $pivot['amount'];
+        }
+
+        return round($total, 2);
+    }
+
+    /**
+     * Lo que se le suma a la respuesta de la tarjeta de UN depósito cuando el artículo tiene stock distinto
+     * de cero en otros: `otros_depositos` y la nota para el modelo. Vacío si no hay otros con stock.
+     *
+     * @param  \Illuminate\Support\Collection|array  $depositos
+     * @param  array  $pivots
+     * @param  \App\Models\Address  $deposito  El que la tarjeta cambia.
+     * @return array
+     */
+    protected static function extra_de_otros_depositos($depositos, array $pivots, Address $deposito): array
+    {
+        $lista = [];
+
+        $textos = [];
+
+        foreach (self::otros_con_fila($depositos, $pivots, $deposito->id) as $otro) {
+
+            $stock = self::amount_de($pivots, $otro->id);
+
+            if (abs($stock) <= 0.0001) {
+
+                continue;
+            }
+
+            $lista[] = ['deposito' => self::nombre_de_deposito($otro), 'stock' => $stock];
+
+            $textos[] = self::nombre_de_deposito($otro) . ' (' . self::numero($stock) . ')';
+        }
+
+        if (!count($lista)) {
+
+            return [];
+        }
+
+        return [
+            'otros_depositos'      => $lista,
+            'nota_otros_depositos' => 'Esta tarjeta cambia sólo ' . self::nombre_de_deposito($deposito) . '; ' . implode(', ', $textos)
+                . ' quedan como están. Si la persona pidió dejar todo en un depósito, volvé a llamar con los_demas_en_cero true '
+                . 'y reemplaza_a esta tarjeta. Si no, decile que los demás depósitos no cambian.',
+        ];
     }
 
     /**
@@ -1438,6 +1746,12 @@ class PropuestaStockIaHelper
             throw new AccionIaException(422, 'La tarjeta del stock está incompleta. Pedímela de nuevo.');
         }
 
+        // M1 de asistente-diario-20261213: la tarjeta de «todo en un depósito» tiene su propio camino.
+        if (!empty($esperado['los_demas_en_cero'])) {
+
+            return self::ejecutar_stock_consolidado($contexto, $persona, $articulo, $esperado);
+        }
+
         self::verificar_permiso_de_ejecucion($contexto, [$address_id]);
 
         self::verificar_depositos($contexto, [$address_id]);
@@ -1500,6 +1814,9 @@ class PropuestaStockIaHelper
             . self::numero($antes) . ' → ' . self::numero($despues)
             . self::en_cajas_con_botellas($despues, self::caja_de_articulo($contexto, $articulo));
 
+        // M1 de asistente-diario-20261213: lo que NO se tocó, dicho (si no, el modelo lo da por "todo en orden").
+        $texto .= self::frase_de_los_demas_depositos($contexto, $articulo, $address_id);
+
         /*
          * 🔴 SI EL NÚMERO NO ES EL QUE DECÍA LA TARJETA, SE DICE. La persona leyó "10 → 20" y
          * terminó en 15 porque se vendieron 5 en el medio: el delta que pidió se respetó, pero el
@@ -1512,6 +1829,165 @@ class PropuestaStockIaHelper
             $texto .= '. Ojo: la tarjeta decía que iba a quedar en ' . self::numero($prometido)
                 . ', pero el stock de ese depósito cambió entre que te la mostré y que la confirmaste, '
                 . 'así que apliqué lo que pediste sobre lo que había ahora. Contá los números de arriba, no el de la tarjeta';
+        }
+
+        return [
+            'texto' => $texto,
+            'ruta'  => [
+                'name'   => self::RUTA_LISTADO,
+                'params' => new \stdClass(),
+                'texto'  => 'Ver en el Listado',
+            ],
+        ];
+    }
+
+    /**
+     * «Los demás depósitos quedaron como estaban: A -60,25, B -2», o '' si los otros están en 0 o no hay.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  \App\Models\Article  $articulo
+     * @param  int  $address_id  El depósito que la tarjeta cambió.
+     * @return string  Con el punto y el espacio de adelante, listo para sumarlo al texto.
+     */
+    protected static function frase_de_los_demas_depositos(ContextoDeCargaIa $contexto, Article $articulo, $address_id): string
+    {
+        $pivots = self::pivots_del_articulo($articulo->id);
+
+        $partes = [];
+
+        foreach (self::otros_con_fila(self::depositos_del_dueno($contexto->owner_id), $pivots, $address_id) as $otro) {
+
+            $stock = self::amount_de($pivots, $otro->id);
+
+            if (abs($stock) > 0.0001) {
+
+                $partes[] = self::nombre_de_deposito($otro) . ' ' . self::numero($stock);
+            }
+        }
+
+        return count($partes) ? '. Los demás depósitos quedaron como estaban: ' . implode(', ', $partes) : '';
+    }
+
+    /**
+     * Confirma la tarjeta de «todo el stock en un depósito»: relee los pivots de AHORA, arma UN payload con el
+     * destino en su final y todos los demás en 0, hace UNA llamada a `update_addresses_stock` y VERIFICA cada
+     * depósito. Si alguno no quedó donde corresponde corta con 422 y la transacción del ejecutor revierte todo.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  \App\Models\User  $persona
+     * @param  \App\Models\Article  $articulo
+     * @param  array  $esperado  Lo que guardó la tarjeta.
+     * @return array  resultado {texto, ruta}
+     *
+     * @throws AccionIaException
+     */
+    protected static function ejecutar_stock_consolidado(ContextoDeCargaIa $contexto, $persona, Article $articulo, array $esperado): array
+    {
+        $address_id = (int) $esperado['address_id'];
+
+        $depositos = self::depositos_del_dueno($contexto->owner_id);
+
+        $pivots = self::pivots_del_articulo($articulo->id);
+
+        // Los depósitos a tocar, con los pivots de AHORA (puede haber aparecido uno desde la tarjeta).
+        $otros = self::otros_con_fila($depositos, $pivots, $address_id);
+
+        $ids = [$address_id];
+
+        foreach ($otros as $otro) {
+
+            $ids[] = (int) $otro->id;
+        }
+
+        self::verificar_permiso_de_ejecucion($contexto, $ids);
+
+        self::verificar_depositos($contexto, $ids);
+
+        $prometido = isset($esperado['final']) ? (float) $esperado['final'] : 0.0;
+
+        $modo = isset($esperado['modo']) ? (string) $esperado['modo'] : self::MODO_FIJAR;
+
+        $total_antes = self::stock_de_los_pivots($pivots);
+
+        $antes_destino = self::amount_de($pivots, $address_id);
+
+        // juntar = la suma de ahora; sumar/restar = sobre lo de ahora; fijar = lo que se confirmó.
+        $final = $modo === self::MODO_JUNTAR
+            ? self::final_del_consolidado(self::MODO_JUNTAR, 0, $antes_destino, $total_antes)
+            : self::final_al_confirmar($esperado, $antes_destino, $prometido, $address_id);
+
+        if ($final < 0) {
+
+            throw new AccionIaException(
+                422,
+                self::NO_SE_CARGO . 'la suma del stock cambió desde que armé la tarjeta y dejar todo en '
+                . self::nombre_de_deposito_por_id($address_id) . ' lo dejaría en ' . self::numero($final) . '. Pedímelo de nuevo.'
+            );
+        }
+
+        $payload = self::payload_de_stock_en_deposito($articulo, $depositos, $pivots, $address_id, $final, true);
+
+        $request = Request::create('/api/article-update-addresses', 'PUT', $payload);
+        $request->headers->set('Accept', 'application/json');
+        $request->setUserResolver(function () use ($persona) {
+            return $persona;
+        });
+
+        app(ArticleController::class)->update_addresses_stock($request);
+
+        // Se verifica CADA depósito: el endpoint contesta 200 aunque no haya hecho nada.
+        $pivots_despues = self::pivots_del_articulo($articulo->id);
+
+        $despues_destino = self::amount_de($pivots_despues, $address_id);
+
+        if (abs($final - $despues_destino) > 0.01) {
+
+            throw new AccionIaException(
+                422,
+                'El sistema no dejó el stock donde corresponde: ' . self::nombre_de_deposito_por_id($address_id)
+                . ' quedó en ' . self::numero($despues_destino) . ' y tenía que quedar en ' . self::numero($final)
+                . '. No lo doy por hecho: revisalo en el Listado.'
+            );
+        }
+
+        foreach ($otros as $otro) {
+
+            $despues_otro = self::amount_de($pivots_despues, $otro->id);
+
+            if (abs($despues_otro) > 0.01) {
+
+                throw new AccionIaException(
+                    422,
+                    'El sistema no dejó el stock donde corresponde: ' . self::nombre_de_deposito($otro)
+                    . ' quedó en ' . self::numero($despues_otro) . ' y tenía que quedar en 0. No lo doy por hecho: revisalo en el Listado.'
+                );
+            }
+        }
+
+        $partes = [self::nombre_de_deposito_por_id($address_id) . ' ' . self::numero($antes_destino) . ' → ' . self::numero($despues_destino)];
+
+        foreach ($otros as $otro) {
+
+            $partes[] = self::nombre_de_deposito($otro) . ' ' . self::numero(self::amount_de($pivots, $otro->id)) . ' → 0';
+        }
+
+        $total_despues = self::stock_de_los_pivots($pivots_despues);
+
+        $texto = 'Todo el stock quedó en ' . self::nombre_de_deposito_por_id($address_id) . ': ' . implode('; ', $partes)
+            . '. Total del artículo: ' . self::numero($total_antes) . ' → ' . self::numero($total_despues);
+
+        /*
+         * Si entre la tarjeta y el sí el stock se movió, se dice con las dos cifras: la persona leyó una
+         * cuenta en la tarjeta y el resultado salió de los números de ahora.
+         */
+        $total_de_la_tarjeta = isset($esperado['total_antes']) ? (float) $esperado['total_antes'] : $total_antes;
+
+        if (abs($total_antes - $total_de_la_tarjeta) > 0.01 || abs($final - $prometido) > 0.01) {
+
+            $texto .= '. Ojo: el stock cambió entre que te mostré la tarjeta y que la confirmaste (el total era '
+                . self::numero($total_de_la_tarjeta) . ' y era ' . self::numero($total_antes) . ' al confirmar; la tarjeta decía que '
+                . self::nombre_de_deposito_por_id($address_id) . ' iba a quedar en ' . self::numero($prometido) . ' y quedó en '
+                . self::numero($despues_destino) . '). Contá los números de arriba, no los de la tarjeta';
         }
 
         return [
@@ -1600,9 +2076,11 @@ class PropuestaStockIaHelper
      * @param  array  $pivots  [address_id => ['amount' =>, 'stock_min' =>, 'stock_max' =>]]
      * @param  int  $address_id  El depósito que cambia.
      * @param  float  $final  Stock FINAL de ese depósito.
+     * @param  bool  $otros_en_cero  true (consolidar, M1 de asistente-diario-20261213): todos los demás depósitos
+     *                               con fila viajan con amount 0 en vez de su número de hoy.
      * @return array<string, mixed>
      */
-    public static function payload_de_stock_en_deposito(Article $articulo, $depositos, array $pivots, $address_id, $final): array
+    public static function payload_de_stock_en_deposito(Article $articulo, $depositos, array $pivots, $address_id, $final, $otros_en_cero = false): array
     {
         $addresses = [];
 
@@ -1622,7 +2100,7 @@ class PropuestaStockIaHelper
             $addresses[] = [
                 'id'    => $id,
                 'pivot' => [
-                    'amount'    => $id === (int) $address_id ? (float) $final : (float) $pivots[$id]['amount'],
+                    'amount'    => $id === (int) $address_id ? (float) $final : ($otros_en_cero ? 0.0 : (float) $pivots[$id]['amount']),
                     'stock_min' => $tiene_pivot ? $pivots[$id]['stock_min'] : null,
                     'stock_max' => $tiene_pivot ? $pivots[$id]['stock_max'] : null,
                 ],

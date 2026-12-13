@@ -811,7 +811,7 @@ class Acciones_service_y_job_Test extends TestCase
         // asistente-diario-20261119 (rama C, A4 y M3) agrega proponer_renombre_masivo y ajustar_foto_a_medida al final.
         // asistente-diario-20261121 agrega proponer_destacado_articulo al final (recuperación 27/11: censo al día, 51 -> 52).
         // asistente-diario-20261204 (U4, D2) agrega proponer_cambios_en_presupuesto al final: 52 -> 53.
-        $this->assertCount(53, HerramientasDeCarga::definiciones());
+        $this->assertCount(56, HerramientasDeCarga::definiciones());
 
         // Y cada misión va al FINAL de lo que había, en su orden: el array es el prefijo del caché
         // de prompt. Las siete de asistente-masivas-imagenes-y-remito...
@@ -912,6 +912,10 @@ class Acciones_service_y_job_Test extends TestCase
                 'proponer_destacado_articulo',
                 // asistente-diario-20261204 (U4, D2), al final de todo.
                 'proponer_cambios_en_presupuesto',
+                // asistente-diario-20261213 (M4, M5 y M6), al final de todo.
+                'mostrar_foto_de_la_conversacion',
+                'recortar_foto',
+                'poner_marca_de_agua',
             ],
             array_slice(HerramientasDeCarga::nombres(), 39)
         );

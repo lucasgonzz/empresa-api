@@ -148,7 +148,7 @@ class Confirmacion_por_texto_Test extends AsistenteWhatsappTestCase
          */
         // asistente-diario-20261121 suma proponer_destacado_articulo al final: una común más.
         // asistente-diario-20261204 (U4, D2) suma proponer_cambios_en_presupuesto al final: una común más.
-        $this->assertCount(56, $nombres, 'Cincuenta y tres comunes más las tres del canal de WhatsApp.');
+        $this->assertCount(59, $nombres, 'Cincuenta y seis comunes más las tres del canal de WhatsApp.');
         $this->assertContains('proponer_destacado_articulo', $nombres);
         $this->assertContains('proponer_renombre_masivo', $nombres);
         $this->assertContains('ajustar_foto_a_medida', $nombres);
