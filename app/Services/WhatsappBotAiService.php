@@ -9,7 +9,6 @@ use App\Http\Controllers\Helpers\WhatsappContactoSinVentaHelper;
 use App\Http\Controllers\Helpers\WhatsappMultiItemSearchHelper;
 use App\Http\Controllers\Helpers\WhatsappOrderRetentionHelper;
 use App\Http\Controllers\Helpers\WhatsappOrderTotalHelper;
-use App\Http\Controllers\Helpers\WhatsappLoQueDijoElComercioHelper;
 use App\Http\Controllers\Helpers\WhatsappTurnCatalogHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ModelosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ProveedorIaHelper;
@@ -862,17 +861,6 @@ RULE;
                 $resultado = $this->agregar_total_del_pedido($resultado, $total_del_pedido, (int) $chat->user_id, $owner_user, (string) $promos_layer['block'] . "\n" . $pending_customer_messages . "\n" . $texto_del_modelo, $history, (int) $chat->id);
             }
 
-            /*
-             * N6 (asistente-diario-20261213-b): si una persona del negocio dijo hace poco que hay y la respuesta niega o deriva el stock, el
-             * agente NO contesta: el chat queda para quien ya lo atiende (el job no guarda ni manda una respuesta vacía). La sugerencia que
-             * pide una persona con el botón no se calla: ella decide qué hacer con el borrador.
-             */
-            if ($proceso !== 'whatsapp_sugerencia' && $resultado['body'] !== ''
-                && WhatsappLoQueDijoElComercioHelper::contradice(WhatsappLoQueDijoElComercioHelper::ultimo_dicho($history), $resultado['body'])) {
-                Log::channel('daily')->info('WhatsappBotAiService: la respuesta contradice lo que escribió una persona del negocio; no se contesta.', ['chat_id' => $chat->id]);
-                return $this->empty_response('contradice_al_comercio');
-            }
-
             if ($resultado['body'] === '') {
                 // El modelo contestó, pero la respuesta entera eran marcadores ([FOTO:...] y/o una marca de
                 // seguimiento): no queda texto para un consumidor que espera un cuerpo (el botón "Sugerir
@@ -1650,8 +1638,15 @@ RULE;
      */
     private static function is_human_reply(WhatsappChatMessage $message): bool
     {
-        // La regla vive en WhatsappLoQueDijoElComercioHelper (N6, asistente-diario-20261213-b): la usa también la guarda del agente.
-        return WhatsappLoQueDijoElComercioHelper::es_de_una_persona($message);
+        if ($message->direction !== 'out') {
+            return false;
+        }
+
+        if (in_array((string) $message->source, ['manual', 'celular', 'historial'], true)) {
+            return true;
+        }
+
+        return (string) $message->source === 'ia' && ! is_null($message->sent_by_user_id);
     }
 
     /**
@@ -2459,13 +2454,6 @@ RULE;
         }
         if ($promos_block !== '') {
             $catalog_block = $catalog_block === '' ? $promos_block : $catalog_block . "\n\n" . $promos_block;
-        }
-
-        // N6 (asistente-diario-20261213-b): lo último que escribió una persona del negocio, DESPUÉS del catálogo (lo más cerca de la
-        // respuesta, que es lo que le ganó a la consigna). Sin nada dicho hace poco, el turno es el de siempre.
-        $nota_del_comercio = WhatsappLoQueDijoElComercioHelper::nota_del_turno(WhatsappLoQueDijoElComercioHelper::ultimo_dicho($history_messages));
-        if ($nota_del_comercio !== '') {
-            $catalog_block = $catalog_block === '' ? $nota_del_comercio : $catalog_block . "\n\n" . $nota_del_comercio;
         }
         $last_index = count($turns) - 1;
 
