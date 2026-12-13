@@ -300,7 +300,7 @@ class PropuestaStockIaHelper
         $resumen = self::numero($cantidad) . ' de ' . self::nombre_de_articulo($articulo)
             . ' de ' . self::nombre_de_deposito($desde) . ' a ' . self::nombre_de_deposito($hacia);
 
-        return AccionesIaHelper::respuesta_de_propuesta($creada, $resumen);
+        return AccionesIaHelper::respuesta_de_propuesta($creada, $resumen, self::extra_de_la_eleccion());
     }
 
     /**
@@ -619,7 +619,7 @@ class PropuestaStockIaHelper
         $resumen = self::nombre_de_articulo($articulo) . ' en ' . self::nombre_de_deposito($deposito)
             . ': ' . self::numero($actual) . ' → ' . self::numero($final) . self::en_cajas($final, $caja_de);
 
-        return AccionesIaHelper::respuesta_de_propuesta($creada, $resumen, self::extra_de_otros_depositos($depositos, $pivots, $deposito));
+        return AccionesIaHelper::respuesta_de_propuesta($creada, $resumen, self::extra_de_la_eleccion(self::extra_de_otros_depositos($depositos, $pivots, $deposito)));
     }
 
     // =====================================================================================
@@ -787,7 +787,7 @@ class PropuestaStockIaHelper
             . ' (' . self::numero($actual) . ' → ' . self::numero($final) . '), los demás depósitos en 0. Total: '
             . self::numero($total_antes) . ' → ' . self::numero($final);
 
-        return AccionesIaHelper::respuesta_de_propuesta($creada, $resumen);
+        return AccionesIaHelper::respuesta_de_propuesta($creada, $resumen, self::extra_de_la_eleccion());
     }
 
     /**
@@ -1114,7 +1114,7 @@ class PropuestaStockIaHelper
 
         $resumen = self::nombre_de_articulo($articulo) . ', stock total: ' . self::numero($actual) . ' → ' . self::texto_de_cantidad($final, $unidades_individuales) . self::en_cajas($final, $caja_de);
 
-        return AccionesIaHelper::respuesta_de_propuesta($creada, $resumen);
+        return AccionesIaHelper::respuesta_de_propuesta($creada, $resumen, self::extra_de_la_eleccion());
     }
 
     /**
@@ -2129,6 +2129,9 @@ class PropuestaStockIaHelper
      */
     protected static function resolver_articulo(ContextoDeCargaIa $contexto, array $input, $que_falta)
     {
+        // P1: cada resolución arranca sin elección; sólo la deja el caso de varios parecidos de donde se tomó el normal.
+        self::$eleccion = null;
+
         $base = Article::query()->where('user_id', $contexto->owner_id);
 
         $articulo_id = EntradaDeCargaIa::valor($input, 'articulo_id');
@@ -2192,6 +2195,30 @@ class PropuestaStockIaHelper
             return $candidatos[0];
         }
 
+        /*
+         * P1 (asistente-diario-20261213, San Cayetano): «tornillos auto perforante 14 × 2 punta mecha» encajaba con el artículo normal
+         * («TORN, AUTOP, P/M MET, VUL, 14X2 (BF)»), con su variante de oferta por bulto cerrado y con la de «14X2 1/2». Si el pedido no dijo
+         * «oferta» ni «bulto» se descartan las ofertas; si siguen varios, los que tienen medidas de más (el «1/2» que nadie pidió); y si queda UNO
+         * y es seguro se toma, avisando cuáles otros parecidos había. Sólo para lo que encajó por palabras (con la frase entera no se toca).
+         */
+        if (count($candidatos) > 1 && !count($con_la_frase)) {
+
+            $elegido = self::elegir_el_normal($candidatos, $texto);
+
+            if (!is_null($elegido)) {
+
+                return $elegido;
+            }
+
+            // Si hay que preguntar, las opciones que no son oferta van primero (hoy «* OFERTA *» queda primera por el orden alfabético).
+            if (!BusquedaPorPalabrasIaHelper::pide_oferta_o_bulto($texto)) {
+
+                $candidatos = $candidatos->sortBy(function ($candidato) {
+                    return BusquedaPorPalabrasIaHelper::es_variante_de_oferta((string) $candidato->name) ? 1 : 0;
+                })->values();
+            }
+        }
+
         foreach ($candidatos as $candidato) {
 
             if (ConsultasSistemaIaHelper::normalize_text((string) $candidato->name) === $normalizado
@@ -2213,6 +2240,101 @@ class PropuestaStockIaHelper
         }
 
         return RespuestaDeCargaIa::faltan(['a cuál de estos artículos'], ['articulos' => $opciones]);
+    }
+
+    /**
+     * La elección que hizo el último resolver_articulo() entre varios artículos parecidos (P1), o null: {nombre, otros_parecidos, nota}.
+     * Se limpia al empezar cada resolución y la leen las respuestas de propuesta con extra_de_la_eleccion().
+     *
+     * @var array|null
+     */
+    protected static $eleccion = null;
+
+    /** Cuántos nombres de otros parecidos se le cuentan al modelo. */
+    const TOPE_OTROS_PARECIDOS = 5;
+
+    /**
+     * Entre varios candidatos que encajaron por palabras, el artículo «normal» si es el único que queda sin las variantes de oferta (si el
+     * pedido no las nombró) y sin medidas de más, y es seguro tomarlo (BusquedaPorPalabrasIaHelper::es_seguro). Deja la elección en
+     * self::$eleccion. Con cualquier duda devuelve null (se pregunta, como siempre).
+     *
+     * @param  \Illuminate\Support\Collection  $candidatos
+     * @param  string  $texto  Lo que dijo la persona.
+     * @return \App\Models\Article|null
+     */
+    protected static function elegir_el_normal($candidatos, $texto)
+    {
+        $quedan = $candidatos->values()->all();
+
+        // (a) Sin «oferta» ni «bulto» en el pedido, las variantes de oferta se descartan mientras quede alguna que no lo es.
+        if (!BusquedaPorPalabrasIaHelper::pide_oferta_o_bulto($texto)) {
+
+            $sin_ofertas = array_values(array_filter($quedan, function ($candidato) {
+                return !BusquedaPorPalabrasIaHelper::es_variante_de_oferta((string) $candidato->name);
+            }));
+
+            if (count($sin_ofertas)) {
+
+                $quedan = $sin_ofertas;
+            }
+        }
+
+        // (b) Si siguen varios, se descartan los que tienen medidas de más mientras quede alguno sin.
+        if (count($quedan) > 1) {
+
+            $sin_de_mas = array_values(array_filter($quedan, function ($candidato) use ($texto) {
+                return !count(BusquedaPorPalabrasIaHelper::numeros_de_mas((string) $candidato->name, $texto));
+            }));
+
+            if (count($sin_de_mas)) {
+
+                $quedan = $sin_de_mas;
+            }
+        }
+
+        // (c) UNO y seguro.
+        if (count($quedan) !== 1 || !BusquedaPorPalabrasIaHelper::es_seguro((string) $quedan[0]->name, $texto)) {
+
+            return null;
+        }
+
+        $elegido = $quedan[0];
+
+        $otros = [];
+
+        foreach ($candidatos as $candidato) {
+
+            if ((int) $candidato->id !== (int) $elegido->id) {
+
+                $otros[] = (string) $candidato->name;
+            }
+        }
+
+        $otros = array_slice($otros, 0, self::TOPE_OTROS_PARECIDOS);
+
+        self::$eleccion = [
+            'nombre'          => (string) $elegido->name,
+            'otros_parecidos' => $otros,
+            'nota'            => 'Tomé "' . $elegido->name . '"; también hay: ' . implode('; ', $otros) . '. Decíselo a la persona en una línea.',
+        ];
+
+        return $elegido;
+    }
+
+    /**
+     * Suma `articulo_elegido` al extra de una respuesta de propuesta cuando el artículo salió de elegir entre parecidos (P1).
+     *
+     * @param  array  $extra  El extra que ya tenía la respuesta.
+     * @return array
+     */
+    protected static function extra_de_la_eleccion(array $extra = []): array
+    {
+        if (is_null(self::$eleccion)) {
+
+            return $extra;
+        }
+
+        return array_merge($extra, ['articulo_elegido' => self::$eleccion]);
     }
 
     /**

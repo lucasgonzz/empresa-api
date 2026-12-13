@@ -34,6 +34,42 @@ class BusquedaPorPalabrasIaHelper
     const PALABRAS_VACIAS = [
         'de', 'del', 'la', 'las', 'el', 'los', 'lo', 'y', 'e', 'o', 'u', 'con', 'sin', 'para', 'por',
         'x', 'a', 'al', 'en', 'un', 'una', 'unos', 'unas', 'que', 'q',
+        // P1 (asistente-diario-20261213-b): la medida va en el número («14 × 2 pulgadas» es «14x2»), la unidad no está en el nombre cargado.
+        'pulgada', 'pulgadas', 'pulg',
+    ];
+
+    /**
+     * Frases que se dicen de una forma y se cargan de otra (P1, asistente-diario-20261213-b: San Cayetano). Se aplican sobre el texto ya en
+     * minúscula y sin símbolos, ANTES de cortarlo en palabras: «auto perforante» es la palabra «autoperforante» y «punta mecha» es el «P/M»
+     * de los nombres de ferretería («TORN, AUTOP, P/M MET, VUL, 14X2 (BF)»).
+     *
+     * @var array<string, string>  patrón => reemplazo
+     */
+    const FRASES_EQUIVALENTES = [
+        '/(?<![\p{L}\p{N}])auto\s+perforantes?(?![\p{L}\p{N}])/u'   => 'autoperforante',
+        '/(?<![\p{L}\p{N}])punta\s+de\s+mecha(?![\p{L}\p{N}])/u'  => 'p/m',
+        '/(?<![\p{L}\p{N}])punta\s+mecha(?![\p{L}\p{N}])/u'        => 'p/m',
+        '/(?<![\p{L}\p{N}])pta\.?\s+mecha(?![\p{L}\p{N}])/u'       => 'p/m',
+    ];
+
+    /**
+     * Cómo se abrevia en el catálogo una palabra larga (P1): palabra del pedido (ya sin plural) => abreviaturas con las que puede estar cargada.
+     * Una abreviatura sólo cuenta con BORDE A LA DERECHA (seguida de coma, punto, espacio, guion o fin del nombre): «tornillo» encuentra
+     * «TORN, …» pero no «TORNO DE BANCO». Una entrada con espacio («punta mecha») es la forma larga de un código corto y se busca como
+     * palabras sueltas en orden.
+     *
+     * @var array<string, array<int, string>>
+     */
+    const ABREVIATURAS = [
+        'tornillo'       => ['torn'],
+        'autoperforante' => ['autop', 'autoperf'],
+        'arandela'       => ['arand'],
+        'galvanizado'    => ['galv'],
+        'hexagonal'      => ['hex', 'exagonal'],
+        'cabeza'         => ['cab'],
+        'metal'          => ['met'],
+        'madera'         => ['mad'],
+        'p/m'            => ['punta mecha'],
     ];
 
     /** Lo más largo que puede ser un texto para buscarlo también como código compacto (P4 de asistente-diario-20261130). */
@@ -351,7 +387,7 @@ class BusquedaPorPalabrasIaHelper
      */
     protected static function palabras_sin_recortar($texto)
     {
-        $partes = preg_split('/[\s,;]+/u', self::sin_simbolos(mb_strtolower(trim((string) $texto))), -1, PREG_SPLIT_NO_EMPTY);
+        $partes = preg_split('/[\s,;]+/u', self::con_frases_equivalentes(self::sin_simbolos(mb_strtolower(trim((string) $texto)))), -1, PREG_SPLIT_NO_EMPTY);
 
         $palabras = [];
 
@@ -482,7 +518,8 @@ class BusquedaPorPalabrasIaHelper
                 continue;
             }
 
-            if (mb_strpos($nombre, $palabra) === false) {
+            // P1: la palabra larga también vale si el nombre la tiene abreviada con borde («tornillo» ↔ «TORN,»).
+            if (mb_strpos($nombre, $palabra) === false && !self::esta_abreviada_en($nombre, $palabra)) {
 
                 return false;
             }
@@ -766,7 +803,7 @@ class BusquedaPorPalabrasIaHelper
      */
     public static function palabras($texto)
     {
-        $partes = preg_split('/[\s,;]+/u', self::sin_simbolos(mb_strtolower(trim((string) $texto))), -1, PREG_SPLIT_NO_EMPTY);
+        $partes = preg_split('/[\s,;]+/u', self::con_frases_equivalentes(self::sin_simbolos(mb_strtolower(trim((string) $texto)))), -1, PREG_SPLIT_NO_EMPTY);
 
         $palabras = [];
 
@@ -784,6 +821,160 @@ class BusquedaPorPalabrasIaHelper
         }
 
         return array_values(array_unique($palabras));
+    }
+
+    /**
+     * Cambia las frases dichas de una forma por la forma en que se cargan (FRASES_EQUIVALENTES). Espera el texto en minúscula y sin símbolos.
+     *
+     * @param  string  $texto
+     * @return string
+     */
+    protected static function con_frases_equivalentes($texto)
+    {
+        foreach (self::FRASES_EQUIVALENTES as $patron => $reemplazo) {
+
+            $texto = (string) preg_replace($patron, $reemplazo, $texto);
+        }
+
+        return $texto;
+    }
+
+    /**
+     * Los patrones LIKE de las abreviaturas de una palabra (P1), con el borde a la derecha: `%torn,%`, `%torn.%`, `%torn %`, `%torn-%` y
+     * `%torn` (fin del nombre). Una forma larga con espacios («punta mecha») va como palabras sueltas en orden: `%punta%mecha%`.
+     *
+     * @param  string  $palabra  La palabra del pedido, ya en minúscula y sin plural.
+     * @return array<int, string>  Vacío si la palabra no tiene abreviaturas.
+     */
+    protected static function patrones_de_abreviaturas($palabra)
+    {
+        if (!isset(self::ABREVIATURAS[$palabra])) {
+
+            return [];
+        }
+
+        $patrones = [];
+
+        foreach (self::ABREVIATURAS[$palabra] as $abreviatura) {
+
+            if (strpos($abreviatura, ' ') !== false) {
+
+                $partes = [];
+
+                foreach (explode(' ', $abreviatura) as $parte) {
+
+                    $partes[] = addcslashes($parte, '%_\\');
+                }
+
+                $patrones[] = '%' . implode('%', $partes) . '%';
+
+                continue;
+            }
+
+            $base = '%' . addcslashes($abreviatura, '%_\\');
+
+            foreach ([',%', '.%', ' %', '-%', ''] as $cola) {
+
+                $patrones[] = $base . $cola;
+            }
+        }
+
+        return $patrones;
+    }
+
+    /**
+     * ¿Alguna abreviatura de la palabra está en el nombre (ya normalizado), con borde a ambos lados? (P1)
+     * Una forma larga con espacios cuenta si están TODAS sus partes.
+     *
+     * @param  string  $nombre_normalizado
+     * @param  string  $palabra
+     * @return bool
+     */
+    protected static function esta_abreviada_en($nombre_normalizado, $palabra)
+    {
+        if (!isset(self::ABREVIATURAS[$palabra])) {
+
+            return false;
+        }
+
+        foreach (self::ABREVIATURAS[$palabra] as $abreviatura) {
+
+            $todas = true;
+
+            foreach (explode(' ', $abreviatura) as $parte) {
+
+                if (preg_match('/(?<![\p{L}\p{N}])' . preg_quote($parte, '/') . '(?![\p{L}\p{N}])/u', (string) $nombre_normalizado) !== 1) {
+
+                    $todas = false;
+                }
+            }
+
+            if ($todas) {
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * ¿El nombre es una variante «de oferta» o «por bulto cerrado» («* OFERTA * … PRECIO IND X BULTO CERRADO»)? (P1)
+     *
+     * @param  string  $nombre
+     * @return bool
+     */
+    public static function es_variante_de_oferta($nombre)
+    {
+        return preg_match('/(?<![\p{L}\p{N}])(oferta|bulto cerrado)(?![\p{L}\p{N}])/u', self::normalizar($nombre)) === 1;
+    }
+
+    /**
+     * ¿Lo que dijo la persona pide una oferta o un bulto? («oferta tornillo 14x2 bulto cerrado»). Si no, entre la oferta y el artículo normal
+     * se toma el normal. (P1)
+     *
+     * @param  string  $texto
+     * @return bool
+     */
+    public static function pide_oferta_o_bulto($texto)
+    {
+        return preg_match('/(?<![\p{L}\p{N}])(oferta|ofertas|bulto|bultos)(?![\p{L}\p{N}])/u', self::normalizar($texto)) === 1;
+    }
+
+    /**
+     * Las medidas o números del nombre (tokens con dígitos, cortados como en es_seguro(): «14x2», «1/2», «x12») que NO están entre las
+     * palabras con dígitos del pedido. «TORN … 14X2 1/2 (BF)» frente a «… 14 × 2» tiene de más «1/2»: es otro artículo que comparte la
+     * medida «14x2». «(BF)» no cuenta: no tiene dígitos. (P1)
+     *
+     * @param  string  $nombre
+     * @param  string  $texto  Lo que dijo la persona.
+     * @return array<int, string>
+     */
+    public static function numeros_de_mas($nombre, $texto)
+    {
+        $del_pedido = [];
+
+        foreach (self::palabras($texto) as $palabra) {
+
+            if (preg_match('/\d/u', $palabra)) {
+
+                $del_pedido[] = self::normalizar($palabra);
+            }
+        }
+
+        $de_mas = [];
+
+        foreach (preg_split('/[\s,;()]+/u', self::normalizar($nombre), -1, PREG_SPLIT_NO_EMPTY) as $token) {
+
+            $token = trim($token, "\"'.:");
+
+            if ($token !== '' && preg_match('/\d/u', $token) && !in_array($token, $del_pedido, true) && !in_array($token, $de_mas, true)) {
+
+                $de_mas[] = $token;
+            }
+        }
+
+        return $de_mas;
     }
 
     /**
@@ -1171,6 +1362,40 @@ class BusquedaPorPalabrasIaHelper
      * @return void
      */
     protected static function donde_la_palabra($query, $columna, $palabra)
+    {
+        // P1 (asistente-diario-20261213-b): una palabra con abreviaturas conocidas (tornillo ↔ TORN) también entra por ellas, con borde a la derecha.
+        $abreviaturas = self::patrones_de_abreviaturas($palabra);
+
+        if (count($abreviaturas)) {
+
+            $query->where(function ($con_abreviaturas) use ($columna, $palabra, $abreviaturas) {
+
+                $con_abreviaturas->where(function ($tal_cual) use ($columna, $palabra) {
+
+                    self::donde_la_palabra_tal_cual($tal_cual, $columna, $palabra);
+                });
+
+                foreach ($abreviaturas as $patron) {
+
+                    $con_abreviaturas->orWhere($columna, 'LIKE', $patron);
+                }
+            });
+
+            return;
+        }
+
+        self::donde_la_palabra_tal_cual($query, $columna, $palabra);
+    }
+
+    /**
+     * La condición «la columna contiene la palabra» sin abreviaturas (con y sin tilde): lo que hacía donde_la_palabra() antes de P1.
+     *
+     * @param  mixed  $query
+     * @param  string  $columna
+     * @param  string  $palabra
+     * @return void
+     */
+    protected static function donde_la_palabra_tal_cual($query, $columna, $palabra)
     {
         $patrones = self::patrones_con_y_sin_tilde(self::patron_like_de_la_palabra($palabra));
 
