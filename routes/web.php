@@ -23,6 +23,17 @@ Route::get('/platform-connector/mercadolibre/callback', function (\Illuminate\Ht
  */
 Route::get('/platform-connector/meta/callback', 'MetaConexionController@callback');
 
+/**
+ * Descubrimiento OAuth del MCP para ChatGPT (misión mcp-chatgpt-oauth, 14/12/2026). Públicos por diseño: no llevan ningún
+ * dato privado. Con `mcp_oauth.enabled = false` contestan 404. En un VPS (base sin path) son las ubicaciones exactas de las
+ * RFC 9728 y 8414; en hosting compartido (base con `/public`) llegan por `<host>/public/.well-known/…` y por el
+ * `resource_metadata` del 401 de `api/mcp`.
+ */
+Route::get('.well-known/oauth-protected-resource', 'McpOauthMetadataController@recurso_json');
+Route::get('.well-known/oauth-protected-resource/api/mcp', 'McpOauthMetadataController@recurso_json');
+Route::get('.well-known/oauth-authorization-server', 'McpOauthMetadataController@servidor_json');
+Route::get('.well-known/openid-configuration', 'McpOauthMetadataController@servidor_json');
+
 // Para recibir notificaciones desde MercadoLibre
 Route::post('/mercadolibre/webhook', 'MercadoPagoController@webhook');
 
