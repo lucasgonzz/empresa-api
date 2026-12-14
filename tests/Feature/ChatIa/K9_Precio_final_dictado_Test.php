@@ -813,4 +813,58 @@ class K9_Precio_final_dictado_Test extends EmpresaTestCase
         $this->assertCount(2, $bodies, 'La respuesta y un solo reintento.');
         $this->assertStringContainsString('quedó GUARDADO', $bodies[1], 'La nota del reintento dice cuál es el precio guardado.');
     }
+
+    // =====================================================================
+    // Ronda 2 de la revisión
+    // =====================================================================
+
+    /**
+     * Ronda 2, hallazgo 1 (K9-A en modo «directo»): el caso real de Truvari estaba en «directo»: la edición se confirma en el
+     * acto y el modelo lee el RESULTADO de la confirmación, no la respuesta de la propuesta. Las claves de K9 (margen calculado,
+     * precio que queda, exacto, lleva_iva y la nota que dice «no menciones el IVA») tienen que llegarle también ahí.
+     *
+     * @test
+     */
+    public function ca9_en_modo_directo_el_modelo_recibe_las_claves_del_precio_final()
+    {
+        $this->dueno_con(['agente_confianza' => 'directo']);
+
+        list(, , $respuesta) = $this->pedir_precio_final($this->martini, self::OBJETIVO);
+
+        $this->assertTrue(!empty($respuesta['ok']), json_encode($respuesta, JSON_UNESCAPED_UNICODE));
+        $this->assertSame('confirmada', isset($respuesta['estado']) ? $respuesta['estado'] : null, 'En directo se confirma en el acto: ' . json_encode($respuesta, JSON_UNESCAPED_UNICODE));
+
+        $this->assertSame('34,33 %', isset($respuesta['margen_calculado']) ? $respuesta['margen_calculado'] : null);
+        $this->assertSame(FormatoIaHelper::monto(9000.11), isset($respuesta['precio_que_queda']) ? $respuesta['precio_que_queda'] : null);
+        $this->assertFalse(isset($respuesta['exacto']) ? $respuesta['exacto'] : null);
+        $this->assertFalse(isset($respuesta['lleva_iva']) ? $respuesta['lleva_iva'] : null);
+        $this->assertStringContainsString('no menciones el IVA', (string) (isset($respuesta['nota_del_precio']) ? $respuesta['nota_del_precio'] : ''));
+        $this->assertStringContainsString('$ 9.000,11', (string) (isset($respuesta['nota_del_precio']) ? $respuesta['nota_del_precio'] : ''));
+    }
+
+    /**
+     * Ronda 2, hallazgo 2 (K9-B): una oración correcta sobre OTRO artículo no es una afirmación del precio del editado: ni
+     * dispara la guarda ni se reemplaza por el precio del Martini.
+     *
+     * @test
+     */
+    public function ca7_una_oracion_sobre_otro_articulo_no_dispara_la_guarda_ni_se_reemplaza()
+    {
+        list(, $assistant) = $this->turno_con_el_margen_confirmado();
+
+        Article::create(['name' => 'zz-k9 CINZANO', 'user_id' => $this->dueno->id, 'status' => 'active', 'cost' => 5000, 'percentage_gain' => 50]);
+
+        $otras = [
+            'El precio del Cinzano es $7.500.',
+            'El Cinzano sigue con precio $7.500, ¿le cambio el margen también?',
+        ];
+
+        foreach ($otras as $texto) {
+            $this->assertFalse(PrecioGuardadoIaHelper::afirma_otro_precio($texto, $assistant), $texto);
+            $this->assertSame($texto, PrecioGuardadoIaHelper::texto_honesto($texto, $assistant), 'No se reemplaza por el precio del Martini.');
+        }
+
+        // Y la del Martini sigue disparando aunque haya otro artículo en el negocio.
+        $this->assertTrue(PrecioGuardadoIaHelper::afirma_otro_precio(self::ORACION_DEL_CASO_REAL, $assistant));
+    }
 }

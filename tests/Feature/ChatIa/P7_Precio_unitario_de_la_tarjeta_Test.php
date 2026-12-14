@@ -475,4 +475,36 @@ class P7_Precio_unitario_de_la_tarjeta_Test extends EmpresaTestCase
         $this->assertCount(3, $bodies, 'La herramienta, la respuesta y un solo reintento.');
         $this->assertStringContainsString('Una medida del nombre del artículo no es un precio', $bodies[2], 'La nota del reintento.');
     }
+
+    /**
+     * Ronda 2, hallazgo 3 (P7-B): lo que NO es un precio inventado. Un precio por unidad con el descuento del renglón, un saldo
+     * o una deuda («pasa a», «sube a») y un envío («sale $7.000 aparte») no son el precio unitario de la tarjeta y no disparan;
+     * el caso real («a $604,36 por chapa») sigue disparando.
+     *
+     * @test
+     */
+    public function ca10_un_precio_con_descuento_un_saldo_o_un_envio_no_son_un_unitario_inventado()
+    {
+        list($conversation, $assistant) = $this->turno(AiMessage::CANAL_SISTEMA, self::PEDIDO_DE_LA_VENTA);
+
+        $input = $this->input_de_la_venta();
+        $input['items'][0]['descuento_porcentaje'] = 10;
+
+        $respuesta = PropuestaVentaIaHelper::proponer(ContextoDeCargaIa::de_la_conversacion($conversation), $assistant, $input);
+
+        $this->assertTrue(!empty($respuesta['ok']), json_encode($respuesta, JSON_UNESCAPED_UNICODE));
+
+        $negativos = [
+            'Con el 10 % de descuento quedan a $54.392,40 cada una.',
+            'El saldo de su cuenta corriente pasa a $500.000.',
+            'Le queda una deuda que sube a $ 1.200.000.',
+            'El envío sale $7.000 aparte.',
+        ];
+
+        foreach ($negativos as $texto) {
+            $this->assertFalse(VentaConDatosInventadosIaHelper::afirma_otro_precio_unitario($texto, $assistant), $texto);
+        }
+
+        $this->assertTrue(VentaConDatosInventadosIaHelper::afirma_otro_precio_unitario(self::TEXTO_DEL_CASO_REAL, $assistant), 'El caso real sigue disparando.');
+    }
 }
