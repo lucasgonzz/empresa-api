@@ -355,6 +355,22 @@ class ArticlePriceTypeMonedaHelper {
         $setear = isset($ptm['setear_precio_final']) && ($ptm['setear_precio_final'] == 1 || $ptm['setear_precio_final'] == '1');
         $cotiza = isset($ptm['cotizar_desde_otra_moneda']) && ($ptm['cotizar_desde_otra_moneda'] == 1 || $ptm['cotizar_desde_otra_moneda'] == '1');
 
+        /*
+         * Normalización D3.3 (hallazgo H1 de la ronda 1): PriceTypeMonedas.vue arma, cuando el artículo que tiene
+         * en memoria no trae filas por moneda, la fila en PESOS con «cotizar desde la otra moneda» marcado y
+         * margen y precio vacíos. Nadie eligió ese tilde: si se respetara, los pesos (y con ellos la pivot que lee
+         * la tienda) pasarían a salir de los dólares, salteando margen, redondeo y percepciones.
+         *
+         * Regla: la fila de la moneda NATIVA que llega con el tilde y SIN valores propios (percentage y final_price
+         * vacíos) sólo conserva el tilde si la fila ya estaba guardada con él (el usuario lo eligió antes). Una fila
+         * nueva, o guardada sin el tilde, llega con el tilde de fábrica y se guarda SIN él. Elegirlo a propósito
+         * sobre una fila con valores (la ficha manda los de la base) sigue funcionando como siempre.
+         */
+        if ($cotiza && $moneda_id === $nativa && is_null($percentage) && is_null($final_price)
+            && (is_null($guardada) || (int) $guardada->cotizar_desde_otra_moneda !== 1)) {
+            $cotiza = false;
+        }
+
         if ($moneda_id === $nativa && !$cotiza && !is_null($guardada)) {
 
             $percentage_guardado = is_null($guardada->percentage) ? null : (float) $guardada->percentage;

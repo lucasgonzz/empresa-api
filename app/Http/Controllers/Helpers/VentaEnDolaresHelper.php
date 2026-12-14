@@ -107,6 +107,9 @@ class VentaEnDolaresHelper {
 
             $marcadores = implode(',', array_fill(0, count($ids), '?'));
 
+            // Filas insertadas hasta antes de esta tanda (para saber si la tanda sembró algo).
+            $insertadas_antes_de_la_tanda = $insertadas;
+
             // 1. La fila de la moneda nativa: copia de la pivot.
             $insertadas += DB::affectingStatement(
                 'INSERT INTO article_price_type_monedas
@@ -136,6 +139,18 @@ class VentaEnDolaresHelper {
                    )',
                 array_merge(array($owner->id), $ids)
             );
+
+            // 3. Los artículos sembrados se mueven (articles.updated_at): el store de la SPA y la caché offline
+            // (sync por updated_after) sólo reciben las filas nuevas si el artículo cambió. Un UPDATE por tanda,
+            // sólo si esta tanda sembró algo y sólo a los artículos del dueño que tienen lista atada.
+            if ($insertadas > $insertadas_antes_de_la_tanda) {
+                DB::affectingStatement(
+                    'UPDATE articles SET updated_at = NOW()
+                     WHERE user_id = ? AND id IN (' . $marcadores . ')
+                       AND EXISTS (SELECT 1 FROM article_price_type apt WHERE apt.article_id = articles.id)',
+                    array_merge(array($owner->id), $ids)
+                );
+            }
         };
 
         if (!is_null($article_ids)) {
