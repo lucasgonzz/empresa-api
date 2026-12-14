@@ -39,7 +39,13 @@ class SeguiTrasUnCorteIaHelper
     const COMIENZOS = ['segui', 'sigue', 'segui nomas', 'continua', 'continuá', 'proseguí', 'segui por favor', 'dale segui', 'dale continua', 'ok segui', 'si segui'];
 
     /** Lo que identifica en el TEXTO un turno que no terminó (los dos cierres que existen). */
-    const MARCAS_DE_CORTE = ['No llegué a terminar esta respuesta'];
+    const MARCAS_DE_CORTE = ['No llegué a terminar esta respuesta', self::MARCA_DE_RECORTE_POR_LARGO];
+
+    /**
+     * El comienzo del aviso con el que TextoFinalIaHelper::AVISO_DE_RESPUESTA_RECORTADA cierra una respuesta recortada por largo
+     * (misión asistente-diario-20261214-b, Q1: el «seguí» posterior no recibía ayuda y el modelo volvía a escribir las filas).
+     */
+    const MARCA_DE_RECORTE_POR_LARGO = 'La respuesta era más larga y la recorté';
 
     /** El prefijo con el que el job deja el detalle técnico de un turno sin terminar (respuesta_sin_terminar()). */
     const PREFIJO_DEL_DETALLE = 'turno sin terminar';
@@ -87,6 +93,19 @@ class SeguiTrasUnCorteIaHelper
                                     ->value('contenido');
 
             $original = trim((string) $original);
+
+            // Un recorte por LARGO (no por una falla): lo consultado en ese turno no viaja en el historial y las filas no se escriben.
+            if (mb_strpos((string) $cortado->contenido, self::MARCA_DE_RECORTE_POR_LARGO) !== false
+                && mb_strpos((string) $cortado->contenido, 'No llegué a terminar esta respuesta') === false
+                && mb_strpos((string) $cortado->error_mensaje, self::PREFIJO_DEL_DETALLE) !== 0) {
+
+                return '[El sistema: tu respuesta anterior se cortó por LARGO (la conexión anduvo bien) y la persona te pide que sigas.'
+                    . ($original === '' ? '' : ' Lo que estabas resolviendo era su mensaje «' . mb_substr($original, 0, self::LARGO_DEL_PEDIDO) . '».')
+                    . ' Lo que consultaste en ese turno no está en el historial: volvé a consultarlo. Un listado largo o un archivo no lo '
+                    . 'escribas ni mandes sus filas: armalo con la herramienta del servidor (exportar_pedido_de_reposicion, '
+                    . 'exportar_articulos_excel, exportar_ventas_excel). 🔴 Un «seguí» NO confirma ninguna tarjeta: lo que estaba esperando el '
+                    . 'sí sigue esperando un sí explícito de la persona; no llames a confirmar_carga_pendiente por este mensaje.]';
+            }
 
             return '[El sistema: tu respuesta anterior se CORTÓ antes de terminar (una falla de conexión con el proveedor de IA o el '
                 . 'tiempo del turno) y la persona te pide que sigas.'

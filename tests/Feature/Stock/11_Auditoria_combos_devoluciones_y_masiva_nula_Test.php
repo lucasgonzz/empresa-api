@@ -206,9 +206,16 @@ class Auditoria_combos_devoluciones_y_masiva_nula_Test extends AuditoriaStockTes
         $articulo = $this->crear_articulo('zz Auditoria renglon con NC parcial', ['stock' => 20]);
         $otro = $this->crear_articulo('zz Auditoria otro renglon', ['stock' => 10]);
 
+        /*
+            Venta de mostrador sin cobro registrado: la nota de crédito del panel de Vender de una venta con cliente
+            va siempre a la cuenta corriente, y una venta así ya no se puede borrar sin sacar antes la devolución.
+            Sin método de pago no toca cajas, así que se puede seguir editando desde Vender.
+        */
+        $mostrador = ['client_id' => null, 'current_acount_payment_method_id' => null];
+
         $venta = $this->crear_venta([
             ['article' => $articulo, 'amount' => 5, 'price' => 300],
-        ]);
+        ], $mostrador);
 
         $this->assertEquals(15.0, $this->stock($articulo));
 
@@ -226,6 +233,8 @@ class Auditoria_combos_devoluciones_y_masiva_nula_Test extends AuditoriaStockTes
 
         $this->putJson('api/sale/'.$venta->id, $this->payload_venta([$renglon], [
             'id'                       => $venta->id,
+            'client_id'                => null,
+            'current_acount_payment_method_id' => null,
             'save_nota_credito'        => 1,
             'nota_credito_description' => 'Devolucion de 2',
             'returned_items'           => [$renglon],
@@ -236,7 +245,7 @@ class Auditoria_combos_devoluciones_y_masiva_nula_Test extends AuditoriaStockTes
         /* Se reemplaza el renglón por otro artículo: vuelven las 3 pendientes, no las 5. */
         $this->actualizar_venta($venta, [
             ['article' => $otro, 'amount' => 1, 'price' => 300],
-        ])->assertStatus(200);
+        ], $mostrador)->assertStatus(200);
 
         $this->assertEquals(20.0, $this->stock($articulo), 'Sacar el renglón tenía que devolver las 3 que faltaban, no las 5 vendidas.');
         $this->assertEquals(9.0, $this->stock($otro));

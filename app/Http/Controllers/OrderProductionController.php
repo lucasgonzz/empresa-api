@@ -105,12 +105,13 @@ class OrderProductionController extends Controller
             $cuerpo = ['message' => $resultado['rechazo']];
 
             /*
-                `error_venta_facturada` solo cuando el rechazo es por un comprobante: es la misma
-                clave del 422 de SaleController y OrderController. Es opcional: la SPA vieja muestra
-                el `message` con el interceptor global y deja la fila en el listado.
+                `error_venta_facturada`: true cuando el rechazo es por un comprobante (la misma clave
+                del 422 de SaleController y OrderController) y false cuando es por devoluciones en
+                cuenta corriente (misión venta-eliminada-con-devolucion). Con null (venta con cobros)
+                no viaja. Es opcional: la SPA vieja muestra el `message` con el interceptor global.
             */
-            if ($resultado['error_venta_facturada']) {
-                $cuerpo['error_venta_facturada'] = true;
+            if (!is_null($resultado['error_venta_facturada'])) {
+                $cuerpo['error_venta_facturada'] = (bool) $resultado['error_venta_facturada'];
             }
 
             return response()->json($cuerpo, 422);

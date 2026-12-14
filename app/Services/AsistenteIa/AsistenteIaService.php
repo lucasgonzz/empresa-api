@@ -18,9 +18,11 @@ use App\Http\Controllers\Helpers\asistente_ia\AvisosDeTurnosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\BloquesIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ColumnasDeLaAppIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\BusquedaPorCodigoDeBarrasIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\CargaSinPropuestaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ConfianzaDelAgenteIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ConfirmacionDeterministaIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\EdicionDeFotoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\EnvioSinPropuestaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ImagenPrometidaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ImagenPorWhatsappIaHelper;
@@ -375,8 +377,12 @@ class AsistenteIaService
      *     persona pidió o preguntó algo. Va al final: no tiene aviso que reemplace, solo el reintento;
      *   - 'onboarding_cierre' (misión onboarding-pausa-y-temas-20261125): «ya no me quedan preguntas» con el
      *     onboarding en curso y temas que faltan según la base.
+     *   - 'falla_inventada' (misión asistente-diario-20261211, L2): «el proceso no llegó a ejecutarse… la memoria se cortó» en un turno que no
+     *     pidió ninguna herramienta: no hubo nada que fallara. Sólo reintento, sin aviso que reemplace.
+     *   - 'tarea_que_ofrece' (misión asistente-diario-20261211, L5): el turno de una tarea programada termina con «¿Querés que lo consulte
+     *     ahora?»: nadie va a contestar, hay que hacerlo. Reintento con la nota «nadie va a contestar»; si insiste, sale sin esa última oración.
      */
-    const GUARDAS_DE_VERACIDAD = ['carga_sin_propuesta', 'soporte', 'anotacion', 'promesa', VentaConDatosInventadosIaHelper::GUARDA, 'solo_anotacion', OnboardingCierreFalsoIaHelper::GUARDA, FotoPrometidaIaHelper::GUARDA];
+    const GUARDAS_DE_VERACIDAD = ['carga_sin_propuesta', 'soporte', 'anotacion', 'promesa', VentaConDatosInventadosIaHelper::GUARDA, 'solo_anotacion', OnboardingCierreFalsoIaHelper::GUARDA, FotoPrometidaIaHelper::GUARDA, \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::GUARDA_FALLA_INVENTADA, \App\Http\Controllers\Helpers\asistente_ia\TareaProgramadaEnLaCharlaIaHelper::GUARDA_TAREA_QUE_OFRECE, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_COMBO, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_TARJETA, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_FOTO];
 
     /**
      * Los pares (tipo, id, texto) que dejaron las tools de la respuesta que se está generando, sin
@@ -877,6 +883,44 @@ class AsistenteIaService
             && ConfirmacionDeterministaIaHelper::la_persona_corrige_una_tarjeta_pendiente($conversation, $assistant_message);
 
         if ($corrige_una_tarjeta) {
+            $toco_una_carga = true;
+        }
+
+        /*
+         * L2 de asistente-diario-20261211 (Truvari, conversación 148): «Ponele el 25, no el 20.» después de editar un artículo. El pedido no
+         * nombra el artículo ni el campo; la nota le dice cuál es (el de la edición más nueva de la charla) y que lo arme ya. Es una carga:
+         * el turno corre con el modelo Profundo. Sólo con las herramientas de carga a mano.
+         */
+        if ($con_acciones) {
+            $nota_de_correccion_corta = \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::nota_de_correccion_corta($conversation, $assistant_message);
+
+            if (! is_null($nota_de_correccion_corta)) {
+                $messages = $this->con_nota_en_el_ultimo_user($messages, $nota_de_correccion_corta);
+                $toco_una_carga = true;
+            }
+        }
+
+        /*
+         * Baja de asistente-diario-20261211 (L7, L8): un acuse o saludo suelto no se contesta con otra pregunta ni repitiendo lo anterior. Sólo una
+         * nota: nunca arma ni confirma nada. No en un turno de tarea. (La nota de «agregar sin contexto», K10, se retiró en la revisión 2.)
+         */
+        if ($this->turno_desatendido !== true) {
+            $nota_de_cortesia = \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::nota_de_cortesia($conversation, $assistant_message);
+
+            if (! is_null($nota_de_cortesia)) {
+                $messages = $this->con_nota_en_el_ultimo_user($messages, $nota_de_cortesia);
+            }
+        }
+
+        /*
+         * K3 de asistente-diario-20261211: un «sí» a la pregunta con que terminó el resultado de una tarea programada (por ejemplo «¿Querés
+         * que sume el detalle por método de pago al aviso de las 21:00?»). La nota le dice de qué tarea venía y que la edite con
+         * reprogramar_tarea_del_asistente en vez de volver a correrla. Es un cambio de tarea: el turno corre con el modelo Profundo.
+         */
+        $nota_del_si_a_la_tarea = \App\Http\Controllers\Helpers\asistente_ia\TareaProgramadaEnLaCharlaIaHelper::nota_del_si_a_la_tarea($conversation, $assistant_message);
+
+        if (! is_null($nota_del_si_a_la_tarea)) {
+            $messages = $this->con_nota_en_el_ultimo_user($messages, $nota_del_si_a_la_tarea);
             $toco_una_carga = true;
         }
 
@@ -2309,6 +2353,17 @@ class AsistenteIaService
         $final_text = $this->con_los_bloques_de_envio($final_text, $assistant_message);
 
         /*
+         * L1 de asistente-diario-20261211: el texto nunca dice más tarjetas de las que quedaron vivas («Dejé dos tarjetas» con una sola).
+         * Cuenta las tarjetas de ESTE mensaje que esperan el sí o ya se confirmaron (una reemplazada no está viva).
+         */
+        $final_text = TarjetaPrometidaIaHelper::con_la_cantidad_aclarada(
+            $final_text,
+            AiMessageAction::where('ai_message_id', $assistant_message->id)
+                ->whereIn('estado', [AiMessageAction::ESTADO_PROPUESTA, AiMessageAction::ESTADO_CONFIRMADA])
+                ->count()
+        );
+
+        /*
          * A8 de la misión asistente-truvari-pedidos-fallidos: por WhatsApp, el markdown que WhatsApp no
          * entiende (**x**, ## títulos) pasa a su formato (*x*). Antes de las menciones, que cruzan el
          * texto final. El sistema y el MCP, tal cual.
@@ -2909,6 +2964,9 @@ Formato de la respuesta (regla dura):
   WhatsApp no los entiende y se ven crudos.
 - Si tenés que enumerar, usá líneas cortas separadas por salto de línea, empezando cada una con la
   cosa nombrada. Nunca con "- " ni "* ".
+- Por WhatsApp la persona no ve tarjetas ni pantallas del sistema: nunca la mandes a "la tarjeta". Si pide ver
+  una foto que encontraste o armaste, mandásela con mostrar_foto_de_la_conversacion y decí sus medidas; para
+  confirmar una carga, que conteste sí.
 
 FORMATO;
     }
@@ -3135,6 +3193,8 @@ REGLA;
   volvé a llamar a la herramienta y pasá el link NUEVO que devuelva; si no lo regeneraste, no digas
   que lo volviste a armar ni que es otro.
 - 🔴 Un listado de ventas de más de 30 va DIRECTO en Excel con exportar_ventas_excel, sin preguntar formato; si la persona ya eligió formato en la charla, no lo vuelvas a preguntar. Si exportar_ventas_excel contesta que la persona no puede exportar, no insistas ni preguntes formato: seguí con la alternativa y pasale el listado por tandas con consultar_datos (respeta sus permisos).
+- 🔴 «Armame el pedido para los proveedores con lo vendido», «qué le pido a cada proveedor», «reponer lo vendido»: exportar_pedido_de_reposicion con el período. Sin proveedor arma un Excel por cada proveedor, con la cantidad a pedir igual a la vendida: no pidas el proveedor antes, no listes los artículos en el texto y no los mandes a exportar_excel. exportar_articulos_excel con proveedor trae TODO el catálogo de ese proveedor, no lo vendido.
+- 🔴 «X para Y» («riel para ménsula SC», «tapa para inodoro»): el artículo pedido es X; Y dice para qué es. Buscá X con las otras palabras que no son de Y (la línea, la medida, la marca: «riel SC») y contestá con X. Si lo que encontraste son los Y («MENSULA P/RIEL SC»), no los des como respuesta: buscá X otra vez sin Y y, si de verdad no hay, decilo y ofrecé los Y aparte.
 REGLA;
     }
 
@@ -3413,7 +3473,7 @@ AUTO_RESUELTO;
   más de uno, el tipo de comprobante si
   no se deduce— y nunca le preguntes «¿querés que busque la venta?» ni si querés seguir con la
   factura: ya te lo pidió.
-  Y el LINK del PDF de una venta o de un presupuesto lo pasás con consultar_link_de_pdf: es
+  Y el LINK del PDF de una venta, de un presupuesto o del recibo de un pago de cuenta corriente lo pasás con consultar_link_de_pdf: es
   el mismo que se comparte por WhatsApp desde la pantalla.
   Lo que antes quedaba afuera —editar una venta o un presupuesto ya cargados, confirmar o
   anular un presupuesto, cobrar o entregar un cheque ya cargado, endosar un cheque que te
@@ -3603,6 +3663,10 @@ AUTO_RESUELTO;
   entera, sin deformar, con fondo blanco; recortá solo si la persona lo pide. Pasale el link tal
   cual y, si la quiere en un artículo que ya existe, proponer_foto_articulo con el imagen_id NUEVO
   que te devolvió. No ofrezcas regenerarla con IA para cambiarle el tamaño.
+- Fotos: mostrar_foto_de_la_conversacion (te manda la foto que encontraste o armaste, con sus medidas),
+  recortar_foto (por bordes o a la proporción de la foto principal de un artículo) y poner_marca_de_agua
+  (el logo que mandó la persona). Todas devuelven un imagen_id nuevo y la foto va adjunta; dejarla en el
+  artículo es proponer_foto_articulo (esa tarjeta confirma). Nunca digas que no podés hacerlo.
 - 🔴 No prometas una carga que tus herramientas no admiten. Antes de decir «lo hago como
   actualización masiva» (o como cualquier otra carga), fijate que la herramienta tenga ESE campo o
   ESA operación en su descripción; si no lo tiene, decilo en ese mismo mensaje, antes de que la
@@ -3611,8 +3675,8 @@ AUTO_RESUELTO;
 - 🔴 Antes de OFRECER hacer algo («¿querés que te dé de alta…?»), fijate que tengas la herramienta. Si no la tenés, no lo
   ofrezcas: decí dónde se hace en el sistema. Las cajas no se crean desde acá (Tesorería → Cajas).
 - 🔴 Para no duplicar lo que ya está: antes de proponer cargar artículos, clientes o proveedores «de cero», consultá cuántos hay (contar_articulos_por_filtro, consultar_proveedores, el listado de clientes); si ya hay importados, no propongas altas: proponé revisarlos.
-- 🔴 «Qué falta» o «qué hay que reponer» de un proveedor o de un depósito: consultar_faltantes, que da la lista y el
-  total calculados por el sistema. No lo sumes a mano con consultar_datos ni resumir_datos.
+- 🔴 «Qué falta» o «qué hay que reponer» (de un proveedor, de un depósito o en general): consultar_faltantes, que da la lista y el
+  total calculados por el sistema. Sin proveedor ni depósito da el resumen general: dalo y ofrecé filtrar. No lo sumes a mano con consultar_datos ni resumir_datos.
 - 🔴 Corregir lo que hizo una actualización masiva (o «quedó mal», «volvé al original»): antes de proponer o de
   afirmar cómo quedó, consultá consultar_historial_de_articulo de uno de los artículos alcanzados y partí de ahí.
 - 🔴 «Revisalo vos» / «fijate si quedó bien» / «¿se aplicó?» después de una actualización masiva: consultá consultar_actualizacion_masiva (sin id es la de esta conversación) y contestá con lo que trae («43 de 43 subieron 10 %», o cuáles no); si no terminó, decilo. Revisalo vos mismo: nunca mandes un Excel para que la persona compare.
@@ -3805,13 +3869,11 @@ VARIAS;
             if (! PermisosIaHelper::tiene_extencion($owner, $slug)) {
 
                 /*
-                 * Misión asistente-truvari-pedidos-fallidos (13/11/2026, F6): en una vinoteca el dueño
-                 * llama «combos» o «promos» a las promociones de vinoteca (botón Promos del Listado),
-                 * que no son el módulo Combos. Sin esta aclaración el modelo contestó «no veo los
-                 * combos» sin buscarlas.
+                 * Misión asistente-diario-20261213 (M3): en una vinoteca «combo» NO es un módulo apagado: es una promo de vinoteca.
+                 * Listarlo como apagado hizo que el modelo contestara «no tengo el módulo de Combos» sin buscar (Truvari, conv 1201).
                  */
                 if ($slug === PermisosIaHelper::EXTENCION_COMBOS && PermisosIaHelper::tiene_extencion($owner, 'vinoteca')) {
-                    $texto .= '; las promos de vinoteca, que el dueño puede llamar combos o promos, sí se consultan con consultar_datos, entidad promocion_vinoteca y sí se arman (ver la línea de promos de vinoteca)';
+                    continue;
                 }
 
                 $apagados[] = $texto;
@@ -3840,6 +3902,12 @@ VARIAS;
         if (PermisosIaHelper::tiene_extencion($owner, 'vinoteca')) {
 
             $linea_de_promos = "- 🔴 Promos de vinoteca (el dueño las llama promo, mix o combo): se CONSULTAN con consultar_datos (entidad promocion_vinoteca) y se CREAN o se EDITAN con proponer_accion_de_pantalla (POST api/promocion-vinoteca / PUT api/promocion-vinoteca/{promocion_vinoteca}; mirá las indicaciones de la ruta con que_acciones_de_pantalla_hay). Un pedido de «armá una promo / un mix / un combo» en una vinoteca es CREAR una promo de vinoteca: pedí lo que falte (nombre, precio, artículos con su cantidad por promo y cuántas promos armar) y proponela; al confirmar descuenta del stock las botellas que trae. Nunca contestes «no lo puedo armar».\n";
+
+            // M3 de asistente-diario-20261213: sin el módulo Combos, «combo» es esta promo; no se contesta que falta el módulo.
+            if (! PermisosIaHelper::tiene_extencion($owner, PermisosIaHelper::EXTENCION_COMBOS)) {
+
+                $linea_de_promos .= "- Este negocio no usa el módulo Combos y no le hace falta: lo que el dueño llama combo, mix o promo es una promo de vinoteca. Nunca contestes que no tenés el módulo de Combos: buscala por su nombre con consultar_datos (entidad promocion_vinoteca); para habilitarla o deshabilitarla, proponer_accion_de_pantalla (PUT api/promocion-vinoteca/{id}).\n";
+            }
         }
 
         if (! count($apagados)) {
@@ -5107,6 +5175,11 @@ CONFIRMACION;
                 return false;
             }
 
+            /* Ronda 2 de asistente-diario-20261213: con una herramienta de fotos en el turno, «la imagen quedó guardada…» habla de la foto que armó. */
+            if (count(array_intersect(CapacidadNegadaIaHelper::HERRAMIENTAS_DE_FOTO, $herramientas_pedidas)) > 0) {
+                return false;
+            }
+
             return AnotacionPrometidaIaHelper::dice_que_lo_anota($saneado) && ! $this->hubo_herramienta_ok(HerramientasDeContexto::GUARDAR);
         }
 
@@ -5141,7 +5214,8 @@ CONFIRMACION;
 
             return VentaConDatosInventadosIaHelper::afirma_otra_fecha($saneado)
                 || VentaConDatosInventadosIaHelper::afirma_otro_cobro($saneado, $assistant_message)
-                || VentaConDatosInventadosIaHelper::afirma_otro_total($saneado, $assistant_message);
+                || VentaConDatosInventadosIaHelper::afirma_otro_total($saneado, $assistant_message)
+                || VentaConDatosInventadosIaHelper::afirma_otro_precio_unitario($saneado, $assistant_message);
         }
 
         /* Onboarding: «ya no me quedan preguntas» con temas que faltan en la base (sólo con el onboarding en curso). */
@@ -5170,6 +5244,40 @@ CONFIRMACION;
             }
 
             return FotoPrometidaIaHelper::dice_que_manda_una_foto($saneado) && empty($this->adjuntos);
+        }
+
+        /* L5 de asistente-diario-20261211: la tarea programada que termina ofreciendo consultar en vez de hacerlo. */
+        if ($guarda === \App\Http\Controllers\Helpers\asistente_ia\TareaProgramadaEnLaCharlaIaHelper::GUARDA_TAREA_QUE_OFRECE) {
+            return $this->turno_desatendido === true && \App\Http\Controllers\Helpers\asistente_ia\TareaProgramadaEnLaCharlaIaHelper::ofrece_hacer($saneado);
+        }
+
+        /* L2 de asistente-diario-20261211: una falla técnica que no existió (el turno no pidió ninguna herramienta). */
+        if ($guarda === \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::GUARDA_FALLA_INVENTADA) {
+            return count($herramientas_pedidas) === 0
+                && \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::afirma_una_falla_tecnica($saneado);
+        }
+
+        /*
+         * Misión asistente-diario-20261213 (M3, M4, M6): «no tengo el módulo de Combos» en una vinoteca sin haber buscado la promo,
+         * «la podés ver en la tarjeta del sistema» por WhatsApp y «no puedo recortar / poner el logo / adjuntar la foto» sin haberlo probado.
+         */
+        if ($guarda === CapacidadNegadaIaHelper::GUARDA_COMBO) {
+            $dueno_de_la_charla = User::find($conversation->user_id);
+
+            return ! in_array('consultar_datos', $herramientas_pedidas, true)
+                && ! is_null($dueno_de_la_charla)
+                && PermisosIaHelper::tiene_extencion($dueno_de_la_charla, 'vinoteca')
+                && ! PermisosIaHelper::tiene_extencion($dueno_de_la_charla, PermisosIaHelper::EXTENCION_COMBOS)
+                && CapacidadNegadaIaHelper::niega_el_modulo_de_combos($saneado);
+        }
+
+        if ($guarda === CapacidadNegadaIaHelper::GUARDA_TARJETA) {
+            return $assistant_message->es_de_whatsapp() && CapacidadNegadaIaHelper::manda_a_la_tarjeta($saneado);
+        }
+
+        if ($guarda === CapacidadNegadaIaHelper::GUARDA_FOTO) {
+            return count(array_intersect(CapacidadNegadaIaHelper::HERRAMIENTAS_DE_FOTO, $herramientas_pedidas)) === 0
+                && CapacidadNegadaIaHelper::niega_editar_o_mostrar_fotos($saneado, $assistant_message->es_de_whatsapp());
         }
 
         return false;
@@ -5213,6 +5321,26 @@ CONFIRMACION;
             return FotoPrometidaIaHelper::nota_para_reintentar();
         }
 
+        if ($guarda === \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::GUARDA_FALLA_INVENTADA) {
+            return \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::nota_para_reintentar_la_falla();
+        }
+
+        if ($guarda === \App\Http\Controllers\Helpers\asistente_ia\TareaProgramadaEnLaCharlaIaHelper::GUARDA_TAREA_QUE_OFRECE) {
+            return \App\Http\Controllers\Helpers\asistente_ia\TareaProgramadaEnLaCharlaIaHelper::nota_para_reintentar();
+        }
+
+        if ($guarda === CapacidadNegadaIaHelper::GUARDA_COMBO) {
+            return CapacidadNegadaIaHelper::nota_combo();
+        }
+
+        if ($guarda === CapacidadNegadaIaHelper::GUARDA_TARJETA) {
+            return CapacidadNegadaIaHelper::nota_tarjeta();
+        }
+
+        if ($guarda === CapacidadNegadaIaHelper::GUARDA_FOTO) {
+            return CapacidadNegadaIaHelper::nota_foto();
+        }
+
         return CargaSinPropuestaIaHelper::nota_para_reintentar();
     }
 
@@ -5251,9 +5379,26 @@ CONFIRMACION;
             return FotoPrometidaIaHelper::sin_la_foto_prometida($texto);
         }
 
+        if ($guarda === CapacidadNegadaIaHelper::GUARDA_COMBO) {
+            return CapacidadNegadaIaHelper::sin_la_negacion_de_combos($texto);
+        }
+
+        if ($guarda === CapacidadNegadaIaHelper::GUARDA_TARJETA) {
+            return CapacidadNegadaIaHelper::sin_la_tarjeta_del_sistema($texto);
+        }
+
+        if ($guarda === CapacidadNegadaIaHelper::GUARDA_FOTO) {
+            return CapacidadNegadaIaHelper::sin_la_negacion_de_fotos($texto, $assistant_message instanceof AiMessage && $assistant_message->es_de_whatsapp());
+        }
+
         /* Sin aviso que reemplace: si el reintento tampoco contestó, el texto queda como está. */
-        if ($guarda === 'solo_anotacion') {
+        if ($guarda === 'solo_anotacion' || $guarda === \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::GUARDA_FALLA_INVENTADA) {
             return (string) $texto;
+        }
+
+        /* L5: si el reintento tampoco hizo el plan B, sale sin la última oración, la que ofrece (el resto de la respuesta queda). */
+        if ($guarda === \App\Http\Controllers\Helpers\asistente_ia\TareaProgramadaEnLaCharlaIaHelper::GUARDA_TAREA_QUE_OFRECE) {
+            return \App\Http\Controllers\Helpers\asistente_ia\TareaProgramadaEnLaCharlaIaHelper::sin_el_ofrecimiento($texto);
         }
 
         return CargaSinPropuestaIaHelper::texto_honesto($texto);
@@ -6209,6 +6354,13 @@ CONFIRMACION;
             $contenido = rtrim($contenido) . "\n" . $de_los_bloques;
         }
 
+        // Ronda 2 de asistente-diario-20261213: el imagen_id de las fotos que armó el asistente (recorte, marca de agua), para el turno siguiente.
+        $de_las_fotos_armadas = EdicionDeFotoIaHelper::marca_de_historial($message);
+
+        if ($de_las_fotos_armadas !== '') {
+            $contenido = rtrim($contenido) . "\n" . $de_las_fotos_armadas;
+        }
+
         if (! $message->relationLoaded('acciones') || $message->acciones->isEmpty()) {
             return $contenido;
         }
@@ -6376,13 +6528,18 @@ CONFIRMACION;
      * sin esperar (misión agente-memoria-y-sin-techo, 30/10/2026). Es la ÚNICA costura: el loop, el
      * presupuesto, la llamada de cierre y queda_tiempo_para_reintentar() leen la hora por acá, y un test
      * la pisa con una subclase anónima que suma segundos en cada llamada al proveedor. En producción es
-     * exactamente time().
+     * exactamente la hora real.
+     *
+     * L5 de asistente-diario-20261211: se lee con Carbon (`Carbon::now()`, que en producción es la hora real igual que time()) y no con
+     * time(). El alta del mensaje (`created_at`) ya se escribe con Carbon: con un reloj fijado en un test (`Carbon::setTestNow`), time()
+     * seguía la hora real y el turno de WhatsApp se medía como si llevara días esperando («no quedó tiempo para la llamada de cierre»),
+     * así que ninguna ronda de herramientas llegaba a su segunda vuelta. Con la misma fuente de hora en las dos puntas el transcurrido es el real.
      *
      * @return int
      */
     protected function ahora(): int
     {
-        return time();
+        return \Carbon\Carbon::now()->getTimestamp();
     }
 
     /**
@@ -6784,7 +6941,11 @@ CONFIRMACION;
 
             return 'Este turno no lo escribió el dueño: lo disparó tu tarea programada «' . $contexto['titulo'] . '» de las ' . $contexto['hora']
                 . '. El dueño no está mirando: tu respuesta le llega sola por WhatsApp (o queda en esta conversación). Hacé lo que dice la instrucción con consultas. '
-                . 'No podés cargar, confirmar, enviar ni guardar nada; si hace falta su sí, terminá con UNA pregunta concreta. Corto, para leer en el teléfono.';
+                . 'No podés cargar, confirmar, enviar ni guardar nada. Nadie va a contestar antes de que termines: si la instrucción pide un dato, conseguilo ahora '
+                . '(si la primera consulta no alcanza, probá otra o seguí el plan B de la instrucción). No ofrezcas consultar ni preguntes si querés que lo hagas. '
+                . 'Una pregunta al dueño sólo para algo que únicamente él decide (cargar, mandar, cambiar la tarea). '
+                . 'Ahora son las ' . \App\Http\Controllers\Helpers\asistente_ia\TareasDelAsistenteIaHelper::ahora()->format('H:i')
+                . ' (saludá según la hora: buen día hasta las 12, buenas tardes hasta las 20, buenas noches después). Corto, para leer en el teléfono.';
         }
 
         $partes = [];
@@ -7648,18 +7809,23 @@ CONFIRMACION;
              */
             [
                 'name' => 'consultar_link_de_pdf',
-                'description' => 'Devuelve el LINK del PDF de una venta o de un presupuesto: el mismo que comparte el botón de WhatsApp de la pantalla. Es la respuesta a "pasame el PDF", "mandame el comprobante" y "dame el link". El número es el que la persona ve (N° de venta o de presupuesto), no un id interno. Pasá el link TAL CUAL: no lo acortes, no lo cambies y no armes uno por tu cuenta con otra ruta, porque las otras no existen o son de otra cosa. Si la respuesta trae "error", contá ese motivo tal cual y NO inventes un link.',
+                'description' => 'Devuelve el LINK del PDF de una venta, de un presupuesto o del RECIBO de un pago de cuenta corriente de un cliente (tipo recibo, con el N° de pago o de recibo que ve la persona, p. ej. "Pago N° 2871"): el mismo que comparte el botón de WhatsApp de la pantalla. Es la respuesta a "pasame el PDF", "pasame el comprobante en PDF", "mandame el comprobante" y "dame el link". El número es el que la persona ve (N° de venta, de presupuesto o de recibo), no un id interno. Si el N° de recibo se repite en varios clientes la respuesta trae error con la lista (cliente, fecha, importe): preguntá de cuál es y volvé a llamar con cliente_id. Pasá el link TAL CUAL: no lo acortes, no lo cambies y no armes uno por tu cuenta con otra ruta, porque las otras no existen o son de otra cosa. Si la respuesta trae "error", contá ese motivo tal cual y NO inventes un link.',
                 'input_schema' => [
                     'type' => 'object',
                     'properties' => [
                         'tipo'   => [
                             'type'        => 'string',
-                            'enum'        => ['venta', 'presupuesto'],
-                            'description' => 'De qué comprobante es el PDF.',
+                            'enum'        => ['venta', 'presupuesto', 'recibo'],
+                            'description' => 'De qué comprobante es el PDF. recibo: el recibo de un pago de cuenta corriente de un cliente.',
                         ],
                         'numero' => [
                             'type'        => 'integer',
                             'description' => 'El número del comprobante, como lo ve la persona en la pantalla.',
+                        ],
+                        // Misión asistente-diario-20261213-b (P3): al final, por el prefijo del caché.
+                        'cliente_id' => [
+                            'type'        => 'integer',
+                            'description' => 'Solo con tipo recibo, cuando el N° de recibo está repetido en varios clientes: el id del cliente (de la lista que devolvió el error).',
                         ],
                     ],
                     'required' => ['tipo', 'numero'],
@@ -7674,7 +7840,8 @@ CONFIRMACION;
                         (int) $owner_id,
                         ($conversation instanceof AiConversation) ? $conversation : null,
                         isset($input['tipo']) ? (string) $input['tipo'] : '',
-                        isset($input['numero']) ? $input['numero'] : null
+                        isset($input['numero']) ? $input['numero'] : null,
+                        isset($input['cliente_id']) ? $input['cliente_id'] : null
                     );
                 },
             ],
@@ -7809,7 +7976,7 @@ CONFIRMACION;
              */
             [
                 'name' => 'consultar_articulos_sin_rotacion',
-                'description' => 'Los artículos SIN ROTACIÓN: activos, con stock y sin ninguna venta en los últimos N días (30, 60, 90 —el default— o 180), con su article_id, stock, días sin venta, la fecha de la última venta (o nunca_se_vendio), la última compra a un proveedor, cuántas compras tiene y su valor a costo; y en total cuántos son (sin_rotacion_encontrados) y el valor inmovilizado de todos. Es la herramienta de "los que menos rotan", "lo que no se vende", "el top ten con menos rotación" y "mercadería parada": no la armes con resumir_datos ni con los más vendidos, que solo ven lo que SÍ se vendió. solo_comprados deja solo los que alguna vez se compraron ("¿pero son productos que compré?"). Con incluir_poco_vendidos, si los que no se vendieron nada no llegan al límite, se completa con los que MENOS se vendieron (poco_vendidos, aparte: decí que sí se vendieron, poco). Para la ficha, el stock por sucursal o las compras de uno de estos, pasá su article_id (articulo_id) a esa herramienta: no reescribas el nombre.',
+                'description' => 'Los artículos SIN ROTACIÓN: activos, con stock y sin ninguna venta en los últimos N días (30, 60, 90 —el default— o 180), con su article_id, stock, días sin venta, la fecha de la última venta (o nunca_se_vendio), la última compra a un proveedor, cuántas compras tiene y su valor a costo; y en total cuántos son (sin_rotacion_encontrados) y el valor inmovilizado de todos. Cada artículo trae también su precio de venta actual (precio). Es la herramienta de "los que menos rotan", "los de poca salida", "los que menos se venden / menos salen", "para armar ofertas", "lo que no se vende", "el top ten con menos rotación" y "mercadería parada": no la armes con resumir_datos ni con los más vendidos, que solo ven lo que SÍ se vendió. solo_comprados deja solo los que alguna vez se compraron ("¿pero son productos que compré?"). Con incluir_poco_vendidos, si los que no se vendieron nada no llegan al límite, se completa con los que MENOS se vendieron (poco_vendidos, aparte: decí que sí se vendieron, poco; para ofertar usá incluir_poco_vendidos true: cada uno trae precio y stock). Para la ficha, el stock por sucursal o las compras de uno de estos, pasá su article_id (articulo_id) a esa herramienta: no reescribas el nombre.',
                 'input_schema' => [
                     'type' => 'object',
                     'properties' => [
@@ -8026,7 +8193,7 @@ CONFIRMACION;
              */
             [
                 'name' => 'consultar_faltantes',
-                'description' => 'QUÉ FALTA / QUÉ HAY QUE REPONER de un proveedor y/o en un depósito: la lista de artículos sin stock o por debajo de su mínimo y el total que falta, calculados por el sistema sobre TODOS los artículos que cumplen (no una muestra). Es LA herramienta de "qué me falta de Lekons en la sucursal X", "qué tengo que reponer en el depósito central" y "cuántas unidades me faltan de tal proveedor". Hace falta al menos un proveedor o un depósito. faltan es el mínimo menos el stock (null si el artículo no tiene mínimo cargado en ese depósito: no es un cero); total_faltante y articulos son de TODOS los que cumplen aunque las filas se corten con hay_mas. 🔴 No sumes a mano con consultar_datos, resumir_datos ni consultar_stock_de_articulos: contestá con los números que trae, sin recalcular. Si trae "error" o "faltan", contá eso.',
+                'description' => 'QUÉ FALTA / QUÉ HAY QUE REPONER de un proveedor y/o en un depósito: la lista de artículos sin stock o por debajo de su mínimo y el total que falta, calculados por el sistema sobre TODOS los artículos que cumplen (no una muestra). Es LA herramienta de "qué me falta de Lekons en la sucursal X", "qué tengo que reponer en el depósito central" y "cuántas unidades me faltan de tal proveedor". Sin proveedor ni depósito da el resumen general (cuántos artículos faltan en total, los principales y cuántos por proveedor): dalo y ofrecé filtrar, sin pedir el filtro antes. faltan es el mínimo menos el stock (null si el artículo no tiene mínimo cargado en ese depósito: no es un cero); total_faltante y articulos son de TODOS los que cumplen aunque las filas se corten con hay_mas. 🔴 No sumes a mano con consultar_datos, resumir_datos ni consultar_stock_de_articulos: contestá con los números que trae, sin recalcular. Si trae "error" o "faltan", contá eso.',
                 'input_schema' => [
                     'type' => 'object',
                     'properties' => [
@@ -8215,6 +8382,34 @@ CONFIRMACION;
                     );
                 },
             ],
+            /*
+             * Misión asistente-diario-20261214-b (Q1), AL FINAL del registro por el prefijo del caché. Servian (13/12): el dueño pidió el
+             * pedido a los proveedores con lo vendido en noviembre, un Excel por proveedor, y el asistente listó en texto (cortado por
+             * largo) y terminó diciendo que no podía. PedidoDeReposicionIaHelper arma las filas y los archivos en el servidor.
+             */
+            [
+                'name' => 'exportar_pedido_de_reposicion',
+                'description' => 'PEDIDO A PROVEEDORES A PARTIR DE LO VENDIDO: arma un EXCEL (.xlsx) POR PROVEEDOR (el de la ficha de cada artículo) con lo que se vendió en el período y la cantidad a pedir, y devuelve un LINK por proveedor. Las filas las arma el SISTEMA (nunca las escribas vos). Sin proveedor van TODOS: no lo pidas antes. Por defecto la cantidad a pedir es la VENDIDA; con cantidad vendida_menos_stock es lo vendido menos el stock. Hasta 15 proveedores por vez (pagina para seguir). Usala para "armame el pedido para los proveedores", "qué le pido a cada proveedor", "reponer lo vendido". 🔴 Nunca armes un pedido con exportar_excel ni con exportar_articulos_excel (con proveedor trae TODO su catálogo, no lo vendido). Pasá cada link tal cual, con el nombre de su proveedor.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'desde' => ['type' => 'string', 'description' => 'Primer día del período vendido, AAAA-MM-DD.'],
+                        'hasta' => ['type' => 'string', 'description' => 'Último día (inclusive), AAAA-MM-DD.'],
+                        'proveedor' => ['type' => 'string', 'description' => 'Opcional: UN solo proveedor, por su nombre. Sin esto, todos los proveedores.'],
+                        'cantidad' => ['type' => 'string', 'enum' => ['vendida', 'vendida_menos_stock'], 'description' => 'Qué cantidad pedir: vendida (por defecto) o vendida_menos_stock.'],
+                        'pagina' => ['type' => 'integer', 'description' => 'Opcional: la página de proveedores (de a 15). Por defecto 1.'],
+                    ],
+                    'required' => ['desde', 'hasta'],
+                ],
+                'handler' => function (array $input, $owner_id, $conversation = null, $assistant_message = null) {
+                    return \App\Http\Controllers\Helpers\asistente_ia\PedidoDeReposicionIaHelper::exportar(
+                        (int) $owner_id,
+                        ($conversation instanceof AiConversation) ? $conversation : null,
+                        ($assistant_message instanceof AiMessage) ? $assistant_message : null,
+                        $input
+                    );
+                },
+            ],
         ];
     }
 
@@ -8261,7 +8456,7 @@ CONFIRMACION;
     protected function es_lectura_sin_efectos(string $herramienta): bool
     {
         // Aunque se ofrecen con las consultas, estas herramientas guardan archivos, tokens o contexto.
-        if (in_array($herramienta, ['exportar_excel', 'consultar_link_de_pdf', 'buscar_producto_por_codigo_de_barras', 'exportar_articulos_excel', 'exportar_ventas_excel'], true)) {
+        if (in_array($herramienta, ['exportar_excel', 'consultar_link_de_pdf', 'buscar_producto_por_codigo_de_barras', 'exportar_articulos_excel', 'exportar_ventas_excel', 'exportar_pedido_de_reposicion'], true)) {
             return false;
         }
         if ($herramienta === 'buscar_ficha_de_articulo') {
@@ -8591,6 +8786,9 @@ CONFIRMACION;
                             );
                         }
                     }
+
+                    // M4 de asistente-diario-20261213: las fotos que mostró, recortó o armó (y la de una propuesta de foto por WhatsApp) viajan como adjunto.
+                    $this->juntar_adjuntos($tool_name, is_string($content) ? json_decode($content, true) : null);
 
                     // F1 de la ronda de arreglos (31/10/2026): la venta ya registrada que vio, para la guarda de la carga.
                     $this->juntar_venta_repetida($tool_name, $content);

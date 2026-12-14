@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Helpers\contabilidad;
 
+use App\Http\Controllers\Helpers\NotaCreditoHelper;
 use App\Http\Controllers\Helpers\Afip\AfipWsHelper;
 use App\Http\Controllers\Helpers\Afip\FechaFiscalDeComprobanteHelper;
 use App\Http\Controllers\Helpers\ReportPaymentMethodHelper;
@@ -604,6 +605,9 @@ class ContabilidadRepository
             ->where('current_acounts.created_at', '>=', $desde)
             ->where('current_acounts.created_at', '<=', $hasta);
 
+        // La devolución de una venta eliminada no cuenta (vuelve a contar si se restaura).
+        NotaCreditoHelper::excluir_notas_de_ventas_eliminadas($query);
+
         self::aplicar_filtro_moneda_current_acount($query, $filtros);
 
         if (!empty($filtros['employee_id'])) {
@@ -1033,6 +1037,9 @@ class ContabilidadRepository
             ->whereNull('current_acounts.provider_id')
             ->where('current_acounts.created_at', '>=', $desde)
             ->where('current_acounts.created_at', '<=', $hasta);
+
+        // La devolución de una venta eliminada no cuenta (vuelve a contar si se restaura).
+        NotaCreditoHelper::excluir_notas_de_ventas_eliminadas($query);
 
         self::aplicar_filtro_moneda_current_acount($query, $filtros);
 

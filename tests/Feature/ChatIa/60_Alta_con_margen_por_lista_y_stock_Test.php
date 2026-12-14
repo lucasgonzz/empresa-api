@@ -949,7 +949,9 @@ class Alta_con_margen_por_lista_y_stock_Test extends EmpresaTestCase
 
         $propiedades_de_edicion = array_keys($edicion['input_schema']['properties']);
 
-        $this->assertSame('margenes_por_lista', end($propiedades_de_edicion));
+        // K9-A (asistente-diario-20261214): `precio_final_objetivo` se agregó al FINAL (convención «lo nuevo al final», prefijo del
+        // caché), así que `margenes_por_lista` quedó como anteúltima.
+        $this->assertSame(['margenes_por_lista', 'precio_final_objetivo'], array_slice($propiedades_de_edicion, -2));
 
         $stock = $por_nombre['proponer_stock_en_deposito'];
 

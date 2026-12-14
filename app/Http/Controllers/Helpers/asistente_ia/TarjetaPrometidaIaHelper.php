@@ -1004,6 +1004,83 @@ class TarjetaPrometidaIaHelper
     }
 
     /**
+     * Cuántas tarjetas afirma el texto que dejó (L1, asistente-diario-20261211): «Dejé dos tarjetas para confirmar: …» es 2.
+     *
+     * 🔴 EL CASO REAL (Ferre Total, conversación 152): dos gastos pedidos en un mismo mensaje; la segunda tarjeta reemplazó a la primera y el
+     * texto del modelo igual dijo «Dejé dos tarjetas para confirmar». La guarda de la tarjeta sólo mira si el mensaje tiene ALGUNA acción,
+     * así que una sola viva alcanzaba para dejarlo pasar. Esto mide el NÚMERO que afirma el texto, con las mismas exclusiones de siempre
+     * (afirma_una_tarjeta(): la tarjeta de pago, el repaso de una vieja, la negación, la pregunta).
+     *
+     * @param  string  $texto  El texto final, saneado (lo que leería la persona).
+     * @return int  La cantidad afirmada (2 o más), o 0 si el texto no afirma un número de tarjetas.
+     */
+    public static function cantidad_de_tarjetas_afirmada($texto)
+    {
+        $numeros = ['dos' => 2, 'tres' => 3, 'cuatro' => 4, 'cinco' => 5, 'seis' => 6, 'siete' => 7, 'ocho' => 8, 'nueve' => 9, 'diez' => 10];
+
+        foreach (self::oraciones($texto) as $oracion) {
+
+            // Sólo una oración que afirma una tarjeta del asistente (con las exclusiones de siempre).
+            if (!self::afirma_una_tarjeta($oracion)) {
+
+                continue;
+            }
+
+            if (preg_match('/\b(dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|\d{1,2})\s+(?:[a-z]+\s+){0,2}tarjetas\b/u', self::normalizar($oracion), $coincidencia)) {
+
+                $cantidad = isset($numeros[$coincidencia[1]]) ? $numeros[$coincidencia[1]] : (int) $coincidencia[1];
+
+                if ($cantidad >= 2) {
+
+                    return $cantidad;
+                }
+            }
+        }
+
+        return 0;
+    }
+
+    /**
+     * La línea que corrige la cantidad: «Aclaración: con este mensaje quedó 1 tarjeta para confirmar.».
+     *
+     * @param  int  $vivas  Cuántas tarjetas quedaron (propuestas o confirmadas) en el mensaje.
+     * @return string
+     */
+    public static function aclaracion_de_cantidad($vivas)
+    {
+        $vivas = (int) $vivas;
+
+        return 'Aclaración: con este mensaje ' . ($vivas === 1 ? 'quedó 1 tarjeta' : 'quedaron ' . $vivas . ' tarjetas') . ' para confirmar.';
+    }
+
+    /**
+     * El texto, con la aclaración de cuántas tarjetas quedaron si afirma MÁS de las que hay (L1). Una sola vez, separada por una línea en
+     * blanco. Con cero vivas no hace nada: ese caso lo cubre la guarda de siempre (afirma una tarjeta que no existe).
+     *
+     * @param  string  $texto  El texto final.
+     * @param  int  $vivas  Tarjetas del mensaje en estado propuesta o confirmada.
+     * @return string
+     */
+    public static function con_la_cantidad_aclarada($texto, $vivas)
+    {
+        $vivas = (int) $vivas;
+
+        if ($vivas < 1 || mb_strpos((string) $texto, 'Aclaración: con este mensaje') !== false) {
+
+            return (string) $texto;
+        }
+
+        $afirmadas = self::cantidad_de_tarjetas_afirmada($texto);
+
+        if ($afirmadas < 2 || $vivas >= $afirmadas) {
+
+            return (string) $texto;
+        }
+
+        return rtrim((string) $texto) . "\n\n" . self::aclaracion_de_cantidad($vivas);
+    }
+
+    /**
      * La nota del reintento cuando el texto dio por hecha una carga que el turno no ejecutó (misión
      * asistente-carga-prometida-sin-accion). Empieza con "[El sistema revisó tu respuesta:", igual que
      * la de la tarjeta, así TextoFinalIaHelper saca el renglón si el modelo la repitiera. Dice la

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Helpers\asistente_ia;
 
+use App\Models\Article;
 use App\Models\User;
 use App\Services\Mostrador\RecolectorStock;
 use Carbon\Carbon;
@@ -120,6 +121,9 @@ class ArticulosSinRotacionIaHelper
             ];
         }
 
+        // M2 de asistente-diario-20261213: el precio de venta de cada uno (para armar ofertas con la lista).
+        $articulos = self::con_precio($articulos, $owner);
+
         $respuesta = [
             'dias'                      => $dias,
             'desde'                     => $hoy->copy()->subDays($dias)->format('Y-m-d'),
@@ -146,10 +150,40 @@ class ArticulosSinRotacionIaHelper
                 'excluir'        => array_column($articulos, 'article_id'),
             ]);
 
-            $respuesta['poco_vendidos'] = $poco;
+            $respuesta['poco_vendidos'] = self::con_precio($poco, $owner);
             $respuesta['nota_poco_vendidos'] = 'poco_vendidos SÍ se vendieron en la ventana, pero poco: son los de menos unidades vendidas (con stock), de menor a mayor. Decilo así, separados de los que no se vendieron nada.';
         }
 
         return $respuesta;
+    }
+
+    /**
+     * Le suma `precio` (el de venta actual) a cada fila, con UNA consulta para todas. Es el mismo criterio que
+     * la ficha del artículo (FichaArticuloIaHelper::precio): con listas de precio la que se cobra, si no el
+     * final_price y, si no, el price.
+     *
+     * @param  array<int,array<string,mixed>>  $filas  Cada una con `article_id`.
+     * @param  \App\Models\User  $owner  El dueño.
+     * @return array<int,array<string,mixed>>
+     */
+    protected static function con_precio(array $filas, User $owner)
+    {
+        if (!count($filas)) {
+
+            return $filas;
+        }
+
+        $ids = array_column($filas, 'article_id');
+
+        $articulos = Article::whereIn('id', $ids)->where('user_id', $owner->id)->with('price_types')->get()->keyBy('id');
+
+        foreach ($filas as $indice => $fila) {
+
+            $articulo = $articulos->get((int) $fila['article_id']);
+
+            $filas[$indice]['precio'] = is_null($articulo) ? null : FichaArticuloIaHelper::precio($articulo, $owner->id);
+        }
+
+        return $filas;
     }
 }

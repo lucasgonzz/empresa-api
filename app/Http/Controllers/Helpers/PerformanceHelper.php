@@ -1199,8 +1199,12 @@ class PerformanceHelper
                                         // restar de la utilidad.
                                         ->whereNull('provider_id')
                                         ->whereDate('created_at', '>=', $this->mes_inicio)
-                                        ->whereDate('created_at', '<=', $this->mes_fin)
-                                        ->get();
+                                        ->whereDate('created_at', '<=', $this->mes_fin);
+
+        // Tampoco las devoluciones de ventas eliminadas (vuelven a contar si la venta se restaura).
+        NotaCreditoHelper::excluir_notas_de_ventas_eliminadas($notas_de_credito);
+
+        $notas_de_credito = $notas_de_credito->get();
 
         Log::info('procesar_devoluciones mes_inicio '.$this->mes_inicio);
         Log::info('procesar_devoluciones mes_fin '.$this->mes_fin);

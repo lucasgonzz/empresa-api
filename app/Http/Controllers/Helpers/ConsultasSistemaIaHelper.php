@@ -15,6 +15,7 @@ use App\Models\Sale;
 use App\Models\User;
 use App\Services\Mostrador\RecolectorBase;
 use App\Services\ActividadDeClientes\ActividadDeClientesService;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -1028,7 +1029,15 @@ class ConsultasSistemaIaHelper
 
         $saldos = self::saldos_en_pesos_de_clientes($owner_id, [(int) $cliente->id]);
 
-        return [
+        // P2: un cero con algún filtro no se lee como «no tiene»: trae con qué contrastarlo (sólo en ese caso).
+        $contraste = null;
+
+        if ($encontrados === 0 && (! is_null($desde) || ! is_null($hasta) || $tipo !== 'todos' || (! is_null($credit_account_id) && $credit_account_id > 0))) {
+
+            $contraste = self::contraste_de_un_cero_en_cuenta_corriente($owner_id, (int) $cliente->id, $desde, $hasta);
+        }
+
+        $respuesta = [
             'cliente'                   => (string) $cliente->name,
             'cliente_id'                => (int) $cliente->id,
             'filtro'                    => [
@@ -1049,6 +1058,12 @@ class ConsultasSistemaIaHelper
             'paginas'                   => $limite > 0 ? (int) max(1, ceil($encontrados / $limite)) : 1,
             'movimientos'               => $lista,
         ];
+
+        if (! is_null($contraste)) {
+            $respuesta['contraste'] = $contraste;
+        }
+
+        return $respuesta;
     }
 
     /**
@@ -1123,9 +1138,83 @@ class ConsultasSistemaIaHelper
             return $literal;
         }
 
+        /*
+         * P2 (asistente-diario-20261213-b): «01/12/2026» es el 1 de diciembre, como se escribe en la Argentina (día primero). strtotime lo lee
+         * como m/d/Y (12 de enero) y «31/12/2026» como «sin techo» (false = sin filtro): un rango de diciembre traía de más sin avisar.
+         */
+        if (preg_match('/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/', $limpio, $partes)) {
+
+            return checkdate((int) $partes[2], (int) $partes[1], (int) $partes[3])
+                ? sprintf('%04d-%02d-%02d', (int) $partes[3], (int) $partes[2], (int) $partes[1])
+                : null;
+        }
+
         $momento = strtotime($limpio);
 
         return $momento === false ? null : date('Y-m-d', $momento);
+    }
+
+    /**
+     * El contraste de un cero en la cuenta corriente de un cliente (P2, asistente-diario-20261213-b): con filtros (rango, tipo o cuenta) y 0
+     * movimientos, qué hay del mismo cliente SIN los filtros que no son el rango de fechas, y cuándo fue su último movimiento.
+     *
+     * 🔴 «Del mes de diciembre nomás» devolvió 0 y el asistente le dijo al dueño que el cliente no tenía movimientos: el rango estaba en otro
+     * año (o la cuenta en dólares, o el tipo equivocado). Un cero con filtros no es «no tiene»: esta función le da al modelo con qué
+     * contrastarlo. Sólo se arma con 0 resultados y algún filtro (dos consultas más), y sólo si el cliente SÍ tiene movimientos fuera de ese filtro.
+     *
+     * @param  int  $owner_id
+     * @param  int  $client_id
+     * @param  string|null  $desde  AAAA-MM-DD o null.
+     * @param  string|null  $hasta  AAAA-MM-DD o null.
+     * @return array|null  ['en_el_rango_sin_filtros' => int, 'ultimo_movimiento' => 'd/m/Y'|null, 'nota' => string] o null si no hay contraste.
+     */
+    protected static function contraste_de_un_cero_en_cuenta_corriente(int $owner_id, int $client_id, $desde, $hasta)
+    {
+        $del_cliente = CurrentAcount::query()->where('user_id', $owner_id)->where('client_id', $client_id);
+
+        // Mismo rango de fechas, cualquier moneda, cuenta y tipo.
+        $en_el_rango = clone $del_cliente;
+
+        if (! is_null($desde)) {
+            $en_el_rango = $en_el_rango->whereDate('created_at', '>=', $desde);
+        }
+
+        if (! is_null($hasta)) {
+            $en_el_rango = $en_el_rango->whereDate('created_at', '<=', $hasta);
+        }
+
+        $cantidad = (int) $en_el_rango->count();
+
+        $ultimo = (clone $del_cliente)->max('created_at');
+
+        $fecha_del_ultimo = is_null($ultimo) ? null : Carbon::parse($ultimo)->format('d/m/Y');
+
+        // El último es posterior al rango pedido (después de «hasta», o de «desde» si no hay «hasta»): el rango apuntaba a otro lado.
+        $limite = ! is_null($hasta) ? $hasta : $desde;
+
+        $es_posterior = ! is_null($ultimo) && ! is_null($limite) && Carbon::parse($ultimo)->format('Y-m-d') > $limite;
+
+        if ($cantidad === 0 && ! $es_posterior) {
+
+            return null;
+        }
+
+        $partes = [];
+
+        if ($cantidad > 0) {
+            $partes[] = $cantidad . ' en ese rango en otra cuenta o de otro tipo';
+        }
+
+        if (! is_null($fecha_del_ultimo)) {
+            $partes[] = 'el último es del ' . $fecha_del_ultimo;
+        }
+
+        return [
+            'en_el_rango_sin_filtros' => $cantidad,
+            'ultimo_movimiento'       => $fecha_del_ultimo,
+            'nota'                    => 'Con este filtro no hay movimientos, pero el cliente sí tiene: ' . implode('; ', $partes)
+                . '. Revisá el año del rango, el tipo y la cuenta antes de decir que no tiene movimientos.',
+        ];
     }
 
     /**

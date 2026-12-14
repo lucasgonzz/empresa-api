@@ -579,7 +579,7 @@ trait RemitosEscenarios
      * @param float $precio
      * @return \Illuminate\Testing\TestResponse
      */
-    protected function devolver_de_venta($venta, $articulo, $cantidad_vendida, $cantidad_devuelta, $precio)
+    protected function devolver_de_venta($venta, $articulo, $cantidad_vendida, $cantidad_devuelta, $precio, $extra = [])
     {
         $this->remitos_avanzar_reloj();
 
@@ -596,7 +596,8 @@ trait RemitosEscenarios
             'stock'              => $this->stock($articulo),
         ];
 
-        return $this->postJson('api/devoluciones', [
+        // `$extra` permite que un escenario pise claves del payload (p. ej. devolver sin cuenta corriente).
+        return $this->postJson('api/devoluciones', array_merge([
             'sale_id'                   => $venta->id,
             'client_id'                 => $venta->client_id,
             'address_id'                => $venta->address_id,
@@ -610,6 +611,6 @@ trait RemitosEscenarios
             'regresar_stock'            => true,
             'update_unidades_devueltas' => false,
             'facturar_nota_credito'     => null,
-        ]);
+        ], $extra));
     }
 }

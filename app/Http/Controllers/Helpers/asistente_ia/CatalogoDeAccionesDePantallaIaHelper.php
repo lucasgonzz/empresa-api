@@ -298,6 +298,8 @@ class CatalogoDeAccionesDePantallaIaHelper
          * modelo: se confirma siempre, no "cuando el cuerpo trae save_nota_credito".
          */
         '#^PUT api/sale/\{sale\}$#'  => 'editar una venta puede emitir una nota de crédito ante ARCA y avisarle al cliente: siempre se confirma',
+        // Misión venta-cobrada-cambiar-cliente: cambia una venta ya cobrada y el cliente se elige por nombre (un homónimo mal elegido no debe ejecutarse solo en «directo»).
+        '#^PUT api/sale/\{sale_id\}/client$#' => 'cambia el cliente de una venta ya cobrada: siempre se confirma',
         // Masivas, irreversibles o pesadas que en "directo" correrían sin tarjeta (verificador, 23/9/2026).
         '#^PUT api/provider/\{id\}/(propagar|sincronizar)-descuentos$#' => 'toca los descuentos y los precios de todos los artículos del proveedor de un saque',
         '#^PUT api/article/change-provider$#'                            => 'cambia el proveedor del artículo y rearma sus descuentos: no se deshace con un clic',
@@ -905,6 +907,9 @@ class CatalogoDeAccionesDePantallaIaHelper
                 }
                 if ($accion === 'PromocionVinotecaController@update') {
                     $catalogo[$clave]['indicaciones'] = 'Edición parcial: enviá solamente los campos que el dueño pidió cambiar. cost es el costo POR PROMO (por mix), no el costo del lote ni de cada botella: no lo dividas por el stock remanente ni lo multipliques por botellas. Conservá costo, precio de venta y stock independientes. Identificá la promo por ID y nombre exactos; ante nombres parecidos pedí aclaración. No completes un formulario viejo ni cambies otras promos o costos históricos.';
+                }
+                if ($accion === 'SaleController@update_client') {
+                    $catalogo[$clave]['indicaciones'] = 'Cambia o agrega SÓLO el cliente de una venta ya cobrada de contado (también si movió una caja). Cuerpo: client_id (el id del cliente, de la consulta de clientes; si hay homónimos, preguntá). No toca renglones, importes, cobro, caja ni factura. No sirve para una venta a cuenta corriente, facturada, cerrada, consolidada, con remitos, plan de pago o canje de puntos: si la propuesta vuelve con error, explicale a la persona ese motivo con tus palabras.';
                 }
             }
         }

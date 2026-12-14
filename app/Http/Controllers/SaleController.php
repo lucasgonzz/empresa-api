@@ -1650,6 +1650,14 @@ class SaleController extends Controller
 
             Log::info('destroy sale id '.$id.': rechazado. '.$motivo);
 
+            /*
+             * Un freno por devoluciones en cuenta corriente no es un problema de facturación: viaja con
+             * su propia clave y sin `error_venta_facturada` (misión venta-eliminada-con-devolucion).
+             */
+            if ($motivo === DeleteSaleHelper::motivo_por_devoluciones_en_cuenta_corriente($model)) {
+                return response()->json(['message' => $motivo, 'error_venta_con_devoluciones' => true], 422);
+            }
+
             return response()->json(['message' => $motivo, 'error_venta_facturada' => true], 422);
         }
 
@@ -2416,6 +2424,40 @@ class SaleController extends Controller
         );
 
         return response()->json(['model' => $this->fullModel('Sale', $sale_id)], 200);
+    }
+
+    /**
+     * Cambia o agrega SÓLO el cliente de una venta ya cobrada de contado (misión
+     * venta-cobrada-cambiar-cliente). Toda la regla vive en CambioDeClienteDeVentaCobradaHelper.
+     *
+     * @param Request $request Campo: client_id (el cliente al que se pasa la venta).
+     * @param int|string $sale_id Id de la venta.
+     * @return \Illuminate\Http\JsonResponse 200 {model}; 404 {message}; 409/422 con el rechazo del helper.
+     */
+    function update_client(Request $request, $sale_id)
+    {
+        return \App\Http\Controllers\Helpers\Afip\CandadoDeFacturaHelper::ventas([$sale_id], function () use ($request, $sale_id) {
+
+            $sale = Sale::where('user_id', $this->userId())
+                ->where('id', $sale_id)
+                ->first();
+
+            if (is_null($sale)) {
+
+                return response()->json(['message' => 'La venta no existe o ya fue eliminada.'], 404);
+            }
+
+            $rechazo = \App\Http\Controllers\Helpers\sale\CambioDeClienteDeVentaCobradaHelper::motivo($sale, $request->client_id);
+
+            if (!is_null($rechazo)) {
+
+                return response()->json($rechazo['body'], $rechazo['status']);
+            }
+
+            \App\Http\Controllers\Helpers\sale\CambioDeClienteDeVentaCobradaHelper::cambiar($sale, \App\Models\Client::find((int) $request->client_id), $this);
+
+            return response()->json(['model' => $this->fullModel('Sale', $sale->id)], 200);
+        });
     }
 
     /**

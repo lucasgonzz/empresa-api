@@ -884,6 +884,16 @@ class CurrentAcountController extends Controller
             if (!is_null($motivo)) {
                 return response()->json(['message' => $motivo, 'error_nota_credito_facturada' => true], 422);
             }
+
+            /*
+             * Tampoco la de una venta eliminada (misión venta-eliminada-con-devolucion): ver
+             * NotaCreditoHelper::motivo_por_venta_eliminada().
+             */
+            $motivo_venta_eliminada = NotaCreditoHelper::motivo_por_venta_eliminada($current_acount);
+
+            if (!is_null($motivo_venta_eliminada)) {
+                return response()->json(['message' => $motivo_venta_eliminada, 'error_nota_credito_de_venta_eliminada' => true], 422);
+            }
         }
 
         /** Solo aplica a pagos en cuenta corriente con impacto en caja (no a notas de crédito en este alcance). */
@@ -936,6 +946,16 @@ class CurrentAcountController extends Controller
                     DB::rollBack();
 
                     return response()->json(['message' => $motivo_ahora, 'error_nota_credito_facturada' => true], 422);
+                }
+
+                /* La venta pudo eliminarse entre la primera pregunta y el candado: se vuelve a mirar. */
+                $motivo_venta_eliminada_ahora = NotaCreditoHelper::motivo_por_venta_eliminada($current_acount);
+
+                if (!is_null($motivo_venta_eliminada_ahora)) {
+
+                    DB::rollBack();
+
+                    return response()->json(['message' => $motivo_venta_eliminada_ahora, 'error_nota_credito_de_venta_eliminada' => true], 422);
                 }
             }
 

@@ -233,7 +233,7 @@ class OnlineConfigurationController extends Controller
         }
 
         // Misión whatsapp-aviso-pedido (25/11/2026): casilla «Recibir por WhatsApp el aviso de pedido nuevo de tu
-        // asistente personal». Booleano NOT NULL con default true: si la clave no viene (pantalla abierta desde
+        // agente personal». Booleano NOT NULL con default true: si la clave no viene (pantalla abierta desde
         // antes del deploy) se conserva el valor actual y nunca se pisa con null. Sólo se guarda si la columna
         // existe (una base a medio actualizar no rompe el guardado de la configuración).
         $casilla_aviso_pedido_antes = null;

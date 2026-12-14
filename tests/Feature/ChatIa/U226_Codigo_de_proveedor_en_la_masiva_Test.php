@@ -687,7 +687,8 @@ class U226_Codigo_de_proveedor_en_la_masiva_Test extends EmpresaTestCase
         $propiedades = $definicion['input_schema']['properties']['cambios']['items']['properties'];
 
         $campos = $propiedades['campo']['enum'];
-        $this->assertSame('codigo_de_proveedor', $campos[count($campos) - 1], 'Al final del enum, por el prefijo del caché.');
+        $this->assertContains('codigo_de_proveedor', $campos);
+        $this->assertSame('margen_en_lista', $campos[count($campos) - 1], 'Al final del enum, por el prefijo del caché (N1 de asistente-diario-20261213-b agregó margen_en_lista después).');
         $this->assertContains('stock_minimo', $campos);
         $this->assertContains('bodega', $campos);
 

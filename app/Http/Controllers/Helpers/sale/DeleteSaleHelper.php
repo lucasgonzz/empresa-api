@@ -14,6 +14,7 @@ use App\Http\Controllers\Stock\StockMovementController;
 use App\Models\Article;
 use App\Models\ConceptoStockMovement;
 use App\Models\CreditAccount;
+use App\Models\CurrentAcount;
 use App\Models\Sale;
 use App\Models\StockMovement;
 use Illuminate\Support\Facades\DB;
@@ -129,7 +130,60 @@ class DeleteSaleHelper {
 			}
 		}
 
-		return null;
+		/*
+			Ultimo chequeo, el que no es fiscal: una devolucion que acredito plata en la cuenta corriente del
+			cliente (mision venta-eliminada-con-devolucion). Va al final para no tapar los motivos de ARCA.
+		*/
+		return Self::motivo_por_devoluciones_en_cuenta_corriente($sale);
+	}
+
+	/**
+	 * Motivo por el que las devoluciones de una venta impiden eliminarla, o null si no lo impiden
+	 * (mision venta-eliminada-con-devolucion, 11/12/2026).
+	 *
+	 * 🔴 Una devolucion que acredito plata en la cuenta corriente es plata que el cliente tiene. La baja
+	 * de la venta saca el debito pero no la nota de credito: quedaba un saldo a favor inexistente, que
+	 * ademas se imputaba a otras deudas. Se borra primero la devolucion (eso revierte stock y saldo) y
+	 * despues la venta, igual que una compra con nota de credito a proveedor.
+	 *
+	 * Solo frenan las notas con `credit_account_id`: sin cuenta corriente no hay plata en ningun lado, y
+	 * los reportes ya no las cuentan mientras la venta este eliminada.
+	 *
+	 * Tampoco frena si la venta tiene notas de credito ante ARCA: en ese caso ejecutar_baja() no borra el
+	 * debito (no queda saldo fantasma) y es el flujo vigente de cancelacion de un pedido facturado.
+	 *
+	 * @param  \App\Models\Sale  $sale
+	 * @return string|null
+	 */
+	static function motivo_por_devoluciones_en_cuenta_corriente($sale) {
+
+		if ($sale->nota_credito_afip_tickets()->exists()) {
+			return null;
+		}
+
+		// Notas de credito de venta (no de proveedor) que movieron la cuenta corriente.
+		$notas = CurrentAcount::where('sale_id', $sale->id)
+							->where('status', 'nota_credito')
+							->whereNull('provider_id')
+							->whereNotNull('credit_account_id')
+							->orderBy('id')
+							->get(['id', 'num_receipt']);
+
+		if ($notas->isEmpty()) {
+			return null;
+		}
+
+		// Numero visible de la venta: `num`, o el id si la venta no tiene numero.
+		$num_venta = !is_null($sale->num) ? $sale->num : $sale->id;
+
+		// Numeros de las notas, ordenados por id, para que el usuario sepa cuales borrar.
+		$numeros = $notas->pluck('num_receipt')->implode(', ');
+
+		if ($notas->count() == 1) {
+			return 'La venta N° '.$num_venta.' tiene una devolución en la cuenta corriente del cliente (nota de crédito N° '.$numeros.'). Eliminá primero esa devolución desde la cuenta corriente del cliente y después eliminá la venta.';
+		}
+
+		return 'La venta N° '.$num_venta.' tiene devoluciones en la cuenta corriente del cliente (notas de crédito N° '.$numeros.'). Eliminá primero esas devoluciones desde la cuenta corriente del cliente y después eliminá la venta.';
 	}
 
 	/**
@@ -273,6 +327,15 @@ class DeleteSaleHelper {
                 if (($viva->afip_tickets()->exists() || \App\Http\Controllers\Helpers\Afip\FacturaDeVentaHelper::facturas_autorizadas($viva->id)->exists())
                     && !$viva->nota_credito_afip_tickets()->exists()) {
                     $motivo_fiscal = 'La venta del pedido tiene una factura pendiente de resolver. Hacé la nota de crédito antes de cancelar el pedido.';
+                }
+
+                /*
+                    La cancelación no pasa por motivo_por_el_que_no_se_puede_eliminar(), así que las
+                    devoluciones en cuenta corriente se preguntan acá. El lock de la venta serializa
+                    contra DevolucionesController::store, que también la bloquea.
+                */
+                if ($motivo_fiscal === null) {
+                    $motivo_fiscal = Self::motivo_por_devoluciones_en_cuenta_corriente($viva);
                 }
             } else {
                 $motivo_fiscal = Self::motivo_por_el_que_no_se_puede_eliminar($viva);

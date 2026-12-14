@@ -188,7 +188,8 @@ class Tareas_del_asistente_largo_maximo_Test extends TareasDelAsistenteConModelo
 
         $this->assertLessThanOrEqual(self::TOPE, mb_strlen($contenido));
         $this->assertTrue(mb_substr($contenido, -mb_strlen($respuesta)) === $respuesta, 'La respuesta del modelo tiene que salir entera, al final.');
-        $this->assertStringStartsWith('Qñandú', $contenido);
+        // CA10/CA11 (Q2): el resultado ahora va precedido de su encabezado (tarea «Pedidos», 17:00 del viernes 27/11/2026).
+        $this->assertStringStartsWith("Te dejo lo de tu tarea «Pedidos» del viernes 27/11 a las 17:00:\nQñandú", $contenido);
     }
 
     /**
@@ -223,7 +224,8 @@ class Tareas_del_asistente_largo_maximo_Test extends TareasDelAsistenteConModelo
 
         $corto = $this->el_dueno_escribe('Ahora sí, contame', 'Listo, decime.');
 
-        $this->assertStringStartsWith('Qñandú', (string) $corto->contenido);
+        // CA10/CA11 (Q2): con su encabezado (tarea «Pedidos», 17:00 del viernes 27/11/2026).
+        $this->assertStringStartsWith("Te dejo lo de tu tarea «Pedidos» del viernes 27/11 a las 17:00:\nQñandú", (string) $corto->contenido);
         $this->assertStringEndsWith('Listo, decime.', (string) $corto->contenido);
         $this->assertLessThanOrEqual(self::TOPE, mb_strlen((string) $corto->contenido));
         $this->assertSame('2026-11-27 17:20:00', $this->ejecucion_cruda($ejecucion->id)->mostrada_at);

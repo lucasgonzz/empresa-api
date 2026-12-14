@@ -7,6 +7,7 @@ use Maatwebsite\Excel\Concerns\ShouldAutoSize;
 use Maatwebsite\Excel\Concerns\WithColumnFormatting;
 use Maatwebsite\Excel\Concerns\WithCustomValueBinder;
 use Maatwebsite\Excel\Concerns\WithHeadings;
+use Maatwebsite\Excel\Concerns\WithStrictNullComparison;
 use Maatwebsite\Excel\Concerns\WithStyles;
 use Maatwebsite\Excel\Concerns\WithTitle;
 use PhpOffice\PhpSpreadsheet\Cell\Cell;
@@ -32,9 +33,13 @@ use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
  *     se dividen por 100 porque el formato de Excel multiplica) y número sin formato.
  *   - El encabezado va en negrita y el ancho de cada columna se ajusta solo.
  *
+ * `WithStrictNullComparison` (misión asistente-diario-20261214-b, Q1): sin esta interfaz maatwebsite compara con `==` y trata el 0
+ * como celda vacía, así que un stock 0 o un «A pedir» 0 salían en blanco. Sólo el null queda vacío (igual que ProviderOrderExport y
+ * PosicionFiscalExport).
+ *
  * PHP 7.4: sin match, sin nullsafe, sin argumentos nombrados.
  */
-class TablaDelAgenteExport implements FromArray, WithHeadings, WithTitle, WithColumnFormatting, WithStyles, ShouldAutoSize, WithCustomValueBinder
+class TablaDelAgenteExport implements FromArray, WithHeadings, WithTitle, WithColumnFormatting, WithStyles, ShouldAutoSize, WithCustomValueBinder, WithStrictNullComparison
 {
     /** Formato de Excel de una columna `moneda`. */
     const FORMATO_MONEDA = '"$"#,##0.00';

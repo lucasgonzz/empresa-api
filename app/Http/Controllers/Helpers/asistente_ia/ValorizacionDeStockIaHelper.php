@@ -243,6 +243,12 @@ class ValorizacionDeStockIaHelper
     /** Tope de filas de consultar_faltantes (el total y la cantidad encontrada son siempre de todas). */
     const MAX_LIMITE_FALTANTES = 200;
 
+    /** Cuántas filas trae consultar_faltantes sin proveedor ni depósito (el resumen general) si no se pide otra cantidad (L3). */
+    const LIMITE_DEL_RESUMEN_GENERAL = 10;
+
+    /** Cuántos proveedores lista el resumen general de consultar_faltantes como mucho (L3). */
+    const MAX_PROVEEDORES_DEL_RESUMEN = 15;
+
     /**
      * Herramienta consultar_faltantes (misión asistente-diario-20261204, U1, problema E1).
      *
@@ -272,11 +278,12 @@ class ValorizacionDeStockIaHelper
         $proveedor = isset($input['proveedor']) ? trim((string) $input['proveedor']) : '';
         $deposito  = isset($input['deposito']) ? trim((string) $input['deposito']) : '';
 
-        // Sin ningún filtro sería listar todo el catálogo: se pide al menos un proveedor o un depósito.
-        if ($proveedor === '' && ($deposito === '' || mb_strtolower($deposito) === 'todos')) {
-
-            return RespuestaDeCargaIa::error('Decime de qué proveedor o de qué depósito querés saber lo que falta: sin proveedor ni depósito sería listar todo el catálogo.');
-        }
+        /*
+         * L3 (asistente-diario-20261211, San Blas, conversación 140): «faltantes» / «artículos en falta» sin proveedor ni depósito ya NO es un
+         * error. Antes se le exigía al dueño un filtro; ahora se da el RESUMEN GENERAL (cuántos faltan en total, los principales y cuántos por
+         * proveedor) y se ofrece filtrar. Sacar la guarda no abre nada: el empleado de una sola sucursal sigue forzado a su depósito en preparar().
+         */
+        $es_el_resumen_general = $proveedor === '' && ($deposito === '' || mb_strtolower($deposito) === 'todos');
 
         $solo = isset($input['solo']) && trim((string) $input['solo']) !== '' ? (string) $input['solo'] : 'faltantes';
 
@@ -285,8 +292,11 @@ class ValorizacionDeStockIaHelper
             return RespuestaDeCargaIa::error('solo tiene que ser ' . implode(', ', self::SOLO_FALTANTES) . '.');
         }
 
-        $limite = isset($input['limite']) ? (int) $input['limite'] : self::LIMITE_FALTANTES;
-        $limite = max(1, min(self::MAX_LIMITE_FALTANTES, $limite > 0 ? $limite : self::LIMITE_FALTANTES));
+        // El resumen general trae pocos renglones (los principales) si no se pidió otra cantidad.
+        $limite_por_defecto = $es_el_resumen_general ? self::LIMITE_DEL_RESUMEN_GENERAL : self::LIMITE_FALTANTES;
+
+        $limite = isset($input['limite']) ? (int) $input['limite'] : $limite_por_defecto;
+        $limite = max(1, min(self::MAX_LIMITE_FALTANTES, $limite > 0 ? $limite : $limite_por_defecto));
 
         // El proveedor entra como el mismo filtro de valorizar_stock (por nombre, sin adivinar si hay varios).
         $para_preparar = ['deposito' => $deposito];
@@ -358,7 +368,7 @@ class ValorizacionDeStockIaHelper
 
         $encontrados = (int) $totales->articulos;
 
-        return [
+        $respuesta = [
             'ok'               => true,
             'deposito'         => is_null($preparado['deposito']) ? 'todos (stock total del artículo)' : $preparado['deposito']['nombre'],
             'filtros_legibles' => $preparado['legibles'],
@@ -372,6 +382,35 @@ class ValorizacionDeStockIaHelper
                 . (is_null($preparado['deposito']) ? ' (sin depósito se usa el mínimo del artículo)' : ' en ese depósito (el mínimo global del artículo no se usa para un depósito)')
                 . '. Contestá con estos números, sin sumar ni recalcular. Decí siempre el alcance (deposito) y de cuántos artículos sale (articulos_considerados): la cantidad de artículos del proveedor es articulos_considerados, no la saques de otra consulta.',
         ];
+
+        // L3: el resumen general suma cuántos artículos faltan por proveedor y dice qué hacer con él.
+        if ($es_el_resumen_general) {
+
+            $por_proveedor = [];
+
+            $agrupado = (clone $consulta)
+                ->selectRaw("COALESCE(providers.name, 'Sin proveedor') as proveedor, COUNT(*) as articulos, COALESCE(SUM(" . $faltan . "), 0) as faltan")
+                ->groupBy(DB::raw("COALESCE(providers.name, 'Sin proveedor')"))
+                ->orderByRaw('COUNT(*) DESC')
+                ->orderByRaw("COALESCE(providers.name, 'Sin proveedor')")
+                ->limit(self::MAX_PROVEEDORES_DEL_RESUMEN)
+                ->get();
+
+            foreach ($agrupado as $fila) {
+
+                $por_proveedor[] = [
+                    'proveedor' => (string) $fila->proveedor,
+                    'articulos' => (int) $fila->articulos,
+                    'faltan'    => round((float) $fila->faltan, 2),
+                ];
+            }
+
+            $respuesta['por_proveedor'] = $por_proveedor;
+            $respuesta['nota'] = 'Es el resumen general (sin proveedor ni depósito): decí cuántos artículos faltan en total (articulos), los principales (faltantes) y cuántos por proveedor (por_proveedor), '
+                . 'y ofrecé filtrar por un proveedor o un depósito. No pidas el filtro antes de contestar. ' . $respuesta['nota'];
+        }
+
+        return $respuesta;
     }
 
     /**
