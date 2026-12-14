@@ -3,8 +3,10 @@
 namespace App\Jobs;
 
 use App\Http\Controllers\Helpers\AgentesIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\AvisoDeSaldoAgotadoIaHelper;
 use App\Http\Controllers\Helpers\WhatsappChatHelper;
 use App\Http\Controllers\Helpers\WhatsappContactoSinVentaHelper;
+use App\Http\Controllers\Helpers\WhatsappSaldoAgotadoHelper;
 use App\Http\Controllers\Helpers\WhatsappTurnCatalogHelper;
 use App\Models\Article;
 use App\Models\WhatsappChat;
@@ -203,6 +205,18 @@ class GenerateWhatsappAiReplyJob implements ShouldQueue
                 Log::channel('daily')->info('GenerateWhatsappAiReplyJob: omitido (ya hay una respuesta a_confirmar esperando aprobación: alguien está interviniendo el chat).', [
                     'chat_id' => $this->chat_id,
                 ]);
+
+                return;
+            }
+
+            // Saldo de IA del mes agotado: no se llama al modelo ni se crea borrador; el chat queda como consulta
+            // para atención humana y se avisa al dueño una vez por mes (misión whatsapp-corte-saldo-agotado).
+            if (WhatsappSaldoAgotadoHelper::corta($chat, $config)) {
+                Log::channel('daily')->info('GenerateWhatsappAiReplyJob: omitido (saldo de IA del mes agotado: el chat queda para atención humana).', [
+                    'chat_id' => $this->chat_id,
+                ]);
+                WhatsappSaldoAgotadoHelper::dejar_para_atencion_humana((int) $this->chat_id, (int) $this->schedule_token);
+                AvisoDeSaldoAgotadoIaHelper::registrar((int) $chat->user_id);
 
                 return;
             }

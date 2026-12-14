@@ -267,7 +267,13 @@ class RecordatoriosDelAsistenteHelper
          */
         $de_tareas_del_asistente = DespertadorDeTareasIaHelper::items_de_entrega($dueno);
 
-        if (!count($vencidos) && !$con_avisos_del_dueno && !count($de_tareas_del_asistente)) {
+        /*
+         * Misión whatsapp-corte-saldo-agotado (14/12/2026): el aviso mensual «se agotó el saldo de IA» viaja por
+         * acá con la misma forma y su propio id. Sin fila de saldo del período esto es [] y todo queda como antes.
+         */
+        $de_saldo_agotado = AvisoDeSaldoAgotadoIaHelper::pendientes($dueno);
+
+        if (!count($vencidos) && !$con_avisos_del_dueno && !count($de_tareas_del_asistente) && !count($de_saldo_agotado)) {
 
             return [];
         }
@@ -302,7 +308,7 @@ class RecordatoriosDelAsistenteHelper
             ];
         }
 
-        if (!$con_avisos_del_dueno && !count($de_tareas_del_asistente)) {
+        if (!$con_avisos_del_dueno && !count($de_tareas_del_asistente) && !count($de_saldo_agotado)) {
 
             return $recordatorios;
         }
@@ -320,6 +326,12 @@ class RecordatoriosDelAsistenteHelper
 
             $recordatorios[] = $de_tarea['item'];
             $momentos[] = $de_tarea['momento'];
+        }
+
+        foreach ($de_saldo_agotado as $de_saldo) {
+
+            $recordatorios[] = $de_saldo['item'];
+            $momentos[] = $de_saldo['momento'];
         }
 
         /* Todo junto, por momento (a igual momento, primero las tareas) y con el mismo tope. */
@@ -372,6 +384,12 @@ class RecordatoriosDelAsistenteHelper
         if (DespertadorDeTareasIaHelper::es_id_propio($id)) {
 
             return DespertadorDeTareasIaHelper::marcar($dueno, $id, $whatsapp_message_id, $via);
+        }
+
+        /* Misión whatsapp-corte-saldo-agotado (14/12/2026): el aviso de saldo agotado tiene su propio id y sello. */
+        if (AvisoDeSaldoAgotadoIaHelper::es_id_propio($id)) {
+
+            return AvisoDeSaldoAgotadoIaHelper::marcar($dueno, $id, $whatsapp_message_id);
         }
 
         /* C2 (13/11/2026): los avisos que pidió el dueño tienen su propio id y su propio sello. */
