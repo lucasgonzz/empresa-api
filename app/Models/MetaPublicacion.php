@@ -34,6 +34,12 @@ class MetaPublicacion extends Model
     /** Tope de intentos de una programada antes de dejarla `fallida`. */
     const MAX_INTENTOS = 3;
 
+    /** Lo de siempre: una foto o sólo texto. */
+    const TIPO_IMAGEN = 'imagen';
+
+    /** Un reel armado con un video editado del admin (misión meta-campanas-agente, etapa E4). */
+    const TIPO_REEL = 'reel';
+
     protected $table = 'meta_publicaciones';
 
     protected $guarded = [];
