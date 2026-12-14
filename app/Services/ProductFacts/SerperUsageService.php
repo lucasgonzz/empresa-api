@@ -10,6 +10,14 @@ use Illuminate\Support\Str;
 /** Una fila durable por llamada real. Sin red en el camino del negocio. */
 class SerperUsageService
 {
+    /**
+     * La regla ÚNICA de «consulta cobrada» por fila (misión config-asistente-consumo-plan, 14/12/2026): una llamada
+     * que falló no se cobra, `/resolve` (`credits = 0`) vale 0, una búsqueda paga vale sus créditos y una ok sin
+     * créditos informados vale 1. La usan la suma (consultas_cobradas()) y el listado del detalle del consumo, así
+     * que lo que se lista por fila siempre suma lo que se cobra.
+     */
+    const SQL_CONSULTAS_COBRADAS = 'CASE WHEN ok = 1 THEN COALESCE(credits, 1) ELSE 0 END';
+
     public static function record(array $context, $endpoint, $query, $response, $started)
     {
         try {
@@ -75,7 +83,7 @@ class SerperUsageService
 
             $total = SerperUsageEvent::where('user_id', $owner_id)
                 ->whereBetween('occurred_at', [$desde, $hasta])
-                ->selectRaw('COALESCE(SUM(CASE WHEN ok = 1 THEN COALESCE(credits, 1) ELSE 0 END), 0) as consultas')
+                ->selectRaw('COALESCE(SUM(' . self::SQL_CONSULTAS_COBRADAS . '), 0) as consultas')
                 ->value('consultas');
 
             return (float) $total;

@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Http\Controllers\Helpers\UserHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ConfianzaDelAgenteIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\PlanUsageDetailHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ProveedorIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\TopeDeTokensHelper;
 use Illuminate\Http\JsonResponse;
@@ -111,7 +112,8 @@ class AsistenteConfigController extends Controller
      * 🔴 Misión plan-ia-por-gasto (2/11/2026): ESTA RESPUESTA NO LLEVA DÓLARES NI PRECIOS, la ve el dueño. Con
      * tope de gasto suma `porcentaje_del_plan` (entero de 0 a 100; null sin ese tope, y ahí el SPA sigue con
      * los tokens) y `plan.tope_tokens_mensual` sale null, para que un SPA viejo saque su barra en vez de
-     * mostrar un tope que ya no corta.
+     * mostrar un tope que ya no corta. El detalle en dólares (misión config-asistente-consumo-plan) NO está acá:
+     * es otra ruta, mi_consumo_detalle(); esta no cambia.
      *
      * @return JsonResponse
      */
@@ -168,6 +170,33 @@ class AsistenteConfigController extends Controller
             'proveedor'   => $modelo['proveedor'],
             'modelo'      => $modelo['modelo'],
         ], 200);
+    }
+
+    /**
+     * GET api/mi-consumo-ia/detalle?periodo=YYYY-MM&pagina=N → el detalle del consumo del plan del dueño que muestra
+     * Configuración del asistente → «Uso del plan» (misión config-asistente-consumo-plan, 14/12/2026): saldo, gastado
+     * y restante en dólares, el desglose por rubro (asistente, agente de WhatsApp, embeddings, búsquedas de Serper,
+     * imágenes) y las listas. Sólo lectura; el contrato y las reglas viven en PlanUsageDetailHelper.
+     *
+     * `periodo` (`YYYY-MM`, de los seis últimos meses) y `pagina` (de la lista de búsquedas) son opcionales: un
+     * período inválido cae al mes actual. Lleva dólares pero nunca tarifas ni nombres de modelo.
+     *
+     * @param  Request  $request
+     * @return JsonResponse
+     */
+    public function mi_consumo_detalle(Request $request): JsonResponse
+    {
+        $owner = UserHelper::user(true);
+
+        if (is_null($owner)) {
+
+            return response()->json(['message' => 'No se pudo resolver el dueño de la cuenta.'], 409);
+        }
+
+        $periodo = $request->query('periodo');
+        $pagina = (int) $request->query('pagina', 1);
+
+        return response()->json(PlanUsageDetailHelper::detail_for($owner, is_string($periodo) ? $periodo : null, $pagina), 200);
     }
 
     /**
