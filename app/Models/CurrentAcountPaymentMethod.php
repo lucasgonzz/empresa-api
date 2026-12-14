@@ -8,6 +8,13 @@ class CurrentAcountPaymentMethod extends Model
 {
     protected $guarded = [];
 
+    /**
+     * `branch_afip_information_ids`: mapa [id de sucursal => id de punto de venta fiscal] (null = sin asignaciones).
+     */
+    protected $casts = [
+        'branch_afip_information_ids' => 'array',
+    ];
+
     public function sales(){
         return $this->belongsToMany(Sale::class);
     }

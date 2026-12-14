@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Http\Controllers\CommonLaravel\ImageController;
 use App\Http\Controllers\Helpers\Afip\PuntoFiscalDelMedioDePagoHelper;
+use App\Http\Controllers\Helpers\MostradorHelper;
 use App\Models\CurrentAcountPaymentMethod;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -41,6 +42,15 @@ class CurrentAcountPaymentMethodController extends Controller
             $attributes['afip_information_id'] = $punto['valor'];
         }
 
+        if ($request->has('branch_afip_information_ids')) {
+            // Resultado de validar el mapa de puntos por sucursal (antes de crear nada).
+            $mapeo = $this->mapeo_por_sucursal($request, null);
+            if (!is_null($mapeo['respuesta'])) {
+                return $mapeo['respuesta'];
+            }
+            $attributes['branch_afip_information_ids'] = $mapeo['valor'];
+        }
+
         $model = CurrentAcountPaymentMethod::create($attributes);
         return response()->json(['model' => $model], 201);
     }
@@ -66,10 +76,45 @@ class CurrentAcountPaymentMethodController extends Controller
             $model->afip_information_id = $punto['valor'];
         }
 
+        if ($request->has('branch_afip_information_ids')) {
+            // Resultado de validar el mapa de puntos por sucursal (antes de asignar cualquier campo).
+            $mapeo = $this->mapeo_por_sucursal($request, $model->branch_afip_information_ids);
+            if (!is_null($mapeo['respuesta'])) {
+                return $mapeo['respuesta'];
+            }
+            $model->branch_afip_information_ids = $mapeo['valor'];
+        }
+
         $model->name                            = $request->name;
         $model->c_a_payment_method_type_id      = $request->c_a_payment_method_type_id;
         $model->save();
         return response()->json(['model' => $model], 200);
+    }
+
+    /**
+     * Valida el mapa `branch_afip_information_ids` del request. Escribirlo exige dueño o administrador (la regla
+     * vigente de la configuración, MostradorHelper::puede_ver): un empleado recibe 403 y no se guarda nada.
+     *
+     * @param  \Illuminate\Http\Request  $request
+     * @param  array|null                 $guardado  Mapa que el medio ya tiene (null al crear).
+     * @return array  ['respuesta' => JsonResponse|null (403/422 si hay que cortar), 'valor' => array|null]
+     */
+    protected function mapeo_por_sucursal(Request $request, $guardado)
+    {
+        if (!MostradorHelper::puede_ver()) {
+            return [
+                'respuesta' => response()->json(['message' => 'Solo el dueño o un administrador puede asignar puntos de venta por sucursal.'], 403),
+                'valor'     => null,
+            ];
+        }
+
+        $resultado = PuntoFiscalDelMedioDePagoHelper::normalizar_mapeo_por_sucursal($request->branch_afip_information_ids, $guardado, $this->userId());
+
+        if (!$resultado['valido']) {
+            return ['respuesta' => response()->json(['message' => $resultado['motivo']], 422), 'valor' => null];
+        }
+
+        return ['respuesta' => null, 'valor' => $resultado['valor']];
     }
 
     /**

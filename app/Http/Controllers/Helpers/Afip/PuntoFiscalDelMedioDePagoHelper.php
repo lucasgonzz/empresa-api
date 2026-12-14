@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Helpers\Afip;
 
+use App\Models\Address;
 use App\Models\AfipInformation;
 
 /**
@@ -15,6 +16,9 @@ class PuntoFiscalDelMedioDePagoHelper
 {
     /** Mensaje (exacto) que devuelve la API cuando el punto no es del negocio. */
     const MENSAJE_PUNTO_AJENO = 'El punto de venta elegido no es de este negocio.';
+
+    /** Mensaje (exacto) cuando el mapa de sucursal => punto trae algo que no es del negocio o no es compatible. */
+    const MENSAJE_MAPEO_INVALIDO = 'El punto de venta por sucursal elegido no es de este negocio o no corresponde a esa sucursal.';
 
     /**
      * Normaliza el valor recibido para `afip_information_id` de un medio de pago.
@@ -87,5 +91,112 @@ class PuntoFiscalDelMedioDePagoHelper
         }
 
         return self::normalizar($valor, $owner_id);
+    }
+
+    /**
+     * Normaliza y valida el mapa `branch_afip_information_ids` de un medio de pago.
+     *
+     * - null, [] y {} (borrar todo) dan valor null.
+     * - Cada par sucursal => punto debe tener ids enteros positivos, la sucursal y el punto tienen que ser del dueño,
+     *   un punto con sucursal propia (`address_id`) sólo sirve para esa sucursal (un punto global, sin sucursal, sirve
+     *   para cualquiera) y, si ambos tienen unidad de negocio, tiene que ser la misma.
+     * - Un par idéntico al que el medio ya tiene guardado no se valida (la sucursal o el punto pudieron borrarse
+     *   después y el formulario los reenvía): sólo se valida lo que se agrega o cambia.
+     *
+     * @param  mixed       $valor     Valor crudo del request.
+     * @param  array|null  $guardado  Mapa que el medio tiene hoy guardado.
+     * @param  int         $owner_id  Id del dueño del negocio.
+     * @return array  ['valido' => bool, 'valor' => array|null, 'motivo' => string|null]
+     */
+    public static function normalizar_mapeo_por_sucursal($valor, $guardado, $owner_id)
+    {
+        if (is_null($valor) || $valor === '' || $valor === []) {
+            return ['valido' => true, 'valor' => null, 'motivo' => null];
+        }
+
+        if (!is_array($valor)) {
+            return self::mapeo_invalido();
+        }
+
+        // Pares ya guardados (id de sucursal => id de punto) para saber cuáles no se editaron.
+        $pares_guardados = [];
+
+        foreach ((array) $guardado as $sucursal_guardada => $punto_guardado) {
+            $pares_guardados[(int) $sucursal_guardada] = (int) $punto_guardado;
+        }
+
+        // Mapa limpio que se va a guardar.
+        $mapeo = [];
+
+        foreach ($valor as $sucursal_id => $punto_id) {
+            if (!self::es_id_entero($sucursal_id) || !self::es_id_entero($punto_id)) {
+                return self::mapeo_invalido();
+            }
+
+            $sucursal_id = (int) $sucursal_id;
+            $punto_id    = (int) $punto_id;
+
+            $sin_cambio = isset($pares_guardados[$sucursal_id]) && $pares_guardados[$sucursal_id] === $punto_id;
+
+            if (!$sin_cambio && !self::par_compatible($sucursal_id, $punto_id, $owner_id)) {
+                return self::mapeo_invalido();
+            }
+
+            $mapeo[(string) $sucursal_id] = $punto_id;
+        }
+
+        return ['valido' => true, 'valor' => $mapeo, 'motivo' => null];
+    }
+
+    /**
+     * Indica si el valor es un id entero positivo (entero o texto numérico entero).
+     *
+     * @param  mixed  $valor
+     * @return bool
+     */
+    protected static function es_id_entero($valor)
+    {
+        return (is_int($valor) || (is_string($valor) && ctype_digit($valor))) && (int) $valor > 0;
+    }
+
+    /**
+     * Indica si la sucursal y el punto son del dueño y compatibles entre sí.
+     *
+     * @param  int  $sucursal_id
+     * @param  int  $punto_id
+     * @param  int  $owner_id
+     * @return bool
+     */
+    protected static function par_compatible($sucursal_id, $punto_id, $owner_id)
+    {
+        $sucursal = Address::where('id', $sucursal_id)->where('user_id', $owner_id)->first(['id', 'business_unit_id']);
+        $punto    = AfipInformation::where('id', $punto_id)->where('user_id', $owner_id)->first(['id', 'address_id', 'business_unit_id']);
+
+        if (is_null($sucursal) || is_null($punto)) {
+            return false;
+        }
+
+        // Punto con sucursal propia: sólo sirve para esa sucursal (el global, address_id null, sirve para todas).
+        if (!is_null($punto->address_id) && (int) $punto->address_id !== $sucursal_id) {
+            return false;
+        }
+
+        // Unidades de negocio distintas (cuando ambos tienen): incompatibles.
+        if (!is_null($sucursal->business_unit_id) && !is_null($punto->business_unit_id)
+            && (int) $sucursal->business_unit_id !== (int) $punto->business_unit_id) {
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * Resultado inválido del mapa por sucursal.
+     *
+     * @return array
+     */
+    protected static function mapeo_invalido()
+    {
+        return ['valido' => false, 'valor' => null, 'motivo' => self::MENSAJE_MAPEO_INVALIDO];
     }
 }
