@@ -15,7 +15,9 @@ use Illuminate\Support\Facades\Http;
  *    `subcode` de Meta) para que el que llama decida (reconectar, reintentar, informar).
  *  - 🔴 LISTA BLANCA DE ESCRITURAS (decisión 6 del plan): lo único que se puede escribir es publicar un posteo
  *    (`POST {page}/feed`, `POST {page}/photos`, `POST {ig}/media`, `POST {ig}/media_publish`) y revocar los
- *    permisos (`DELETE me/permissions`). Cualquier otro método distinto de GET lanza
+ *    permisos (`DELETE me/permissions`). Con `services.meta.anuncios_disponibles` prendido (misión
+ *    meta-campanas-agente) se suma la lista precisa de `MetaReglasDeEscritura` (crear siempre en pausa, con tope) y
+ *    lo que cubra una `AutorizacionDeGastoMeta`. Cualquier otro método distinto de GET lanza
  *    `MetaOperacionNoPermitidaException` ANTES de que salga el pedido: crear campañas, activar, pausar o tocar
  *    presupuestos no es alcanzable desde acá, ni siquiera por un error del agente.
  *
@@ -41,11 +43,34 @@ class MetaGraphClient
     protected $token;
 
     /**
+     * Permiso de gasto de una tarjeta confirmada (misión meta-campanas-agente). Null en el cliente normal: sólo lo
+     * lleva el CLON que devuelve `con_autorizacion()`.
+     *
+     * @var \App\Services\Meta\AutorizacionDeGastoMeta|null
+     */
+    protected $autorizacion = null;
+
+    /**
      * @param  string  $token  Token de acceso (de usuario o de Página) con el que salen los pedidos.
      */
     public function __construct($token)
     {
         $this->token = (string) $token;
+    }
+
+    /**
+     * Devuelve un CLON de este cliente que, además de lo de siempre, deja pasar las escrituras de gasto que cubre la
+     * autorización (activar, presupuesto, tope, fecha de fin de objetos que ya existen). El cliente original no cambia.
+     *
+     * @param  \App\Services\Meta\AutorizacionDeGastoMeta  $autorizacion  Sale de una tarjeta `gasto_meta` en curso.
+     * @return \App\Services\Meta\MetaGraphClient
+     */
+    public function con_autorizacion(AutorizacionDeGastoMeta $autorizacion)
+    {
+        $clon = clone $this;
+        $clon->autorizacion = $autorizacion;
+
+        return $clon;
     }
 
     /**
@@ -76,9 +101,16 @@ class MetaGraphClient
     {
         $ruta = $this->normalizar($ruta);
 
+        // Publicar un posteo (lo de la misión meta-conexion-clientes) sigue igual que siempre.
         if (preg_match(self::PATRON_DE_POST_PERMITIDO, $ruta) !== 1) {
 
-            throw new MetaOperacionNoPermitidaException('Operación de escritura no permitida en Meta: POST ' . $ruta);
+            // Lo demás (anuncios) lo decide la lista blanca precisa; apagado el interruptor, nada de eso pasa.
+            $motivo = MetaReglasDeEscritura::motivo_de_rechazo_del_post($ruta, $datos, $this->autorizacion);
+
+            if (!is_null($motivo)) {
+
+                throw new MetaOperacionNoPermitidaException('Operación de escritura no permitida en Meta: POST ' . $ruta . ' (' . $motivo . ')');
+            }
         }
 
         return $this->enviar('POST', $ruta, $datos);

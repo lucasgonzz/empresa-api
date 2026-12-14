@@ -118,6 +118,13 @@ class EjecutorAccionesIaHelper {
          * ejecución después, igual que los envíos.
          */
         AiMessageAction::TIPO_PUBLICACION_META,
+        /*
+         * Gasto en anuncios de Meta y subida de la lista de clientes (misión meta-campanas-agente, 14/12/2026): también
+         * SALEN DEL SISTEMA (hablan con Graph) y un rollback no los deshace: reserva corta y ejecución después. Al final
+         * de la lista y en este orden (lo fija el test 42 del chat).
+         */
+        AiMessageAction::TIPO_GASTO_META,
+        AiMessageAction::TIPO_LISTA_CLIENTES_META,
     ];
 
     /**
@@ -849,6 +856,17 @@ class EjecutorAccionesIaHelper {
              */
             case AiMessageAction::TIPO_PUBLICACION_META:
                 return PropuestaPublicacionMetaIaHelper::ejecutar($contexto, $accion);
+
+            /*
+             * Misión meta-campanas-agente (14/12/2026): activar anuncios o cambiar su presupuesto o tope (con la
+             * autorización de gasto que sale de esta tarjeta) y subir la lista de clientes cifrada. Ver
+             * PropuestaGastoMetaIaHelper y PropuestaListaDeClientesMetaIaHelper.
+             */
+            case AiMessageAction::TIPO_GASTO_META:
+                return PropuestaGastoMetaIaHelper::ejecutar($contexto, $accion);
+
+            case AiMessageAction::TIPO_LISTA_CLIENTES_META:
+                return PropuestaListaDeClientesMetaIaHelper::ejecutar($contexto, $accion);
         }
 
         throw new AccionIaException(422, 'Esta tarjeta no se puede confirmar.');

@@ -381,6 +381,30 @@ class AvisosDelAsistenteHelper
             // Sin la tabla, siguen saliendo los demás.
         }
 
+        /*
+         * 🔴 AVISOS DE LA VIGILANCIA DE META (misión meta-campanas-agente, 14/12/2026): `meta_pausa` (el sistema pausó solo un
+         * anuncio o un conjunto) y `meta_tope` (una campaña ya gastó el 90 % de su tope). Sin link, como el envío fallido.
+         */
+        try {
+
+            foreach (self::metas_pendientes($dueno) as $fila) {
+
+                $avisos[] = [
+                    'id'                 => (string) $fila->tipo . ':' . (string) $fila->uuid,
+                    'tipo'               => (string) $fila->tipo,
+                    'ai_conversation_id' => empty($fila->ai_conversation_id) ? null : (int) $fila->ai_conversation_id,
+                    'texto'              => (string) $fila->texto,
+                    'ruta'               => '',
+                    'url'                => null,
+                ];
+
+                $orden[] = [self::momento($fila->created_at), 5, (int) $fila->id];
+            }
+
+        } catch (\Throwable $e) {
+            // Sin la tabla, siguen saliendo los demás.
+        }
+
         if (count($orden) > 1) {
 
             $posiciones = array_keys($avisos);
@@ -417,6 +441,29 @@ class AvisosDelAsistenteHelper
 
         return self::sin_conversaciones_trasladadas(AiAvisoDelAsistente::where('owner_id', (int) $dueno->id))
                     ->where('tipo', AiAvisoDelAsistente::TIPO_IMAGEN_POR_WHATSAPP)
+                    ->whereNull('avisado_por_whatsapp_at')
+                    ->where('created_at', '>=', Carbon::now()->subHours(self::HORAS_DEL_AVISO))
+                    ->orderBy('created_at')
+                    ->orderBy('id')
+                    ->limit(self::TOPE_AVISOS)
+                    ->get();
+    }
+
+    /**
+     * Los avisos de la vigilancia de Meta que todavía no salieron, de las últimas HORAS_DEL_AVISO horas.
+     *
+     * @param  \App\Models\User  $dueno
+     * @return \Illuminate\Support\Collection
+     */
+    protected static function metas_pendientes(User $dueno)
+    {
+        if (!AvisosDeTurnosIaHelper::hay_tabla()) {
+
+            return collect();
+        }
+
+        return self::sin_conversaciones_trasladadas(AiAvisoDelAsistente::where('owner_id', (int) $dueno->id))
+                    ->whereIn('tipo', [AiAvisoDelAsistente::TIPO_META_PAUSA, AiAvisoDelAsistente::TIPO_META_TOPE])
                     ->whereNull('avisado_por_whatsapp_at')
                     ->where('created_at', '>=', Carbon::now()->subHours(self::HORAS_DEL_AVISO))
                     ->orderBy('created_at')
@@ -500,6 +547,17 @@ class AvisosDelAsistenteHelper
         if (!is_null($uuid_de_imagen)) {
 
             return self::marcar_turno_avisado($dueno, $uuid_de_imagen, self::url_segura($url), $whatsapp_message_id, AiAvisoDelAsistente::TIPO_IMAGEN_POR_WHATSAPP);
+        }
+
+        /* Los avisos de la vigilancia de Meta (14/12/2026): ya tienen su mensaje en la conversación, sellarlos no lo repite. */
+        foreach ([AiAvisoDelAsistente::TIPO_META_PAUSA, AiAvisoDelAsistente::TIPO_META_TOPE] as $tipo_de_meta) {
+
+            $uuid_de_meta = self::uuid_del_tipo($id, $tipo_de_meta);
+
+            if (!is_null($uuid_de_meta)) {
+
+                return self::marcar_turno_avisado($dueno, $uuid_de_meta, null, $whatsapp_message_id, $tipo_de_meta);
+            }
         }
 
         /* La importación lista (3/11/2026): misma tabla que el turno, sin conversación que escribir. */
@@ -715,7 +773,11 @@ class AvisosDelAsistenteHelper
             $fila->whatsapp_message_id = is_null($whatsapp_message_id) ? null : mb_substr((string) $whatsapp_message_id, 0, 191);
             $fila->save();
 
-            self::dejar_en_la_conversacion($dueno, $fila->ai_conversation_id, (string) $fila->texto, $url, $whatsapp_message_id);
+            // Los de la vigilancia de Meta ya dejaron su mensaje al nacer: no se duplica en la conversación.
+            if (!in_array((string) $tipo, [AiAvisoDelAsistente::TIPO_META_PAUSA, AiAvisoDelAsistente::TIPO_META_TOPE], true)) {
+
+                self::dejar_en_la_conversacion($dueno, $fila->ai_conversation_id, (string) $fila->texto, $url, $whatsapp_message_id);
+            }
 
             return true;
         });
