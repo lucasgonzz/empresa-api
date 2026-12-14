@@ -51,8 +51,15 @@ class InitExcelImport
     /** Ruta del mapa de códigos de barras a omitir (ver guardar_codigos_de_barra_a_omitir()). */
     protected $archivo_de_barras_a_omitir = null;
 
+    /**
+     * Quién disparó la importación cuando no fue la pantalla (ej. "MCP: clave de Ana"). Misión mcp-listas-excel:
+     * clave OPCIONAL de $data, default null (= pantalla); se guarda en import_histories.origen.
+     */
+    protected $origen = null;
+
     function importar($data)
     {
+        $this->origen                   = isset($data['origen']) ? $data['origen'] : null;
         $this->import_uuid              = $data['import_uuid'];
         $this->archivo_excel            = $data['archivo_excel'];
         $this->planilla_de_prueba        = $data['planilla_de_prueba'] ?? null;
@@ -306,6 +313,8 @@ class InitExcelImport
 
         return [
             'hubo_un_error' => false,
+            // Misión mcp-listas-excel: el id del historial, para que quien importó (el MCP) pueda preguntar cómo va.
+            'import_history_id' => $this->import_history->id,
         ];
     }
 
@@ -1078,6 +1087,7 @@ class InitExcelImport
             // 'no_actualizar_otro_proveedor' => (bool) $this->actualizar_articulos_de_otro_proveedor,
             'user_id'               => $this->user ? $this->user->id : null,
             'employee_id'           => $this->auth_user_id,
+            'origen'                => $this->origen,
             'model_name'            => 'article',
             'provider_id'           => $this->provider_id && $this->provider_id !== 'null' ? (int) $this->provider_id : null,
             'columnas'              => json_encode(ArticleImportHelper::convertirPosicionesAColumnas($this->columns), JSON_PRETTY_PRINT),

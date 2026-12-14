@@ -29,15 +29,15 @@ class MercadoPagoQrCaja extends Model
     protected $guarded = [];
 
     /**
-     * Scope estándar del proyecto. Carga la caja y la sucursal, que son las que dan el
-     * `caja_name` y el `address_name` de la forma `QrCaja` que consume el SPA.
+     * Scope estándar del proyecto. Carga la caja, la sucursal y el punto de venta, que son los que
+     * dan el `caja_name`, el `address_name` y los datos del punto de la forma `QrCaja` del SPA.
      *
      * @param \Illuminate\Database\Eloquent\Builder $query
      * @return \Illuminate\Database\Eloquent\Builder
      */
     public function scopeWithAll($query)
     {
-        return $query->with('caja', 'address');
+        return $query->with('caja', 'address', 'afip_information');
     }
 
     /**
@@ -58,6 +58,17 @@ class MercadoPagoQrCaja extends Model
     public function address()
     {
         return $this->belongsTo(Address::class, 'address_id');
+    }
+
+    /**
+     * Punto de venta de ARCA con el que se factura lo cobrado por este QR (null si no tiene, o si
+     * el punto asignado se borró después).
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\BelongsTo
+     */
+    public function afip_information()
+    {
+        return $this->belongsTo(AfipInformation::class, 'afip_information_id');
     }
 
     /**

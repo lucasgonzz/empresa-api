@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Helpers\asistente_ia;
 use App\Http\Controllers\Helpers\ApiUrlHelper;
 use App\Http\Controllers\Helpers\PdfLinkHelper;
 use App\Models\Budget;
+use App\Models\CurrentAcount;
 use App\Models\PdfColumnProfile;
 use App\Models\Sale;
 use App\Models\User;
@@ -63,6 +64,12 @@ class LinkDePdfIaHelper
 
     const TIPO_PRESUPUESTO = 'presupuesto';
 
+    /** El recibo de un pago de cuenta corriente de un cliente (P3, asistente-diario-20261213-b: «pasame el comprobante en PDF» del Pago N° 2871). */
+    const TIPO_RECIBO = 'recibo';
+
+    /** Ver los pagos de clientes es el permiso de ver los clientes (PermisosIaHelper::PAGOS_DE_CLIENTES): el mismo del envío del recibo. */
+    const PERMISO_RECIBO = PermisosIaHelper::PAGOS_DE_CLIENTES;
+
     /**
      * Permiso para pasar el link del PDF de una venta: es el de ver el listado de Ventas, que es
      * desde donde la pantalla lo comparte (`src/router/routes.js`, ruta `/ventas`).
@@ -85,15 +92,16 @@ class LinkDePdfIaHelper
      * @param  \App\Models\AiConversation|null  $conversation  Para resolver quién pregunta (permisos).
      * @param  string  $tipo  'venta' o 'presupuesto'.
      * @param  mixed  $numero  El número del comprobante, como lo dice la persona.
+     * @param  mixed  $cliente_id  Sólo con `recibo` y un N° repetido en varios clientes: elige el de ese cliente (P3).
      * @return array<string, mixed>
      */
-    public static function link($owner_id, $conversation, $tipo, $numero): array
+    public static function link($owner_id, $conversation, $tipo, $numero, $cliente_id = null): array
     {
         $tipo = trim((string) $tipo);
 
-        if (!in_array($tipo, [self::TIPO_VENTA, self::TIPO_PRESUPUESTO], true)) {
+        if (!in_array($tipo, [self::TIPO_VENTA, self::TIPO_PRESUPUESTO, self::TIPO_RECIBO], true)) {
 
-            return self::no_se_puede('Decime si el PDF es de una venta o de un presupuesto.');
+            return self::no_se_puede('Decime si el PDF es de una venta, de un presupuesto o de un recibo de pago.');
         }
 
         if (!is_numeric($numero) || (int) $numero <= 0) {
@@ -105,11 +113,17 @@ class LinkDePdfIaHelper
 
         $persona = is_null($conversation) ? null : ContextoDeCargaIa::de_la_conversacion($conversation)->persona;
 
-        $permiso = $tipo === self::TIPO_VENTA ? self::PERMISO_VENTA : self::PERMISO_PRESUPUESTO;
+        $permiso = $tipo === self::TIPO_VENTA ? self::PERMISO_VENTA : ($tipo === self::TIPO_RECIBO ? self::PERMISO_RECIBO : self::PERMISO_PRESUPUESTO);
 
         if (!PermisosIaHelper::puede($persona, $permiso)) {
 
-            return self::no_se_puede('No tenés permiso para ver ' . ($tipo === self::TIPO_VENTA ? 'las ventas' : 'los presupuestos') . ' desde tu usuario.');
+            return self::no_se_puede('No tenés permiso para ver ' . ($tipo === self::TIPO_VENTA ? 'las ventas' : ($tipo === self::TIPO_RECIBO ? 'los pagos de clientes' : 'los presupuestos')) . ' desde tu usuario.');
+        }
+
+        // P3: el recibo de un pago tiene su propia búsqueda (por N° de recibo, con la pregunta si se repite).
+        if ($tipo === self::TIPO_RECIBO) {
+
+            return self::link_del_recibo($owner_id, $numero, $cliente_id);
         }
 
         /*
@@ -147,6 +161,14 @@ class LinkDePdfIaHelper
             ? '/sale/pdf/' . (int) $modelo->id
             : '/budget/pdf/' . (int) $modelo->id . '/' . self::FLAGS_PRESUPUESTO . self::query_del_diseno_del_presupuesto($owner_id);
 
+        // Venta con factura autorizada: el link pide ESA (afip_ticket_id) y no el comprobante X (error #172).
+        if ($tipo === self::TIPO_VENTA) {
+            $afip_ticket_id = $modelo->id_de_factura_autorizada();
+            if (! is_null($afip_ticket_id)) {
+                $ruta .= '?afip_ticket_id=' . $afip_ticket_id;
+            }
+        }
+
         // El token va al final, después del `?pdf_column_profile_id=` si lo hay (con_token elige `?` o `&`).
         $link = PdfLinkHelper::con_token(
             $base . $ruta,
@@ -162,6 +184,86 @@ class LinkDePdfIaHelper
             'total'      => is_null($modelo->total) ? null : (float) $modelo->total,
             'link'       => $link,
             'nota'       => 'Es el mismo link que comparte el botón de WhatsApp de la pantalla. Pasáselo tal cual, sin acortarlo ni cambiarlo.',
+        ];
+    }
+
+    /**
+     * El link del PDF del recibo de un pago de cuenta corriente de un cliente (P3, asistente-diario-20261213-b).
+     *
+     * Misma ruta que ya comparte el envío del recibo (`PropuestaEnvioComprobanteIaHelper`): `{api_url}/current-acount/pdf/{id}` con su
+     * token. El pago se busca por el N° de recibo que ve la persona (`num_receipt`), SIEMPRE dentro del dueño, sólo entre pagos de clientes
+     * (`status = pago_from_client` y `client_id`). Si el número se repite en varios clientes no se adivina: se lista cada uno (cliente, fecha,
+     * importe) y la persona elige con `cliente_id`. Un pago de otro comercio se contesta como «no encontré».
+     *
+     * @param  int  $owner_id
+     * @param  mixed  $numero  El N° de recibo.
+     * @param  mixed  $cliente_id  Opcional: el cliente, si el N° está repetido.
+     * @return array<string, mixed>
+     */
+    protected static function link_del_recibo($owner_id, $numero, $cliente_id): array
+    {
+        $consulta = CurrentAcount::where('user_id', (int) $owner_id)
+            ->where('status', 'pago_from_client')
+            ->whereNotNull('client_id')
+            ->where('num_receipt', (int) $numero);
+
+        if (is_numeric($cliente_id) && (int) $cliente_id > 0) {
+
+            $consulta->where('client_id', (int) $cliente_id);
+        }
+
+        $encontrados = $consulta->with('client')->orderBy('id', 'DESC')->limit(6)->get();
+
+        if (!count($encontrados)) {
+
+            return self::no_se_puede('No encontré ningún pago N° ' . (int) $numero . ' en este negocio.');
+        }
+
+        if (count($encontrados) > 1) {
+
+            $renglones = [];
+            $opciones = [];
+
+            foreach ($encontrados as $pago) {
+
+                $nombre = is_null($pago->client) ? 'sin cliente' : (string) $pago->client->name;
+                $fecha = is_null($pago->created_at) ? '' : $pago->created_at->format('d/m/Y');
+                $importe = FormatoIaHelper::monto(is_null($pago->haber) ? 0.0 : (float) $pago->haber, is_null($pago->moneda_id) ? null : (int) $pago->moneda_id);
+
+                $renglones[] = $nombre . ' (cliente_id ' . (int) $pago->client_id . '), ' . $fecha . ', ' . $importe;
+
+                $opciones[] = ['cliente_id' => (int) $pago->client_id, 'cliente' => $nombre, 'fecha' => $fecha, 'importe' => $importe];
+            }
+
+            $respuesta = self::no_se_puede(
+                'Hay más de un pago N° ' . (int) $numero . ': ' . implode('; ', $renglones) . '. Preguntale a la persona de cuál es y volvé a llamar con cliente_id.'
+            );
+
+            $respuesta['opciones'] = $opciones;
+
+            return $respuesta;
+        }
+
+        $pago = $encontrados[0];
+
+        $base = self::base_publica($owner_id);
+
+        if ($base === '') {
+
+            return self::no_se_puede(
+                'Este sistema no tiene cargada la dirección pública de su API, así que el link saldría sin dominio y no le abriría a nadie. '
+                . 'Decíle al dueño que lo avise a ComercioCity: se corrige con el comando normalizar_api_url.'
+            );
+        }
+
+        return [
+            'ok'      => true,
+            'tipo'    => self::TIPO_RECIBO,
+            'numero'  => (int) $numero,
+            'cliente' => is_null($pago->client) ? null : (string) $pago->client->name,
+            'importe' => FormatoIaHelper::monto(is_null($pago->haber) ? 0.0 : (float) $pago->haber, is_null($pago->moneda_id) ? null : (int) $pago->moneda_id),
+            'link'    => PdfLinkHelper::con_token($base . '/current-acount/pdf/' . (int) $pago->id, 'current_acount', (int) $pago->id, (int) $pago->user_id),
+            'nota'    => 'Es el recibo en PDF del pago. Pasáselo tal cual, sin acortarlo ni cambiarlo.',
         ];
     }
 

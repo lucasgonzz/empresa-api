@@ -588,5 +588,7 @@ class ExtencionSeeder extends Seeder
                 'slug' => $extencion['slug'],
             ]);
         }
+
+        $this->call(ExtencionDescuentosRecargosPorClienteSeeder::class);
     }
 }

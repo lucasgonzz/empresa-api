@@ -14,6 +14,14 @@ class Client extends Model
     
     protected $guarded = [];
 
+    /** Opciones que Vender toma de la ficha del cliente. */
+    protected $casts = [
+        'discounts_in_services' => 'boolean',
+        'surchages_in_services' => 'boolean',
+        'discounts_in_article_prices' => 'boolean',
+        'surchages_in_article_prices' => 'boolean',
+    ];
+
     /**
      * `discounts` y `surchages` van en el withAll porque la SPA los necesita en TODOS los lugares
      * donde llega un cliente: el listado genérico hace `model[prop.key].length` sin guarda para

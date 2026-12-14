@@ -102,7 +102,7 @@ class Devoluciones_Test extends VariantesEnVentaTestCase
         $this->assertEquals($nota_credito->id, (int) $reverso->nota_credito_id);
 
         /* El libro quedó coherente: se pueden volver a devolver las 3 L, y borrar la venta repone todo. */
-        $this->devolver($venta, [$this->item_devolucion($this->fila_de($venta, $e['articulo'], $e['l']), 3)], $e['suc1']->id);
+        $this->devolver($venta, [$this->item_devolucion($this->fila_de($venta, $e['articulo'], $e['l']), 3)], $e['suc1']->id, ['generar_current_acount' => false]);
 
         $this->assert_variante($e, 'l', 5, 5, 'Devolver las 3 L después de borrar la NC');
 

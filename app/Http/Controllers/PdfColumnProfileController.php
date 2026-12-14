@@ -15,6 +15,7 @@ use App\Http\Controllers\Helpers\UserHelper;
 use App\Models\PdfColumnProfile;
 use App\Models\User;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -255,6 +256,13 @@ class PdfColumnProfileController extends Controller
             $model->save();
         }
 
+        // La base define el valor apagado. Habilitar sólo para Presupuesto, una vez que existe la columna.
+        if ($request->model_name === 'budget' && $request->boolean('show_budget_iva_breakdown')
+            && Schema::hasColumn('pdf_column_profiles', 'show_budget_iva_breakdown')) {
+            $model->show_budget_iva_breakdown = true;
+            $model->save();
+        }
+
         /**
          * Lista de precios fija del diseño de "Lista de artículos" (misión pdf-articulos-listas-cc).
          * Solo se guarda el id de una lista del dueño y solo en un diseño de artículo; cualquier otra
@@ -463,6 +471,15 @@ class PdfColumnProfileController extends Controller
             'bold_columns',
             'price_type_id',
         ]);
+
+        // Un PUT parcial conserva la opción; cambiar a otro modelo la apaga.
+        if ($new_model_name !== 'budget' && $model->show_budget_iva_breakdown) {
+            $fillable['show_budget_iva_breakdown'] = false;
+        } elseif ($new_model_name === 'budget' && $request->has('show_budget_iva_breakdown')
+            && $request->boolean('show_budget_iva_breakdown') !== (bool) $model->show_budget_iva_breakdown
+            && Schema::hasColumn('pdf_column_profiles', 'show_budget_iva_breakdown')) {
+            $fillable['show_budget_iva_breakdown'] = $request->boolean('show_budget_iva_breakdown');
+        }
 
         /**
          * Un logo_size_mm vacío desde el formulario significa "usar el tamaño global del dueño":
@@ -887,6 +904,7 @@ class PdfColumnProfileController extends Controller
             'show_client_description' => 'mostrar observaciones del cliente',
             'footer_text' => 'pie de página',
             'show_total_in_footer' => 'mostrar total en el pie',
+            'show_budget_iva_breakdown' => 'desglosar el IVA en el presupuesto',
             'show_subtotal_in_footer' => 'mostrar sub total en el pie',
             'table_header_font_size' => 'tamaño de letra del encabezado de columnas',
             'catalog_header_layout' => 'diseño del encabezado del catálogo',
@@ -934,6 +952,7 @@ class PdfColumnProfileController extends Controller
             'show_client_description' => ['sometimes', 'boolean'],
             'footer_text' => ['nullable', 'string', 'max:2000'],
             'show_total_in_footer' => ['sometimes', 'boolean'],
+            'show_budget_iva_breakdown' => ['sometimes', 'boolean'],
             'show_subtotal_in_footer' => ['sometimes', 'boolean'],
             'table_header_font_size' => ['sometimes', 'nullable', 'integer', 'min:4', 'max:24'],
             /** Sin tipo: puede llegar array o string JSON; CatalogHeaderLayoutHelper::normalize() resuelve. */
@@ -988,6 +1007,7 @@ class PdfColumnProfileController extends Controller
             'show_client_description' => ['sometimes', 'boolean'],
             'footer_text' => ['sometimes', 'nullable', 'string', 'max:2000'],
             'show_total_in_footer' => ['sometimes', 'boolean'],
+            'show_budget_iva_breakdown' => ['sometimes', 'boolean'],
             'show_subtotal_in_footer' => ['sometimes', 'boolean'],
             'table_header_font_size' => ['sometimes', 'nullable', 'integer', 'min:4', 'max:24'],
             /** Sin tipo: puede llegar array o string JSON; CatalogHeaderLayoutHelper::normalize() resuelve. */

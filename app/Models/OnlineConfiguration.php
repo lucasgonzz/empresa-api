@@ -53,6 +53,8 @@ class OnlineConfiguration extends Model
         'mostrar_leyenda_de_descuento' => 'boolean',
         // Pedir que el comprador confirme la contraseña al registrarse en la tienda (misión soporte-t201-m55, ticket #201). Apagada por defecto.
         'repetir_contrasena_al_registrarse' => 'boolean',
+        // Leyenda de retiro por depósito en la ficha de producto de la tienda (misión soporte-t190-m66, ticket #190). Apagada por defecto.
+        'leyenda_retiro_deposito' => 'boolean',
         'mail_port' => 'integer',
         // Cast nativo de Laravel: encripta/desencripta automaticamente con la APP_KEY al leer y
         // escribir el atributo. Verificado soportado en esta version de Laravel (8.75).
@@ -66,7 +68,7 @@ class OnlineConfiguration extends Model
         'ajustar_carritos_por_stock' => 'boolean',
         'avisar_ajuste_carrito_por_mail' => 'boolean',
         'avisar_puede_agotarse' => 'boolean',
-        // Misión whatsapp-aviso-pedido (25/11/2026): recibir por WhatsApp (asistente personal) el aviso de pedido nuevo.
+        // Misión whatsapp-aviso-pedido (25/11/2026): recibir por WhatsApp (agente personal) el aviso de pedido nuevo.
         // Sólo tiene efecto con la extensión Agentes de IA; default 1 en la base.
         'notificar_pedido_por_whatsapp' => 'boolean',
         // Muestra u oculta el texto "Stock disponible" en la ficha del articulo de la tienda.

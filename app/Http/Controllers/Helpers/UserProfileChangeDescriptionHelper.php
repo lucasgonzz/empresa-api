@@ -38,7 +38,10 @@ class UserProfileChangeDescriptionHelper
         'vender_exigir_eleccion_medio_pago',
         'recargos_en_precios_personalizados',
         'sale_ticket_show_payment_discount',
+        'auto_afip_information_by_payment_method',
+        'current_acount_sale_pdf_name_with_client_and_num',
         'provider_order_total_from_afip_tickets_default',
+        'global_search_auto_enabled',
         'equivalences_share_vehicles',
         'cuenta_corriente_como_medio_de_pago',
         'custom_price_payment_discount_article_id',
@@ -89,6 +92,8 @@ class UserProfileChangeDescriptionHelper
         'usa_provider_codes_repetidos',
         'condicion_iva_precios',
         'usar_condicion_fiscal_en_costeo',
+        // «Vendo en dólares» (misión venta-en-dolares): el dueño lo prende o apaga desde Configuración.
+        'vende_en_dolares',
     ];
 
     /**
@@ -111,7 +116,10 @@ class UserProfileChangeDescriptionHelper
         'vender_exigir_eleccion_medio_pago' => 'Elegir el medio de pago en cada venta',
         'recargos_en_precios_personalizados' => 'Aplicar recargos y descuentos de la venta también a los precios personalizados',
         'sale_ticket_show_payment_discount' => 'Mostrar en el ticket el descuento por medio de pago',
+        'auto_afip_information_by_payment_method' => 'Elegir el punto de venta según el medio de pago',
+        'current_acount_sale_pdf_name_with_client_and_num' => 'Incluir cliente y número de venta en el nombre del PDF de cuenta corriente',
         'provider_order_total_from_afip_tickets_default' => 'Compras nuevas con "Total de las facturas" activado',
+        'global_search_auto_enabled' => 'Buscar automáticamente',
         'equivalences_share_vehicles' => 'Las equivalencias comparten los vehículos compatibles',
         'cuenta_corriente_como_medio_de_pago' => 'Elegir la cuenta corriente como un medio de pago',
         'custom_price_payment_discount_article_id' => 'Artículo cuyo precio personalizado recibe el descuento del medio de pago',
@@ -157,6 +165,7 @@ class UserProfileChangeDescriptionHelper
         'usa_provider_codes_repetidos' => 'Permitir códigos de proveedor repetidos',
         'condicion_iva_precios' => 'Condición de IVA para precios',
         'usar_condicion_fiscal_en_costeo' => 'Calcular costos según la condición de IVA',
+        'vende_en_dolares' => 'Vendo en dólares',
     ];
 
     /**
@@ -365,7 +374,10 @@ class UserProfileChangeDescriptionHelper
             'siempre_omitir_en_cuenta_corriente',
             'recargos_en_precios_personalizados',
             'sale_ticket_show_payment_discount',
+            'auto_afip_information_by_payment_method',
+            'current_acount_sale_pdf_name_with_client_and_num',
             'provider_order_total_from_afip_tickets_default',
+            'global_search_auto_enabled',
             'equivalences_share_vehicles',
             'cuenta_corriente_como_medio_de_pago',
             // Tarea 4: siguen siendo boolish (por si se muestran sueltas en otro contexto), y se
@@ -397,6 +409,7 @@ class UserProfileChangeDescriptionHelper
             // true. Ese campo ya se muestra correctamente como texto plano vía la rama default de
             // format_value_for_display.
             'usar_condicion_fiscal_en_costeo',
+            'vende_en_dolares',
         ];
 
         return in_array($field_key, $bool_keys, true);

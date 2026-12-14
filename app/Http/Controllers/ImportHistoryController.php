@@ -149,6 +149,7 @@ class ImportHistoryController extends Controller
                                     'processed_chunks', 'conflicts_count', 'excel_url',
                                     'rollback_status', 'rolled_back_at', 'rollback_error',
                                     'matching_counts_json', 'model_name',
+                                    'origen',
                                 ])
                                 ->where('user_id', $this->userId())
                                 ->where('model_name', $model_name);

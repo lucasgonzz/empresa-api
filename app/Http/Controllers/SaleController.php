@@ -28,6 +28,7 @@ use App\Http\Controllers\Helpers\puntos\PuntosCanjeHelper;
 use App\Http\Controllers\Helpers\comisiones\ventasTerminadas\VentaTerminadaComisionesHelper;
 use App\Http\Controllers\Helpers\sale\AcopioHelper;
 use App\Http\Controllers\Helpers\sale\CambioDeCuentaDeVentaHelper;
+use App\Http\Controllers\Helpers\sale\SalePdfFileNameHelper;
 use App\Http\Controllers\Helpers\sale\DescuentosEnPreciosEsquemaHelper;
 use App\Http\Controllers\Helpers\sale\ForzarTotalEsquemaHelper;
 use App\Http\Controllers\Helpers\sale\GuardadaOfflineEsquemaHelper;
@@ -1650,6 +1651,14 @@ class SaleController extends Controller
 
             Log::info('destroy sale id '.$id.': rechazado. '.$motivo);
 
+            /*
+             * Un freno por devoluciones en cuenta corriente no es un problema de facturación: viaja con
+             * su propia clave y sin `error_venta_facturada` (misión venta-eliminada-con-devolucion).
+             */
+            if ($motivo === DeleteSaleHelper::motivo_por_devoluciones_en_cuenta_corriente($model)) {
+                return response()->json(['message' => $motivo, 'error_venta_con_devoluciones' => true], 422);
+            }
+
             return response()->json(['message' => $motivo, 'error_venta_facturada' => true], 422);
         }
 
@@ -2063,6 +2072,12 @@ class SaleController extends Controller
         }
 
         /**
+         * Nombre sugerido del PDF (ticket 205): null = el nombre de siempre (opción apagada, venta
+         * fiscal o fuera de alcance); con texto, el PDF sale inline con «Cliente - Venta N.pdf».
+         */
+        $suggested_file_name = SalePdfFileNameHelper::suggested_file_name($sale, $afip_ticket_id);
+
+        /**
          * Diseño de PDF armado con cajas (misión diseno-pdf-configurable, 1/10/2026): el perfil se
          * resuelve con las MISMAS reglas que NewSalePdf y, SOLO si tiene `page_layout`, la venta
          * sale con SaleLayoutPdf. Sin diseño (todos los perfiles hasta que alguien diseña uno), o si
@@ -2075,11 +2090,24 @@ class SaleController extends Controller
             $pdf = SaleLayoutPdf::try_render($sale, $perfil_con_diseno, $afip_ticket_id);
 
             if ($pdf) {
-                $pdf->emit();
+                if (is_null($suggested_file_name)) {
+                    $pdf->emit();
+                } else {
+                    // Mismo PDF, con el nombre sugerido nuevo.
+                    SalePdfFileNameHelper::send_inline_pdf($pdf->Output('S'), $suggested_file_name);
+                    return;
+                }
             }
         }
 
-        $pdf = new NewSalePdf($sale, $profile_id, $afip_ticket_id, $origin);
+        if (is_null($suggested_file_name)) {
+            $pdf = new NewSalePdf($sale, $profile_id, $afip_ticket_id, $origin);
+        } else {
+            // El último argumento (false) arma el PDF sin emitirlo; se emite con el nombre nuevo.
+            $pdf = new NewSalePdf($sale, $profile_id, $afip_ticket_id, $origin, false);
+            SalePdfFileNameHelper::send_inline_pdf($pdf->Output('S'), $suggested_file_name);
+            return;
+        }
     }
 
     function afipTicketA4Pdf(Request $request, $id) {
@@ -2416,6 +2444,40 @@ class SaleController extends Controller
         );
 
         return response()->json(['model' => $this->fullModel('Sale', $sale_id)], 200);
+    }
+
+    /**
+     * Cambia o agrega SÓLO el cliente de una venta ya cobrada de contado (misión
+     * venta-cobrada-cambiar-cliente). Toda la regla vive en CambioDeClienteDeVentaCobradaHelper.
+     *
+     * @param Request $request Campo: client_id (el cliente al que se pasa la venta).
+     * @param int|string $sale_id Id de la venta.
+     * @return \Illuminate\Http\JsonResponse 200 {model}; 404 {message}; 409/422 con el rechazo del helper.
+     */
+    function update_client(Request $request, $sale_id)
+    {
+        return \App\Http\Controllers\Helpers\Afip\CandadoDeFacturaHelper::ventas([$sale_id], function () use ($request, $sale_id) {
+
+            $sale = Sale::where('user_id', $this->userId())
+                ->where('id', $sale_id)
+                ->first();
+
+            if (is_null($sale)) {
+
+                return response()->json(['message' => 'La venta no existe o ya fue eliminada.'], 404);
+            }
+
+            $rechazo = \App\Http\Controllers\Helpers\sale\CambioDeClienteDeVentaCobradaHelper::motivo($sale, $request->client_id);
+
+            if (!is_null($rechazo)) {
+
+                return response()->json($rechazo['body'], $rechazo['status']);
+            }
+
+            \App\Http\Controllers\Helpers\sale\CambioDeClienteDeVentaCobradaHelper::cambiar($sale, \App\Models\Client::find((int) $request->client_id), $this);
+
+            return response()->json(['model' => $this->fullModel('Sale', $sale->id)], 200);
+        });
     }
 
     /**

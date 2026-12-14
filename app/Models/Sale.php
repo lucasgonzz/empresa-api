@@ -253,6 +253,25 @@ class Sale extends Model
         return $this->hasMany('App\Models\AfipTicket');
     }
 
+    /**
+     * Id del primer ticket de AFIP de la venta que tiene CAE (la factura autorizada), o null si no hay.
+     * Mismo criterio que la detección automática de SaleController@pdf (origen tienda): orden por id
+     * ascendente. Sirve para armar el link del PDF con `afip_ticket_id` y que salga la factura y no
+     * el comprobante X (error #172 de Ferretotal).
+     *
+     * @return int|null
+     */
+    public function id_de_factura_autorizada()
+    {
+        $ticket = $this->afip_tickets()
+            ->whereNotNull('cae')
+            ->where('cae', '!=', '')
+            ->orderBy('id', 'asc')
+            ->first();
+
+        return is_null($ticket) ? null : (int) $ticket->id;
+    }
+
     public function nota_credito_afip_tickets() {
         return $this->hasMany('App\Models\AfipTicket', 'sale_nota_credito_id');
     }

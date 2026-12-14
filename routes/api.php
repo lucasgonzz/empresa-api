@@ -155,6 +155,9 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
         Route::get('user/asistente-config', 'AsistenteConfigController@show');
         Route::put('user/asistente-config', 'AsistenteConfigController@update');
         Route::get('mi-consumo-ia', 'AsistenteConfigController@mi_consumo');
+        // Detalle en dólares del consumo del plan (misión config-asistente-consumo-plan): saldo, rubros y listas. Sólo
+        // lectura y sin tarifas; `mi-consumo-ia/detalle` tiene dos segmentos propios, no choca con `mi-consumo-ia`.
+        Route::get('mi-consumo-ia/detalle', 'AsistenteConfigController@mi_consumo_detalle');
     });
 
     // Acceso a datos para tableros externos (mision api-datos-tableros, f2): la ADMINISTRACION de las claves, desde la
@@ -503,6 +506,9 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
     // Esta ruta se usa en VENDER - LISTADO - CONSULTORA DE PRECIOS
     Route::get('/vender/buscar-articulo-por-codido/{code}', 'VenderController@search_bar_code');
     Route::post('/vender/buscar-articulo-por-nombre/{from_provider_order?}', 'VenderController@search_nombre')->middleware('throttle:300,1');
+    // Misión soporte-t205-m62: artículos vigentes de los renglones de un presupuesto reabierto (sólo lectura),
+    // para la acción «Recalcular precios». No pasa por ProtegerRecursosDeArticulos: ese candado sólo mira article/{article}.
+    Route::post('/vender/articulos-para-recalcular-precios', 'VenderController@articles_for_repricing');
 
     // Demanda no satisfecha de Vender: el freno por falta de stock queda registrado (y se puede cancelar
     // si fue un error). Sin extensión propia: la SPA sólo lo llama cuando existe el freno de stock.
@@ -521,6 +527,7 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
     Route::get('provider-price-offer/article/{article_id}', 'ProviderPriceOfferController@index_by_article');
 
     Route::put('sale/{sale_id}/delivery-info', 'SaleController@update_delivery_info');
+    Route::put('sale/{sale_id}/client', 'SaleController@update_client');
     Route::get('sale/{sale_id}/ticket-2-logo', 'SaleController@ticket_logo_raster');
     // Ticket de comandera armado con un diseño de ticket (misión diseno-ticket-comandera,
     // 9/10/2026): los bytes ESC/POS (o el texto, con formato=texto) que el Ticket 2.0 manda a la
@@ -941,6 +948,7 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
     Route::get('/mercado-pago/qr', 'MercadoPagoQrController@index');
     Route::put('/mercado-pago/qr/config', 'MercadoPagoQrController@update_config');
     Route::post('/mercado-pago/qr/cajas', 'MercadoPagoQrController@store_qr');
+    Route::put('/mercado-pago/qr/cajas/{id}', 'MercadoPagoQrController@update_qr');
     Route::delete('/mercado-pago/qr/cajas/{id}', 'MercadoPagoQrController@destroy_qr');
     Route::get('/mercado-pago/qr/cobros', 'MercadoPagoQrController@index_cobros');
     Route::post('/mercado-pago/qr/cobros', 'MercadoPagoQrController@store_cobro');
@@ -1442,6 +1450,8 @@ Route::middleware(['auth:sanctum', 'check_extencion_empresa:agentes_ia'])->group
     Route::put('whatsapp-chats/{id}/ai-mode', 'WhatsappChatController@set_ai_mode');
     Route::put('whatsapp-chats/{id}/link-client', 'WhatsappChatController@link_client');
     Route::put('whatsapp-chats/{id}/read', 'WhatsappChatController@mark_read');
+    // Marcar como no leído (clic derecho en la lista de chats): unread_count 0 -> 1.
+    Route::put('whatsapp-chats/{id}/unread', 'WhatsappChatController@mark_unread');
     // Misión senal-pedidos-y-consultas-del-agente: «Ya lo atendí», apaga el pedido o la consulta que el agente dejó marcados.
     Route::put('whatsapp-chats/{id}/resolve-follow-up', 'WhatsappChatController@resolve_follow_up');
 
@@ -1656,6 +1666,8 @@ Route::middleware(['auth:sanctum', 'check_extencion_empresa:agentes_ia'])->group
             Route::get('mcp/conexion', 'McpConexionController@estado');
             Route::post('mcp/conexion', 'McpConexionController@crear');
             Route::delete('mcp/conexion', 'McpConexionController@revocar');
+            // Misión mcp-listas-excel: el permiso «Puede importar Excel» de la clave (sólo desde el sistema).
+            Route::put('mcp/conexion/permisos', 'McpConexionController@permisos');
         });
 
         /*

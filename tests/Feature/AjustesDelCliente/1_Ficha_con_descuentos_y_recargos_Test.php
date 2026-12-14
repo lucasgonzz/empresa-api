@@ -4,7 +4,9 @@ namespace Tests\Feature\AjustesDelCliente;
 
 use App\Models\Client;
 use App\Models\Discount;
+use App\Models\ExtencionEmpresa;
 use App\Models\Surchage;
+use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Tests\Concerns\PedidosDePrueba;
 use Tests\EmpresaTestCase;
@@ -46,6 +48,9 @@ class Ficha_con_descuentos_y_recargos_Test extends EmpresaTestCase
     /** @var \App\Models\Surchage */
     protected $recargo;
 
+    /** Extensión que habilita la ficha para el comercio de prueba. */
+    private $extension;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -67,6 +72,89 @@ class Ficha_con_descuentos_y_recargos_Test extends EmpresaTestCase
             'percentage' => 5,
             'user_id'    => $this->user_id(),
         ]);
+
+        $this->extension = ExtencionEmpresa::unguarded(function () {
+            return ExtencionEmpresa::firstOrCreate(
+                ['slug' => 'descuentos_recargos_por_cliente'],
+                ['name' => 'Descuentos y recargos por cliente']
+            );
+        });
+        User::findOrFail($this->user_id())->extencions()->syncWithoutDetaching([$this->extension->id]);
+    }
+
+    /** @test */
+    public function guarda_las_opciones_y_las_conserva_si_el_update_no_las_envia()
+    {
+        $response = $this->postJson('api/client', $this->payload_cliente([
+            'discounts' => [$this->descuento->id],
+            'surchages' => [$this->recargo->id],
+            'discounts_in_services' => true,
+            'surchages_in_services' => false,
+            'discounts_in_article_prices' => false,
+            'surchages_in_article_prices' => true,
+        ]))->assertStatus(201)
+            ->assertJsonPath('model.discounts_in_services', true)
+            ->assertJsonPath('model.surchages_in_services', false)
+            ->assertJsonPath('model.discounts_in_article_prices', false)
+            ->assertJsonPath('model.surchages_in_article_prices', true);
+        $client_id = $response->json('model.id');
+
+        $this->putJson('api/client/'.$client_id, $this->payload_cliente([
+            'discounts_in_services' => false,
+            'surchages_in_services' => true,
+            'discounts_in_article_prices' => true,
+        ]))->assertStatus(200);
+
+        $this->getJson('api/client/'.$client_id)->assertStatus(200)
+            ->assertJsonPath('model.discounts_in_services', false)
+            ->assertJsonPath('model.surchages_in_services', true)
+            ->assertJsonPath('model.discounts_in_article_prices', true)
+            ->assertJsonPath('model.surchages_in_article_prices', true)
+            ->assertJsonPath('model.discounts.0.id', $this->descuento->id)
+            ->assertJsonPath('model.surchages.0.id', $this->recargo->id);
+    }
+
+    /** @test */
+    public function sin_extension_ignora_las_opciones_y_conserva_los_vinculos_previos()
+    {
+        $client_id = $this->postJson('api/client', $this->payload_cliente([
+            'discounts' => [$this->descuento->id],
+        ]))->assertStatus(201)->json('model.id');
+
+        User::findOrFail($this->user_id())->extencions()->detach($this->extension->id);
+
+        $response = $this->putJson('api/client/'.$client_id, $this->payload_cliente([
+            'discounts' => [],
+            'surchages' => [$this->recargo->id],
+            'discounts_in_services' => true,
+        ]))->assertStatus(200);
+        $response->assertJsonPath('model.discounts', [])
+            ->assertJsonPath('model.surchages', []);
+
+        $this->assertEquals([$this->descuento->id], $this->vinculados('client_discount', 'discount_id', $client_id));
+        $this->assertEquals([], $this->vinculados('client_surchage', 'surchage_id', $client_id));
+        $this->assertFalse(Client::findOrFail($client_id)->discounts_in_services);
+    }
+
+    /** @test */
+    public function la_ficha_ignora_vinculos_historicos_de_otro_comercio_habilitado()
+    {
+        $client_id = $this->postJson('api/client', $this->payload_cliente())
+            ->assertStatus(201)->json('model.id');
+
+        DB::table('extencion_empresa_user')->insert([
+            'user_id' => self::OTRO_COMERCIO,
+            'extencion_empresa_id' => $this->extension->id,
+        ]);
+        $discount = Discount::create([
+            'name' => 'zz Descuento ajeno vinculado desde una versión anterior',
+            'percentage' => 10,
+            'user_id' => self::OTRO_COMERCIO,
+        ]);
+        Client::findOrFail($client_id)->discounts()->attach($discount->id);
+
+        $this->getJson('api/client/'.$client_id)->assertStatus(200)
+            ->assertJsonPath('model.discounts', []);
     }
 
     /**

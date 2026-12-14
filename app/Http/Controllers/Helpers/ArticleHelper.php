@@ -199,7 +199,7 @@ class ArticleHelper {
 
         if (
             UserHelper::uses_listas_de_precio($user)
-            && UserHelper::hasExtencion('ventas_en_dolares', $user)
+            && UserHelper::motor_precios_por_moneda($user)
         ) {
 
         } else {
@@ -460,13 +460,22 @@ class ArticleHelper {
             }
         }
 
+        /*
+         * Misión venta-en-dolares: lo que la ficha editó en la fila de la moneda nativa (pesos) de una lista de
+         * una cuenta que vende en dólares sin la extensión va a la pivot ANTES del motor en pesos, que es el que
+         * la lee. Ver ArticlePriceTypeMonedaHelper::aplicar_ediciones_pendientes_a_la_pivot().
+         */
+        if (UserHelper::listas_en_dolares_sobre_pesos($user)) {
+            ArticlePriceTypeMonedaHelper::aplicar_ediciones_pendientes_a_la_pivot($article);
+        }
+
         if (
             is_null($article->cost)
             && is_null($article->price)
             && (
                 (
                     !UserHelper::uses_listas_de_precio($user)
-                    && !UserHelper::hasExtencion('ventas_en_dolares', $user)
+                    && !UserHelper::motor_precios_por_moneda($user)
                 )
                 /*
                  * Misión prueba-listas-siempre (3/11/2026): una cuenta con lista «Precio final» es una
@@ -633,7 +642,7 @@ class ArticleHelper {
                 // valor de la ultima vez que el articulo paso por el modo normal, o vacios.
                 if (
                     !UserHelper::uses_listas_de_precio($user)
-                    || !UserHelper::hasExtencion('ventas_en_dolares', $user)
+                    || !UserHelper::motor_precios_por_moneda($user)
                 ) {
                     $res = Self::cotizar($article, $user, $cost, $des);
                     $cost = $res['price'];
@@ -656,7 +665,7 @@ class ArticleHelper {
                  */
                 if (
                     UserHelper::uses_listas_de_precio($user)
-                    && UserHelper::hasExtencion('ventas_en_dolares', $user)
+                    && UserHelper::motor_precios_por_moneda($user)
                     && PriceTypeHelper::tiene_lista_precio_final($user)
                 ) {
                     $res = Self::cotizar($article, $user, $cost, $des);
@@ -669,7 +678,7 @@ class ArticleHelper {
                 // se lo volveria a sumar y se reproduce el mismo bug adentro de cada lista.
                 if (UserHelper::uses_listas_de_precio($user)) {
 
-                    if (UserHelper::hasExtencion('ventas_en_dolares', $user)) {
+                    if (UserHelper::motor_precios_por_moneda($user)) {
                         // Calculamos por tipo de precio y por moneda. El bug propio de este camino
                         // (no aplica IVA ni consulta iva_va_al_costo) lo arregla el prompt 02 de
                         // este grupo; aca solo se preserva el mismo ruteo que el modo normal.
@@ -683,6 +692,14 @@ class ArticleHelper {
 
                     } else {
                         $des_lista = ArticlePricesHelper::aplicar_precios_segun_listas_de_precios($article, $base_para_las_listas, $user, $price_types, $price_type_id_para_descripcion);
+                        // Misión venta-en-dolares: la cuenta que vende en dólares SIN la extensión calcula los pesos con el motor
+                        // de arriba (que escribe la pivot que lee la tienda) y agrega los dólares por lista encima.
+                        if (UserHelper::listas_en_dolares_sobre_pesos($user)) {
+                            $des_otra_moneda = ArticlePriceTypeMonedaHelper::aplicar_otra_moneda_sobre_la_pivot($article, $base_para_las_listas, $user, $price_type_id_para_descripcion, $moneda_id_para_descripcion);
+                            if (!is_null($des_otra_moneda)) {
+                                $des_lista = $des_otra_moneda;
+                            }
+                        }
                     }
 
                 } else if (UserHelper::hasExtencion('lista_de_precios_por_categoria', $user)) {
@@ -763,7 +780,7 @@ class ArticleHelper {
                  */
                 if (
                     UserHelper::uses_listas_de_precio($user)
-                    && UserHelper::hasExtencion('ventas_en_dolares', $user)
+                    && UserHelper::motor_precios_por_moneda($user)
                     && PriceTypeHelper::tiene_lista_precio_final($user)
                 ) {
                     $res = Self::cotizar($article, $user, $final_price, $des);
@@ -776,7 +793,7 @@ class ArticleHelper {
 
                     // ArticlePricesHelper::aplicar_precios_segun_listas_de_precios($article, $final_price, $user, $price_types);
 
-                    if (UserHelper::hasExtencion('ventas_en_dolares', $user)) {
+                    if (UserHelper::motor_precios_por_moneda($user)) {
                         // Calculamos por tipo de precio y por moneda
                         ArticlePriceTypeMonedaHelper::aplicar_precios_por_price_type_y_moneda($article, $base_para_las_listas, $user);
 
@@ -790,6 +807,14 @@ class ArticleHelper {
                         // para que el front reciba un solo array con la cadena entera. Sin
                         // $price_type_id_para_descripcion esto devuelve [] y no cambia nada.
                         $des_lista = ArticlePricesHelper::aplicar_precios_segun_listas_de_precios($article, $base_para_las_listas, $user, $price_types, $price_type_id_para_descripcion);
+                        // Misión venta-en-dolares: la cuenta que vende en dólares SIN la extensión calcula los pesos con el motor
+                        // de arriba (que escribe la pivot que lee la tienda) y agrega los dólares por lista encima.
+                        if (UserHelper::listas_en_dolares_sobre_pesos($user)) {
+                            $des_otra_moneda = ArticlePriceTypeMonedaHelper::aplicar_otra_moneda_sobre_la_pivot($article, $base_para_las_listas, $user, $price_type_id_para_descripcion, $moneda_id_para_descripcion);
+                            if (!is_null($des_otra_moneda)) {
+                                $des_lista = $des_otra_moneda;
+                            }
+                        }
                     }
 
                 } else if (UserHelper::hasExtencion('lista_de_precios_por_categoria', $user)) {
@@ -861,7 +886,7 @@ class ArticleHelper {
                 $base_para_las_listas = Self::calcular_base_antes_de_listas($article, $user);
                 $base_para_las_listas = $base_para_las_listas['price'];
 
-                if (UserHelper::hasExtencion('ventas_en_dolares', $user)) {
+                if (UserHelper::motor_precios_por_moneda($user)) {
 
                     ArticlePriceTypeMonedaHelper::aplicar_precios_por_price_type_y_moneda($article, $base_para_las_listas, $user);
 
@@ -871,6 +896,14 @@ class ArticleHelper {
 
                 } else {
                     $des_lista = ArticlePricesHelper::aplicar_precios_segun_listas_de_precios($article, $base_para_las_listas, $user, $price_types, $price_type_id_para_descripcion);
+                    // Misión venta-en-dolares: la cuenta que vende en dólares SIN la extensión calcula los pesos con el motor
+                    // de arriba (que escribe la pivot que lee la tienda) y agrega los dólares por lista encima.
+                    if (UserHelper::listas_en_dolares_sobre_pesos($user)) {
+                        $des_otra_moneda = ArticlePriceTypeMonedaHelper::aplicar_otra_moneda_sobre_la_pivot($article, $base_para_las_listas, $user, $price_type_id_para_descripcion, $moneda_id_para_descripcion);
+                        if (!is_null($des_otra_moneda)) {
+                            $des_lista = $des_otra_moneda;
+                        }
+                    }
                 }
             }
 

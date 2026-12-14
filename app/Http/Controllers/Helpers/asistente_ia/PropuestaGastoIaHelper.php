@@ -56,6 +56,29 @@ class PropuestaGastoIaHelper {
          */
         $subcategoria_nueva = $subcategoria_id > 0 ? '' : EntradaDeCargaIa::texto($input, 'subcategoria_nueva');
 
+        /*
+         * Misión asistente-diario-20261213-b (N3): el NOMBRE que el modelo le anuncia a la persona se contrasta con el id que mandó.
+         * Ferre Total: «ABL en IMPUESTOS MUNICIPALES» y la tarjeta salió en HONORARIOS CONTADOR (el id corrido por uno en la lista
+         * alfabética), y el modelo lo vio en el resumen pero no lo corrigió. Ahora manda el nombre; si no coincide con el id se usa
+         * la subcategoría que se llama así y se le avisa al modelo (`aviso_subcategoria`); si no existe ninguna, se pregunta y no
+         * se arma tarjeta. Sin `subcategoria` (ni con `subcategoria_nueva`, que gana) el comportamiento es el de siempre.
+         */
+        $aviso_subcategoria = null;
+        $anunciada = $subcategoria_nueva === '' ? EntradaDeCargaIa::texto($input, 'subcategoria') : '';
+
+        if ($anunciada !== '') {
+
+            $contrastada = self::contrastar_subcategoria_anunciada($contexto, $subcategoria_id, $anunciada);
+
+            if (RespuestaDeCargaIa::es_negativa($contrastada)) {
+
+                return $contrastada;
+            }
+
+            $subcategoria_id = $contrastada['subcategoria_id'];
+            $aviso_subcategoria = $contrastada['aviso'];
+        }
+
         $faltan = [];
 
         if ($subcategoria_id <= 0 && $subcategoria_nueva === '') {
@@ -152,7 +175,7 @@ class PropuestaGastoIaHelper {
                 );
             }
 
-            return PropuestaTareaIaHelper::proponer_desde_carga_futura($contexto, $mensaje, [
+            $tarea = PropuestaTareaIaHelper::proponer_desde_carga_futura($contexto, $mensaje, [
                 'detalle'            => $observaciones !== '' ? $observaciones : (string) $concepto->name,
                 'fecha'              => $fecha,
                 'expense_concept_id' => (int) $concepto->id,
@@ -162,6 +185,13 @@ class PropuestaGastoIaHelper {
                 'clave'              => 'tarea_nueva:gasto:'.$concepto->id,
                 'reemplaza_a'        => $reemplaza_a,
             ]);
+
+            if (!is_null($aviso_subcategoria) && is_array($tarea)) {
+
+                $tarea['aviso_subcategoria'] = $aviso_subcategoria;
+            }
+
+            return $tarea;
         }
 
         $importe_iva = 0;
@@ -184,6 +214,17 @@ class PropuestaGastoIaHelper {
         if (RespuestaDeCargaIa::es_negativa($pagos)) {
 
             return $pagos;
+        }
+
+        /*
+         * L1 (asistente-diario-20261211): el método de pago lo dice la persona. Un «dale» no es un método: si nadie lo nombró (ni lo
+         * propuso el asistente y la persona aceptó, ni hay uno solo habilitado), se pregunta en vez de elegirlo.
+         */
+        $metodo_dicho = self::verificar_el_metodo_dicho($contexto, $mensaje, $pagos, $moneda_id);
+
+        if (RespuestaDeCargaIa::es_negativa($metodo_dicho)) {
+
+            return $metodo_dicho;
         }
 
         $subcategoria = is_null($concepto) ? self::nombre_de_la_nueva($alta) : OpcionesDeCargaIaHelper::nombre_de_subcategoria($concepto);
@@ -234,16 +275,24 @@ class PropuestaGastoIaHelper {
         $avisos = array_values(array_filter([
             is_null($alta) ? null : 'Al confirmar creo '.self::que_se_crea($alta).' y cargo el gasto ahí, todo junto.',
             isset($pagos['aviso_de_caja']) ? $pagos['aviso_de_caja'] : null,
+            $metodo_dicho['aviso'],
         ]));
+
+        $clave = is_null($concepto) ? self::clave_de_nueva($alta) : self::clave_de_la_subcategoria($contexto, $concepto);
+
+        // L1 (revisión 2): conviven sólo con es_otro_gasto=true; con reemplaza_a se toca sólo esa; si no, la misma clave reemplaza como siempre.
+        $no_reemplazar = self::tarjetas_que_conviven($contexto, $clave, $reemplaza_a, EntradaDeCargaIa::valor($input, 'es_otro_gasto'));
 
         $creada = AccionesIaHelper::crear(
             $contexto,
             $mensaje,
             AiMessageAction::TIPO_GASTO,
-            is_null($concepto) ? self::clave_de_nueva($alta) : self::clave_de_la_subcategoria($contexto, $concepto),
+            $clave,
             $datos,
             ['titulo' => 'Gasto', 'renglones' => $renglones, 'aviso' => count($avisos) ? implode(' ', $avisos) : null],
-            $reemplaza_a
+            $reemplaza_a,
+            null,
+            $no_reemplazar
         );
 
         $resumen = 'Gasto '.$subcategoria.' '.FormatoIaHelper::monto($monto, $moneda_id).' · '.$pagos['resumen'].' · '.FormatoIaHelper::fecha_con_dia($fecha);
@@ -255,7 +304,304 @@ class PropuestaGastoIaHelper {
          * (HerramientasDeCarga::quizas_auto_confirmar); un gasto sobre una subcategoría que ya existe
          * sigue como siempre.
          */
-        return AccionesIaHelper::respuesta_de_propuesta($creada, $resumen, is_null($alta) ? [] : ['requiere_confirmacion' => true]);
+        $extra = is_null($alta) ? [] : ['requiere_confirmacion' => true];
+
+        // N3: la subcategoría que se usó no es la del id que mandó el modelo: lo sabe y se lo cuenta a la persona.
+        if (!is_null($aviso_subcategoria)) {
+
+            $extra['aviso_subcategoria'] = $aviso_subcategoria;
+        }
+
+        // Revisión 2: si reemplazó una tarjeta de otro monto en este turno, el modelo lo sabe y puede volver a proponerla como otro gasto.
+        $aviso_de_reemplazo = self::aviso_de_reemplazo_de_otro_monto($creada, $mensaje, $monto, $moneda_id);
+
+        if (!is_null($aviso_de_reemplazo)) {
+
+            $extra['aviso_de_reemplazo'] = $aviso_de_reemplazo;
+        }
+
+        return AccionesIaHelper::respuesta_de_propuesta($creada, $resumen, $extra);
+    }
+
+    /**
+     * Qué tarjetas vivas de la misma clave NO se reemplazan (revisión 2 de asistente-diario-20261211): decisión ESTRUCTURAL, sin leer el texto de la persona.
+     *
+     * 🔴 Detectar por palabras si dos gastos son «pedidos juntos» o una «corrección» falla para los dos lados («cambiá el de 5000 por 6000» dejaba dos tarjetas
+     * confirmables; «los gastos de hoy eran 7500 de hojas y 1650 de azúcar» perdía uno). Por eso:
+     *  - por defecto la misma clave reemplaza a la viva, como siempre (cero riesgo de duplicar);
+     *  - con `es_otro_gasto` = true la nueva NO reemplaza a ninguna de las vivas de la misma clave (conviven): el modelo lo manda desde el segundo gasto cuando
+     *    la persona pidió varios gastos distintos;
+     *  - con `reemplaza_a` (una tarjeta viva de esta clave) manda `reemplaza_a`: sólo ésa se reemplaza y las otras vivas de la clave se quedan.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  string  $clave  La clave de la tarjeta nueva.
+     * @param  mixed  $reemplaza_a  Lo que mandó el modelo en `reemplaza_a`.
+     * @param  mixed  $es_otro_gasto  Lo que mandó el modelo en `es_otro_gasto`.
+     * @return int[]  Ids de tarjetas vivas que no se tocan.
+     */
+    protected static function tarjetas_que_conviven(ContextoDeCargaIa $contexto, $clave, $reemplaza_a, $es_otro_gasto) {
+
+        $reemplaza_a = (int) $reemplaza_a;
+        $es_otro_gasto = $es_otro_gasto === true || $es_otro_gasto === 1 || $es_otro_gasto === '1' || (is_string($es_otro_gasto) && strtolower($es_otro_gasto) === 'true');
+
+        if ($reemplaza_a <= 0 && !$es_otro_gasto) {
+
+            return [];
+        }
+
+        $vivas = AiMessageAction::where('ai_conversation_id', $contexto->conversation->id)
+                                ->where('tipo', AiMessageAction::TIPO_GASTO)
+                                ->where('estado', AiMessageAction::ESTADO_PROPUESTA)
+                                ->where('clave', mb_substr((string) $clave, 0, 100))
+                                ->pluck('id')
+                                ->all();
+
+        $vivas = array_map('intval', $vivas);
+
+        if ($reemplaza_a > 0) {
+
+            // Sólo si la nombrada es una de las vivas de esta clave; si no, se reemplaza como siempre.
+            return in_array($reemplaza_a, $vivas, true) ? array_values(array_diff($vivas, [$reemplaza_a])) : [];
+        }
+
+        return $vivas;
+    }
+
+    /**
+     * El aviso para el modelo cuando la propuesta reemplazó una tarjeta de OTRO monto del mismo turno (revisión 2): si eran dos gastos distintos, tiene que volver
+     * a proponer el reemplazado con `es_otro_gasto` = true. No crea nada solo.
+     *
+     * @param  array  $creada  Lo que devolvió AccionesIaHelper::crear().
+     * @param  \App\Models\AiMessage  $mensaje  El assistant que propone.
+     * @param  float  $monto  El monto de la tarjeta nueva.
+     * @param  int  $moneda_id
+     * @return string|null
+     */
+    protected static function aviso_de_reemplazo_de_otro_monto(array $creada, AiMessage $mensaje, $monto, $moneda_id) {
+
+        if (!count($creada['reemplazadas'])) {
+
+            return null;
+        }
+
+        $montos = [];
+
+        foreach (AiMessageAction::whereIn('id', $creada['reemplazadas'])->where('ai_message_id', $mensaje->id)->get() as $reemplazada) {
+
+            $monto_viejo = is_array($reemplazada->datos) && isset($reemplazada->datos['amount']) ? (float) $reemplazada->datos['amount'] : 0.0;
+
+            if (abs($monto_viejo - (float) $monto) >= 0.005) {
+
+                $montos[] = FormatoIaHelper::monto($monto_viejo, $moneda_id);
+            }
+        }
+
+        if (!count($montos)) {
+
+            return null;
+        }
+
+        return 'Reemplacé la tarjeta de ' . implode(' y la de ', $montos) . ' (misma subcategoría). Si eran dos gastos distintos pedidos juntos, volvé a proponer '
+            . 'el reemplazado con es_otro_gasto=true; si era una corrección del monto, está bien así.';
+    }
+
+    /**
+     * Verifica que el método de pago de un gasto lo haya dicho la persona (L1, asistente-diario-20261211).
+     *
+     * 🔴 EL CASO REAL (Ferre Total, conversación 152): el asistente preguntó el método dos veces y la persona contestó «dale»; el modelo
+     * eligió efectivo por su cuenta. Para ventas existe CobroDichoIaHelper::sin_lo_no_dicho(); acá el gasto manda ids y se verifica la
+     * fila ya validada. El método cuenta como dicho si:
+     *  - lo nombró la persona (o la caja de la fila: «MOSTRADOR 1 EFECTIVO» dice el método de esa caja), o
+     *  - el último mensaje de la persona es una afirmación («dale») y el último mensaje del asistente nombraba UN solo método (el que
+     *    propuso y la persona aceptó), o
+     *  - no se puede verificar (un adjunto reciente: mismo criterio que en las ventas), o es un cheque (su fila lleva número y banco).
+     * Si ninguna fila tiene el método dicho y hay MÁS de un método posible, se pregunta: `faltan` «cómo se pagó». Si hay un solo método
+     * habilitado en las cajas que se pueden usar, se usa y la tarjeta lo dice.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  \App\Models\AiMessage  $mensaje  El assistant que propone.
+     * @param  array  $pagos  El resultado ok de PagosIaHelper::validar().
+     * @param  int  $moneda_id
+     * @return array  ['ok' => true, 'aviso' => string|null] o la respuesta `faltan` de RespuestaDeCargaIa.
+     */
+    protected static function verificar_el_metodo_dicho(ContextoDeCargaIa $contexto, AiMessage $mensaje, array $pagos, $moneda_id) {
+
+        $dicho = CobroDichoIaHelper::lo_dicho($contexto, $mensaje);
+
+        // Sin conversación o con un adjunto reciente no se puede verificar: no se descarta nada.
+        if (is_null($dicho)) {
+
+            return ['ok' => true, 'aviso' => null];
+        }
+
+        $metodos = OpcionesDeCargaIaHelper::metodos_de_pago();
+
+        $nombres_de_los_metodos = [];
+
+        foreach ($metodos as $metodo) {
+
+            $nombres_de_los_metodos[] = (string) $metodo->name;
+        }
+
+        $nombres_de_las_cajas = [];
+
+        foreach (OpcionesDeCargaIaHelper::cajas_de_la_cuenta($contexto->owner_id) as $caja) {
+
+            $nombres_de_las_cajas[(int) $caja->id] = (string) $caja->name;
+        }
+
+        /** Ids de los métodos de las filas que se están pagando. */
+        $ids_de_las_filas = [];
+
+        foreach ($pagos['filas'] as $fila) {
+
+            $metodo_id = (int) $fila['current_acount_payment_method_id'];
+            $ids_de_las_filas[] = $metodo_id;
+
+            $metodo = null;
+
+            foreach ($metodos as $candidato) {
+
+                if ((int) $candidato->id === $metodo_id) {
+                    $metodo = $candidato;
+                }
+            }
+
+            if (is_null($metodo)) {
+
+                continue;
+            }
+
+            // Un cheque lleva su número y su banco: lo dijo la persona.
+            if (OpcionesDeCargaIaHelper::es_cheque($metodo)) {
+
+                return ['ok' => true, 'aviso' => null];
+            }
+
+            if (CobroDichoIaHelper::nombra_el_metodo($dicho, (string) $metodo->name, $nombres_de_los_metodos)) {
+
+                return ['ok' => true, 'aviso' => null];
+            }
+
+            $caja_id = isset($fila['caja_id']) ? (int) $fila['caja_id'] : 0;
+
+            if ($caja_id > 0 && isset($nombres_de_las_cajas[$caja_id])
+                && CobroDichoIaHelper::nombra_la_caja($dicho, $nombres_de_las_cajas[$caja_id], array_values($nombres_de_las_cajas))) {
+
+                return ['ok' => true, 'aviso' => null];
+            }
+        }
+
+        // Lo último que dijo la persona y lo último que dijo el asistente antes de esta propuesta.
+        $ultimo_de_la_persona = self::ultimo_texto_de_la_persona($mensaje);
+        $es_un_si = ConfirmacionDeterministaIaHelper::es_afirmacion($ultimo_de_la_persona);
+
+        $anterior = AiMessage::where('ai_conversation_id', $mensaje->ai_conversation_id)
+                              ->where('rol', 'assistant')
+                              ->where('id', '<', $mensaje->id)
+                              ->orderBy('id', 'DESC')
+                              ->first();
+
+        /** Los métodos usables que nombró el último mensaje del asistente. */
+        $nombrados = [];
+
+        if (!is_null($anterior)) {
+
+            $texto_normalizado = ' '.CobroDichoIaHelper::normalizar((string) $anterior->contenido).' ';
+
+            foreach ($metodos as $metodo) {
+
+                if (is_null(OpcionesDeCargaIaHelper::motivo_no_usable($metodo))
+                    && CobroDichoIaHelper::nombra_el_metodo($texto_normalizado, (string) $metodo->name, $nombres_de_los_metodos)) {
+
+                    $nombrados[] = (int) $metodo->id;
+                }
+            }
+        }
+
+        // El asistente propuso UN método y la persona dijo «dale»: cuenta como dicho si es el de la fila.
+        if ($es_un_si && count($nombrados) === 1 && in_array($nombrados[0], $ids_de_las_filas, true)) {
+
+            return ['ok' => true, 'aviso' => null];
+        }
+
+        // Nadie lo dijo: si el sistema sólo admite UN método en las cajas que se pueden usar, no hay qué preguntar.
+        $unico = self::unico_metodo_habilitado($contexto, $metodos, $moneda_id);
+
+        if (!is_null($unico) && count($ids_de_las_filas) && count(array_unique($ids_de_las_filas)) === 1 && (int) $ids_de_las_filas[0] === (int) $unico->id) {
+
+            return ['ok' => true, 'aviso' => 'Usé '.(string) $unico->name.' porque es el único método de pago que tenés habilitado.'];
+        }
+
+        /*
+         * Sólo se corta cuando el método ESTABA EN JUEGO: el asistente acababa de preguntar cuál (nombró dos o más métodos) o la persona
+         * contestó con un «dale». Un pedido que nunca habló del método y no vino de una pregunta sigue como hasta ahora (el modelo lo
+         * resuelve y la tarjeta lo muestra): cortarlo también rompe cargas legítimas por WhatsApp («cargame el gasto del impuesto») y
+         * 8 tests de T161 que asumen ese camino; ver «Decisiones» del plan.
+         */
+        if (!$es_un_si && count($nombrados) < 2) {
+
+            return ['ok' => true, 'aviso' => null];
+        }
+
+        return RespuestaDeCargaIa::faltan(
+            ['cómo se pagó'],
+            [
+                'metodos_de_pago' => OpcionesDeCargaIaHelper::opciones_de_metodos($metodos),
+                'nota'            => 'La persona no dijo cómo se pagó (un «dale» o un «sí» no es un método): preguntale; no lo elijas vos.',
+            ]
+        );
+    }
+
+    /**
+     * El único método de pago que aceptan las cajas que se pueden usar, o null si hay más de uno (o ninguno).
+     *
+     * Misma semántica que la pantalla de Gastos: una caja con métodos cargados acepta sólo ésos, una sin métodos cargados acepta todos los
+     * usables; sin cajas en la cuenta, valen todos los métodos usables.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  \Illuminate\Support\Collection  $metodos  El catálogo de métodos (OpcionesDeCargaIaHelper::metodos_de_pago()).
+     * @param  int  $moneda_id
+     * @return \App\Models\CurrentAcountPaymentMethod|null
+     */
+    protected static function unico_metodo_habilitado(ContextoDeCargaIa $contexto, $metodos, $moneda_id) {
+
+        /** Métodos usables del catálogo por id. */
+        $usables = [];
+
+        foreach ($metodos as $metodo) {
+
+            if (is_null(OpcionesDeCargaIaHelper::motivo_no_usable($metodo))) {
+
+                $usables[(int) $metodo->id] = $metodo;
+            }
+        }
+
+        $cajas = OpcionesDeCargaIaHelper::hay_cajas($contexto->owner_id) ? OpcionesDeCargaIaHelper::cajas_de_la_cuenta($contexto->owner_id) : [];
+        $ofrecibles = count($cajas) ? OpcionesDeCargaIaHelper::cajas_ofrecibles($contexto, $moneda_id, $cajas) : [];
+
+        // Sin cajas que se puedan usar, el método no lo restringe ninguna caja: valen todos los usables.
+        $aceptados = $usables;
+
+        if (count($ofrecibles)) {
+
+            $aceptados = [];
+
+            foreach ($ofrecibles as $caja) {
+
+                $acepta = OpcionesDeCargaIaHelper::metodos_que_acepta($caja);
+
+                foreach ($usables as $id => $metodo) {
+
+                    if ($acepta === 'todos' || in_array((string) $metodo->name, $acepta, true)) {
+
+                        $aceptados[$id] = $metodo;
+                    }
+                }
+            }
+        }
+
+        return count($aceptados) === 1 ? array_values($aceptados)[0] : null;
     }
 
     /**
@@ -446,6 +792,165 @@ class PropuestaGastoIaHelper {
             'payload'   => PropuestaGenericaIaHelper::payload_de_alta($declaracion, $validado['payload']),
             'pedidos'   => $validado['pedidos'],
         ];
+    }
+
+    /**
+     * Contrasta el nombre de subcategoría que anunció el modelo con el id que mandó (misión asistente-diario-20261213-b, N3).
+     *
+     *  - Sin id: la subcategoría que se llama así; si no existe, `faltan` con la lista (acá no se crea nada: crear es subcategoria_nueva).
+     *  - Con id y un nombre que coincide con el de ese id (normalizado): se sigue con ese id, sin aviso.
+     *  - Con id y un nombre que no coincide: si hay UNA del dueño con ese nombre se usa ésa y se devuelve el aviso; si no hay ninguna,
+     *    `faltan` con la lista y sin tarjeta.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  int  $subcategoria_id  El id que mandó el modelo (0 si no mandó).
+     * @param  string  $anunciada  El nombre que le anuncia a la persona.
+     * @return array  ['subcategoria_id' => int, 'aviso' => string|null] o la respuesta negativa.
+     */
+    protected static function contrastar_subcategoria_anunciada(ContextoDeCargaIa $contexto, $subcategoria_id, $anunciada) {
+
+        $subcategoria_id = (int) $subcategoria_id;
+
+        $del_id = $subcategoria_id > 0
+            ? ExpenseConcept::where('user_id', $contexto->owner_id)->where('id', $subcategoria_id)->with('expense_category')->first()
+            : null;
+
+        $existentes = self::subcategorias_que_se_llaman($contexto->owner_id, $anunciada);
+
+        /*
+         * Ronda 3 (revisión 2): primero lo EXACTO. Si alguna subcategoría se llama como lo anunciado (o «Categoría · Subcategoría») y el id es
+         * una de ellas, el id vale. Si el id es otra, manda la exacta (con aviso), y con dos o más se pregunta. Recién sin ninguna exacta
+         * vale el «contenido»: «IMPUESTOS» (id) está contenido en «IMPUESTOS MUNICIPALES», pero si ésa existe, es la que se nombró.
+         */
+        if (count($existentes)) {
+
+            foreach ($existentes as $exacta) {
+
+                if ((int) $exacta->id === $subcategoria_id) {
+
+                    return ['subcategoria_id' => $subcategoria_id, 'aviso' => null];
+                }
+            }
+
+        } elseif (!is_null($del_id) && self::contenido_en_lo_anunciado($del_id->name, $anunciada)) {
+
+            // Ronda 2: sin exacta, el id vale si el nombre de su subcategoría está CONTENIDO en lo anunciado («Honorarios del contador»).
+            return ['subcategoria_id' => $subcategoria_id, 'aviso' => null];
+        }
+
+        // Ronda 2: con DOS o más con ese nombre no se elige cualquiera: se pregunta cuál (con la categoría de cada una).
+        if (count($existentes) > 1) {
+
+            $opciones = [];
+
+            foreach ($existentes as $concepto) {
+
+                $opciones[] = [
+                    'id'           => (int) $concepto->id,
+                    'subcategoria' => (string) $concepto->name,
+                    'categoria'    => is_null($concepto->expense_category) ? null : (string) $concepto->expense_category->name,
+                ];
+            }
+
+            return RespuestaDeCargaIa::faltan(
+                ['cuál de las subcategorías de gasto "' . $anunciada . '" (hay más de una con ese nombre)'],
+                ['subcategorias' => $opciones]
+            );
+        }
+
+        if (count($existentes) === 1) {
+
+            $existente = $existentes[0];
+
+            $aviso = null;
+
+            if ($subcategoria_id > 0) {
+
+                $aviso = 'Usé ' . OpcionesDeCargaIaHelper::nombre_de_subcategoria($existente) . ', la que nombraste: el id ' . $subcategoria_id
+                    . (is_null($del_id) ? ' no es de ninguna subcategoría tuya' : ' era ' . OpcionesDeCargaIaHelper::nombre_de_subcategoria($del_id)) . '.';
+            }
+
+            return ['subcategoria_id' => (int) $existente->id, 'aviso' => $aviso];
+        }
+
+        $falta = $subcategoria_id > 0
+            ? 'qué subcategoría de gasto es: nombraste "' . $anunciada . '" y el id ' . $subcategoria_id . (is_null($del_id) ? ' no existe' : ' es "' . $del_id->name . '"')
+            : 'qué subcategoría de gasto es: no hay ninguna llamada "' . $anunciada . '"';
+
+        return RespuestaDeCargaIa::faltan(
+            [$falta],
+            ['subcategorias' => OpcionesDeCargaIaHelper::subcategorias_de_gasto($contexto->owner_id, ''), 'si_no_esta' => self::SI_NO_ESTA]
+        );
+    }
+
+    /**
+     * Las palabras de un nombre para compararlo: normalizadas y sin los conectores («de», «del», «la»…).
+     *
+     * @param  string  $texto
+     * @return array<int, string>
+     */
+    protected static function palabras_para_comparar($texto) {
+
+        $palabras = [];
+
+        foreach (explode(' ', self::normalizado($texto)) as $palabra) {
+
+            if ($palabra !== '' && !in_array($palabra, ['de', 'del', 'la', 'las', 'el', 'los', 'y', 'e'], true)) {
+
+                $palabras[] = $palabra;
+            }
+        }
+
+        return $palabras;
+    }
+
+    /**
+     * ¿Todas las palabras del nombre de la subcategoría están en lo anunciado? Cubre «Categoría · Subcategoría» y «del/de la».
+     *
+     * @param  string  $nombre
+     * @param  string  $anunciada
+     * @return bool
+     */
+    protected static function contenido_en_lo_anunciado($nombre, $anunciada) {
+
+        $del_nombre = self::palabras_para_comparar($nombre);
+
+        return count($del_nombre) > 0 && count(array_diff($del_nombre, self::palabras_para_comparar($anunciada))) === 0;
+    }
+
+    /**
+     * TODAS las subcategorías del dueño que se llaman como lo anunciado: igual al nombre, o a «Categoría · Subcategoría» (sin conectores).
+     *
+     * @param  int  $owner_id
+     * @param  string  $anunciada
+     * @return array<int, \App\Models\ExpenseConcept>
+     */
+    protected static function subcategorias_que_se_llaman($owner_id, $anunciada) {
+
+        $buscado = self::palabras_para_comparar($anunciada);
+
+        if (!count($buscado)) {
+
+            return [];
+        }
+
+        $encontradas = [];
+
+        foreach (ExpenseConcept::where('user_id', (int) $owner_id)->with('expense_category')->get() as $concepto) {
+
+            $nombre = self::palabras_para_comparar($concepto->name);
+
+            $con_categoria = is_null($concepto->expense_category)
+                ? $nombre
+                : array_merge(self::palabras_para_comparar($concepto->expense_category->name), $nombre);
+
+            if ($nombre === $buscado || $con_categoria === $buscado) {
+
+                $encontradas[] = $concepto;
+            }
+        }
+
+        return $encontradas;
     }
 
     /**

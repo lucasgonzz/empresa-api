@@ -142,6 +142,13 @@ class OnlineConfigurationController extends Controller
             $model->repetir_contrasena_al_registrarse = $request->boolean('repetir_contrasena_al_registrarse');
         }
 
+        // Leyenda de retiro por depósito en la ficha de la tienda (misión soporte-t190-m66, ticket #190).
+        // Solo se asigna si el PUT trae la clave y la columna existe: una pantalla vieja no la apaga sola
+        // y un deploy que sube el código antes de migrar no rompe.
+        if ($request->has('leyenda_retiro_deposito') && Schema::hasColumn('online_configurations', 'leyenda_retiro_deposito')) {
+            $model->leyenda_retiro_deposito = $request->boolean('leyenda_retiro_deposito');
+        }
+
         $model->online_description              = $request->online_description;
 
         // Descripción para vista previa al compartir el link de la tienda (og:description /
@@ -226,7 +233,7 @@ class OnlineConfigurationController extends Controller
         }
 
         // Misión whatsapp-aviso-pedido (25/11/2026): casilla «Recibir por WhatsApp el aviso de pedido nuevo de tu
-        // asistente personal». Booleano NOT NULL con default true: si la clave no viene (pantalla abierta desde
+        // agente personal». Booleano NOT NULL con default true: si la clave no viene (pantalla abierta desde
         // antes del deploy) se conserva el valor actual y nunca se pisa con null. Sólo se guarda si la columna
         // existe (una base a medio actualizar no rompe el guardado de la configuración).
         $casilla_aviso_pedido_antes = null;

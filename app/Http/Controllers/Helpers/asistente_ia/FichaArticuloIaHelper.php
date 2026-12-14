@@ -206,7 +206,7 @@ class FichaArticuloIaHelper
      * @param  int  $owner_id  Dueño de la cuenta.
      * @return float
      */
-    protected static function precio($article, $owner_id = 0): float
+    public static function precio($article, $owner_id = 0): float
     {
         $dueno = (int) $owner_id > 0 ? User::find((int) $owner_id) : null;
 

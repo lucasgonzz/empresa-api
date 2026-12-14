@@ -381,11 +381,12 @@ class T191_Foto_a_medida_Test extends TestCase
     public function la_herramienta_va_al_final_y_queda_fuera_del_mcp()
     {
         $this->assertTrue(HerramientasDeCarga::maneja('ajustar_foto_a_medida'));
-        // asistente-diario-20261121 agrega proponer_destacado_articulo detrás: la foto a medida pasa a ser la anteúltima.
-        $this->assertSame('ajustar_foto_a_medida', array_slice(HerramientasDeCarga::nombres(), -3, 1)[0]);
-        $this->assertSame('proponer_destacado_articulo', array_slice(HerramientasDeCarga::nombres(), -2, 1)[0]);
-        // asistente-diario-20261204 (U4, D2) agrega proponer_cambios_en_presupuesto al final de todo.
-        $this->assertSame('proponer_cambios_en_presupuesto', array_slice(HerramientasDeCarga::nombres(), -1)[0]);
+        // asistente-diario-20261213 agrega mostrar_foto_de_la_conversacion, recortar_foto y poner_marca_de_agua al final: las tres que
+        // ya estaban juntas y en este orden pasan a las posiciones -6, -5 y -4.
+        $this->assertSame('ajustar_foto_a_medida', array_slice(HerramientasDeCarga::nombres(), -6, 1)[0]);
+        $this->assertSame('proponer_destacado_articulo', array_slice(HerramientasDeCarga::nombres(), -5, 1)[0]);
+        // asistente-diario-20261204 (U4, D2) agrega proponer_cambios_en_presupuesto: ahora va justo antes de las tres nuevas.
+        $this->assertSame('proponer_cambios_en_presupuesto', array_slice(HerramientasDeCarga::nombres(), -4, 1)[0]);
         $this->assertContains('ajustar_foto_a_medida', McpHerramientasHelper::EXCLUIDAS);
         $this->assertFalse(McpHerramientasHelper::existe('ajustar_foto_a_medida'));
     }

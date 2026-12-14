@@ -7,6 +7,7 @@ use App\Models\AiConversation;
 use App\Models\AiMessage;
 use App\Models\AiMessageImagen;
 use App\Models\User;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -179,6 +180,17 @@ class HiloPorTemaIaHelper
             return 'el mensaje es una confirmación o no identifica un pedido';
         }
 
+        /*
+         * Misión asistente-diario-20261213 (M2): el dueño contesta la pregunta que el asistente acaba de hacer
+         * («¿o querés que te los busque yo?» → «Exactamente, eso sería espectacular… y además…»). El clasificador
+         * lo leyó como tema nuevo y partió el hilo: la primera mitad nunca se contestó. Es determinista (sin
+         * llamar a la IA) y sólo evita partir, que es el lado seguro de este helper (ver el comentario de la clase).
+         */
+        if (self::contesta_la_pregunta_del_asistente($vigente, $texto)) {
+
+            return 'el mensaje contesta la pregunta que el asistente acaba de hacer';
+        }
+
         // Si el asistente sigue contestando, conservamos la lista, la foto y su aclaración juntas.
         if (AsistenteCanalHelper::es_de_la_rafaga($vigente)) {
 
@@ -204,6 +216,79 @@ class HiloPorTemaIaHelper
         }
 
         return null;
+    }
+
+    /** Palabras (ya normalizadas, ver normalizar_para_respuesta) que, además de las afirmaciones, son una respuesta a una pregunta. */
+    const RESPUESTAS_A_UNA_PREGUNTA = [
+        'exactamente', 'exacto', 'eso', 'si', 'no', 'claro', 'obvio', 'buscalos', 'buscamelos', 'pasamelos', 'mandamelos',
+    ];
+
+    /**
+     * true si el mensaje nuevo EMPIEZA con una respuesta («exactamente», «sí», «dale»…) y el último mensaje con
+     * texto de la conversación es del asistente, está listo, termina en pregunta y se escribió hace no más de
+     * ConversacionesAnterioresIaHelper::MINUTOS_DE_CONTINUACION minutos.
+     *
+     * @param  \App\Models\AiConversation  $vigente
+     * @param  string  $texto  Ya recortado.
+     * @return bool
+     */
+    protected static function contesta_la_pregunta_del_asistente(AiConversation $vigente, $texto)
+    {
+        $ultimo = AiMessage::where('ai_conversation_id', $vigente->id)
+                            ->whereNotNull('contenido')
+                            ->where('contenido', '!=', '')
+                            ->orderBy('id', 'DESC')
+                            ->first();
+
+        if (is_null($ultimo) || $ultimo->rol !== 'assistant' || $ultimo->estado !== 'listo' || is_null($ultimo->created_at)) {
+
+            return false;
+        }
+
+        // Fuera de la ventana de continuación la pregunta ya es vieja: decide el clasificador como siempre.
+        if ($ultimo->created_at->diffInMinutes(Carbon::now(), false) > ConversacionesAnterioresIaHelper::MINUTOS_DE_CONTINUACION) {
+
+            return false;
+        }
+
+        // «Termina en pregunta»: el último signo útil es «?» (se ignoran comillas, asteriscos y emojis finales).
+        if (!preg_match('/\?[\s"\'”’*_)\p{So}\p{Sk}]*$/u', trim((string) $ultimo->contenido))) {
+
+            return false;
+        }
+
+        $palabras = explode(' ', self::normalizar_para_respuesta($texto));
+
+        $respuestas = [];
+
+        foreach (array_merge(ConfirmacionDeterministaIaHelper::AFIRMACIONES, self::RESPUESTAS_A_UNA_PREGUNTA) as $respuesta) {
+
+            $respuestas[] = self::normalizar_para_respuesta($respuesta);
+        }
+
+        // La primera palabra o las dos primeras («de una», «te confirmo») son una respuesta.
+        return in_array($palabras[0], $respuestas, true)
+            || (count($palabras) > 1 && in_array($palabras[0] . ' ' . $palabras[1], $respuestas, true));
+    }
+
+    /**
+     * Minúsculas, sin tildes ni signos y con las letras repetidas colapsadas: la misma forma en que
+     * ConfirmacionDeterministaIaHelper compara las afirmaciones.
+     *
+     * @param  string  $texto
+     * @return string
+     */
+    protected static function normalizar_para_respuesta($texto)
+    {
+        $texto = strtr(mb_strtolower(trim((string) $texto)), [
+            'á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u', 'ñ' => 'n',
+        ]);
+
+        $texto = preg_replace('/[^a-z0-9]+/u', ' ', $texto);
+
+        $texto = preg_replace('/([a-z])\1+/', '$1', (string) $texto);
+
+        return trim(preg_replace('/\s+/', ' ', (string) $texto));
     }
 
     /**

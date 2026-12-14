@@ -277,6 +277,10 @@ class UserSetupHelper
             'siempre_omitir_en_cuenta_corriente' => !empty($data['omitir_cuentas_corrientes']) ? 1 : 0,
             // Si trabaja con costos en dolares, define si el precio final de esos articulos queda cotizado a pesos (1) o en dolares (0).
             'cotizar_precios_en_dolares'    => !empty($data['cotizar_precios_en_dolares']) ? 1 : 0,
+            // «Vendo en dólares» (misión venta-en-dolares): apagado salvo que el formulario de implementación del
+            // admin tilde «ventas en dólares». 0 explícito (no NULL): NULL significa «todavía no migrado» y se leería
+            // como la extensión.
+            'vende_en_dolares'              => !empty($data['ventas_en_dolares']) ? 1 : 0,
             'base_de_datos'                 => 'empresa_prueba_1',
             // API key de Google Custom Search: la manda admin-api (RunUserSetupService, configurable
             // desde admin-spa via AdminSetting); si no llega, se usa la key historica de clientes reales.
@@ -561,10 +565,9 @@ class UserSetupHelper
         if (!empty($data['costos_en_dolares'])) {
             $extencions[] = 'costo_en_dolares';
         }
-        // Ventas en dolares: habilita elegir la moneda de la venta en el modulo de vender.
-        if (!empty($data['ventas_en_dolares'])) {
-            $extencions[] = 'ventas_en_dolares';
-        }
+        // Ventas en dolares (misión venta-en-dolares, 14/12/2026): YA NO asigna la extensión. «Vendo en dólares» es
+        // la columna users.vende_en_dolares, que create_user() escribe según la casilla del formulario; la extensión
+        // sólo marca el motor legado de precios por moneda y un negocio nuevo no lo necesita.
 
         // budgets y cajas siempre activados en producción (comportamiento del controller original)
         $extencions[] = 'budgets';

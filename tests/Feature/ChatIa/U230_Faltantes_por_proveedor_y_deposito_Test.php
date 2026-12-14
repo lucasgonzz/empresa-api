@@ -313,7 +313,8 @@ class U230_Faltantes_por_proveedor_y_deposito_Test extends TestCase
     }
 
     /**
-     * CA3: sin proveedor ni depósito pide uno de los dos; un depósito inexistente da error con la lista de depósitos.
+     * CA3: un depósito inexistente da error con la lista de depósitos. (Misión asistente-diario-20261211, L3: sin proveedor ni
+     * depósito YA NO es un error: da el resumen general y ofrece filtrar; lo cubre L3_Faltantes_sin_filtro_Test.)
      *
      * @test
      */
@@ -321,9 +322,9 @@ class U230_Faltantes_por_proveedor_y_deposito_Test extends TestCase
     {
         list($es_error, $cuerpo) = $this->faltantes([]);
 
-        $this->assertTrue($es_error, 'Sin proveedor ni depósito tiene que ser un error: ' . json_encode($cuerpo));
-        $this->assertNotEmpty($cuerpo, 'El error tiene que venir con un mensaje (no un «herramienta desconocida» vacío).');
-        $this->assertStringContainsString('proveedor', json_encode($cuerpo), 'El mensaje pide proveedor o depósito.');
+        $this->assertFalse($es_error, 'Sin proveedor ni depósito es el resumen general, no un error: ' . json_encode($cuerpo));
+        $this->assertTrue(!empty($cuerpo['ok']), 'La respuesta es ok.');
+        $this->assertArrayHasKey('articulos', $cuerpo);
         $this->assertStringNotContainsString('desconocida', json_encode($cuerpo));
 
         list($es_error, $cuerpo) = $this->faltantes(['proveedor' => 'Lekons', 'deposito' => 'Sucursal Marte']);

@@ -50,6 +50,8 @@ class PdfColumnProfile extends Model
          * Flag de visibilidad del total general en el pie del PDF.
          */
         'show_total_in_footer' => 'boolean',
+        /** Presentación opcional del IVA incluido en los precios de Presupuesto. */
+        'show_budget_iva_breakdown' => 'boolean',
         /**
          * Flag de visibilidad de la línea "Sub Total" en el pie del PDF.
          * Solo tiene efecto cuando hay descuentos/recargos.

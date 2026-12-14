@@ -412,7 +412,7 @@ class Configuracion_de_QR_Test extends MercadoPagoQrTestCase
         $this->assertFalse($qrs[$ajeno->id]['activo']);
 
         $this->assertSame(
-            ['id', 'name', 'caja_id', 'caja_name', 'address_id', 'address_name', 'qr_image_url', 'qr_template_url', 'qr_code', 'activo'],
+            ['id', 'name', 'caja_id', 'caja_name', 'address_id', 'address_name', 'qr_image_url', 'qr_template_url', 'qr_code', 'activo', 'afip_information_id', 'afip_information_name'],
             array_keys($qrs[$propio->id]),
             'La forma QrCaja del contrato, ni más ni menos.'
         );

@@ -192,6 +192,9 @@ class ProfileDocumentPdf extends fpdf
         $this->SetAutoPageBreak(false);
 
         $this->source = $source;
+        if ($source instanceof BudgetPdfDocument) {
+            $source->configure_iva($profile);
+        }
         $this->user = $dueno;
         $this->profile_columns = $this->get_profile_columns($profile);
 
@@ -311,6 +314,22 @@ class ProfileDocumentPdf extends fpdf
 
         $diseno = DisenoDePaginaPdf::normalizar($diseno_crudo);
         $this->diseno = DisenoDePaginaPdf::asegurar_fijos(is_null($diseno) ? DisenoDePaginaPdf::vacio() : $diseno, false);
+
+        // En Presupuesto el desglose usa el campo de total existente; su valor ya incluye los rótulos.
+        if ($source instanceof BudgetPdfDocument && $source->iva_totals_lines() !== null) {
+            foreach ($this->diseno['pie'] as &$box) {
+                if (! isset($box['campos'])) {
+                    continue;
+                }
+                foreach ($box['campos'] as &$field) {
+                    if ($field['key'] === 'tot_total') {
+                        $field['etiqueta'] = '';
+                    }
+                }
+                unset($field);
+            }
+            unset($box);
+        }
 
         /** Como el remito con cajas: el pie en cada hoja, con los totales finales (ver Footer()). */
         $this->pie_en_cada_hoja = $this->flag($profile->show_totals_on_each_page, false);
@@ -483,8 +502,11 @@ class ProfileDocumentPdf extends fpdf
             if ((isset($option->pivot->visible) && ! $option->pivot->visible) || $width <= 0) {
                 continue;
             }
+            $is_net_unit_price = $option->value_resolver === 'document_item_price'
+                && $this->source instanceof BudgetPdfDocument && $this->source->shows_net_unit_price();
             $rows[] = [
                 'label' => $option->label,
+                'is_net_unit_price' => $is_net_unit_price,
                 'value_resolver' => $option->value_resolver,
                 'order' => isset($option->pivot->order) ? (int) $option->pivot->order : 0,
                 'width' => $width,
@@ -600,12 +622,7 @@ class ProfileDocumentPdf extends fpdf
             PdfHelper::client_description($this, $client, $this->y);
         }
 
-        /** Mapa etiqueta => ancho, que es lo que dibuja el encabezado gris de la tabla. */
-        $fields = [];
-        foreach ($this->profile_columns as $column) {
-            $fields[$column['label']] = $column['width'];
-        }
-        AfipPdfHelper::table_header($this, $fields);
+        AfipPdfHelper::table_header($this, $this->table_header_fields());
     }
 
     /**
@@ -658,12 +675,37 @@ class ProfileDocumentPdf extends fpdf
      */
     private function encabezado_de_la_tabla_con_diseno()
     {
+        AfipPdfHelper::table_header($this, $this->table_header_fields(), $this->pdf_x0);
+        $this->tabla_en_la_hoja = true;
+    }
+
+    /**
+     * Arma el mapa rótulo => ancho. Abrevia el precio neto en las columnas angostas sin moverlas,
+     * midiéndolo con la misma fuente que usa AfipPdfHelper::table_header().
+     *
+     * @return array<string, int>
+     */
+    private function table_header_fields(): array
+    {
         $fields = [];
         foreach ($this->profile_columns as $column) {
-            $fields[$column['label']] = $column['width'];
+            $label = $column['label'];
+            $width = $column['width'];
+            if ($column['is_net_unit_price']) {
+                $this->SetFont('Arial', 'B', 10);
+                $label = $this->truncate_text_to_width('Neto', $width);
+                foreach (['Precio sin IVA', 'P. s/IVA'] as $candidate) {
+                    if ($this->GetStringWidth($candidate) <= $width - 2) {
+                        $label = $candidate;
+                        break;
+                    }
+                }
+            }
+
+            $fields[$label] = $width;
         }
-        AfipPdfHelper::table_header($this, $fields, $this->pdf_x0);
-        $this->tabla_en_la_hoja = true;
+
+        return $fields;
     }
 
     /**
@@ -969,7 +1011,10 @@ class ProfileDocumentPdf extends fpdf
                 continue;
             }
 
-            $values[$key] = (string) PdfColumnService::resolve_value($column['value_resolver'], [
+            // Medir e imprimir el mismo precio unitario, usando la evidencia de este presupuesto.
+            $net_unit_price = $column['value_resolver'] === 'document_item_price'
+                && $this->source instanceof BudgetPdfDocument ? $this->source->net_unit_price($item) : null;
+            $values[$key] = $net_unit_price ?? (string) PdfColumnService::resolve_value($column['value_resolver'], [
                 'item' => $item,
                 'index' => $index,
                 'document' => $this->source,

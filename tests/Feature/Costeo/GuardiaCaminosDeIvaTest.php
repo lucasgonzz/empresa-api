@@ -7,6 +7,11 @@ use PHPUnit\Framework\TestCase;
 /**
  * Grupo 379 · Prompt 04 — guardia de la suite `costeo-precios`.
  *
+ * NOTA (14/12/2026, mision venta-en-dolares): hoy los puntos conocidos son SEIS (se suma
+ * `VentaEnDolaresHelper::precio_de_lista_desde_el_costo()`) y los archivos escaneados completos son CUATRO
+ * (se suma `VentaEnDolaresHelper.php`); donde el texto de abajo dice cinco puntos y tres archivos es el
+ * historico del 8/8/2026.
+ *
  * Los doce casos de {@see CascadaDePreciosTest} verifican que los cuatro caminos de precios de
  * `ArticleHelper::setFinalPrice()` decidan el IVA igual. Pero esos doce casos solo cubren los
  * caminos que YA CONOCEMOS: si mañana aparece un quinto camino con su propia lógica de IVA (o si
@@ -47,6 +52,7 @@ class GuardiaCaminosDeIvaTest extends TestCase
     private const ARTICLE_HELPER = __DIR__.'/../../../app/Http/Controllers/Helpers/ArticleHelper.php';
     private const ARTICLE_PRICES_HELPER = __DIR__.'/../../../app/Http/Controllers/Helpers/article/ArticlePricesHelper.php';
     private const ARTICLE_PRICE_TYPE_MONEDA_HELPER = __DIR__.'/../../../app/Http/Controllers/Helpers/article/ArticlePriceTypeMonedaHelper.php';
+    private const VENTA_EN_DOLARES_HELPER = __DIR__.'/../../../app/Http/Controllers/Helpers/VentaEnDolaresHelper.php';
 
     /**
      * Los cinco puntos conocidos, con la cantidad de llamadas a `aplicar_iva()` que tiene HOY cada
@@ -88,6 +94,12 @@ class GuardiaCaminosDeIvaTest extends TestCase
         // numero que el calculo de arriba ya dejo guardado; no escribe ningun precio. Esta en la
         // guardia para que el dia que su cuenta diverja de calc_normal() se vea.
         ['archivo' => self::ARTICLE_PRICE_TYPE_MONEDA_HELPER, 'metodo' => 'lineas_de_calculo_normal', 'esperado' => 1],
+        // Sexto punto (mision venta-en-dolares, 14/12/2026): la fila en dolares de una lista en una cuenta
+        // HIBRIDA (vende en dolares sin la extension; los pesos los calcula el motor en pesos y los dolares
+        // se agregan encima). Calcula costo + margen y suma el IVA despues del margen solo si no va al costo,
+        // igual que calc_normal(). Lo cubre el CA4 de tests/Feature/VentaEnDolaresConfig/3_Motor_hibrido_Test
+        // (margen_y_manual_en_dolares_por_lista: 10 USD x 1,5 x 1,21 = 18,15).
+        ['archivo' => self::VENTA_EN_DOLARES_HELPER, 'metodo' => 'precio_de_lista_desde_el_costo', 'esperado' => 1],
     ];
 
     /**
@@ -107,6 +119,8 @@ class GuardiaCaminosDeIvaTest extends TestCase
         // 4 = las 2 del codigo muerto VIEJO_*, la de calcular_precios_por_price_type_y_moneda() y la de
         // lineas_de_calculo_normal() (solo narra, ver self::CASOS).
         self::ARTICLE_PRICE_TYPE_MONEDA_HELPER   => 4,
+        // 1 = precio_de_lista_desde_el_costo() (cuenta hibrida de venta-en-dolares, ver self::CASOS).
+        self::VENTA_EN_DOLARES_HELPER            => 1,
     ];
 
     /** @test */

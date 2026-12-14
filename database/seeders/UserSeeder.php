@@ -267,6 +267,9 @@ class UserSeeder extends Seeder
 
             $models[0]['name'] = 'Rafa';
             $models[0]['company_name'] = 'Racing carts';
+            // «Vendo en dólares» (misión venta-en-dolares): esta cuenta trae la extensión ventas_en_dolares, así que
+            // queda prendida de forma explícita (la configuración manda sobre la extensión).
+            $models[0]['vende_en_dolares'] = 1;
 
             // $models[0]['cotizar_precios_en_dolares'] = 0;
             $models[0]['iva_included'] = 0;

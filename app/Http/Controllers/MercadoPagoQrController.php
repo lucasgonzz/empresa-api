@@ -110,6 +110,31 @@ class MercadoPagoQrController extends Controller
     }
 
     /**
+     * `PUT /api/mercado-pago/qr/cajas/{id}`: asigna o quita el punto de venta de ARCA del QR. Es lo
+     * único que se puede editar de un QR; las demás claves del cuerpo se ignoran.
+     *
+     * @param Request $request `{afip_information_id}`.
+     * @param int $id
+     * @return \Illuminate\Http\JsonResponse 200 `{qr: QrCaja}`; 404 si no es del comercio;
+     *                                       422 `{message}`.
+     */
+    public function update_qr(Request $request, $id)
+    {
+        $service  = new MercadoPagoQrService();
+        $owner_id = $this->userId();
+
+        try {
+            $qr = $service->actualizar_punto_de_venta_del_qr($owner_id, $id, $request->input('afip_information_id'));
+        } catch (MercadoPagoQrException $e) {
+            return response()->json($e->payload(), $e->http_status());
+        }
+
+        $conexion = $service->conexion($owner_id);
+
+        return response()->json(['qr' => $service->serializar_qr($qr, $conexion ? $conexion['mp_user_id'] : null)], 200);
+    }
+
+    /**
      * `DELETE /api/mercado-pago/qr/cajas/{id}`: borra el QR (en MP y acá, con soft delete).
      *
      * @param int $id
@@ -163,13 +188,14 @@ class MercadoPagoQrController extends Controller
      * El `employee_id` es el usuario autenticado de verdad (`userId(false)`: dueño o empleado),
      * no el owner: es el rastro de quién cobró.
      *
-     * @param Request $request `{total, caja_id?, address_id?, description?}`.
+     * @param Request $request `{total, caja_id?, address_id?, description?, qr_id?}`.
      * @return \Illuminate\Http\JsonResponse 201 `{cobro: Cobro}` (si MP no contestó, el cobro
      *                                       viene `pendiente` sin `mp_order_id` y con "Mercado
      *                                       Pago no respondió, reintentando…": el SPA sigue
      *                                       consultando y el GET recupera la orden);
      *                                       422 `{message, sin_qr: true}` /
      *                                       `{message, sin_conexion: true}` /
+     *                                       `{message, qr_cambio: true}` /
      *                                       `{message, qr_ocupado: true}` (otro cobro cargándose en
      *                                       el mismo QR) / `{message, pagando: true}` (el cliente
      *                                       paga el cobro anterior del QR) /
@@ -183,7 +209,7 @@ class MercadoPagoQrController extends Controller
 
         try {
             $cobro = $service->crear_cobro($owner_id, $this->userId(false), $request->only([
-                'total', 'caja_id', 'address_id', 'description',
+                'total', 'caja_id', 'address_id', 'description', 'qr_id',
             ]));
         } catch (MercadoPagoQrException $e) {
             return response()->json($e->payload(), $e->http_status());

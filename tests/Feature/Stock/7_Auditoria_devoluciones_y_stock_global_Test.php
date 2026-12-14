@@ -109,9 +109,16 @@ class Auditoria_devoluciones_y_stock_global_Test extends AuditoriaStockTestCase
         /* unidades_individuales = 6: un "Ingreso manual" de 2 se convertiría en 12. */
         $articulo = $this->crear_articulo('zz Auditoria NC desde vender', ['stock' => 20, 'unidades_individuales' => 6]);
 
+        /*
+            Venta de mostrador sin cobro registrado: la nota de crédito del panel de Vender de una venta con cliente
+            va siempre a la cuenta corriente, y una venta así ya no se puede borrar sin sacar antes la devolución.
+            Sin método de pago no toca cajas, así que se puede seguir editando desde Vender.
+        */
+        $mostrador = ['client_id' => null, 'current_acount_payment_method_id' => null];
+
         $venta = $this->crear_venta([
             ['article' => $articulo, 'amount' => 5, 'price' => 300],
-        ]);
+        ], $mostrador);
 
         $this->assertEquals(15.0, $this->stock($articulo));
 
@@ -130,6 +137,8 @@ class Auditoria_devoluciones_y_stock_global_Test extends AuditoriaStockTestCase
 
         $this->putJson('api/sale/'.$venta->id, $this->payload_venta([$renglon], [
             'id'                      => $venta->id,
+            'client_id'               => null,
+            'current_acount_payment_method_id' => null,
             'save_nota_credito'       => 1,
             'nota_credito_description' => 'Devolucion de 2 unidades',
             'returned_items'          => [$renglon],
@@ -157,6 +166,8 @@ class Auditoria_devoluciones_y_stock_global_Test extends AuditoriaStockTestCase
 
         $respuesta = $this->putJson('api/sale/'.$venta->id, $this->payload_venta([$renglon_excedido], [
             'id'                      => $venta->id,
+            'client_id'               => null,
+            'current_acount_payment_method_id' => null,
             'save_nota_credito'       => 1,
             'nota_credito_description' => 'Devolucion de mas',
             'returned_items'          => [$renglon_excedido],

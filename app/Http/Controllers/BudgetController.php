@@ -6,6 +6,7 @@ use App\Exceptions\CobroDePresupuestoInvalidoException;
 use App\Http\Controllers\CommonLaravel\Helpers\GeneralHelper;
 use App\Http\Controllers\CommonLaravel\ImageController;
 use App\Http\Controllers\Helpers\Budget\BudgetCobroHelper;
+use App\Http\Controllers\Helpers\Budget\BudgetPdfIva;
 use App\Http\Controllers\Helpers\Budget\BudgetDuplicarHelper;
 use App\Http\Controllers\Helpers\Budget\CobroPresupuestoEsquemaHelper;
 use App\Http\Controllers\Helpers\BudgetHelper;
@@ -231,6 +232,8 @@ class BudgetController extends Controller
             BudgetHelper::attachServices($model, $request->services);
             BudgetHelper::attachPromocionVinotecas($model, $request->promocion_vinotecas);
             BudgetHelper::attachCombos($model, $request->combos);
+            // Capturar después de adjuntar para cotejar contra el precio realmente persistido.
+            BudgetPdfIva::capture($model, $request->all());
 
             BudgetHelper::checkStatus($this->fullModel('Budget', $model->id), $previus_articles);
 
@@ -615,12 +618,13 @@ class BudgetController extends Controller
 
         try {
 
+            // Confirmar y anular toman primero el presupuesto. Mantener el orden presupuesto, cuenta y stock.
+            BudgetPdfIva::lock_snapshot_for_update($model);
+
             /*
-                🔴 Candado de la cuenta corriente del cliente que tenía y del que queda, como primera
-                sentencia (misión cuenta-corriente-carrera-y-velocidad, 23/9/2026). Guardar un
-                presupuesto confirmado borra la venta vieja y crea la nueva (BudgetHelper::checkStatus),
-                con su stock y su movimiento: la cuenta tiene que quedar tomada ANTES del stock, el mismo
-                orden que la edición de una venta. Ver CuentaCorrienteLock.
+                Candado de la cuenta corriente del cliente que tenía y del que queda. Cuando un
+                cambio de estado crea o revierte una venta, la cuenta se bloquea antes del stock,
+                igual que al editar una venta. Ver CuentaCorrienteLock.
             */
             CuentaCorrienteLock::bloquear('client', [$model->client_id, $request->client_id]);
 
@@ -744,6 +748,8 @@ class BudgetController extends Controller
                 los combos ya tienen que estar adjuntados.
             */
             BudgetHelper::attachCombos($model, $request->combos);
+            // Capturar después de adjuntar para cotejar contra el precio realmente persistido.
+            BudgetPdfIva::capture($model, $request->all());
 
             /*
                 La validacion del total que `store()` hace con estos mismos numeros: la diferencia

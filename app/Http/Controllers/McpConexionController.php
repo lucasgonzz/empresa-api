@@ -18,6 +18,7 @@ use Laravel\Sanctum\TransientToken;
  *   GET    api/mcp/conexion  → el estado: si hay clave, desde cuándo, último uso, y la URL del servidor
  *   POST   api/mcp/conexion  → crea la clave (revocando la anterior) y la devuelve UNA sola vez
  *   DELETE api/mcp/conexion  → la revoca
+ *   PUT    api/mcp/conexion/permisos → prende o apaga «Puede importar Excel» de la clave viva (misión mcp-listas-excel)
  *
  * La clave es un token personal de Sanctum (`personal_access_tokens`) de la PERSONA, con nombre
  * `mcp` y la habilidad `mcp`, que es la que McpController exige. Es el primer createToken() del
@@ -46,6 +47,12 @@ class McpConexionController extends Controller
 
     /** La habilidad que McpController::HABILIDAD exige. */
     const HABILIDADES = ['mcp'];
+
+    /**
+     * El permiso «Puede importar Excel» (misión mcp-listas-excel, 10/12/2026): una HABILIDAD de Sanctum del token `mcp`, junto a `mcp`.
+     * Vive en la columna `abilities` que ya existe (sin migración) y una clave nueva nace SIN ella: regenerar la clave apaga el permiso.
+     */
+    const HABILIDAD_IMPORTAR_EXCEL = 'mcp:importar_excel';
 
     /** Nombre con el que los ejemplos registran el servidor en cada cliente. */
     const NOMBRE_DEL_SERVIDOR = 'comerciocity';
@@ -84,7 +91,51 @@ class McpConexionController extends Controller
             'creada_at'     => is_null($token) || is_null($token->created_at) ? null : $token->created_at->toIso8601String(),
             'ultimo_uso_at' => is_null($token) || is_null($token->last_used_at) ? null : $token->last_used_at->toIso8601String(),
             'url'           => $this->url_del_servidor($dueno),
+            'puede_importar_excel' => $this->puede_importar_excel($token),
         ], 200);
+    }
+
+    /**
+     * PUT api/mcp/conexion/permisos → prende o apaga el permiso «Puede importar Excel» de la clave viva de la persona.
+     *
+     * Es el MISMO token (la clave que ya tiene la automatización no se rota): sólo cambian sus habilidades, de `["mcp"]` a
+     * `["mcp","mcp:importar_excel"]` y vuelta. Sin clave viva no hay a quién dárselo (409): nada queda guardado para la próxima.
+     * 🔴 Sólo desde el sistema (la misma guarda que crear y revocar): un token `mcp` no puede darse el permiso a sí mismo (403).
+     *
+     * @param  \Illuminate\Http\Request  $request  {puede_importar_excel: bool}
+     * @return JsonResponse  El mismo JSON que estado().
+     */
+    public function permisos(Request $request): JsonResponse
+    {
+        $rechazo = $this->rechazo_si_no_es_la_sesion_del_sistema($request);
+
+        if (!is_null($rechazo)) {
+
+            return $rechazo;
+        }
+
+        $persona = UserHelper::user(false);
+        $dueno = UserHelper::user(true);
+
+        if (is_null($persona) || is_null($dueno)) {
+
+            return response()->json(['message' => 'No se pudo resolver la persona o el dueño de la cuenta.'], 409);
+        }
+
+        $token = $this->token_vigente($persona);
+
+        if (is_null($token)) {
+
+            return response()->json(['message' => 'No hay una clave de conexión: generala primero.'], 409, [], JSON_UNESCAPED_UNICODE);
+        }
+
+        // Booleano real: `(bool) "false"` en PHP es true, y el SPA puede mandar cualquiera de las dos formas.
+        $prender = filter_var($request->input('puede_importar_excel', false), FILTER_VALIDATE_BOOLEAN);
+
+        $token->abilities = $prender ? array_merge(self::HABILIDADES, [self::HABILIDAD_IMPORTAR_EXCEL]) : self::HABILIDADES;
+        $token->save();
+
+        return $this->estado($request);
     }
 
     /**
@@ -141,6 +192,7 @@ class McpConexionController extends Controller
             'nombre'        => self::NOMBRE,
             'creada_at'     => $creada_at,
             'ultimo_uso_at' => null,
+            'puede_importar_excel' => false,
             'ejemplos'      => $this->ejemplos($url, $token),
         ], 201, [], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     }
@@ -176,6 +228,7 @@ class McpConexionController extends Controller
             'creada_at'     => null,
             'ultimo_uso_at' => null,
             'url'           => $this->url_del_servidor($dueno),
+            'puede_importar_excel' => false,
         ], 200);
     }
 
@@ -251,6 +304,19 @@ class McpConexionController extends Controller
     protected function token_vigente($persona)
     {
         return $persona->tokens()->where('name', self::NOMBRE)->orderBy('id', 'DESC')->first();
+    }
+
+    /**
+     * true si el token trae la habilidad «Puede importar Excel» (leída de la lista, no con can(): `*` no cuenta).
+     *
+     * @param  \Laravel\Sanctum\PersonalAccessToken|null  $token
+     * @return bool
+     */
+    protected function puede_importar_excel($token): bool
+    {
+        return !is_null($token)
+            && is_array($token->abilities)
+            && in_array(self::HABILIDAD_IMPORTAR_EXCEL, $token->abilities, true);
     }
 
     /**
