@@ -30,7 +30,7 @@ use Illuminate\Support\Facades\Log;
  *  - Los tokens van atados a una audiencia (`resource`) y la política se vuelve a chequear en cada renovación y en cada uso.
  *  - Los logs nunca llevan códigos, tokens ni contraseñas.
  *
- * IMPORTANTE (PHP 7.4): nada de `?->`, `match`, `str_contains` ni argumentos nombrados.
+ * IMPORTANTE (PHP 7.4 estricto): sin nullsafe, sin match, sin str_contains ni argumentos nombrados.
  */
 class McpOauthHelper
 {
