@@ -1444,6 +1444,8 @@ Route::middleware(['auth:sanctum', 'check_extencion_empresa:agentes_ia'])->group
     Route::put('whatsapp-chats/{id}/ai-mode', 'WhatsappChatController@set_ai_mode');
     Route::put('whatsapp-chats/{id}/link-client', 'WhatsappChatController@link_client');
     Route::put('whatsapp-chats/{id}/read', 'WhatsappChatController@mark_read');
+    // Marcar como no leído (clic derecho en la lista de chats): unread_count 0 -> 1.
+    Route::put('whatsapp-chats/{id}/unread', 'WhatsappChatController@mark_unread');
     // Misión senal-pedidos-y-consultas-del-agente: «Ya lo atendí», apaga el pedido o la consulta que el agente dejó marcados.
     Route::put('whatsapp-chats/{id}/resolve-follow-up', 'WhatsappChatController@resolve_follow_up');
 

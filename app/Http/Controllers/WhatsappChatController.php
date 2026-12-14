@@ -743,6 +743,31 @@ class WhatsappChatController extends Controller
     }
 
     /**
+     * Marca el chat como no leído (clic derecho «Marcar como no leído» de la lista de chats).
+     *
+     * Si el chat no tenía no leídos deja `unread_count` en 1; si ya tenía, lo deja como está (no lo pisa
+     * ni lo baja). No toca los mensajes.
+     *
+     * @param  int  $id
+     * @return JsonResponse
+     */
+    public function mark_unread($id): JsonResponse
+    {
+        $chat = $this->find_owned_chat($id);
+        if (is_null($chat)) {
+            return response()->json(['message' => 'Chat no encontrado.'], 404);
+        }
+
+        // Sólo se sube de 0 a 1: un chat con no leídos reales conserva su contador.
+        if ((int) $chat->unread_count < 1) {
+            $chat->unread_count = 1;
+            $chat->save();
+        }
+
+        return response()->json(['model' => $this->fullModel('WhatsappChat', $chat->id)], 200);
+    }
+
+    /**
      * Da por atendido el pedido o la consulta que el agente dejó marcados en el chat (misión
      * senal-pedidos-y-consultas-del-agente): es el botón «Ya lo atendí» de la conversación. Sirve para el
      * caso en que la persona resolvió el tema por otro lado (por teléfono, en el local) y no le va a escribir
