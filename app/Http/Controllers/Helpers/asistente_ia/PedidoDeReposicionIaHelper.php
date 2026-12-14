@@ -19,7 +19,8 @@ use Illuminate\Support\Facades\DB;
  *  - Cuenta lo vendido CON EL MISMO CRITERIO que `consultar_articulos_mas_vendidos` (`ConsultasSistemaIaHelper::mas_vendidos()`): suma
  *    `article_purchases.amount` por artículo del dueño, con la venta no borrada y que no sea una consolidación de facturación, dentro
  *    del rango de días (semiabierto) sobre `article_purchases.created_at`. Una sola consulta SQL de ventas por llamada.
- *  - Agrupa por el proveedor de la FICHA del artículo (`articles.provider_id`); sin proveedor (o con uno borrado) va a «Sin proveedor».
+ *  - Agrupa por el ID del proveedor de la FICHA del artículo (`articles.provider_id`): dos proveedores con el mismo nombre salen en
+ *    archivos distintos, con su número en el título; sin proveedor (o con uno borrado) va a «Sin proveedor».
  *  - Arma un archivo por proveedor con `ArchivosDelAgenteIaHelper::guardar_tabla_en_excel` (mismo canal y misma seguridad del link).
  *  - Devuelve de a MAX_PROVEEDORES_POR_PAGINA proveedores; el resto se pide con `pagina`.
  *
@@ -211,7 +212,7 @@ class PedidoDeReposicionIaHelper
      * @param  string  $desde  AAAA-MM-DD.
      * @param  string  $hasta  AAAA-MM-DD (inclusive).
      * @param  int|null  $proveedor_id  Sólo los artículos de ese proveedor, o null para todos.
-     * @return array<int, object>  Una fila por artículo: id, name, bar_code, provider_code, stock, stock_min, vendida, proveedor_nombre.
+     * @return array<int, object>  Una fila por artículo: id, name, bar_code, provider_code, stock, stock_min, vendida, proveedor_id, proveedor_nombre.
      */
     protected static function articulos_vendidos($owner_id, $desde, $hasta, $proveedor_id): array
     {
@@ -248,6 +249,7 @@ class PedidoDeReposicionIaHelper
                 'articles.provider_code',
                 'articles.stock',
                 'articles.stock_min',
+                'providers.id as proveedor_id',
                 'providers.name as proveedor_nombre',
                 DB::raw('SUM(article_purchases.amount) as vendida'),
             ])
@@ -262,24 +264,43 @@ class PedidoDeReposicionIaHelper
      *
      * @param  array<int, object>  $vendidos  Lo que devuelve articulos_vendidos().
      * @param  string  $cantidad_pedida  CANTIDAD_VENDIDA o CANTIDAD_VENDIDA_MENOS_STOCK.
-     * @return array<int, array<string, mixed>>  Cada grupo: proveedor, filas, unidades_vendidas, unidades_a_pedir.
+     * @return array<int, array<string, mixed>>  Cada grupo: id (0 = sin proveedor), proveedor, filas, unidades_vendidas, unidades_a_pedir.
      */
     protected static function agrupar(array $vendidos, $cantidad_pedida): array
     {
+        // Se agrupa por el ID del proveedor (dos proveedores distintos pueden llamarse igual); 0 = sin proveedor vivo en la ficha.
         $por_proveedor = [];
+
+        // Cuántos proveedores distintos usan cada nombre, para diferenciar los repetidos.
+        $nombres_usados = [];
 
         foreach ($vendidos as $articulo) {
 
-            $nombre_del_proveedor = (is_null($articulo->proveedor_nombre) || trim((string) $articulo->proveedor_nombre) === '')
-                ? self::SIN_PROVEEDOR
-                : trim((string) $articulo->proveedor_nombre);
+            $id_del_proveedor = (is_null($articulo->proveedor_id) || (int) $articulo->proveedor_id <= 0) ? 0 : (int) $articulo->proveedor_id;
 
-            if (!isset($por_proveedor[$nombre_del_proveedor])) {
+            if (!isset($por_proveedor[$id_del_proveedor])) {
 
-                $por_proveedor[$nombre_del_proveedor] = ['proveedor' => $nombre_del_proveedor, 'articulos' => []];
+                $nombre_del_proveedor = ($id_del_proveedor === 0 || trim((string) $articulo->proveedor_nombre) === '')
+                    ? self::SIN_PROVEEDOR
+                    : trim((string) $articulo->proveedor_nombre);
+
+                $por_proveedor[$id_del_proveedor] = ['id' => $id_del_proveedor, 'proveedor' => $nombre_del_proveedor, 'articulos' => []];
+
+                $clave_del_nombre = mb_strtolower($nombre_del_proveedor);
+
+                $nombres_usados[$clave_del_nombre] = isset($nombres_usados[$clave_del_nombre]) ? $nombres_usados[$clave_del_nombre] + 1 : 1;
             }
 
-            $por_proveedor[$nombre_del_proveedor]['articulos'][] = $articulo;
+            $por_proveedor[$id_del_proveedor]['articulos'][] = $articulo;
+        }
+
+        // Los que comparten nombre con otro proveedor llevan su número al final (título, archivo y respuesta), así no se confunden.
+        foreach ($por_proveedor as $id_del_proveedor => $datos) {
+
+            if ($id_del_proveedor !== 0 && $nombres_usados[mb_strtolower($datos['proveedor'])] > 1) {
+
+                $por_proveedor[$id_del_proveedor]['proveedor'] = $datos['proveedor'] . ' (n.º ' . $id_del_proveedor . ')';
+            }
         }
 
         $grupos = [];
@@ -324,6 +345,7 @@ class PedidoDeReposicionIaHelper
             }
 
             $grupos[] = [
+                'id'                => $datos['id'],
                 'proveedor'         => $datos['proveedor'],
                 'filas'             => $filas,
                 'unidades_vendidas' => $unidades_vendidas,
@@ -334,8 +356,8 @@ class PedidoDeReposicionIaHelper
         // Más vendido primero; «Sin proveedor» siempre último.
         usort($grupos, function ($a, $b) {
 
-            $a_sin = $a['proveedor'] === self::SIN_PROVEEDOR;
-            $b_sin = $b['proveedor'] === self::SIN_PROVEEDOR;
+            $a_sin = $a['id'] === 0;
+            $b_sin = $b['id'] === 0;
 
             if ($a_sin !== $b_sin) {
 
@@ -347,7 +369,9 @@ class PedidoDeReposicionIaHelper
                 return $a['unidades_vendidas'] < $b['unidades_vendidas'] ? 1 : -1;
             }
 
-            return strcmp(mb_strtolower($a['proveedor']), mb_strtolower($b['proveedor']));
+            $por_nombre = strcmp(mb_strtolower($a['proveedor']), mb_strtolower($b['proveedor']));
+
+            return $por_nombre !== 0 ? $por_nombre : ($a['id'] < $b['id'] ? -1 : 1);
         });
 
         return $grupos;
