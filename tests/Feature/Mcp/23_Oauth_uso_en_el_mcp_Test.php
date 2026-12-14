@@ -3,6 +3,7 @@
 namespace Tests\Feature\Mcp;
 
 use App\Http\Controllers\Helpers\SistemaBloqueadoHelper;
+use App\Models\AiConversation;
 use App\Models\Article;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -93,7 +94,7 @@ class Oauth_uso_en_el_mcp_Test extends McpOauthTestCase
 
         $this->assertEquals($empleado->id, $conversacion->auth_user_id, 'La conversación es de la persona que autorizó.');
         $this->assertEquals($this->dueno->id, $conversacion->user_id, 'Y del dueño del negocio.');
-        $this->assertSame('MCP', $conversacion->origen);
+        $this->assertSame(AiConversation::ORIGEN_MCP, $conversacion->origen);
     }
 
     /**
