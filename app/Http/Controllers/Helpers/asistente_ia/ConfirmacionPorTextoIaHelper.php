@@ -78,6 +78,14 @@ class ConfirmacionPorTextoIaHelper
     const MENSAJE_VARIOS_ENVIOS = 'No mandé nada: había más de un envío esperando el sí en el mismo mensaje, y un solo '
         . '"sí" no alcanza para saber a cuál contesta. Proponé un envío por vez y pedile el sí a cada uno.';
 
+    /** Lo que se le contesta al modelo cuando quiere confirmar un GASTO EN META sin un sí explícito (misión meta-campanas-agente). */
+    const MENSAJE_GASTO_SIN_SI = 'El dueño no dijo que sí a este gasto en Meta: no lo hice. Mostrale el bloque, preguntale si lo confirma '
+        . 'y esperá a que te conteste que sí en un mensaje suyo. Si te pidió un cambio, armá la tarjeta de nuevo.';
+
+    /** Lo que se le contesta a un gasto en Meta (o a la subida de la lista de clientes) propuesto por MCP (no se confirma por ahí). */
+    const MENSAJE_GASTO_POR_MCP = 'Un gasto en anuncios de Meta (o subir la lista de clientes) no se confirma por MCP: lo tiene que confirmar '
+        . 'una persona desde el sistema o por WhatsApp, después de ver el bloque.';
+
     /** Lo que se le contesta a un envío a clientes propuesto por MCP (no se confirma por ahí). */
     const MENSAJE_ENVIO_POR_MCP = 'Un envío a clientes no se confirma por MCP: lo tiene que mandar una persona desde '
         . 'el sistema o por WhatsApp, después de ver a quiénes y el texto.';
@@ -395,11 +403,13 @@ class ConfirmacionPorTextoIaHelper
          * agente externo podría proponer y confirmar 250 WhatsApps sin que una persona lea la tarjeta;
          * las herramientas ni se exponen por ahí, esto es el cinturón).
          */
-        if ($para_confirmar && in_array((string) $accion->tipo, HerramientasDeCarga::TIPOS_DE_ENVIO, true)) {
+        $es_gasto_meta = in_array((string) $accion->tipo, HerramientasDeCarga::TIPOS_DE_GASTO_META, true);
+
+        if ($para_confirmar && (in_array((string) $accion->tipo, HerramientasDeCarga::TIPOS_DE_ENVIO, true) || $es_gasto_meta)) {
 
             if ((string) $propuso->canal === AiMessage::CANAL_MCP) {
 
-                return RespuestaDeCargaIa::error(self::MENSAJE_ENVIO_POR_MCP);
+                return RespuestaDeCargaIa::error($es_gasto_meta ? self::MENSAJE_GASTO_POR_MCP : self::MENSAJE_ENVIO_POR_MCP);
             }
 
             /*
@@ -409,7 +419,7 @@ class ConfirmacionPorTextoIaHelper
             if (AiMessageImagen::where('ai_message_id', $pedido->id)->exists()
                 || !ConfirmacionDeterministaIaHelper::es_si_para_envio($pedido->contenido)) {
 
-                return RespuestaDeCargaIa::error(self::MENSAJE_ENVIO_SIN_SI);
+                return RespuestaDeCargaIa::error($es_gasto_meta ? self::MENSAJE_GASTO_SIN_SI : self::MENSAJE_ENVIO_SIN_SI);
             }
 
             $no_visto = self::envio_no_visto($conversation, $accion, $propuso, $pedido);
