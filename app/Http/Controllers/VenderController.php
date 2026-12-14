@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\Helpers\BalanzaHelper;
+use App\Http\Controllers\Helpers\Budget\BudgetRepricingHelper;
 use App\Http\Controllers\Helpers\ExtraFiltersHelper;
 use App\Http\Controllers\Helpers\UserHelper;
 use App\Http\Controllers\Helpers\VenderSearchHelper;
@@ -595,5 +596,32 @@ class VenderController extends Controller
             'last_page' => $paginated->lastPage(),
         ], 200);
 
+    }
+
+    /**
+     * Devuelve los artículos vigentes del catálogo de los renglones de un presupuesto reabierto
+     * (misión soporte-t205-m62), para que la SPA los vuelva a preciar con la lista elegida.
+     *
+     * Sólo lectura. Pedido: `renglones: [{article_id, article_variant_id}]` (máximo 500). Respuesta
+     * 200 `{renglones: [{article_id, article_variant_id, articulo, motivo}]}`, una fila por renglón y
+     * en el mismo orden; con más de 500 renglones, 422 con un `message` legible.
+     *
+     * @param  \Illuminate\Http\Request  $request
+     * @return \Illuminate\Http\JsonResponse
+     */
+    function articles_for_repricing(Request $request) {
+
+        // Renglones pedidos por la SPA.
+        $rows = $request->input('renglones');
+
+        if (BudgetRepricingHelper::exceeds_limit($rows)) {
+            return response()->json([
+                'message' => 'Son demasiados renglones para recalcular de una vez (máximo ' . BudgetRepricingHelper::MAX_ROWS . ').',
+            ], 422);
+        }
+
+        return response()->json([
+            'renglones' => BudgetRepricingHelper::rows_for_repricing($rows, $this->userId()),
+        ], 200);
     }
 }

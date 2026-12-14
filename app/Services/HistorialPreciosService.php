@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Http\Controllers\Helpers\UserHelper;
 use App\Http\Controllers\Helpers\article\precios\RecalculoDePreciosEnLote;
 use Illuminate\Support\Facades\Auth;
 use App\Http\Controllers\Helpers\formulas\FormulaCostPropagationHelper;
@@ -193,6 +194,7 @@ class HistorialPreciosService
             if ($bloquear) {
                 $consulta->lockForUpdate();
             }
+            // Proyección exacta de la foto (la reconocen los tests de auditoría por su firma): el flag del dueño va aparte.
             $articulos = $consulta->get(['id', 'user_id', 'cost', 'price', 'final_price']);
             // Misma consulta de extensiones, ahora tambien con formulas de produccion (a2b).
             $con_moneda = [];
@@ -202,6 +204,20 @@ class HistorialPreciosService
                 ->whereIn('eu.user_id', $articulos->pluck('user_id')->unique()->all())
                 ->whereIn('e.slug', ['ventas_en_dolares', 'formulas_produccion'])->get(['eu.user_id', 'e.slug']) as $extension) {
                 ${$extension->slug === 'ventas_en_dolares' ? 'con_moneda' : 'con_formulas'}[$extension->user_id] = true;
+            }
+            // Misión venta-en-dolares (14/12/2026): «tiene filas por moneda» sigue a la configuración «Vendo en
+            // dólares» del dueño (users.vende_en_dolares: 1 sí, 0 no) y, mientras la cuenta no migró (NULL), a la
+            // extensión de siempre (la consulta de arriba). El flag sale de la memoria por proceso de UserHelper
+            // (se llena al cargar o guardar un User): sin consultas nuevas por tanda.
+            foreach (UserHelper::flags_vende_en_dolares_de($articulos->pluck('user_id')->unique()->values()->all()) as $dueno_id => $flag) {
+                if (is_null($flag)) {
+                    continue;
+                }
+                if ($flag === 1) {
+                    $con_moneda[$dueno_id] = true;
+                } else {
+                    unset($con_moneda[$dueno_id]);
+                }
             }
             $ids_con_moneda = [];
             foreach ($articulos as $articulo) {

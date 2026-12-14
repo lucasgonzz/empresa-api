@@ -709,7 +709,7 @@ class ProcessImageAssignmentRunJob implements ShouldQueue
             ->update([
                 'status'         => ImageAssignmentItem::STATUS_SIN_PROCESAR,
                 'motivo'         => 'sin_cupo',
-                'motivo_detalle' => TopeSerperDemo::DETALLE_SIN_BUSCAR,
+                'motivo_detalle' => TopeSerperDemo::detalle_sin_buscar($run->user_id),
                 'updated_at'     => $ahora,
             ]);
 
@@ -717,7 +717,7 @@ class ProcessImageAssignmentRunJob implements ShouldQueue
             ->where('status', ImageAssignmentItem::STATUS_SIN_PROCESAR)
             ->count();
 
-        $limite = 'Llegaste al límite de búsquedas de la demo ('.TopeSerperDemo::TOPE.')';
+        $limite = TopeSerperDemo::saldo_agotado($run->user_id) ? 'Se usó todo el saldo de IA de este mes' : 'Llegaste al límite de búsquedas de la demo ('.TopeSerperDemo::TOPE.')';
         $motivo = $sin_procesar > 0
             ? $limite.': '.($sin_procesar === 1 ? '1 artículo quedó' : $sin_procesar.' artículos quedaron').' sin procesar. Podés cargar las fotos a mano.'
             : $limite.' con el último artículo. Podés cargar las fotos a mano.';
