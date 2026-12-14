@@ -5212,7 +5212,8 @@ CONFIRMACION;
 
             return VentaConDatosInventadosIaHelper::afirma_otra_fecha($saneado)
                 || VentaConDatosInventadosIaHelper::afirma_otro_cobro($saneado, $assistant_message)
-                || VentaConDatosInventadosIaHelper::afirma_otro_total($saneado, $assistant_message);
+                || VentaConDatosInventadosIaHelper::afirma_otro_total($saneado, $assistant_message)
+                || VentaConDatosInventadosIaHelper::afirma_otro_precio_unitario($saneado, $assistant_message);
         }
 
         /* Onboarding: «ya no me quedan preguntas» con temas que faltan en la base (sólo con el onboarding en curso). */

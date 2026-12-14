@@ -1099,9 +1099,12 @@ class PropuestaGenericaIaHelper
      * @param  array  $cambios  [campo => valor nuevo]
      * @param  mixed  $reemplaza_a
      * @param  mixed  $margenes_por_lista  Solo artículo: [{lista, margen}], o null si no vino.
+     * @param  mixed  $precio_final_objetivo  Solo artículo sin listas (K9, asistente-diario-20261214): el precio de venta
+     *                                        final que pide la persona. El sistema calcula el margen que lo deja lo más
+     *                                        cerca posible (PrecioFinalObjetivoIaHelper); null si no vino.
      * @return array
      */
-    public static function proponer_edicion(ContextoDeCargaIa $contexto, AiMessage $mensaje, $entidad, $registro, array $cambios, $reemplaza_a = null, $margenes_por_lista = null)
+    public static function proponer_edicion(ContextoDeCargaIa $contexto, AiMessage $mensaje, $entidad, $registro, array $cambios, $reemplaza_a = null, $margenes_por_lista = null, $precio_final_objetivo = null)
     {
         $declaracion = self::entidad_para($contexto, $entidad, Catalogo::OP_EDICION);
 
@@ -1111,6 +1114,31 @@ class PropuestaGenericaIaHelper
         }
 
         $es_articulo = $declaracion['entidad'] === AltaDeArticuloConFotoIaHelper::ENTIDAD;
+
+        /*
+         * K9 (asistente-diario-20261214): «que quede en $ 9.000». Vacío (null, "", []) es «no vino». Con valor, sólo vale en
+         * un artículo de un negocio SIN listas por artículo (con listas el precio de cada una sale de su margen) y tiene
+         * que ser un número mayor que cero. Los tres cortes dan un motivo claro y no arman tarjeta.
+         */
+        $hay_objetivo = !is_null($precio_final_objetivo) && $precio_final_objetivo !== '' && $precio_final_objetivo !== [];
+
+        if ($hay_objetivo) {
+
+            if (!$es_articulo) {
+
+                return RespuestaDeCargaIa::error('precio_final_objetivo es sólo para un artículo. Volvé a llamar sin eso.');
+            }
+
+            if (MargenesPorListaIaHelper::aplica($contexto->owner)) {
+
+                return RespuestaDeCargaIa::error('En un negocio con listas de precio el precio de cada lista sale de su margen: no se puede usar precio_final_objetivo. Usá margenes_por_lista (el margen de cada lista).');
+            }
+
+            if (!is_numeric($precio_final_objetivo) || (float) $precio_final_objetivo <= 0) {
+
+                return RespuestaDeCargaIa::error('precio_final_objetivo tiene que ser un número mayor que cero (el precio de venta final que pide la persona). Volvé a llamar con ese número.');
+            }
+        }
 
         /*
          * El modelo a veces mete margenes_por_lista adentro de `cambios` (como hace con los extras
@@ -1172,9 +1200,15 @@ class PropuestaGenericaIaHelper
             }
         }
 
-        if (!count($cambios) && !$vinieron_margenes) {
+        if (!count($cambios) && !$vinieron_margenes && !$hay_objetivo) {
 
             return RespuestaDeCargaIa::error('No mandaste ningún cambio. Decime qué campo cambia y a qué valor.');
+        }
+
+        // Con objetivo el margen lo calcula el sistema: gana sobre un percentage_gain que haya mandado el modelo.
+        if ($hay_objetivo) {
+
+            unset($cambios['percentage_gain']);
         }
 
         // La subcategoría se resuelve con la categoría que queda (misma regla que el alta, D5).
@@ -1245,6 +1279,26 @@ class PropuestaGenericaIaHelper
         // U3 de asistente-diario-20261204 (E2): las unidades de la caja si el artículo se vende por caja (vinoteca), o null.
         $caja_de = $es_articulo ? self::unidades_de_la_caja($contexto, $fila, $validado['payload']) : null;
 
+        /*
+         * K9 (asistente-diario-20261214): con un precio final pedido, el margen sale de simular la cadena real del precio
+         * (redondeo, IVA, impuestos) y se carga como `percentage_gain` antes de armar los renglones: la tarjeta y los
+         * `cambios` salen por el camino de siempre. `$del_objetivo` guarda lo que le toca decir al modelo.
+         */
+        $del_objetivo = null;
+
+        if ($hay_objetivo) {
+
+            $del_objetivo = PrecioFinalObjetivoIaHelper::margen_para($contexto, $fila, $validado['payload'], $precio_final_objetivo);
+
+            if (RespuestaDeCargaIa::es_negativa($del_objetivo)) {
+
+                return $del_objetivo;
+            }
+
+            $validado['payload']['percentage_gain'] = $del_objetivo['margen'];
+            $validado['pedidos']['percentage_gain'] = $del_objetivo['margen'];
+        }
+
         $renglones = [];
         $cambios_reales = [];
         $pedidos = [];
@@ -1276,6 +1330,31 @@ class PropuestaGenericaIaHelper
                 'etiqueta' => $etiqueta,
                 'valor'    => Catalogo::valor_legible($campo, $antes).' → '.Catalogo::valor_legible($campo, $despues),
             ];
+        }
+
+        /*
+         * K9 (asistente-diario-20261214): el renglón «Precio de venta» (antes → después) en toda edición de un artículo sin
+         * listas que toque un campo que mueve el precio, así la persona ve el precio que queda ANTES de confirmar y el
+         * modelo no lo reconstruye con una cuenta propia. Lo calcula el sistema (simulación en una transacción que se
+         * deshace). Un artículo de caja (vinoteca) ya trae su propio aviso del precio de la caja; con listas el precio es
+         * por lista y articles.final_price no es el que ve la persona.
+         */
+        $precio_que_queda = null;
+
+        if ($es_articulo && is_null($caja_de) && !MargenesPorListaIaHelper::aplica($contexto->owner)
+            && count(array_intersect_key($cambios_reales, array_flip(PrecioFinalObjetivoIaHelper::CAMPOS_QUE_MUEVEN_EL_PRECIO)))) {
+
+            $precio_que_queda = is_null($del_objetivo) ? PrecioFinalObjetivoIaHelper::simular_precio($contexto, (int) $fila->id, $cambios_reales) : $del_objetivo['precio'];
+
+            if (!is_null($precio_que_queda)) {
+
+                $precio_de_hoy = isset($fila->final_price) ? (float) $fila->final_price : 0.0;
+
+                $renglones[] = [
+                    'etiqueta' => 'Precio de venta',
+                    'valor'    => FormatoIaHelper::monto($precio_de_hoy).' → '.FormatoIaHelper::monto($precio_que_queda),
+                ];
+            }
         }
 
         /*
@@ -1412,6 +1491,25 @@ class PropuestaGenericaIaHelper
             }
         }
 
+        /*
+         * K9 (asistente-diario-20261214): lo que el modelo y la tarjeta dicen del precio cuando la persona pidió un precio
+         * final. Si el margen de 2 decimales no lo deja justo, la nota dice el número real y ofrece el precio manual (sin
+         * hacerlo solo); si el artículo no lleva IVA en el precio, la nota pide no hablar del IVA.
+         */
+        $nota_del_precio = null;
+
+        if (!is_null($del_objetivo)) {
+
+            $nota_del_precio = self::nota_del_precio_final($del_objetivo, (float) $precio_final_objetivo);
+
+            if (!$del_objetivo['exacto']) {
+
+                $frase_del_precio = self::frase_del_precio_que_no_es_exacto($del_objetivo, (float) $precio_final_objetivo);
+
+                $aviso_de_la_edicion = is_null($aviso_de_la_edicion) ? $frase_del_precio : $aviso_de_la_edicion.' '.$frase_del_precio;
+            }
+        }
+
         // El updated_at del registro al armar la tarjeta: si alguien lo edita en el medio, confirmar da 409 (vencida).
         $referencia = isset($fila->updated_at) && !is_null($fila->updated_at) ? (string) $fila->updated_at : null;
 
@@ -1422,6 +1520,12 @@ class PropuestaGenericaIaHelper
             'cambios'   => $cambios_reales,
             'pedidos'   => $pedidos,
         ];
+
+        // K9: lo que pidió la persona, para que el ejecutor avise si lo guardado no quedó justo en ese número.
+        if (!is_null($del_objetivo)) {
+
+            $datos_de_la_tarjeta['precio_final_objetivo'] = (float) $precio_final_objetivo;
+        }
 
         // Ronda 2 (U3): el costo de la caja que la persona dijo y se pasó a por unidad, para no volver a preguntar si era por botella.
         if (!is_null($costo_dicho_de_la_caja)) {
@@ -1453,6 +1557,20 @@ class PropuestaGenericaIaHelper
         $resumen = Catalogo::titulo($declaracion['entidad'], Catalogo::OP_EDICION, $nombre_actual).self::resumen_de_renglones($renglones, null);
 
         $extra = is_null($aviso_de_la_edicion) ? [] : ['aviso' => $aviso_de_la_edicion];
+
+        // K9: el precio que queda, calculado por el sistema (el modelo lo dice tal cual y no hace cuentas propias).
+        if (!is_null($precio_que_queda)) {
+
+            $extra['precio_que_queda'] = FormatoIaHelper::monto($precio_que_queda);
+        }
+
+        if (!is_null($del_objetivo)) {
+
+            $extra['margen_calculado'] = number_format($del_objetivo['margen'], 2, ',', '.').' %';
+            $extra['exacto'] = $del_objetivo['exacto'];
+            $extra['lleva_iva'] = $del_objetivo['lleva_iva'];
+            $extra['nota_del_precio'] = $nota_del_precio;
+        }
 
         // Un precio fijo que se pierde o un precio que baja: tarjeta para la persona (ver arriba).
         if (!empty($requiere_confirmacion)) {
@@ -1497,6 +1615,50 @@ class PropuestaGenericaIaHelper
     }
 
     /**
+     * La nota que lee el modelo cuando la persona pidió un precio final (K9): el número real que queda, si es exacto y, si el
+     * artículo no lleva IVA en el precio, que no hable del IVA.
+     *
+     * @param  array  $del_objetivo  Lo que devolvió PrecioFinalObjetivoIaHelper::margen_para().
+     * @param  float  $objetivo  El precio que pidió la persona.
+     * @return string
+     */
+    protected static function nota_del_precio_final(array $del_objetivo, float $objetivo): string
+    {
+        $margen = number_format($del_objetivo['margen'], 2, ',', '.').' %';
+
+        if ($del_objetivo['exacto']) {
+
+            $nota = 'Con margen '.$margen.' el precio queda en '.FormatoIaHelper::monto($del_objetivo['precio']).'. Decí ese número.';
+
+        } else {
+
+            $nota = self::frase_del_precio_que_no_es_exacto($del_objetivo, $objetivo);
+        }
+
+        if (!$del_objetivo['lleva_iva']) {
+
+            $nota .= ' Este artículo no lleva IVA en el precio: no menciones el IVA.';
+        }
+
+        return $nota;
+    }
+
+    /**
+     * La frase de un precio que no queda justo en lo pedido porque el margen se guarda con 2 decimales (K9). Va a la nota
+     * del modelo y al aviso de la tarjeta: dice el número real y ofrece fijarlo como precio manual sin hacerlo solo.
+     *
+     * @param  array  $del_objetivo  Lo que devolvió PrecioFinalObjetivoIaHelper::margen_para().
+     * @param  float  $objetivo  El precio que pidió la persona.
+     * @return string
+     */
+    protected static function frase_del_precio_que_no_es_exacto(array $del_objetivo, float $objetivo): string
+    {
+        return 'El margen se guarda con 2 decimales: el más cercano a '.FormatoIaHelper::monto($objetivo).' es '.number_format($del_objetivo['margen'], 2, ',', '.')
+            .' %, que deja '.FormatoIaHelper::monto($del_objetivo['precio']).'. Decíselo así a la persona y ofrecé, si quiere que quede justo en '
+            .FormatoIaHelper::monto($objetivo).', fijarlo como precio manual (sin hacerlo hasta que lo pida).';
+    }
+
+    /**
      * El precio de la caja que quedaría con los cambios de la edición, calculado por el sistema con la misma cadena que
      * ArticleHelper::setFinalPrice() y SIN guardar nada: la simulación corre dentro de una transacción que se deshace
      * (setFinalPrice escribe pivotes de listas y encola sincronizaciones aunque se le pida no guardar el artículo).
@@ -1508,36 +1670,8 @@ class PropuestaGenericaIaHelper
      */
     protected static function precio_de_la_caja_con_los_cambios(ContextoDeCargaIa $contexto, int $article_id, array $payload)
     {
-        $copia = Article::find($article_id);
-
-        if (is_null($copia)) {
-
-            return null;
-        }
-
-        foreach ($payload as $columna => $valor) {
-
-            $copia->{$columna} = $valor;
-        }
-
-        $precio = null;
-
-        DB::beginTransaction();
-
-        try {
-
-            ArticleHelper::setFinalPrice_sin_historial($copia, $contexto->owner_id, $contexto->owner, null, false);
-
-            $precio = (float) $copia->final_price;
-
-        } catch (\Throwable $e) {
-
-            $precio = null;
-        }
-
-        DB::rollBack();
-
-        return is_null($precio) || $precio <= 0 ? null : $precio;
+        // K9 (asistente-diario-20261214): una sola simulación del precio para todo el asistente.
+        return PrecioFinalObjetivoIaHelper::simular_precio($contexto, $article_id, $payload);
     }
 
     /**

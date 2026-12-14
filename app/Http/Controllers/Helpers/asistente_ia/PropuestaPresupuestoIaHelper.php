@@ -282,6 +282,10 @@ class PropuestaPresupuestoIaHelper
             . (count($renglones) === 1 ? ' artículo' : ' artículos')
             . ' · ' . FormatoIaHelper::monto($totales['total']);
 
+        // P7 (asistente-diario-20261214): el precio unitario y el subtotal de cada renglón, ya formateados, para que el modelo los copie.
+        $extra['renglones'] = PropuestaVentaIaHelper::renglones_para_la_ia($renglones);
+        $extra['nota_de_importes'] = PropuestaVentaIaHelper::NOTA_DE_IMPORTES;
+
         return AccionesIaHelper::respuesta_de_propuesta($creada, $resumen, $extra);
     }
 
