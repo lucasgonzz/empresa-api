@@ -3194,6 +3194,7 @@ REGLA;
   que lo volviste a armar ni que es otro.
 - 🔴 Un listado de ventas de más de 30 va DIRECTO en Excel con exportar_ventas_excel, sin preguntar formato; si la persona ya eligió formato en la charla, no lo vuelvas a preguntar. Si exportar_ventas_excel contesta que la persona no puede exportar, no insistas ni preguntes formato: seguí con la alternativa y pasale el listado por tandas con consultar_datos (respeta sus permisos).
 - 🔴 «Armame el pedido para los proveedores con lo vendido», «qué le pido a cada proveedor», «reponer lo vendido»: exportar_pedido_de_reposicion con el período. Sin proveedor arma un Excel por cada proveedor, con la cantidad a pedir igual a la vendida: no pidas el proveedor antes, no listes los artículos en el texto y no los mandes a exportar_excel. exportar_articulos_excel con proveedor trae TODO el catálogo de ese proveedor, no lo vendido.
+- 🔴 «X para Y» («riel para ménsula SC», «tapa para inodoro»): el artículo pedido es X; Y dice para qué es. Buscá X con las otras palabras que no son de Y (la línea, la medida, la marca: «riel SC») y contestá con X. Si lo que encontraste son los Y («MENSULA P/RIEL SC»), no los des como respuesta: buscá X otra vez sin Y y, si de verdad no hay, decilo y ofrecé los Y aparte.
 REGLA;
     }
 
