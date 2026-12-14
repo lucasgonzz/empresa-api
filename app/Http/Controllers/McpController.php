@@ -4,6 +4,8 @@ namespace App\Http\Controllers;
 
 use App\Http\Controllers\Helpers\UserHelper;
 use App\Models\AiConversation;
+use App\Models\McpOauthToken;
+use App\Services\AsistenteIa\Mcp\McpOauthHelper;
 use App\Services\AsistenteIa\Mcp\McpError;
 use App\Services\AsistenteIa\Mcp\McpServidor;
 use App\Services\AsistenteIa\Mcp\McpSesionHelper;
@@ -284,13 +286,24 @@ class McpController extends Controller
      * `mcp` que traiga la habilidad escrita.
      *
      * @param  \Illuminate\Http\Request  $request
-     * @return array{id: int|null, puede_importar_excel: bool}
+     * @return array{id: int|null, puede_importar_excel: bool, origen?: string}
      */
     protected function clave_del_request(Request $request): array
     {
         $autenticado = $request->user();
 
         $token = is_null($autenticado) || !method_exists($autenticado, 'currentAccessToken') ? null : $autenticado->currentAccessToken();
+
+        // Misión mcp-chatgpt-oauth: entró ChatGPT por OAuth. No es un PersonalAccessToken: el permiso de Excel vive en SU conexión
+        // (`mcp_oauth_conexiones`) y no se mezcla con el de la clave de Claude.
+        if ($token instanceof McpOauthToken) {
+
+            return [
+                'id'                   => null,
+                'puede_importar_excel' => McpOauthHelper::puede_importar_excel($autenticado->id),
+                'origen'               => 'chatgpt',
+            ];
+        }
 
         if (!($token instanceof \Laravel\Sanctum\PersonalAccessToken)) {
 

@@ -690,6 +690,89 @@ class McpOauthHelper
     }
 
     /* ------------------------------------------------------------------------------------------
+     | Bearer
+     |----------------------------------------------------------------------------------------- */
+
+    /**
+     * Resuelve un bearer a su token y su persona, o null si no sirve.
+     *
+     * Sirve si: el OAuth está prendido, tiene el prefijo, el hash existe, no está revocado ni vencido, su audiencia es la de esta
+     * instalación hoy, la persona existe y es del dueño del token, y sigue siendo el dueño o administradora. (El bloqueo del
+     * sistema, la prueba vencida, la actualización y la extensión los cortan en el uso los middlewares del grupo `api`, que ven
+     * a la persona en el guard `sanctum`.) Actualiza `last_used_at` del token y `ultimo_uso_at` de la conexión a lo sumo una vez
+     * por minuto.
+     *
+     * @param  string  $bearer  El token en claro que llegó en `Authorization: Bearer`.
+     * @return array{token: McpOauthToken, persona: \App\Models\User}|null
+     */
+    public static function autenticar($bearer)
+    {
+        if (!McpOauthInstalacionHelper::habilitado()) {
+
+            return null;
+        }
+
+        if (strpos($bearer, self::PREFIJO_ACCESS) !== 0 || strlen($bearer) > 200) {
+
+            return null;
+        }
+
+        $hash = hash('sha256', $bearer);
+
+        $token = McpOauthToken::where('access_hash', $hash)->first();
+
+        if (is_null($token) || !hash_equals((string) $token->access_hash, $hash)) {
+
+            return null;
+        }
+
+        if (!is_null($token->revoked_at) || Carbon::now()->greaterThan($token->access_expires_at)) {
+
+            return null;
+        }
+
+        if (!self::es_la_audiencia_actual((string) $token->resource)) {
+
+            return null;
+        }
+
+        $persona = User::find($token->user_id);
+
+        if (is_null($persona) || McpOauthInstalacionHelper::owner_id_de($persona) !== (int) $token->owner_id) {
+
+            return null;
+        }
+
+        if (!is_null(McpOauthInstalacionHelper::motivo_de_rechazo_en_uso($persona))) {
+
+            return null;
+        }
+
+        // Las marcas de uso, a lo sumo una vez por minuto (no escribir en cada llamada).
+        if (is_null($token->last_used_at) || $token->last_used_at->diffInSeconds(Carbon::now(), false) >= self::SEGUNDOS_ENTRE_USOS) {
+
+            McpOauthToken::where('id', $token->id)->update(['last_used_at' => Carbon::now()]);
+
+            McpOauthConexion::where('user_id', $persona->id)->update(['ultimo_uso_at' => Carbon::now()]);
+        }
+
+        return ['token' => $token, 'persona' => $persona];
+    }
+
+    /**
+     * El permiso «Puede importar Excel» de la conexión de la persona con ChatGPT (apagado si no hay conexión).
+     *
+     * @param  int  $user_id
+     * @return bool
+     */
+    public static function puede_importar_excel($user_id)
+    {
+        $conexion = McpOauthConexion::where('user_id', $user_id)->first();
+
+        return !is_null($conexion) && (bool) $conexion->puede_importar_excel;
+    }
+
+    /* ------------------------------------------------------------------------------------------
      | Auxiliares
      |----------------------------------------------------------------------------------------- */
 

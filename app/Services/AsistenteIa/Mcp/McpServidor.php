@@ -92,9 +92,11 @@ class McpServidor
      * La clave con la que habla esta conexión (misión mcp-listas-excel): `id` del token y `puede_importar_excel`, el permiso
      * que prende el dueño desde la pantalla. Sin `con_clave()` no hay permiso: el default es el más restrictivo.
      *
-     * @var array{id: int|null, puede_importar_excel: bool}
+     * `origen` (misión mcp-chatgpt-oauth): `clave` (la de Claude, por defecto) o `chatgpt` (OAuth); sólo cambia el texto del rechazo.
+     *
+     * @var array{id: int|null, puede_importar_excel: bool, origen: string}
      */
-    protected $clave = ['id' => null, 'puede_importar_excel' => false];
+    protected $clave = ['id' => null, 'puede_importar_excel' => false, 'origen' => 'clave'];
 
     /**
      * Le dice al servidor con qué clave habla (lo arma McpController desde el token del request).
@@ -107,6 +109,7 @@ class McpServidor
         $this->clave = [
             'id'                   => isset($clave['id']) ? $clave['id'] : null,
             'puede_importar_excel' => !empty($clave['puede_importar_excel']),
+            'origen'               => isset($clave['origen']) ? (string) $clave['origen'] : 'clave',
         ];
 
         return $this;
@@ -249,6 +252,12 @@ class McpServidor
 
         // Misión mcp-listas-excel: importar escribe en el catálogo y exige el permiso de la clave. Se rechaza ANTES de reservar presupuesto.
         if ($name === McpHerramientasDeExcel::IMPORTAR && !$this->clave['puede_importar_excel']) {
+
+            // Misión mcp-chatgpt-oauth: con ChatGPT el permiso es el de SU conexión y se prende en otro lugar de la pantalla.
+            if ($this->clave['origen'] === 'chatgpt') {
+
+                throw new McpError(-32602, 'Esta conexión no tiene el permiso «Puede importar Excel». Lo prende el dueño en Configuración del asistente → Conexiones → ChatGPT.');
+            }
 
             throw new McpError(-32602, 'Esta clave no tiene el permiso «Puede importar Excel». Lo prende el dueño en Configuración del asistente → Conectá tu asistente a Claude.');
         }
