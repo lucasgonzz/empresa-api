@@ -4,8 +4,11 @@ namespace App\Services\AsistenteIa\Mcp;
 
 use App\Models\McpOauthClient;
 use App\Models\McpOauthCode;
+use App\Models\McpOauthConexion;
+use App\Models\McpOauthToken;
 use App\Models\User;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Servidor de autorización OAuth 2.1 mínimo con el que ChatGPT se conecta al MCP de empresa (misión mcp-chatgpt-oauth,
@@ -322,6 +325,371 @@ class McpOauthHelper
     }
 
     /* ------------------------------------------------------------------------------------------
+     | Token
+     |----------------------------------------------------------------------------------------- */
+
+    /**
+     * Atiende `POST /api/mcp/oauth/token` para los dos grants.
+     *
+     * @param  array<string, mixed>  $entrada  Cuerpo del pedido (form o JSON).
+     * @return array{status: int, body: array<string, mixed>}
+     */
+    public static function atender_token(array $entrada)
+    {
+        $grant = self::texto($entrada, 'grant_type');
+
+        // Un cliente sólo puede usar los grants con los que se registró.
+        if ($grant === 'authorization_code' || $grant === 'refresh_token') {
+
+            $cliente = McpOauthClient::where('client_id', self::texto($entrada, 'client_id'))->first();
+
+            if (!is_null($cliente) && !in_array($grant, $cliente->grants_permitidos(), true)) {
+
+                return self::error_de_token('unauthorized_client', 'El cliente no está registrado para el grant ' . $grant . '.');
+            }
+        }
+
+        if ($grant === 'authorization_code') {
+
+            return self::canjear_codigo($entrada);
+        }
+
+        if ($grant === 'refresh_token') {
+
+            return self::renovar($entrada);
+        }
+
+        return self::error_de_token('unsupported_grant_type', 'Sólo se admite authorization_code y refresh_token.');
+    }
+
+    /**
+     * Canjea un código de autorización por el par de tokens.
+     *
+     * Orden de chequeos: forma de los parámetros, código existente, reuso (revoca lo emitido), cliente, vencimiento; recién ahí
+     * se consume el código (UPDATE atómico) y se verifican `redirect_uri`, PKCE, `resource` y la política de la persona.
+     *
+     * @param  array<string, mixed>  $entrada  Cuerpo del pedido.
+     * @return array{status: int, body: array<string, mixed>}
+     */
+    private static function canjear_codigo(array $entrada)
+    {
+        $code = self::texto($entrada, 'code', 200);
+        $client_id = self::texto($entrada, 'client_id');
+        $redirect_uri = self::texto($entrada, 'redirect_uri', 500);
+        $verifier = self::texto($entrada, 'code_verifier');
+
+        if ($code === '' || $client_id === '' || $redirect_uri === '' || $verifier === '') {
+
+            return self::error_de_token('invalid_request', 'Faltan code, client_id, redirect_uri o code_verifier.');
+        }
+
+        if (preg_match('/^[A-Za-z0-9._~-]{43,128}$/', $verifier) !== 1) {
+
+            return self::error_de_token('invalid_request', 'code_verifier con formato inválido.');
+        }
+
+        $fila = McpOauthCode::where('code_hash', hash('sha256', $code))->first();
+
+        if (is_null($fila) || !hash_equals((string) $fila->code_hash, hash('sha256', $code))) {
+
+            return self::error_de_token('invalid_grant', 'Código inválido.');
+        }
+
+        // Reuso de un código ya canjeado (o anulado al desconectar): se deniega y se revoca todo lo que emitió.
+        if (!is_null($fila->used_at)) {
+
+            return self::reuso_de_codigo($fila);
+        }
+
+        if (!hash_equals((string) $fila->client_id, $client_id)) {
+
+            return self::error_de_token('invalid_grant', 'El código no es de ese cliente.');
+        }
+
+        if (Carbon::now()->greaterThan($fila->expires_at)) {
+
+            return self::error_de_token('invalid_grant', 'El código venció.');
+        }
+
+        // Consumo atómico: si dos canjes llegan a la vez, sólo uno gana el UPDATE.
+        $consumidos = McpOauthCode::where('id', $fila->id)->whereNull('used_at')->update(['used_at' => Carbon::now()]);
+
+        if ($consumidos !== 1) {
+
+            return self::reuso_de_codigo($fila);
+        }
+
+        if (!hash_equals((string) $fila->redirect_uri, $redirect_uri)) {
+
+            return self::error_de_token('invalid_grant', 'redirect_uri distinto del del pedido de autorización.');
+        }
+
+        $desafio_calculado = rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '=');
+
+        if (!hash_equals((string) $fila->code_challenge, $desafio_calculado)) {
+
+            return self::error_de_token('invalid_grant', 'code_verifier no coincide con el desafío PKCE.');
+        }
+
+        // La audiencia del código es la de ESTA instalación hoy (si cambió la dirección pública, el código ya no sirve).
+        if (!self::resource_coincide($entrada, (string) $fila->resource) || !self::es_la_audiencia_actual((string) $fila->resource)) {
+
+            return self::error_de_token('invalid_target', 'El parámetro resource no es el de este servidor.');
+        }
+
+        $persona = User::find($fila->user_id);
+
+        if (is_null($persona) || McpOauthInstalacionHelper::owner_id_de($persona) !== (int) $fila->owner_id
+            || !is_null(McpOauthInstalacionHelper::motivo_de_rechazo($persona))) {
+
+            return self::error_de_token('invalid_grant', 'El usuario ya no puede usar el asistente desde ChatGPT.');
+        }
+
+        $cliente = McpOauthClient::where('client_id', $fila->client_id)->first();
+
+        if (!is_null($cliente)) {
+
+            $cliente->forceFill(['last_used_at' => Carbon::now()])->save();
+        }
+
+        // Antes de emitir: si la persona no tenía ningún token vivo, esta es una conexión nueva (fecha de conexión).
+        $tenia_tokens_vivos = self::tiene_tokens_vivos($persona->id);
+
+        $par = self::emitir_par($fila->client_id, $persona, (string) $fila->scope, (string) $fila->resource, bin2hex(random_bytes(16)), (int) $fila->id);
+
+        self::registrar_conexion($persona, !$tenia_tokens_vivos);
+
+        self::limpiar_lo_vencido();
+
+        return ['status' => 200, 'body' => $par];
+    }
+
+    /**
+     * Respuesta a un código reusado: revoca los tokens que emitió ese código y devuelve `invalid_grant`.
+     *
+     * @param  McpOauthCode  $fila  Código ya usado.
+     * @return array{status: int, body: array<string, mixed>}
+     */
+    private static function reuso_de_codigo(McpOauthCode $fila)
+    {
+        $familias = McpOauthToken::where('code_id', $fila->id)->pluck('family')->unique()->all();
+
+        if (count($familias) > 0) {
+
+            McpOauthToken::whereIn('family', $familias)->whereNull('revoked_at')->update(['revoked_at' => Carbon::now()]);
+        }
+
+        Log::warning('mcp oauth: código reusado client=' . $fila->client_id . ' user=' . $fila->user_id);
+
+        return self::error_de_token('invalid_grant', 'El código ya se usó.');
+    }
+
+    /**
+     * Cambia un refresh token por un par nuevo (rotación). Reusar uno ya rotado revoca toda la familia.
+     *
+     * La política de la persona se vuelve a chequear entera: si ya no puede, el refresh no sirve y se corta la familia.
+     *
+     * @param  array<string, mixed>  $entrada  Cuerpo del pedido.
+     * @return array{status: int, body: array<string, mixed>}
+     */
+    private static function renovar(array $entrada)
+    {
+        $refresh = self::texto($entrada, 'refresh_token', 200);
+        $client_id = self::texto($entrada, 'client_id');
+
+        if ($refresh === '' || $client_id === '') {
+
+            return self::error_de_token('invalid_request', 'Faltan refresh_token o client_id.');
+        }
+
+        $hash = hash('sha256', $refresh);
+
+        $fila = McpOauthToken::where('refresh_hash', $hash)->first();
+
+        if (is_null($fila) || !hash_equals((string) $fila->refresh_hash, $hash) || !hash_equals((string) $fila->client_id, $client_id)) {
+
+            return self::error_de_token('invalid_grant', 'Refresh token inválido.');
+        }
+
+        // Ya rotado o revocado: si alguien lo vuelve a presentar se trata como robo y cae toda la familia.
+        if (!is_null($fila->revoked_at) || !is_null($fila->refresh_used_at)) {
+
+            self::revocar_familia($fila->family);
+
+            Log::warning('mcp oauth: refresh reusado client=' . $fila->client_id . ' user=' . $fila->user_id);
+
+            return self::error_de_token('invalid_grant', 'El refresh token ya no sirve.');
+        }
+
+        if (is_null($fila->refresh_expires_at) || Carbon::now()->greaterThan($fila->refresh_expires_at)) {
+
+            return self::error_de_token('invalid_grant', 'El refresh token venció.');
+        }
+
+        if (!self::resource_coincide($entrada, (string) $fila->resource) || !self::es_la_audiencia_actual((string) $fila->resource)) {
+
+            return self::error_de_token('invalid_target', 'El parámetro resource no es el de este servidor.');
+        }
+
+        $persona = User::find($fila->user_id);
+
+        if (is_null($persona) || McpOauthInstalacionHelper::owner_id_de($persona) !== (int) $fila->owner_id
+            || !is_null(McpOauthInstalacionHelper::motivo_de_rechazo($persona))) {
+
+            self::revocar_familia($fila->family);
+
+            return self::error_de_token('invalid_grant', 'El usuario ya no puede usar el asistente desde ChatGPT.');
+        }
+
+        // Rotación atómica: el refresh viejo queda marcado como usado en el mismo UPDATE que lo reclama. El access del par viejo
+        // NO se revoca: sigue sirviendo hasta vencer (la respuesta de la renovación puede perderse en el camino).
+        $rotados = McpOauthToken::where('id', $fila->id)->whereNull('refresh_used_at')->whereNull('revoked_at')
+            ->update(['refresh_used_at' => Carbon::now()]);
+
+        if ($rotados !== 1) {
+
+            self::revocar_familia($fila->family);
+
+            return self::error_de_token('invalid_grant', 'El refresh token ya no sirve.');
+        }
+
+        $par = self::emitir_par($fila->client_id, $persona, (string) $fila->scope, (string) $fila->resource, (string) $fila->family, is_null($fila->code_id) ? null : (int) $fila->code_id);
+
+        self::limpiar_lo_vencido();
+
+        return ['status' => 200, 'body' => $par];
+    }
+
+    /**
+     * Crea y guarda un par access + refresh y arma la respuesta del endpoint de token (con los tokens en claro, que es la
+     * única vez que existen fuera de quien los recibe).
+     *
+     * @param  string  $client_id  Cliente dueño del par.
+     * @param  \App\Models\User  $persona  Persona que autorizó.
+     * @param  string  $scope  Scope otorgado.
+     * @param  string  $resource  Audiencia.
+     * @param  string  $familia  Familia de refresh.
+     * @param  int|null  $code_id  Código con el que nació la familia.
+     * @return array<string, mixed>
+     */
+    private static function emitir_par($client_id, User $persona, $scope, $resource, $familia, $code_id)
+    {
+        $access = self::PREFIJO_ACCESS . self::aleatorio_url();
+        $refresh = self::PREFIJO_REFRESH . self::aleatorio_url();
+        $ttl = (int) config('mcp_oauth.ttl_access_seg', 3600);
+        $ahora = Carbon::now();
+
+        McpOauthToken::create([
+            'access_hash'        => hash('sha256', $access),
+            'refresh_hash'       => hash('sha256', $refresh),
+            'family'             => $familia,
+            'code_id'            => $code_id,
+            'client_id'          => $client_id,
+            'user_id'            => $persona->id,
+            'owner_id'           => McpOauthInstalacionHelper::owner_id_de($persona),
+            'scope'              => $scope,
+            'resource'           => $resource,
+            'access_expires_at'  => $ahora->copy()->addSeconds($ttl),
+            'refresh_expires_at' => $ahora->copy()->addDays((int) config('mcp_oauth.ttl_refresh_dias', 30)),
+        ]);
+
+        return [
+            'access_token'  => $access,
+            'token_type'    => 'Bearer',
+            'expires_in'    => $ttl,
+            'refresh_token' => $refresh,
+            'scope'         => $scope,
+        ];
+    }
+
+    /**
+     * Revoca todos los tokens todavía no revocados de una familia.
+     *
+     * @param  string  $familia
+     * @return void
+     */
+    private static function revocar_familia($familia)
+    {
+        McpOauthToken::where('family', $familia)->whereNull('revoked_at')->update(['revoked_at' => Carbon::now()]);
+    }
+
+    /**
+     * Si la audiencia guardada en un código o token es la de esta instalación hoy (si cambió la dirección pública, los tokens
+     * viejos dejan de servir y hay que reconectar).
+     *
+     * @param  string  $audiencia
+     * @return bool
+     */
+    private static function es_la_audiencia_actual($audiencia)
+    {
+        return hash_equals(McpOauthInstalacionHelper::recurso(), rtrim($audiencia, '/'));
+    }
+
+    /**
+     * Si la persona tiene algún token vivo: sin revocar y con el refresh sin vencer.
+     *
+     * @param  int  $user_id
+     * @return bool
+     */
+    private static function tiene_tokens_vivos($user_id)
+    {
+        return McpOauthToken::where('user_id', $user_id)->whereNull('revoked_at')->where('refresh_expires_at', '>', Carbon::now())->exists();
+    }
+
+    /**
+     * Crea o actualiza la conexión de la persona al canjear un código. El permiso de Excel de una conexión que ya existía no se
+     * toca (ChatGPT vuelve a autorizar solo y no tiene que apagarse en silencio).
+     *
+     * @param  \App\Models\User  $persona
+     * @param  bool  $es_nueva  true si antes no tenía ningún token vivo: se renueva la fecha de conexión.
+     * @return void
+     */
+    private static function registrar_conexion(User $persona, $es_nueva)
+    {
+        $conexion = McpOauthConexion::where('user_id', $persona->id)->first();
+
+        if (is_null($conexion)) {
+
+            McpOauthConexion::create([
+                'user_id'              => $persona->id,
+                'owner_id'             => McpOauthInstalacionHelper::owner_id_de($persona),
+                'puede_importar_excel' => false,
+                'conectada_at'         => Carbon::now(),
+            ]);
+
+            return;
+        }
+
+        if ($es_nueva || is_null($conexion->conectada_at)) {
+
+            $conexion->forceFill(['conectada_at' => Carbon::now(), 'owner_id' => McpOauthInstalacionHelper::owner_id_de($persona)])->save();
+        }
+    }
+
+    /**
+     * Limpieza oportunista en cada canje: borra los códigos vencidos hace más de un día y los tokens cuyo refresh venció hace
+     * más de 7 días (máximo 500 filas de cada uno por vez). No borra nada que todavía sirva para detectar un reuso.
+     *
+     * @return void
+     */
+    private static function limpiar_lo_vencido()
+    {
+        $codigos = McpOauthCode::where('expires_at', '<', Carbon::now()->subDay())->limit(500)->pluck('id')->all();
+
+        if (count($codigos) > 0) {
+
+            McpOauthCode::whereIn('id', $codigos)->delete();
+        }
+
+        $tokens = McpOauthToken::where('refresh_expires_at', '<', Carbon::now()->subDays(7))->limit(500)->pluck('id')->all();
+
+        if (count($tokens) > 0) {
+
+            McpOauthToken::whereIn('id', $tokens)->delete();
+        }
+    }
+
+    /* ------------------------------------------------------------------------------------------
      | Auxiliares
      |----------------------------------------------------------------------------------------- */
 
@@ -408,6 +776,28 @@ class McpOauthHelper
         }
 
         return $propio;
+    }
+
+    /**
+     * 32 bytes aleatorios en base64url sin relleno (43 caracteres).
+     *
+     * @return string
+     */
+    private static function aleatorio_url()
+    {
+        return rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
+    }
+
+    /**
+     * Un error del endpoint de token.
+     *
+     * @param  string  $error  Código OAuth.
+     * @param  string  $descripcion  Descripción en castellano.
+     * @return array{status: int, body: array<string, string>}
+     */
+    private static function error_de_token($error, $descripcion)
+    {
+        return ['status' => 400, 'body' => ['error' => $error, 'error_description' => $descripcion]];
     }
 
     /**

@@ -72,6 +72,9 @@ class CreateMcpOauthTables extends Migration
                 $table->string('resource', 255);
                 $table->timestamp('access_expires_at')->nullable();
                 $table->timestamp('refresh_expires_at')->nullable();
+                // Cuándo se canjeó este refresh por uno nuevo (rotación). Aparte de `revoked_at` porque el access del par viejo
+                // sigue sirviendo hasta vencer; reusar un refresh ya rotado es la señal de robo que revoca la familia.
+                $table->timestamp('refresh_used_at')->nullable();
                 $table->timestamp('revoked_at')->nullable();
                 $table->timestamp('last_used_at')->nullable();
                 $table->timestamps();

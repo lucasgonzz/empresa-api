@@ -18,13 +18,14 @@ class McpOauthToken extends Model
     /** @var array<int, string> Campos que se pueden asignar en masa. */
     protected $fillable = [
         'access_hash', 'refresh_hash', 'family', 'code_id', 'client_id', 'user_id', 'owner_id', 'scope', 'resource',
-        'access_expires_at', 'refresh_expires_at', 'revoked_at', 'last_used_at',
+        'access_expires_at', 'refresh_expires_at', 'refresh_used_at', 'revoked_at', 'last_used_at',
     ];
 
     /** @var array<string, string> Las fechas como Carbon. */
     protected $casts = [
         'access_expires_at'  => 'datetime',
         'refresh_expires_at' => 'datetime',
+        'refresh_used_at'    => 'datetime',
         'revoked_at'         => 'datetime',
         'last_used_at'       => 'datetime',
     ];

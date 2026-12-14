@@ -53,6 +53,26 @@ class McpOauthController extends Controller
     }
 
     /**
+     * `POST /api/mcp/oauth/token`: canje del código o del refresh token por tokens.
+     *
+     * @param  \Illuminate\Http\Request  $request  Cuerpo form-urlencoded (o JSON). Nunca se leen parámetros de la query.
+     * @return JsonResponse
+     */
+    public function token(Request $request): JsonResponse
+    {
+        if (!McpOauthInstalacionHelper::habilitado()) {
+
+            return response()->json(['message' => 'No encontrado.'], 404);
+        }
+
+        $entrada = $request->isJson() ? $request->json()->all() : $request->request->all();
+
+        $resultado = McpOauthHelper::atender_token(is_array($entrada) ? $entrada : []);
+
+        return response()->json($resultado['body'], $resultado['status'], ['Cache-Control' => 'no-store', 'Pragma' => 'no-cache']);
+    }
+
+    /**
      * `GET /mcp/oauth/authorize`: valida el pedido y muestra la pantalla de consentimiento.
      *
      * @param  \Illuminate\Http\Request  $request  Pedido de autorización (query).
