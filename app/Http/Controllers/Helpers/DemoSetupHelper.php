@@ -1007,6 +1007,9 @@ class DemoSetupHelper
      */
     private static function create_demo_user(array $data)
     {
+        // Redondeo a la centena y cuenta corriente del dueño: de las respuestas del alta en la prueba, en 0 en la demo.
+        $configuracion_del_dueno = self::configuracion_del_dueno($data);
+
         return User::create([
             'id'                            => config('app.USER_ID'),
             'img_auto_timeout'              => 2,
@@ -1038,9 +1041,10 @@ class DemoSetupHelper
             'estable_version'               => null,
             'iva_included'                  => !empty($data['iva_included']) ? 1 : 0,
             'ask_amount_in_vender'          => 1,
-            'redondear_centenas_en_vender'  => 0,
+            // Respuestas del alta de la landing (sólo en el setup de prueba; en la demo siguen en 0).
+            'redondear_centenas_en_vender'  => $configuracion_del_dueno['redondear_centenas_en_vender'],
             'redondear_centenas_para_arriba' => 0,
-            'siempre_omitir_en_cuenta_corriente' => 0,
+            'siempre_omitir_en_cuenta_corriente' => $configuracion_del_dueno['siempre_omitir_en_cuenta_corriente'],
             'base_de_datos'                 => 'empresa_prueba_1',
             // API key de Google Custom Search: la manda admin-api (RunDemoSetupService, configurable
             // desde admin-spa via AdminSetting); si no llega, se usa la key historica de demo.
@@ -1678,6 +1682,54 @@ class DemoSetupHelper
         // if (!empty($data['imagenes'])) {
             $extencions[] = 'imagenes';
         // }
+
+        /*
+            Misión alta-cliente-sin-prueba (14/12/2026): las respuestas del alta de la landing prenden
+            sus extensiones SOLO en el setup de prueba. La demo de un lead no las lee: queda idéntica.
+        */
+        if (self::es_setup_de_prueba($data)) {
+            // Producción: la extensión y el movimiento de producción van juntos.
+            if (!empty($data['produccion'])) {
+                $extencions[] = 'production';
+                $extencions[] = 'production.production_movement';
+            }
+
+            // Ventas con fecha de entrega (repartos).
+            if (!empty($data['ventas_con_fecha_de_entrega'])) {
+                $extencions[] = 'ventas_con_fecha_de_entrega';
+            }
+
+            // Ventas en dólares.
+            if (!empty($data['ventas_en_dolares'])) {
+                $extencions[] = 'ventas_en_dolares';
+            }
+
+            // Costos en dólares: ya viene en base_extencions(); se pide explícito por contrato y el
+            // sync no duplica filas.
+            if (!empty($data['costos_en_dolares'])) {
+                $extencions[] = 'costo_en_dolares';
+            }
+        }
+    }
+
+    /**
+     * Valores de la configuración del dueño que dependen de las respuestas del alta de la landing.
+     *
+     * Sólo en el setup de prueba se leen `redondear_centenas_en_vender` y `omitir_cuentas_corrientes`
+     * del payload; en la demo de un lead (y en cualquier otro caso) quedan en 0, como siempre.
+     *
+     * @param array<string, mixed> $data Payload del demo setup.
+     * @return array{redondear_centenas_en_vender: int, siempre_omitir_en_cuenta_corriente: int}
+     */
+    private static function configuracion_del_dueno(array $data)
+    {
+        // Fuera de la prueba no se lee nada del payload.
+        $es_prueba = self::es_setup_de_prueba($data);
+
+        return [
+            'redondear_centenas_en_vender'       => ($es_prueba && !empty($data['redondear_centenas_en_vender'])) ? 1 : 0,
+            'siempre_omitir_en_cuenta_corriente' => ($es_prueba && !empty($data['omitir_cuentas_corrientes'])) ? 1 : 0,
+        ];
     }
 
     /**
