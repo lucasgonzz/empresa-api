@@ -319,6 +319,11 @@ class HerramientasDeCarga
          */
         AiMessageAction::TIPO_GASTO_META,
         AiMessageAction::TIPO_LISTA_CLIENTES_META,
+        /*
+         * 🔴 Publicar un reel en Facebook o Instagram (misión meta-campanas-agente, etapa E4): contenido PÚBLICO con la marca del
+         * cliente que sale del sistema. El dueño mira el video y confirma él, también en modo directo.
+         */
+        AiMessageAction::TIPO_PUBLICACION_VIDEO_META,
     ];
 
     /**

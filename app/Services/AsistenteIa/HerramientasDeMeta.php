@@ -6,6 +6,7 @@ use App\Http\Controllers\Helpers\AgentesIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ContextoDeCargaIa;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaGastoMetaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaListaDeClientesMetaIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\PropuestaVideoMetaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaPublicacionMetaIaHelper;
 use App\Models\AiConversation;
 use App\Models\AiMessage;
@@ -18,6 +19,7 @@ use App\Services\Meta\MetaPublicacionService;
 use App\Services\Meta\MetaPublicosService;
 use App\Services\Meta\MetaRendimientoService;
 use App\Services\Meta\MetaSegmentacionService;
+use App\Http\Controllers\Helpers\MetaVideoHelper;
 use App\Services\Meta\MetaVideosService;
 
 /**
@@ -59,6 +61,10 @@ use App\Services\Meta\MetaVideosService;
  * consultar_videos_de_redes (LECTURA del inventario de videos de la Página y de Instagram, con métricas y propuesta por
  * etapa), guardar_guion_de_video (guarda un guion en la base local, no sale a Meta; en un turno desatendido se rechaza) y
  * consultar_guiones_de_video (lectura).
+ *
+ * ETAPA E4 (misma misión): consultar_videos_para_anuncios (LECTURA de los videos que el dueño grabó y subió, con su estado de edición)
+ * y proponer_publicacion_de_video (deja una TARJETA `publicacion_video_meta`; al confirmarla publica el reel editado en Facebook e
+ * Instagram o lo programa; nunca se auto-confirma). `subir_video_a_meta` acepta además `video_uuid` (un video editado).
  *
  * IMPORTANTE (PHP 7.4): nada de nullsafe, match, str_contains ni argumentos nombrados.
  */
@@ -108,14 +114,19 @@ class HerramientasDeMeta
 
     const CONSULTAR_GUIONES = 'consultar_guiones_de_video';
 
+    // Etapa E4: los videos subidos por el dueño y publicar un reel.
+    const VIDEOS_PARA_ANUNCIOS = 'consultar_videos_para_anuncios';
+
+    const PROPONER_VIDEO = 'proponer_publicacion_de_video';
+
     /** Las herramientas de videos y guiones, en el orden en que se ofrecen después de las 14. */
     const DE_VIDEOS = [
-        self::VIDEOS_DE_REDES, self::GUARDAR_GUION, self::CONSULTAR_GUIONES,
+        self::VIDEOS_DE_REDES, self::GUARDAR_GUION, self::CONSULTAR_GUIONES, self::VIDEOS_PARA_ANUNCIOS, self::PROPONER_VIDEO,
     ];
 
-    /** La única de videos que escribe (en la base local: no sale a Meta); en un turno desatendido se rechaza. */
+    /** Las de videos que escriben (un guion local y la tarjeta del reel); en un turno desatendido se rechazan. */
     const ESCRITURAS_DE_VIDEOS = [
-        self::GUARDAR_GUION,
+        self::GUARDAR_GUION, self::PROPONER_VIDEO,
     ];
 
     /** Las lecturas de anuncios (sirven también en un turno desatendido). */
@@ -456,6 +467,10 @@ class HerramientasDeMeta
             case self::CONSULTAR_GUIONES:
 
                 return self::resultado((new MetaVideosService())->consultar_guiones($owner->id));
+
+            case self::VIDEOS_PARA_ANUNCIOS:
+
+                return self::resultado(['videos' => MetaVideoHelper::listar($owner->id)]);
         }
 
         // Las dos tarjetas: necesitan un mensaje donde dejarlas.
@@ -469,6 +484,11 @@ class HerramientasDeMeta
         if ($tool_name === self::PROPONER_GASTO) {
 
             return self::resultado(PropuestaGastoMetaIaHelper::proponer($contexto, $assistant_message, $input));
+        }
+
+        if ($tool_name === self::PROPONER_VIDEO) {
+
+            return self::resultado(PropuestaVideoMetaIaHelper::proponer($contexto, $assistant_message, $input));
         }
 
         return self::resultado(PropuestaListaDeClientesMetaIaHelper::proponer($contexto, $assistant_message, $input));
@@ -560,11 +580,12 @@ class HerramientasDeMeta
             ],
             [
                 'name'         => self::SUBIR_VIDEO,
-                'description'  => 'Sube un video a la cuenta publicitaria desde una dirección pública https:// (`video_url`) con un `nombre`, y espera a que Meta lo procese. Devuelve el `video_id` para crear_anuncio_en_meta. Si tarda, devuelve el id y no hay que volver a subirlo.',
+                'description'  => 'Sube un video a la cuenta publicitaria con un `nombre` y espera a que Meta lo procese. Pasá UNO de estos: `video_uuid` (un video editado por ComercioCity, el que devuelve consultar_videos_para_anuncios con estado "editado") o `video_url` (una dirección pública https://). Devuelve el `video_id` para crear_anuncio_en_meta. Si tarda, devuelve el id y no hay que volver a subirlo.',
                 'input_schema' => ['type' => 'object', 'properties' => [
-                    'video_url' => ['type' => 'string', 'description' => 'URL pública https:// del video.'],
-                    'nombre'    => ['type' => 'string'],
-                ], 'required' => ['video_url', 'nombre']],
+                    'video_uuid' => ['type' => 'string', 'description' => 'uuid de un video editado del negocio.'],
+                    'video_url'  => ['type' => 'string', 'description' => 'URL pública https:// del video.'],
+                    'nombre'     => ['type' => 'string'],
+                ], 'required' => ['nombre']],
             ],
             [
                 'name'         => self::CREAR_ANUNCIO,
@@ -638,6 +659,22 @@ class HerramientasDeMeta
                 'name'         => self::CONSULTAR_GUIONES,
                 'description'  => 'Lista los guiones de video que se guardaron para el negocio (los últimos 50, el más nuevo primero) con su etapa, título, texto y si ya se grabó, más las instrucciones de grabación. SÓLO LEE.',
                 'input_schema' => ['type' => 'object', 'properties' => $vacio],
+            ],
+            [
+                'name'         => self::VIDEOS_PARA_ANUNCIOS,
+                'description'  => 'Lista los videos que el dueño grabó y subió para que ComercioCity los edite (los más nuevos primero), con su `uuid`, nombre de archivo, `estado` (subiendo, en_cola, editando, editado, rechazado o abandonado), etapa, la `nota` si Lucas lo rechazó y la duración del editado. Un video "editado" se puede anunciar (subir_video_a_meta con su `video_uuid`) o publicar como reel (proponer_publicacion_de_video). SÓLO LEE.',
+                'input_schema' => ['type' => 'object', 'properties' => $vacio],
+            ],
+            [
+                'name'         => self::PROPONER_VIDEO,
+                'description'  => 'Propone PUBLICAR (o programar) un REEL con un video editado del negocio (`video_uuid`, estado "editado") en Facebook y/o Instagram (`destinos`: lista con facebook, instagram o los dos), con su `texto` (hasta 2200 caracteres). Con `programar_para` (AAAA-MM-DD HH:MM, hora de Argentina, entre 10 minutos y 90 días) queda programado. Deja una TARJETA que el dueño tiene que confirmar: hasta su sí no sale nada a Meta. Pegá el bloque tal cual en tu mensaje y pedile el sí.',
+                'input_schema' => ['type' => 'object', 'properties' => [
+                    'video_uuid'     => ['type' => 'string'],
+                    'destinos'       => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => ['facebook', 'instagram']]],
+                    'texto'          => ['type' => 'string'],
+                    'programar_para' => ['type' => 'string', 'description' => 'AAAA-MM-DD HH:MM, hora de Argentina (opcional).'],
+                    'reemplaza_a'    => ['type' => 'integer', 'description' => 'Id de una tarjeta anterior que esta reemplaza (opcional).'],
+                ], 'required' => ['video_uuid', 'destinos', 'texto']],
             ],
         ];
     }

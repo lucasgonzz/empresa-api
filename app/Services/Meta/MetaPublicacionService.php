@@ -256,6 +256,9 @@ class MetaPublicacionService
         $fila->destinos = implode(',', $datos['destinos']);
         $fila->texto = $datos['texto'];
         $fila->imagen_url = $datos['imagen_url'];
+        // Un reel (misión meta-campanas-agente, etapa E4) trae su tipo y el uuid del video; una imagen queda como siempre.
+        $fila->tipo_contenido = isset($datos['tipo_contenido']) ? (string) $datos['tipo_contenido'] : MetaPublicacion::TIPO_IMAGEN;
+        $fila->meta_video_uuid = isset($datos['meta_video_uuid']) ? (string) $datos['meta_video_uuid'] : null;
         $fila->programada_para = !empty($datos['programada_para']) ? Carbon::parse($datos['programada_para']) : null;
         $fila->intentos = 0;
         $fila->error = null;
@@ -294,6 +297,12 @@ class MetaPublicacionService
      */
     public function publicar(MetaPublicacion $fila, $visible = true, $verificar_antes = false)
     {
+        // Un reel va por su propio servicio (misión meta-campanas-agente, etapa E4); lo de las imágenes no cambia.
+        if ($fila->tipo_contenido === MetaPublicacion::TIPO_REEL) {
+
+            return (new MetaVideoPublicacionService())->publicar_reel($fila, $verificar_antes);
+        }
+
         $conexion = new MetaConexionService();
 
         $conector = $conexion->conector($fila->user_id);
@@ -962,6 +971,7 @@ class MetaPublicacionService
             'destinos'        => $fila->destinos_como_lista(),
             'texto'           => mb_substr((string) $fila->texto, 0, 200),
             'tiene_imagen'    => !empty($fila->imagen_url),
+            'tipo'            => $fila->tipo_contenido === MetaPublicacion::TIPO_REEL ? 'reel' : 'imagen',
             'programada_para' => $fila->programada_para ? $fila->programada_para->format('Y-m-d H:i') : null,
             'publicada_at'    => $fila->publicada_at ? $fila->publicada_at->format('Y-m-d H:i') : null,
             'error'           => $fila->error,
