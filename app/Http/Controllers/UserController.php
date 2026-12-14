@@ -393,6 +393,14 @@ class UserController extends Controller
             $model->umbral_aviso_precio_porcentaje = round((float) $request->umbral_aviso_precio_porcentaje, 2);
         }
 
+        // La búsqueda automática se configura en el perfil del dueño. Un guardado que no envía
+        // la opción la conserva, incluso si viene de una SPA anterior.
+        if (is_null($model->owner_id)
+            && (int) $id === (int) $model->id
+            && $request->filled('global_search_auto_enabled')) {
+            $model->global_search_auto_enabled = $request->boolean('global_search_auto_enabled');
+        }
+
         $model->save();
 
         /*

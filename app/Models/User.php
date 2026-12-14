@@ -69,6 +69,8 @@ class User extends Authenticatable
         'current_acount_sale_pdf_name_with_client_and_num' => 'boolean',
         // Preferencia del negocio: con qué valor arranca «Total de las facturas» en una compra nueva.
         'provider_order_total_from_afip_tickets_default' => 'boolean',
+        // Preferencia del negocio para buscar automáticamente después de escribir.
+        'global_search_auto_enabled' => 'boolean',
         // Autopartes: un artículo sin vehículos propios toma los de sus equivalentes (encendida por defecto).
         'equivalences_share_vehicles' => 'boolean',
         'cuenta_corriente_como_medio_de_pago' => 'boolean',
