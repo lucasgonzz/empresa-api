@@ -867,4 +867,70 @@ class K9_Precio_final_dictado_Test extends EmpresaTestCase
         // Y la del Martini sigue disparando aunque haya otro artículo en el negocio.
         $this->assertTrue(PrecioGuardadoIaHelper::afirma_otro_precio(self::ORACION_DEL_CASO_REAL, $assistant));
     }
+
+    /**
+     * Ronda 3 (achique): la guarda sólo juzga oraciones que AFIRMAN UN RESULTADO del turno («quedó», «aplicado», «ya está»…).
+     * Con artículos de nombre parecido en el negocio («ESTUCHE PARA BOTELLA», «VERMUT CINZANO») la afirmación falsa sigue
+     * disparando, y las oraciones que sólo informan del Cinzano no se juzgan.
+     *
+     * @test
+     */
+    public function ca7_la_guarda_juzga_las_afirmaciones_de_resultado_y_no_las_que_solo_informan()
+    {
+        list(, $assistant) = $this->turno_con_el_margen_confirmado();
+
+        foreach (['zz-k9 ESTUCHE PARA BOTELLA', 'zz-k9 VERMUT CINZANO'] as $nombre) {
+            Article::create(['name' => $nombre, 'user_id' => $this->dueno->id, 'status' => 'active', 'cost' => 5000, 'percentage_gain' => 50]);
+        }
+
+        $dispara = [
+            'Quedó aplicado: el precio de venta final de la botella es $9.000 (costo $6.700).',
+            'Ya está: el vermut quedó en $9.000.',
+        ];
+
+        foreach ($dispara as $texto) {
+            $this->assertTrue(PrecioGuardadoIaHelper::afirma_otro_precio($texto, $assistant), $texto);
+        }
+
+        $informan = [
+            'El precio del Cinzano es $7.500.',
+            'El Cinzano sigue con precio $7.500, ¿le cambio el margen también?',
+        ];
+
+        foreach ($informan as $texto) {
+            $this->assertFalse(PrecioGuardadoIaHelper::afirma_otro_precio($texto, $assistant), $texto);
+            $this->assertSame($texto, PrecioGuardadoIaHelper::texto_honesto($texto, $assistant));
+        }
+    }
+
+    /**
+     * Ronda 3: la guarda no busca artículos por nombre (nada de LIKE sobre `articles`), y una oración que no afirma un resultado ni
+     * siquiera consulta la base.
+     *
+     * @test
+     */
+    public function ca7_la_guarda_no_hace_consultas_de_nombres_de_articulos()
+    {
+        list(, $assistant) = $this->turno_con_el_margen_confirmado();
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+
+        PrecioGuardadoIaHelper::afirma_otro_precio('El Cinzano sigue con precio $7.500, ¿le cambio el margen también?', $assistant);
+
+        $sin_resultado = count(DB::getQueryLog());
+
+        PrecioGuardadoIaHelper::afirma_otro_precio(self::ORACION_DEL_CASO_REAL, $assistant);
+
+        $consultas = DB::getQueryLog();
+
+        DB::disableQueryLog();
+
+        $con_like = array_filter($consultas, function ($consulta) {
+            return stripos($consulta['query'], ' like ') !== false;
+        });
+
+        $this->assertSame(0, $sin_resultado, 'Una oración que sólo informa no consulta la base.');
+        $this->assertCount(0, $con_like, 'Sin búsquedas de artículos por nombre.');
+    }
 }
