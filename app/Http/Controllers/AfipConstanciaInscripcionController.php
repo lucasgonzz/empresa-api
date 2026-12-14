@@ -55,7 +55,7 @@ class AfipConstanciaInscripcionController extends Controller
             'cuit_representada' => '20423548984',
         ]);
 
-        $ws->setXmlTa(file_get_contents(TA_file));
+        $ws->setXmlTa(file_get_contents($afip_wsaa->ta_file_path()));
 
         $list_response = $ws->getIdPersonaListByDocumento(['documento' => $dni_digits]);
 
@@ -167,8 +167,14 @@ class AfipConstanciaInscripcionController extends Controller
             return $padron_data;
         }
 
-        // Los datos de la constancia pisan los del A13; el DNI consultado se conserva.
-        $completed = array_merge($padron_data, $constancia['afip_data']);
+        // La condición de IVA sale siempre de la constancia. El resto de sus campos sólo pisan los del A13
+        // si traen un valor real (la constancia deja null / 'Sin asignar' cuando no hay domicilio fiscal).
+        $completed = $padron_data;
+        foreach ($constancia['afip_data'] as $field => $value) {
+            if ($field === 'condicion_iva' || ($value !== null && $value !== '' && $value !== 'Sin asignar')) {
+                $completed[$field] = $value;
+            }
+        }
         $completed['dni'] = isset($padron_data['dni']) && $padron_data['dni'] !== ''
             ? $padron_data['dni']
             : $consulted_dni;
@@ -275,7 +281,7 @@ class AfipConstanciaInscripcionController extends Controller
         Log::info('WSSRConstanciaInscripcion');
 
         $ws = new WSSRConstanciaInscripcion(['testing'=> $testing, 'cuit_representada' => '20423548984']);
-        $ws->setXmlTa(file_get_contents(TA_file));
+        $ws->setXmlTa(file_get_contents($afip_wsaa->ta_file_path()));
 
         // 30718519531 Cuit Ferreteria Colman
 
