@@ -366,4 +366,63 @@ class Ronda2_correcciones_Test extends MetaTestCase
         $this->assertCount(1, $this->registro_publicitario('campaign'));
         $this->assertCount(2, $this->registro_publicitario('adset'));
     }
+
+    /**
+     * 🔴 Ronda 2, punto 1. Registro y Meta distintos desde antes de proponer: la primera tarjeta se frena con 422
+     * «Cambió» y deja el registro como está Meta (sin escribir en Meta); la segunda tarjeta muestra lo de Meta y se
+     * confirma con 200.
+     *
+     * @group meta
+     * @test
+     */
+    public function el_cambio_deja_el_registro_al_dia_y_la_segunda_tarjeta_confirma()
+    {
+        $this->conector_con_anuncios();
+        $this->registrar_embudo('PAUSED');
+        $this->fake_meta($this->stubs_de_anuncios($this->stubs_del_embudo_en_meta([
+            self::CONJUNTO_FRIO_ID => ['daily_budget' => '900000'],
+            self::CAMPANA_ID       => ['spend_cap' => '40000000'],
+        ])));
+
+        $primera = $this->proponer_activacion_de_ronda2();
+        $this->assertNotNull($primera['tarjeta'], $primera['texto']);
+
+        $this->confirmar_tarjeta($primera['tarjeta'], $primera['turno'])->assertStatus(422);
+        $this->assertSame([], $this->escrituras_a_graph(), 'El 422 no escribe nada en Meta.');
+
+        $this->assertSame(900000, (int) $this->objeto_del_registro(self::CONJUNTO_FRIO_ID)->presupuesto_diario, 'El registro quedó como Meta.');
+        $this->assertSame(40000000, (int) $this->objeto_del_registro(self::CAMPANA_ID)->spend_cap);
+
+        $segunda = $this->proponer_activacion_de_ronda2();
+        $this->assertNotNull($segunda['tarjeta'], $segunda['texto']);
+        $this->assertNotSame($primera['tarjeta']->id, $segunda['tarjeta']->id);
+
+        $renglones = $this->presentacion_de($segunda['tarjeta'])['renglones'];
+        $this->assertSame('$ 11.000,00', $renglones['Presupuesto diario total'], '9.000 + 2.000 de Meta.');
+        $this->assertSame('$ 400.000,00', $renglones['Tope total de gasto']);
+        $this->assertStringContainsString('$ 400.000,00', $segunda['tarjeta']->datos['bloque']);
+
+        $this->confirmar_tarjeta($segunda['tarjeta'], $segunda['turno'])->assertStatus(200);
+        $this->assertCount(5, $this->escrituras_a_graph());
+    }
+
+    /**
+     * 🔴 Ronda 2, punto 5. Lo borrado o archivado, o creado hace más de 7 días, no se reutiliza: se arma otro embudo.
+     *
+     * @group meta
+     * @test
+     */
+    public function no_reutiliza_lo_archivado_ni_lo_viejo()
+    {
+        $this->conector_con_anuncios();
+        $this->fake_meta($this->stubs_de_anuncios());
+
+        $this->objeto_publicitario('campaign', '4001', ['nombre' => self::COMERCIO . ' | Embudo', 'estado_meta' => 'ARCHIVED']);
+        $this->objeto_publicitario('campaign', '4002', ['nombre' => self::COMERCIO . ' | Embudo', 'created_at' => '2026-12-01 10:00:00', 'updated_at' => '2026-12-01 10:00:00']);
+
+        $resultado = $this->herramienta('armar_embudo_en_meta', $this->pedido_de_embudo());
+
+        $this->assertFalse($resultado['rechazada'], $resultado['texto']);
+        $this->assertCount(1, $this->cuerpos_de('POST', 'act_301/campaigns'), 'Se creó una campaña nueva.');
+    }
 }

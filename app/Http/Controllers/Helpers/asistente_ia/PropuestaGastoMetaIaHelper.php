@@ -190,6 +190,33 @@ class PropuestaGastoMetaIaHelper
     }
 
     /**
+     * Deja en el registro local lo que se acaba de leer de Meta (estado, presupuesto, tope y fin). No escribe en Meta.
+     *
+     * @param  int  $owner_id
+     * @param  array  $actuales  `[meta_id => respuesta de Graph]`.
+     * @return void
+     */
+    protected static function sincronizar_registro_con_lo_leido($owner_id, array $actuales)
+    {
+        foreach ($actuales as $meta_id => $actual) {
+
+            $fila = MetaObjetoPublicitario::where('owner_id', (int) $owner_id)->where('meta_id', (string) $meta_id)->first();
+
+            if (!$fila) {
+                continue;
+            }
+
+            $cambios = self::cambios_del_registro($actual);
+
+            $datos = is_array($fila->datos) ? $fila->datos : [];
+            $datos['end_time'] = self::fin_de($actual);
+            $cambios['datos'] = $datos;
+
+            $fila->update($cambios);
+        }
+    }
+
+    /**
      * Lo que Meta dijo de un objeto, como columnas del registro.
      *
      * @param  array  $actual  La respuesta de Graph.
@@ -671,6 +698,10 @@ class PropuestaGastoMetaIaHelper
             $cambio = self::que_cambio($objeto, $actuales[(string) $objeto['id']], $pedido_por_objeto[(string) $objeto['id']], $base, $meta);
 
             if (!is_null($cambio)) {
+
+                // Se deja el registro como está Meta (sin escribir nada en Meta): la próxima tarjeta sale con los números
+                // reales y se puede confirmar, en vez de quedar trabada para siempre con la foto vieja.
+                self::sincronizar_registro_con_lo_leido($contexto->owner_id, $actuales);
 
                 throw new AccionIaException(422, 'Cambió «' . $objeto['nombre'] . '» en Meta desde que armé la tarjeta (' . $cambio . '). No escribí nada: pedime la tarjeta de nuevo para que veas lo nuevo antes de confirmar.');
             }

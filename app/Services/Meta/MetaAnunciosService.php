@@ -207,7 +207,7 @@ class MetaAnunciosService
 
     /**
      * El objeto del registro del dueño con ese nivel y ese nombre (y, si se pasa, esa campaña o conjunto padre).
-     * Sirve para no volver a crear lo que un intento anterior ya dejó armado.
+     * Sirve para no volver a crear lo que un intento anterior ya dejó armado: sólo cuenta lo no borrado ni archivado de los últimos 7 días.
      *
      * @param  int  $owner_id
      * @param  string  $nivel  `MetaObjetoPublicitario::NIVEL_*`.
@@ -223,6 +223,9 @@ class MetaAnunciosService
 
             $consulta->where('padre_meta_id', (string) $padre_meta_id);
         }
+
+        // Nada borrado ni archivado, y nada de hace más de 7 días (no se revive un embudo viejo).
+        $consulta->whereNotIn('estado_meta', ['DELETED', 'ARCHIVED'])->where('created_at', '>=', \Carbon\Carbon::now()->subDays(7));
 
         return $consulta->orderBy('id')->first();
     }
