@@ -238,7 +238,14 @@ class Sin_cambio_fuera_de_alcance_Test extends PdfNombreCuentaCorrienteTestCase
         $this->assertSame($this->nombre_nuevo($venta), SalePdfFileNameHelper::suggested_file_name(Sale::find($venta->id), null), 'Cliente borrado.');
 
         // Cliente inexistente (fila borrada de verdad): «Venta N.pdf».
-        DB::table('clients')->where('id', $cliente->id)->delete();
+        // Ajuste de fixture: la base de testing tiene la FK sales_client_id_foreign; se la suspende sólo para
+        // este delete y se restaura siempre (aun si el delete falla).
+        DB::statement('SET FOREIGN_KEY_CHECKS=0');
+        try {
+            DB::table('clients')->where('id', $cliente->id)->delete();
+        } finally {
+            DB::statement('SET FOREIGN_KEY_CHECKS=1');
+        }
 
         $this->assertSame('Venta '.$venta->num.'.pdf', SalePdfFileNameHelper::suggested_file_name(Sale::find($venta->id), null), 'Cliente inexistente.');
     }
