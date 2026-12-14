@@ -1222,11 +1222,13 @@ abstract class MetaTestCase extends EmpresaTestCase
     const LECTURAS_DE_VIDEOS = [
         'consultar_videos_de_redes',
         'consultar_guiones_de_video',
+        'consultar_videos_para_anuncios',
     ];
 
-    /** La escritura local de guiones (no sale a Meta, pero en un turno desatendido no guarda). */
+    /** Las escrituras de videos: el guion (local) y la tarjeta de publicar un reel (en un turno desatendido no se hacen). */
     const ESCRITURAS_DE_VIDEOS = [
         'guardar_guion_de_video',
+        'proponer_publicacion_de_video',
     ];
 
     /** Los dos permisos de métricas que hay que tener para ver reproducciones y retención. */
@@ -1249,6 +1251,8 @@ abstract class MetaTestCase extends EmpresaTestCase
             'consultar_videos_de_redes',
             'guardar_guion_de_video',
             'consultar_guiones_de_video',
+            'consultar_videos_para_anuncios',
+            'proponer_publicacion_de_video',
         ];
     }
 
