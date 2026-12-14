@@ -493,7 +493,7 @@ class HerramientasDeMeta
             ],
             [
                 'name'         => self::ARMAR_EMBUDO,
-                'description'  => 'Arma EN PAUSA el embudo de anuncios que llevan a WhatsApp: una campaña, los públicos de interacción y de video, y dos conjuntos (80 % frío con intereses y 20 % remarketing; si un público tiene menos de 1.000 personas arma sólo el frío). NO ACTIVA NADA ni gasta: queda todo pausado. Antes de llamarla necesitás del dueño: `presupuesto_diario_total` (pesos por día), `tope_total` (pesos: lo máximo que puede gastar en total, OBLIGATORIO), la `ubicacion` ({tipo: pais|provincia|ciudad|sucursal, key de buscar_ubicaciones_en_meta, radio_km: 17 a 80 en una ciudad}), edad, géneros e `intereses` ([{id, nombre}] de buscar_intereses_en_meta). `fecha_fin` (AAAA-MM-DD) queda anotada para la tarjeta de activación. Después hacen falta los anuncios (crear_anuncio_en_meta) y, para activar, proponer_gasto_en_meta.',
+                'description'  => 'Arma EN PAUSA el embudo de anuncios. Si el comercio NO tiene tienda con el píxel de Meta prendido, lleva a WhatsApp: una campaña, los públicos de interacción y de video, y dos conjuntos (80 % frío con intereses y 20 % remarketing; si un público tiene menos de 1.000 personas arma sólo el frío). Si la tienda tiene el píxel cargado y prendido, arma la campaña de VENTAS de la tienda: los públicos de interacción, video, visitas, carrito y compras, y tres conjuntos (70 % frío que optimiza agregar al carrito, 20 % remarketing y 10 % carrito abandonado, que optimizan compra), con las exclusiones entre ellos; un público de menos de 1.000 personas (o un píxel que nunca disparó, para el carrito) saca su conjunto y el presupuesto se reparte entre los que quedan. NO ACTIVA NADA ni gasta: queda todo pausado. Antes de llamarla necesitás del dueño: `presupuesto_diario_total` (pesos por día), `tope_total` (pesos: lo máximo que puede gastar en total, OBLIGATORIO), la `ubicacion` ({tipo: pais|provincia|ciudad|sucursal, key de buscar_ubicaciones_en_meta, radio_km: 17 a 80 en una ciudad}), edad, géneros e `intereses` ([{id, nombre}] de buscar_intereses_en_meta). `fecha_fin` (AAAA-MM-DD) queda anotada para la tarjeta de activación. Después hacen falta los anuncios (crear_anuncio_en_meta) y, para activar, proponer_gasto_en_meta.',
                 'input_schema' => ['type' => 'object', 'properties' => [
                     'presupuesto_diario_total' => ['type' => 'number', 'description' => 'Pesos por día entre todos los conjuntos.'],
                     'tope_total'               => ['type' => 'number', 'description' => 'Pesos: tope total de gasto de la campaña. Obligatorio.'],
@@ -508,10 +508,10 @@ class HerramientasDeMeta
             ],
             [
                 'name'         => self::CREAR_PUBLICO,
-                'description'  => 'Crea un público personalizado (no gasta plata): `tipo` interaccion (gente que interactuó con la Página o Instagram) o video (gente que miró el 50 % de los videos de la Página) y `dias` de retención (1 a 730).',
+                'description'  => 'Crea un público personalizado (no gasta plata): `tipo` interaccion (gente que interactuó con la Página o Instagram), video (gente que miró el 50 % de los videos de la Página) y `dias` de retención (1 a 730); o, sólo si la tienda tiene el píxel de Meta cargado y prendido, del sitio: visitas (vieron la tienda o un producto), carrito (agregaron al carrito) o compras, con `dias` de 1 a 180.',
                 'input_schema' => ['type' => 'object', 'properties' => [
-                    'tipo' => ['type' => 'string', 'enum' => ['interaccion', 'video']],
-                    'dias' => ['type' => 'integer', 'description' => 'Días de retención, de 1 a 730.'],
+                    'tipo' => ['type' => 'string', 'enum' => ['interaccion', 'video', 'visitas', 'carrito', 'compras']],
+                    'dias' => ['type' => 'integer', 'description' => 'Días de retención, de 1 a 730 (de 1 a 180 en visitas, carrito y compras).'],
                 ], 'required' => ['tipo', 'dias']],
             ],
             [

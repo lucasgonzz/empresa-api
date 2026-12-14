@@ -6,9 +6,17 @@ use App\Models\MetaObjetoPublicitario;
 use Illuminate\Support\Facades\DB;
 
 /**
- * La receta del embudo SIN TIENDA del agente de anuncios (misión meta-campanas-agente, 14/12/2026, etapa E1):
- * una campaña de Interacción con destino WhatsApp, dos públicos (interacción y video) y dos conjuntos, uno frío
- * (80 % del presupuesto) y otro de remarketing (20 %).
+ * La receta del embudo del agente de anuncios (misión meta-campanas-agente, 14/12/2026).
+ *
+ * SIN TIENDA (etapa E1): una campaña de Interacción con destino WhatsApp, dos públicos (interacción y video) y dos
+ * conjuntos, uno frío (80 % del presupuesto) y otro de remarketing (20 %).
+ *
+ * CON TIENDA (etapa E2): si el comercio tiene tienda online y el píxel de Meta cargado y prendido (ver
+ * `MetaPublicosService::pixel_de_la_tienda()`), una campaña de Ventas (`OUTCOME_SALES`, destino el sitio, optimización
+ * por conversiones del píxel), siete públicos (interacción, video, visitas, carrito y compras a 14, 30 y 180 días) y
+ * tres conjuntos 70 / 20 / 10: 1 Frío (optimiza AddToCart), 2 Remarketing y 3 Carrito (optimizan Purchase), con las
+ * exclusiones de la especificación. Un público de menos de 1.000 personas (o un píxel que nunca disparó, para el
+ * carrito) saca su conjunto y el presupuesto se reparte entre los que quedan.
  *
  * 🔴 TODO SALE EN PAUSA y NADA ACTIVA NI GASTA. La campaña lleva un tope total de gasto (`spend_cap`) obligatorio y
  * mayor a cero; el presupuesto vive en los conjuntos. Para activar, el dueño confirma una tarjeta `gasto_meta`
@@ -23,6 +31,9 @@ class MetaEmbudoService
 {
     /** Parte del presupuesto diario que va al conjunto de remarketing (el resto va al frío). */
     const PARTE_DE_REMARKETING = 0.2;
+
+    /** Parte del presupuesto diario que va al conjunto de carrito abandonado (sólo con tienda). */
+    const PARTE_DE_CARRITO = 0.1;
 
     /** Personas mínimas en CADA público para que valga la pena el remarketing. */
     const MINIMO_PARA_REMARKETING = 1000;
@@ -40,6 +51,12 @@ class MetaEmbudoService
 
     /** Días de retención de los públicos de la receta. */
     const DIAS_DE_RETENCION = 30;
+
+    /** Días de los públicos de carrito y de compras del conjunto 3 (carrito 14 d, compras 14 d). */
+    const DIAS_DE_CARRITO = 14;
+
+    /** Días de las compras que excluye el frío (180 d). */
+    const DIAS_DE_COMPRAS_LARGO = 180;
 
     /** @var \App\Services\Meta\MetaAnunciosService */
     protected $base;
@@ -95,6 +112,10 @@ class MetaEmbudoService
             return $contexto;
         }
 
+        // Con tienda y píxel prendido la receta es la de Ventas (E2); si no, la de mensajes a WhatsApp (E1).
+        $pixel = MetaPublicosService::pixel_de_la_tienda($owner_id);
+        $con_tienda = !is_null($pixel);
+
         if ($contexto['pagina_id'] === '') {
 
             return ['error' => 'No hay una Página de Facebook elegida: pedile al dueño que la elija en Integraciones → Facebook e Instagram.'];
@@ -113,7 +134,8 @@ class MetaEmbudoService
         $tope_menores = $this->base->a_menores($tope, $contexto);
         $diario_menores = $this->base->a_menores($diario, $contexto);
         $remarketing_menores = (int) round($diario_menores * self::PARTE_DE_REMARKETING);
-        $frio_menores = $diario_menores - $remarketing_menores;
+        $carrito_menores = $con_tienda ? (int) round($diario_menores * self::PARTE_DE_CARRITO) : 0;
+        $frio_menores = $diario_menores - $remarketing_menores - $carrito_menores;
 
         if (!empty($cuenta['min_campaign_group_spend_cap']) && $tope_menores < (int) $cuenta['min_campaign_group_spend_cap']) {
 
@@ -124,9 +146,12 @@ class MetaEmbudoService
 
             $minimo = (int) $cuenta['min_daily_budget'];
 
-            if ($remarketing_menores < $minimo || $frio_menores < $minimo) {
+            // Con tienda el conjunto más chico es el de carrito (10 %): si ése llega al mínimo, los otros también.
+            $mas_chico = $con_tienda ? min($frio_menores, $remarketing_menores, $carrito_menores) : min($frio_menores, $remarketing_menores);
 
-                return ['error' => 'Con ' . $this->pesos($diario) . ' por día el reparto (80 % frío, 20 % remarketing) deja un conjunto en ' . $this->pesos($this->base->a_pesos(min($frio_menores, $remarketing_menores), $contexto)) . ', y esta cuenta pide al menos ' . $this->pesos($this->base->a_pesos($minimo, $contexto)) . ' por día en cada conjunto. Subí el presupuesto diario total.'];
+            if ($mas_chico < $minimo) {
+
+                return ['error' => 'Con ' . $this->pesos($diario) . ' por día el reparto (' . ($con_tienda ? '70 % frío, 20 % remarketing, 10 % carrito' : '80 % frío, 20 % remarketing') . ') deja un conjunto en ' . $this->pesos($this->base->a_pesos($mas_chico, $contexto)) . ', y esta cuenta pide al menos ' . $this->pesos($this->base->a_pesos($minimo, $contexto)) . ' por día en cada conjunto. Subí el presupuesto diario total.'];
             }
         }
 
@@ -138,38 +163,89 @@ class MetaEmbudoService
             return $intereses;
         }
 
-        // 4. Los públicos (los que ya existen en el registro se reutilizan).
+        // 3 bis. Con tienda: ¿el píxel ya recibió algún evento alguna vez? (sólo lectura). Uno mudo no alimenta el conjunto 3.
+        $pixel_disparo = false;
+        $aviso_del_pixel = '';
+
+        if ($con_tienda) {
+
+            $lectura_del_pixel = $this->publicos->leer_pixel($contexto, $pixel);
+
+            $pixel_disparo = $lectura_del_pixel['disparo'];
+
+            if (!$pixel_disparo) {
+
+                $aviso_del_pixel = isset($lectura_del_pixel['error'])
+                    ? 'No pude leer tu píxel en Meta (' . $lectura_del_pixel['error'] . ').'
+                    : 'Tu píxel todavía no registró ningún evento en Meta: revisá en el Administrador de eventos que la tienda lo esté mandando.';
+            }
+        }
+
+        // 4. Los públicos (los que ya existen en el registro se reutilizan). Con tienda se suman los del sitio.
         $avisos = [];
         $publicos_ids = [];
+        $ids_por_clave = [];
 
-        foreach (['interaccion', 'video'] as $tipo_de_publico) {
+        $planes_de_publicos = [
+            'interaccion' => ['interaccion', self::DIAS_DE_RETENCION],
+            'video'       => ['video', self::DIAS_DE_RETENCION],
+        ];
 
-            $publico = $this->publicos->crear_publico($owner_id, ['tipo' => $tipo_de_publico, 'dias' => self::DIAS_DE_RETENCION], $ai_message_id, true);
+        if ($con_tienda) {
+
+            $planes_de_publicos['visitas'] = ['visitas', self::DIAS_DE_RETENCION];
+            $planes_de_publicos['carrito'] = ['carrito', self::DIAS_DE_CARRITO];
+            $planes_de_publicos['compras_14'] = ['compras', self::DIAS_DE_CARRITO];
+            $planes_de_publicos['compras_30'] = ['compras', self::DIAS_DE_RETENCION];
+            $planes_de_publicos['compras_180'] = ['compras', self::DIAS_DE_COMPRAS_LARGO];
+        }
+
+        foreach ($planes_de_publicos as $clave => $plan) {
+
+            $publico = $this->publicos->crear_publico($owner_id, ['tipo' => $plan[0], 'dias' => $plan[1]], $ai_message_id, true);
 
             if (isset($publico['error'])) {
 
-                $avisos[] = 'No pude armar el público de ' . $tipo_de_publico . ': ' . $publico['error'];
+                $avisos[] = 'No pude armar el público de ' . $plan[0] . ': ' . $publico['error'];
 
                 continue;
             }
 
             $publicos_ids[] = $publico['publico_id'];
+            $ids_por_clave[$clave] = $publico['publico_id'];
         }
 
-        // 5. Los tamaños: el remarketing sólo vale con todos los públicos grandes.
+        // 5. Los tamaños: el remarketing y el carrito sólo valen con sus públicos grandes.
         $tamanos = $this->publicos->tamanos_por_id($contexto);
 
-        $con_remarketing = count($publicos_ids) === 2;
+        $es_grande = function ($clave) use ($ids_por_clave, $tamanos) {
 
-        foreach ($publicos_ids as $publico_id) {
+            if (!isset($ids_por_clave[$clave])) {
 
-            $tamano = is_array($tamanos) && isset($tamanos[$publico_id]) ? (int) $tamanos[$publico_id] : 0;
-
-            if ($tamano < self::MINIMO_PARA_REMARKETING) {
-
-                $con_remarketing = false;
+                return false;
             }
+
+            $publico_id = $ids_por_clave[$clave];
+
+            return is_array($tamanos) && isset($tamanos[$publico_id]) && (int) $tamanos[$publico_id] >= self::MINIMO_PARA_REMARKETING;
+        };
+
+        if ($con_tienda) {
+
+            // El remarketing incluye interacción, video y visitas, y excluye carrito y compras 30 d: tienen que existir los cinco.
+            $con_remarketing = $es_grande('interaccion') && $es_grande('video') && $es_grande('visitas')
+                && isset($ids_por_clave['carrito']) && isset($ids_por_clave['compras_30']);
+
+            // El carrito incluye carrito 14 d y excluye compras 14 d; además el píxel tiene que haber disparado alguna vez.
+            $con_carrito = $pixel_disparo && $es_grande('carrito') && isset($ids_por_clave['compras_14']);
+
+        } else {
+
+            $con_remarketing = count($publicos_ids) === 2 && $es_grande('interaccion') && $es_grande('video');
+            $con_carrito = false;
         }
+
+        $reparto = $this->repartir_presupuesto($diario_menores, $con_remarketing, $con_carrito);
 
         // 6. La campaña. 🔴 Sólo se reutiliza lo que está EN PAUSA y es lo mismo que se pide ahora (la huella de los parámetros);
         // si ya hay un embudo que no está en pausa no se arma otro, y si está en pausa con otros parámetros se arma uno nuevo con otro nombre.
@@ -193,8 +269,15 @@ class MetaEmbudoService
 
         $para_la_huella['publico_ampliado'] = !array_key_exists('publico_ampliado', $input) || filter_var($input['publico_ampliado'], FILTER_VALIDATE_BOOLEAN);
         $para_la_huella['_tope'] = $tope_menores;
-        $para_la_huella['_frio'] = $con_remarketing ? $frio_menores : $diario_menores;
-        $para_la_huella['_remarketing'] = $con_remarketing ? $remarketing_menores : 0;
+        $para_la_huella['_frio'] = $reparto['frio'];
+        $para_la_huella['_remarketing'] = $reparto['remarketing'];
+
+        if ($con_tienda) {
+
+            // Con tienda la receta es otra (Ventas, píxel y un tercer conjunto): entra en la huella para no retomar una de mensajes.
+            $para_la_huella['_carrito'] = $reparto['carrito'];
+            $para_la_huella['_pixel'] = $pixel;
+        }
         $para_la_huella['_ubicacion'] = $geo;
         $para_la_huella['_intereses'] = $ids_de_intereses;
 
@@ -266,7 +349,7 @@ class MetaEmbudoService
 
         $campana = $registrada ? ['id' => (string) $registrada->meta_id] : $this->base->crear_objeto($contexto, 'campaigns', [
             'name'                            => $nombre_de_campana,
-            'objective'                       => 'OUTCOME_ENGAGEMENT',
+            'objective'                       => $con_tienda ? 'OUTCOME_SALES' : 'OUTCOME_ENGAGEMENT',
             'status'                          => 'PAUSED',
             'special_ad_categories'           => [],
             'spend_cap'                       => $tope_menores,
@@ -297,11 +380,28 @@ class MetaEmbudoService
         // 7. Los conjuntos.
         $creados = [];
 
+        // Lo que excluye el frío: los públicos de la receta y, si el dueño la subió, la lista de clientes del sistema.
+        $excluidos_del_frio = $publicos_ids;
+
+        if ($con_tienda) {
+
+            $excluidos_del_frio = $this->ids_de($ids_por_clave, ['interaccion', 'video', 'visitas', 'carrito', 'compras_180']);
+
+            $clientes_id = $this->publico_de_clientes($owner_id, $comercio);
+
+            if ($clientes_id !== '') {
+
+                $excluidos_del_frio[] = $clientes_id;
+            }
+        }
+
         $frio = $this->crear_conjunto($owner_id, $contexto, $ai_message_id, $campana_id, [
             'nombre'       => $nombre_de_campana . ' | 1 Frío',
             'etapa'        => 'frio',
-            'presupuesto'  => $con_remarketing ? $frio_menores : $diario_menores,
-            'segmentacion' => $this->segmentacion_fria($geo, $input, $intereses['validos'], $publicos_ids),
+            'presupuesto'  => $reparto['frio'],
+            'segmentacion' => $this->segmentacion_fria($geo, $input, $intereses['validos'], $excluidos_del_frio),
+            'pixel'        => $con_tienda ? $pixel : null,
+            'evento'       => 'ADD_TO_CART',
         ]);
 
         if (isset($frio['error'])) {
@@ -309,15 +409,20 @@ class MetaEmbudoService
             return ['error' => $frio['error'] . ' Ya quedó creada la campaña ' . $campana_id . ' (en pausa).', 'campana_id' => $campana_id];
         }
 
-        $creados[] = ['id' => $frio['id'], 'nombre' => $nombre_de_campana . ' | 1 Frío', 'presupuesto_diario' => $this->base->a_pesos(isset($frio['presupuesto']) ? $frio['presupuesto'] : ($con_remarketing ? $frio_menores : $diario_menores), $contexto)];
+        $creados[] = ['id' => $frio['id'], 'nombre' => $nombre_de_campana . ' | 1 Frío', 'presupuesto_diario' => $this->base->a_pesos(isset($frio['presupuesto']) ? $frio['presupuesto'] : $reparto['frio'], $contexto)];
 
         if ($con_remarketing) {
+
+            $incluidos_del_remarketing = $con_tienda ? $this->ids_de($ids_por_clave, ['interaccion', 'video', 'visitas']) : $publicos_ids;
+            $excluidos_del_remarketing = $con_tienda ? $this->ids_de($ids_por_clave, ['carrito', 'compras_30']) : [];
 
             $remarketing = $this->crear_conjunto($owner_id, $contexto, $ai_message_id, $campana_id, [
                 'nombre'       => $nombre_de_campana . ' | 2 Remarketing',
                 'etapa'        => 'remarketing',
-                'presupuesto'  => $remarketing_menores,
-                'segmentacion' => $this->segmentacion_de_remarketing($geo, $publicos_ids),
+                'presupuesto'  => $reparto['remarketing'],
+                'segmentacion' => $this->segmentacion_de_remarketing($geo, $incluidos_del_remarketing, $excluidos_del_remarketing),
+                'pixel'        => $con_tienda ? $pixel : null,
+                'evento'       => 'PURCHASE',
             ]);
 
             if (isset($remarketing['error'])) {
@@ -325,11 +430,52 @@ class MetaEmbudoService
                 return ['error' => $remarketing['error'] . ' Ya quedaron creados la campaña ' . $campana_id . ' y el conjunto ' . $frio['id'] . ' (en pausa).', 'campana_id' => $campana_id];
             }
 
-            $creados[] = ['id' => $remarketing['id'], 'nombre' => $nombre_de_campana . ' | 2 Remarketing', 'presupuesto_diario' => $this->base->a_pesos(isset($remarketing['presupuesto']) ? $remarketing['presupuesto'] : $remarketing_menores, $contexto)];
+            $creados[] = ['id' => $remarketing['id'], 'nombre' => $nombre_de_campana . ' | 2 Remarketing', 'presupuesto_diario' => $this->base->a_pesos(isset($remarketing['presupuesto']) ? $remarketing['presupuesto'] : $reparto['remarketing'], $contexto)];
+
+        } elseif ($con_tienda) {
+
+            $avisos[] = 'No creé el conjunto 2 Remarketing: todavía hay un público con menos de 1.000 personas (interacción, video o visitas de la tienda). Su presupuesto quedó en los otros conjuntos; cuando los públicos crezcan se puede armar.';
 
         } else {
 
             $avisos[] = 'No creé el conjunto 2 Remarketing: todavía hay un público con menos de 1.000 personas (o no existe). Todo el presupuesto diario quedó en el conjunto 1 Frío; cuando los públicos crezcan se puede armar el remarketing.';
+        }
+
+        if ($con_carrito) {
+
+            $carrito = $this->crear_conjunto($owner_id, $contexto, $ai_message_id, $campana_id, [
+                'nombre'       => $nombre_de_campana . ' | 3 Carrito',
+                'etapa'        => 'carrito',
+                'presupuesto'  => $reparto['carrito'],
+                'segmentacion' => $this->segmentacion_de_remarketing($geo, $this->ids_de($ids_por_clave, ['carrito']), $this->ids_de($ids_por_clave, ['compras_14'])),
+                'pixel'        => $pixel,
+                'evento'       => 'PURCHASE',
+            ]);
+
+            if (isset($carrito['error'])) {
+
+                $ya_creados = [$campana_id, $frio['id']];
+
+                foreach ($creados as $creado) {
+
+                    $ya_creados[] = $creado['id'];
+                }
+
+                return ['error' => $carrito['error'] . ' Ya quedaron creados ' . implode(', ', array_unique($ya_creados)) . ' (en pausa).', 'campana_id' => $campana_id];
+            }
+
+            $creados[] = ['id' => $carrito['id'], 'nombre' => $nombre_de_campana . ' | 3 Carrito', 'presupuesto_diario' => $this->base->a_pesos(isset($carrito['presupuesto']) ? $carrito['presupuesto'] : $reparto['carrito'], $contexto)];
+
+        } elseif ($con_tienda) {
+
+            $avisos[] = $aviso_del_pixel !== ''
+                ? 'No creé el conjunto 3 Carrito: ' . $aviso_del_pixel
+                : 'No creé el conjunto 3 Carrito: el público de carrito todavía tiene menos de 1.000 personas (o no existe). Su presupuesto quedó en los otros conjuntos.';
+        }
+
+        if ($con_tienda && (!$con_remarketing || !$con_carrito) && ($con_remarketing || $con_carrito)) {
+
+            $avisos[] = 'Si preferís, cuando los públicos crezcan se pueden unir el remarketing y el carrito en un solo conjunto.';
         }
 
         if (count($intereses['descartados'])) {
@@ -451,7 +597,8 @@ class MetaEmbudoService
      * @param  array  $contexto
      * @param  int|null  $ai_message_id
      * @param  string  $campana_id
-     * @param  array  $datos  `nombre`, `etapa`, `presupuesto` (unidades menores), `segmentacion`.
+     * @param  array  $datos  `nombre`, `etapa`, `presupuesto` (unidades menores), `segmentacion` y, con tienda, `pixel` y `evento`
+     *                        (el `custom_event_type` que optimiza: ADD_TO_CART o PURCHASE).
      * @return array  `['id']` o `['error']`.
      */
     protected function crear_conjunto($owner_id, array $contexto, $ai_message_id, $campana_id, array $datos)
@@ -480,15 +627,26 @@ class MetaEmbudoService
             return ['id' => (string) $registrado->meta_id, 'presupuesto' => (int) $registrado->presupuesto_diario, 'reutilizado' => true];
         }
 
+        $destino = 'WHATSAPP';
+        $optimizacion = 'CONVERSATIONS';
+
+        // Con tienda el conjunto lleva al sitio y optimiza la conversión del píxel (AddToCart o Purchase).
+        if (!empty($datos['pixel'])) {
+
+            $destino = 'WEBSITE';
+            $optimizacion = 'OFFSITE_CONVERSIONS';
+            $objeto_promocionado = ['pixel_id' => (string) $datos['pixel'], 'custom_event_type' => (string) $datos['evento']];
+        }
+
         $conjunto = $this->base->crear_objeto($contexto, 'adsets', [
             'name'              => $datos['nombre'],
             'campaign_id'       => $campana_id,
             'status'            => 'PAUSED',
             'daily_budget'      => $datos['presupuesto'],
             'billing_event'     => 'IMPRESSIONS',
-            'optimization_goal' => 'CONVERSATIONS',
+            'optimization_goal' => $optimizacion,
             'bid_strategy'      => 'LOWEST_COST_WITHOUT_CAP',
-            'destination_type'  => 'WHATSAPP',
+            'destination_type'  => $destino,
             'promoted_object'   => $objeto_promocionado,
             'targeting'         => $datos['segmentacion'],
         ]);
@@ -516,7 +674,7 @@ class MetaEmbudoService
      * @param  array  $geo  `geo_locations` ya armado.
      * @param  array  $input
      * @param  array  $intereses  `[{id, name}]` vigentes.
-     * @param  array  $publicos_ids
+     * @param  array  $publicos_ids  Los públicos que excluye.
      * @return array
      */
     protected function segmentacion_fria(array $geo, array $input, array $intereses, array $publicos_ids)
@@ -593,14 +751,15 @@ class MetaEmbudoService
     }
 
     /**
-     * La segmentación del remarketing: la misma ubicación, los dos públicos incluidos, sin intereses y sin público
-     * ampliado.
+     * La segmentación de un conjunto de remarketing (el 2 y, con tienda, el 3 Carrito): la misma ubicación, los públicos
+     * incluidos, los excluidos (si hay), sin intereses y sin público ampliado.
      *
      * @param  array  $geo
-     * @param  array  $publicos_ids
+     * @param  array  $publicos_ids  Los públicos que incluye.
+     * @param  array  $excluidos_ids  Los públicos que excluye (vacío = ninguno, como en E1).
      * @return array
      */
-    protected function segmentacion_de_remarketing(array $geo, array $publicos_ids)
+    protected function segmentacion_de_remarketing(array $geo, array $publicos_ids, array $excluidos_ids = [])
     {
         $incluidos = [];
 
@@ -609,11 +768,82 @@ class MetaEmbudoService
             $incluidos[] = ['id' => (string) $id];
         }
 
-        return [
+        $segmentacion = [
             'geo_locations'        => $geo,
             'custom_audiences'     => $incluidos,
             'targeting_automation' => ['advantage_audience' => 0],
         ];
+
+        if (count($excluidos_ids)) {
+
+            $excluidos = [];
+
+            foreach ($excluidos_ids as $id) {
+
+                $excluidos[] = ['id' => (string) $id];
+            }
+
+            $segmentacion['excluded_custom_audiences'] = $excluidos;
+        }
+
+        return $segmentacion;
+    }
+
+    /**
+     * Reparte el presupuesto diario entre los conjuntos que van a existir: 70 / 20 / 10 con los tres; 80 / 20 sin carrito;
+     * 90 / 10 sin remarketing; todo al frío si es el único. El resto del redondeo queda en el frío.
+     *
+     * @param  int  $diario_menores  Presupuesto diario total en unidades menores.
+     * @param  bool  $con_remarketing
+     * @param  bool  $con_carrito
+     * @return array{frio: int, remarketing: int, carrito: int}
+     */
+    protected function repartir_presupuesto($diario_menores, $con_remarketing, $con_carrito)
+    {
+        $remarketing = $con_remarketing ? (int) round($diario_menores * self::PARTE_DE_REMARKETING) : 0;
+        $carrito = $con_carrito ? (int) round($diario_menores * self::PARTE_DE_CARRITO) : 0;
+
+        return ['frio' => $diario_menores - $remarketing - $carrito, 'remarketing' => $remarketing, 'carrito' => $carrito];
+    }
+
+    /**
+     * Los ids de los públicos de las claves pedidas, en ese orden, salteando los que no se pudieron crear.
+     *
+     * @param  array<string,string>  $ids_por_clave
+     * @param  array<int,string>  $claves
+     * @return array<int,string>
+     */
+    protected function ids_de(array $ids_por_clave, array $claves)
+    {
+        $ids = [];
+
+        foreach ($claves as $clave) {
+
+            if (isset($ids_por_clave[$clave])) {
+
+                $ids[] = (string) $ids_por_clave[$clave];
+            }
+        }
+
+        return $ids;
+    }
+
+    /**
+     * El id del público «Clientes del sistema» si el dueño ya lo subió (está en el registro), o '' si no.
+     *
+     * @param  int  $owner_id
+     * @param  string  $comercio  Nombre del comercio (el público se llama «<comercio> | Clientes del sistema»).
+     * @return string
+     */
+    protected function publico_de_clientes($owner_id, $comercio)
+    {
+        $fila = MetaObjetoPublicitario::where('owner_id', (int) $owner_id)
+            ->where('nivel', MetaObjetoPublicitario::NIVEL_PUBLICO)
+            ->where('nombre', $comercio . ' | Clientes del sistema')
+            ->orderBy('id', 'DESC')
+            ->first();
+
+        return $fila ? (string) $fila->meta_id : '';
     }
 
     /**
