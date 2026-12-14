@@ -7,6 +7,7 @@ use App\Http\Controllers\Helpers\CatalogoPorListaHelper;
 use App\Http\Controllers\Helpers\DesglosePrecioHelper;
 use App\Http\Controllers\Helpers\Numbers;
 use App\Http\Controllers\Helpers\PriceTypeHelper;
+use App\Http\Controllers\Helpers\VentaEnDolaresHelper;
 use App\Http\Controllers\Helpers\UserHelper;
 use App\Http\Controllers\Helpers\article\ArticlePricesHelper;
 use App\Http\Controllers\Helpers\import\article\motor\PreciosEnLote;
@@ -525,15 +526,8 @@ class ArticlePriceTypeMonedaHelper {
 
         $porcentaje = !is_null($provider_percentage) ? (float) $provider_percentage : (float) $fila->percentage;
 
-        $precio = $costo_en_su_moneda + ($costo_en_su_moneda * $porcentaje / 100);
-
-        // El IVA se suma DESPUÉS del margen y sólo si no va al costo (igual que calc_normal).
-        if (!ArticlePricesHelper::iva_va_al_costo($owner)) {
-            $res    = ArticlePricesHelper::aplicar_iva($article, $precio, $owner, []);
-            $precio = $res['price'];
-        }
-
-        $fila->final_price = $precio;
+        // Costo + margen + IVA (si no va al costo): la misma cuenta que calc_normal del motor por moneda.
+        $fila->final_price = VentaEnDolaresHelper::precio_de_lista_desde_el_costo($article, $owner, $costo_en_su_moneda, $porcentaje);
 
         self::guardar_entrada($fila);
     }

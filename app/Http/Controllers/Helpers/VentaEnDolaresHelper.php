@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Helpers;
 
+use App\Http\Controllers\Helpers\article\ArticlePricesHelper;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -158,6 +159,31 @@ class VentaEnDolaresHelper {
             });
 
         return $insertadas;
+    }
+
+    /**
+     * El precio de una lista en una moneda a partir del costo ya llevado a esa moneda: costo + margen, y el IVA
+     * DESPUÉS del margen sólo si el IVA no va al costo (para un Monotributista migrado, o una cuenta legacy con
+     * `aplicar_iva_al_costo`, el IVA ya viene adentro del costo y sumarlo acá lo duplicaría). Es la misma cuenta
+     * que `calc_normal` de ArticlePriceTypeMonedaHelper y que ArticlePricesHelper::aplicar_precios_segun_listas_de_precios():
+     * los tres tienen que decidir el IVA igual (lo cubre el CA4 de la misión: 10 USD x 1,5 x 1,21 = 18,15).
+     *
+     * @param  mixed  $article  El artículo (para su IVA).
+     * @param  mixed  $owner    El dueño de la cuenta.
+     * @param  float  $costo    Costo base en la moneda del precio.
+     * @param  float  $porcentaje  Margen de la lista, en %.
+     * @return float
+     */
+    static function precio_de_lista_desde_el_costo($article, $owner, $costo, $porcentaje) {
+
+        $precio = (float) $costo + ((float) $costo * (float) $porcentaje / 100);
+
+        if (!ArticlePricesHelper::iva_va_al_costo($owner)) {
+            $res    = ArticlePricesHelper::aplicar_iva($article, $precio, $owner, []);
+            $precio = $res['price'];
+        }
+
+        return $precio;
     }
 
     /**
