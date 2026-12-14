@@ -195,13 +195,29 @@ class HistorialPreciosService
             }
             $articulos = $consulta->get(['id', 'user_id', 'cost', 'price', 'final_price']);
             // Misma consulta de extensiones, ahora tambien con formulas de produccion (a2b).
+            // Misión venta-en-dolares (14/12/2026): «tiene filas por moneda» sigue a la configuración «Vendo en
+            // dólares» del dueño (users.vende_en_dolares: 1 sí, 0 no) y, mientras la cuenta no migró (NULL), a la
+            // extensión de siempre. Una sola consulta por tanda, como antes: la fila del dueño trae la columna y
+            // dos EXISTS (extensión de dólares y de fórmulas de producción).
+            $duenos = DB::table('users as u')
+                ->whereIn('u.id', $articulos->pluck('user_id')->unique()->all())
+                ->selectRaw(
+                    'u.id, u.vende_en_dolares,
+                     EXISTS (SELECT 1 FROM extencion_empresa_user eu JOIN extencion_empresas e ON e.id = eu.extencion_empresa_id WHERE eu.user_id = u.id AND e.slug = ?) AS con_extension_de_dolares,
+                     EXISTS (SELECT 1 FROM extencion_empresa_user eu JOIN extencion_empresas e ON e.id = eu.extencion_empresa_id WHERE eu.user_id = u.id AND e.slug = ?) AS con_extension_de_formulas',
+                    ['ventas_en_dolares', 'formulas_produccion']
+                )
+                ->get();
             $con_moneda = [];
             $con_formulas = [];
-            foreach (DB::table('extencion_empresa_user as eu')
-                ->join('extencion_empresas as e', 'e.id', '=', 'eu.extencion_empresa_id')
-                ->whereIn('eu.user_id', $articulos->pluck('user_id')->unique()->all())
-                ->whereIn('e.slug', ['ventas_en_dolares', 'formulas_produccion'])->get(['eu.user_id', 'e.slug']) as $extension) {
-                ${$extension->slug === 'ventas_en_dolares' ? 'con_moneda' : 'con_formulas'}[$extension->user_id] = true;
+            foreach ($duenos as $dueno) {
+                // Con la columna elegida (0 o 1) manda ella; sólo NULL lee la extensión.
+                if (is_null($dueno->vende_en_dolares) ? (bool) $dueno->con_extension_de_dolares : (int) $dueno->vende_en_dolares === 1) {
+                    $con_moneda[$dueno->id] = true;
+                }
+                if ($dueno->con_extension_de_formulas) {
+                    $con_formulas[$dueno->id] = true;
+                }
             }
             $ids_con_moneda = [];
             foreach ($articulos as $articulo) {

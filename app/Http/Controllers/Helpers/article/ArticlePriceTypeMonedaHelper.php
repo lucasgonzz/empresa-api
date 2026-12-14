@@ -44,9 +44,26 @@ class ArticlePriceTypeMonedaHelper {
          */
         $lista_precio_final = PriceTypeHelper::lista_precio_final((int) $article->user_id);
 
+        /*
+         * Misión venta-en-dolares (14/12/2026): en una cuenta híbrida (vende en dólares sin la extensión) los
+         * pesos los manda la pivot y las filas por moneda se guardan con otra regla (ver
+         * guardar_fila_de_la_ficha_hibrida()). La lista «Precio final» sigue por su camino de siempre.
+         */
+        $hibrido = UserHelper::listas_en_dolares_sobre_pesos($user);
+        $dueno_hibrido = $hibrido ? \App\Models\User::find($article->user_id) : null;
+
         foreach ($price_type_monedas as $ptm) {
 
             $moneda_id = $ptm['moneda_id'];
+
+            if (
+                $hibrido
+                && !is_null($dueno_hibrido)
+                && (is_null($lista_precio_final) || (int) $ptm['price_type_id'] !== (int) $lista_precio_final->id)
+            ) {
+                self::guardar_fila_de_la_ficha_hibrida($article, $dueno_hibrido, $ptm);
+                continue;
+            }
 
             if (!is_null($lista_precio_final) && (int) $ptm['price_type_id'] === (int) $lista_precio_final->id) {
                 $final_price_payload = collect($price_types)->firstWhere('id', $lista_precio_final->id);
@@ -277,6 +294,400 @@ class ArticlePriceTypeMonedaHelper {
         }
 
         return abs((float) $a - (float) $b) > 0.000001;
+    }
+
+    /* ------------------------------------------------------------------------------------------
+     * Cuenta HÍBRIDA (misión venta-en-dolares, 14/12/2026, D3): vende en dólares SIN la extensión.
+     *
+     * Los pesos los calcula el motor en pesos de siempre (margen, percepciones, IVA, redondeo) y escribe
+     * la pivot `article_price_type`, que es la que lee la tienda. Estos métodos agregan los dólares POR
+     * ENCIMA, en `article_price_type_monedas`, sin tocar el motor legado de más arriba.
+     * ---------------------------------------------------------------------------------------- */
+
+    /**
+     * Ediciones de la fila de la moneda nativa (pesos) hechas por la ficha, pendientes de pasar a la
+     * pivot: `[article_id => [price_type_id => ['percentage', 'final_price', 'setear']]]`.
+     *
+     * La ficha guarda las filas por moneda ANTES que la pivot (ArticleController::update), y la pivot se
+     * escribe con lo que trae el request (el valor viejo), así que lo editado en pesos se anota acá y
+     * setFinalPrice() lo aplica sobre la pivot justo antes del motor en pesos.
+     *
+     * @var array
+     */
+    protected static $ediciones_nativas = array();
+
+    /**
+     * Guarda UNA fila por moneda que manda la ficha en una cuenta híbrida.
+     *
+     *  - Fila de la moneda nativa (pesos): lo que se edita (margen, precio fijo, tilde de manual) se anota
+     *    para la pivot, que es la autoridad de los pesos; el motor en pesos lo usa. Si la fila lleva
+     *    «cotizar desde la otra moneda» no se anota nada: sus pesos salen de los dólares.
+     *  - Fila de la otra moneda: se guarda tal cual (margen propio, precio fijo o cotizada).
+     *  - Un `percentage` o `final_price` vacío ('' o null) NO pisa lo guardado: `(float) ''` es 0 y
+     *    dejaría el precio de la lista en el costo.
+     *
+     * @param  mixed  $article  El artículo.
+     * @param  mixed  $owner    El dueño de la cuenta.
+     * @param  array  $ptm      Una fila del request: price_type_id, moneda_id, percentage, final_price, setear_precio_final, cotizar_desde_otra_moneda.
+     * @return void
+     */
+    private static function guardar_fila_de_la_ficha_hibrida($article, $owner, array $ptm)
+    {
+        $price_type_id = (int) $ptm['price_type_id'];
+        $moneda_id     = (int) $ptm['moneda_id'];
+
+        $nativa = (int) PriceTypeHelper::moneda_nativa_del_precio($article, $owner);
+
+        // Lo que ya está guardado de esta fila (null si la fila no existe todavía).
+        $guardada = $article->price_type_monedas()
+                            ->where('price_type_id', $price_type_id)
+                            ->where('moneda_id', $moneda_id)
+                            ->first();
+
+        $vacio = function ($valor) {
+            return !isset($valor) || $valor === '' || is_null($valor);
+        };
+
+        $percentage  = $vacio(isset($ptm['percentage']) ? $ptm['percentage'] : null) ? null : (float) $ptm['percentage'];
+        $final_price = $vacio(isset($ptm['final_price']) ? $ptm['final_price'] : null) ? null : (float) $ptm['final_price'];
+
+        $setear = isset($ptm['setear_precio_final']) && ($ptm['setear_precio_final'] == 1 || $ptm['setear_precio_final'] == '1');
+        $cotiza = isset($ptm['cotizar_desde_otra_moneda']) && ($ptm['cotizar_desde_otra_moneda'] == 1 || $ptm['cotizar_desde_otra_moneda'] == '1');
+
+        if ($moneda_id === $nativa && !$cotiza && !is_null($guardada)) {
+
+            $percentage_guardado = is_null($guardada->percentage) ? null : (float) $guardada->percentage;
+            $final_guardado      = is_null($guardada->final_price) ? null : (float) $guardada->final_price;
+            $setear_guardado     = (int) $guardada->setear_precio_final === 1;
+
+            $cambio = $setear !== $setear_guardado
+                || (!$setear && !is_null($percentage) && self::distinto($percentage, $percentage_guardado))
+                || ($setear && !is_null($final_price) && self::distinto($final_price, $final_guardado));
+
+            if ($cambio) {
+                self::$ediciones_nativas[(int) $article->id][$price_type_id] = array(
+                    'percentage'  => $percentage,
+                    'final_price' => $final_price,
+                    'setear'      => $setear,
+                );
+            }
+        }
+
+        $article->price_type_monedas()->updateOrCreate(
+            array(
+                'price_type_id' => $price_type_id,
+                'moneda_id'     => $moneda_id,
+            ),
+            array(
+                'percentage'                => is_null($percentage) ? (is_null($guardada) ? null : $guardada->percentage) : $percentage,
+                'final_price'               => is_null($final_price) ? (is_null($guardada) ? null : $guardada->final_price) : $final_price,
+                'setear_precio_final'       => $setear ? 1 : 0,
+                'cotizar_desde_otra_moneda' => $cotiza ? 1 : 0,
+            )
+        );
+    }
+
+    /**
+     * Pasa a la pivot lo que la ficha editó en la fila en pesos de cada lista (ver $ediciones_nativas) y
+     * olvida lo anotado. Lo llama ArticleHelper::setFinalPrice() antes del motor en pesos, sólo en una
+     * cuenta híbrida.
+     *
+     *  - Con precio fijo: la pivot queda manual con ese precio.
+     *  - Sin precio fijo: la pivot queda con el margen editado (el motor en pesos recalcula el precio).
+     *
+     * @param  mixed  $article  El artículo que se va a recalcular.
+     * @return void
+     */
+    public static function aplicar_ediciones_pendientes_a_la_pivot($article)
+    {
+        $article_id = (int) $article->id;
+
+        if (!isset(self::$ediciones_nativas[$article_id])) {
+            return;
+        }
+
+        $ediciones = self::$ediciones_nativas[$article_id];
+
+        unset(self::$ediciones_nativas[$article_id]);
+
+        foreach ($ediciones as $price_type_id => $edicion) {
+
+            $columnas = array('setear_precio_final' => $edicion['setear'] ? 1 : 0);
+
+            if ($edicion['setear']) {
+                if (!is_null($edicion['final_price'])) {
+                    $columnas['final_price'] = $edicion['final_price'];
+                }
+            } else if (!is_null($edicion['percentage'])) {
+                $columnas['percentage'] = $edicion['percentage'];
+            }
+
+            // Sólo si el artículo está atado a la lista (no se ata desde acá).
+            ArticlePricesHelper::escribir_pivot_de_lista($article, $price_type_id, $columnas, false);
+        }
+
+        // El motor en pesos puede recibir este mismo modelo con la relación cargada.
+        $article->unsetRelation('price_types');
+    }
+
+    /**
+     * Lleva un monto de una moneda a la otra con el dólar de la cuenta (pesos / dólar = dólares;
+     * dólares x dólar = pesos). Null si el monto es null o hay que dividir por un dólar sin cargar.
+     *
+     * @param  float|null  $monto
+     * @param  int         $moneda_origen   1 pesos, 2 dólares.
+     * @param  int         $moneda_destino  1 pesos, 2 dólares.
+     * @param  float       $rate            `users.dollar`.
+     * @return float|null
+     */
+    private static function convertir_monto($monto, $moneda_origen, $moneda_destino, $rate)
+    {
+        if (is_null($monto)) {
+            return null;
+        }
+
+        if ((int) $moneda_origen === (int) $moneda_destino) {
+            return (float) $monto;
+        }
+
+        if ($rate <= 0) {
+            return null;
+        }
+
+        return (int) $moneda_destino === 2 ? (float) $monto / $rate : (float) $monto * $rate;
+    }
+
+    /**
+     * La fila de `article_price_type_monedas` de una lista y moneda: la que el artículo ya tiene cargada o,
+     * si falta, una nueva (se crea acá, una sola vez por artículo) con `cotizar_desde_otra_moneda` como se
+     * pida. La fila nueva se suma a la relación en memoria para que el resto del request la vea.
+     *
+     * @param  mixed  $article
+     * @param  int    $price_type_id
+     * @param  int    $moneda_id
+     * @param  int    $cotizar_al_crear  Valor de `cotizar_desde_otra_moneda` si hay que crearla.
+     * @return \App\Models\ArticlePriceTypeMoneda
+     */
+    private static function fila_por_moneda($article, $price_type_id, $moneda_id, $cotizar_al_crear)
+    {
+        $fila = $article->price_type_monedas->first(function ($e) use ($price_type_id, $moneda_id) {
+            return (int) $e->price_type_id === (int) $price_type_id && (int) $e->moneda_id === (int) $moneda_id;
+        });
+
+        if (!is_null($fila)) {
+            return $fila;
+        }
+
+        $fila = $article->price_type_monedas()->create(array(
+            'price_type_id'             => $price_type_id,
+            'moneda_id'                 => $moneda_id,
+            'percentage'                => null,
+            'final_price'               => null,
+            'setear_precio_final'       => 0,
+            'cotizar_desde_otra_moneda' => $cotizar_al_crear,
+        ));
+
+        $article->price_type_monedas->push($fila);
+
+        return $fila;
+    }
+
+    /**
+     * Calcula la fila de UNA moneda de una lista por su cuenta, sin mirar su tilde de cotizar: o es un precio
+     * fijado a mano (se conserva y se deriva el margen que implica) o sale del costo llevado a esa moneda
+     * más el margen propio de la fila (o el del proveedor) y el IVA, con la misma cuenta que `calc_normal`
+     * del motor por moneda. Sin costo ni dólar para llevarlo a la moneda, no toca nada.
+     *
+     * @param  mixed                               $article
+     * @param  mixed                               $owner
+     * @param  \App\Models\ArticlePriceTypeMoneda  $fila
+     * @param  float|null                          $costo_en_su_moneda  Costo base ya llevado a la moneda de la fila (null = no se puede).
+     * @param  float|null                          $provider_percentage Margen del proveedor si la lista lo usa.
+     * @return void
+     */
+    private static function calcular_fila_por_su_cuenta($article, $owner, $fila, $costo_en_su_moneda, $provider_percentage)
+    {
+        if ((int) $fila->setear_precio_final === 1) {
+
+            // Precio fijado a mano: el IVA que corresponda ya está adentro. Sólo se deriva el margen.
+            if (!is_null($costo_en_su_moneda) && $costo_en_su_moneda > 0 && is_null($provider_percentage) && !is_null($fila->final_price)) {
+                $fila->percentage = ((float) $fila->final_price - $costo_en_su_moneda) / $costo_en_su_moneda * 100;
+            }
+
+            self::guardar_entrada($fila);
+
+            return;
+        }
+
+        if (is_null($costo_en_su_moneda) || $costo_en_su_moneda <= 0) {
+            return;
+        }
+
+        $porcentaje = !is_null($provider_percentage) ? (float) $provider_percentage : (float) $fila->percentage;
+
+        $precio = $costo_en_su_moneda + ($costo_en_su_moneda * $porcentaje / 100);
+
+        // El IVA se suma DESPUÉS del margen y sólo si no va al costo (igual que calc_normal).
+        if (!ArticlePricesHelper::iva_va_al_costo($owner)) {
+            $res    = ArticlePricesHelper::aplicar_iva($article, $precio, $owner, []);
+            $precio = $res['price'];
+        }
+
+        $fila->final_price = $precio;
+
+        self::guardar_entrada($fila);
+    }
+
+    /**
+     * Agrega los dólares por lista a una cuenta híbrida, DESPUÉS de que el motor en pesos calculó y escribió la
+     * pivot `article_price_type` (que no se toca, salvo el caso de «cotizar los pesos desde los dólares»).
+     * Por cada lista a la que el artículo está atado (menos «Precio final», que la espeja
+     * ArticleHelper::espejar_lista_precio_final()):
+     *
+     *  1. Asegura las dos filas por moneda (nativa y otra).
+     *  2. Fila NATIVA := copia de la pivot (precio, margen, tilde de manual), salvo que lleve «cotizar desde
+     *     la otra moneda».
+     *  3. Fila de la OTRA moneda: si cotiza, el precio nativo llevado con el dólar de la cuenta; si es manual,
+     *     se conserva; si no, costo llevado a esa moneda + margen propio + IVA.
+     *  4. Si la fila nativa lleva «cotizar desde la otra moneda» (el usuario pidió los pesos a partir de los
+     *     dólares): la nativa sale de la otra convertida y SÓLO en ese caso se escribe la pivot.
+     *
+     * En modo lote (PreciosEnLote) registra en vez de guardar, como el motor por moneda.
+     *
+     * Devuelve, si se pidió el «?» de una lista en la moneda que NO es la nativa, el desglose de esa fila
+     * (describir_lista_en_moneda()); si no, null y queda el del motor en pesos.
+     *
+     * @param  mixed     $article
+     * @param  float|null $base_cost   Base de las listas (antes de margen e IVA) en la moneda nativa del precio.
+     * @param  mixed     $user         El dueño (o un usuario que resuelve a él).
+     * @param  int|null  $price_type_id_para_descripcion
+     * @param  int|null  $moneda_id_para_descripcion
+     * @return array|null
+     */
+    public static function aplicar_otra_moneda_sobre_la_pivot($article, $base_cost, $user, $price_type_id_para_descripcion = null, $moneda_id_para_descripcion = null)
+    {
+        $owner = (!is_null($user) && !is_null($user->owner_id)) ? \App\Models\User::find($user->owner_id) : $user;
+
+        if (is_null($owner) || empty($article->id)) {
+            return null;
+        }
+
+        $en_lote = PreciosEnLote::esta_activo();
+
+        $rate   = (float) $owner->dollar;
+        $nativa = (int) PriceTypeHelper::moneda_nativa_del_precio($article, $owner);
+        $otra   = $nativa === 1 ? 2 : 1;
+
+        $lista_precio_final = PriceTypeHelper::lista_precio_final($owner);
+
+        // Fuera del modo lote el cálculo de arriba escribió con save()/updateExistingPivot: se relee.
+        if ($en_lote) {
+            $article->loadMissing('price_type_monedas');
+            $article->loadMissing('price_types');
+            $listas = $article->price_types->map(function ($lista) use ($article) {
+                return PreciosEnLote::pivot_actual($article, $lista->id);
+            })->filter()->values();
+        } else {
+            $article->load('price_type_monedas');
+            $listas = $article->price_types()->get();
+        }
+
+        $base = (!is_null($base_cost) && (float) $base_cost > 0) ? (float) $base_cost : null;
+
+        $ya_vistas = array();
+
+        foreach ($listas as $lista) {
+
+            $price_type_id = (int) $lista->id;
+
+            // Un par repetido en la pivot (herencia): se toma la primera fila, como el catálogo.
+            if (isset($ya_vistas[$price_type_id])) {
+                continue;
+            }
+
+            $ya_vistas[$price_type_id] = true;
+
+            if (!is_null($lista_precio_final) && $price_type_id === (int) $lista_precio_final->id) {
+                continue;
+            }
+
+            $pivot = $lista->pivot;
+
+            $fila_nativa = self::fila_por_moneda($article, $price_type_id, $nativa, 0);
+            $fila_otra   = self::fila_por_moneda($article, $price_type_id, $otra, 1);
+
+            $nativa_se_cotiza_desde_la_otra = (int) $fila_nativa->cotizar_desde_otra_moneda === 1;
+
+            // Margen del proveedor si la lista lo usa (igual que el motor por moneda).
+            $usa_margen_de_proveedor = ArticlePriceTypeHelper::provider_margin_preference($article, $price_type_id) === 1;
+            $porcentaje_de_proveedor = $usa_margen_de_proveedor ? ArticlePriceTypeHelper::provider_margin_percentage($article) : null;
+
+            $costo_otra   = is_null($base) ? null : self::convertir_monto($base, $nativa, $otra, $rate);
+            $costo_nativa = $base;
+
+            if (!$nativa_se_cotiza_desde_la_otra) {
+
+                // 2. La fila nativa es la pivot.
+                $fila_nativa->final_price         = is_null($pivot->final_price) ? null : (float) $pivot->final_price;
+                $fila_nativa->percentage          = is_null($pivot->percentage) ? null : (float) $pivot->percentage;
+                $fila_nativa->setear_precio_final = (int) $pivot->setear_precio_final === 1 ? 1 : 0;
+                self::guardar_entrada($fila_nativa);
+
+                // 3. La otra moneda.
+                if ((int) $fila_otra->cotizar_desde_otra_moneda === 1) {
+
+                    $fila_otra->final_price         = self::convertir_monto($fila_nativa->final_price, $nativa, $otra, $rate);
+                    $fila_otra->setear_precio_final = 0;
+
+                    if (!is_null($fila_otra->final_price) && !is_null($costo_otra) && $costo_otra > 0 && !$usa_margen_de_proveedor) {
+                        $fila_otra->percentage = ((float) $fila_otra->final_price - $costo_otra) / $costo_otra * 100;
+                    } else if (!is_null($fila_nativa->percentage)) {
+                        $fila_otra->percentage = $fila_nativa->percentage;
+                    }
+
+                    self::guardar_entrada($fila_otra);
+
+                } else {
+                    self::calcular_fila_por_su_cuenta($article, $owner, $fila_otra, $costo_otra, $porcentaje_de_proveedor);
+                }
+
+                continue;
+            }
+
+            // 4. Los pesos salen de los dólares: la otra se calcula por su cuenta y la nativa la sigue.
+            self::calcular_fila_por_su_cuenta($article, $owner, $fila_otra, $costo_otra, $porcentaje_de_proveedor);
+
+            $final_nativo = self::convertir_monto($fila_otra->final_price, $otra, $nativa, $rate);
+
+            if (is_null($final_nativo)) {
+                continue;
+            }
+
+            $fila_nativa->final_price         = $final_nativo;
+            $fila_nativa->setear_precio_final = 0;
+
+            if (!is_null($costo_nativa) && $costo_nativa > 0 && !$usa_margen_de_proveedor) {
+                $fila_nativa->percentage = ($final_nativo - $costo_nativa) / $costo_nativa * 100;
+            }
+
+            self::guardar_entrada($fila_nativa);
+
+            // Único caso en que los dólares escriben la pivot: la pivot es lo que lee la tienda.
+            ArticlePricesHelper::escribir_pivot_de_lista($article, $price_type_id, array('final_price' => $final_nativo), false);
+        }
+
+        // El motor en pesos puede recibir este mismo modelo con la relación cargada.
+        if (!$en_lote) {
+            $article->unsetRelation('price_types');
+        }
+
+        // El «?» de una lista en la moneda que no es la nativa: el desglose de la fila por moneda.
+        if (!is_null($price_type_id_para_descripcion) && !is_null($moneda_id_para_descripcion)
+            && (int) $moneda_id_para_descripcion === $otra && empty($article->cost_in_dollars)) {
+            return self::describir_lista_en_moneda($article, $base_cost, $owner, $price_type_id_para_descripcion, $moneda_id_para_descripcion);
+        }
+
+        return null;
     }
 
     /**

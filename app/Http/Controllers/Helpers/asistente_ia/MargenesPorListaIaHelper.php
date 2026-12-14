@@ -125,7 +125,9 @@ class MargenesPorListaIaHelper
             return false;
         }
 
-        return self::el_precio_va_por_lista($owner) && !UserHelper::hasExtencion(self::EXTENSION_DOLARES, $owner);
+        // Sólo la cuenta con el motor LEGADO por moneda (extensión + «Vendo en dólares») queda afuera: en la
+        // cuenta híbrida los pesos salen de la pivot, que es lo que carga este helper.
+        return self::el_precio_va_por_lista($owner) && !UserHelper::motor_precios_por_moneda($owner);
     }
 
     /**
