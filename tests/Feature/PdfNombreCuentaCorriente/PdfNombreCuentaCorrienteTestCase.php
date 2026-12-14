@@ -79,6 +79,11 @@ abstract class PdfNombreCuentaCorrienteTestCase extends EmpresaTestCase
 
         $this->dueno = $this->comercio();
 
+        // Ajuste de fixture: el dueño del seeder trae una `image_url` http(s) y armar el PDF intenta
+        // bajarla para el logo; los tests de empresa-api no pueden salir a internet. Sin logo, el PDF
+        // se arma igual. Va por query dentro de la transacción del test (se deshace sola).
+        DB::table('users')->where('id', $this->dueno->id)->update(['image_url' => null]);
+
         $this->emitido = null;
 
         SalePdfFileNameHelper::$emission_capture = function ($headers, $body) {
