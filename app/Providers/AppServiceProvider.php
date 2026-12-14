@@ -93,6 +93,13 @@ class AppServiceProvider extends ServiceProvider
         Category::observe(CategoryObserver::class);
         SubCategory::observe(SubCategoryObserver::class);
         User::observe(UserEtiquetaMedidaObserver::class);
+        /* «Vendo en dólares» (misión venta-en-dolares): memoria por proceso del flag del dueño, ver UserHelper::$flag_en_memoria. */
+        User::retrieved(function ($user) {
+            \App\Http\Controllers\Helpers\UserHelper::recordar_flag_en_memoria($user);
+        });
+        User::saved(function ($user) {
+            \App\Http\Controllers\Helpers\UserHelper::recordar_flag_en_memoria($user);
+        });
         /* Dueño nuevo -> sus tres motivos de eliminación de ventas por defecto (sólo owner_id null). */
         User::observe(UserSaleDeletionReasonObserver::class);
         /* Lista de precios nueva -> su diseño de etiquetas de góndola, venga del camino que venga. */

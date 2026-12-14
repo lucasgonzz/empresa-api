@@ -1045,6 +1045,16 @@ class DemoSetupHelper
             'redondear_centenas_en_vender'  => $configuracion_del_dueno['redondear_centenas_en_vender'],
             'redondear_centenas_para_arriba' => 0,
             'siempre_omitir_en_cuenta_corriente' => $configuracion_del_dueno['siempre_omitir_en_cuenta_corriente'],
+            /*
+             * «Vendo en dólares» (misión venta-en-dolares + alta-cliente-sin-prueba, develop 9396150c0).
+             * La columna manda sobre la extensión, y NULL se leería como la extensión: por eso se escribe
+             * siempre 0 o 1 explícito. La demo de un lead vende sólo en pesos (0). En el setup de PRUEBA se
+             * sigue la respuesta del alta (`ventas_en_dolares`): si la respondió que sí, apply_flag_rules()
+             * también agrega la extensión (decisión de develop) y la cuenta queda «legada», igual que los
+             * clientes actuales que venden en dólares; con 0 fijo, esa prueba quedaba con la extensión pero
+             * en pesos.
+             */
+            'vende_en_dolares'              => (self::es_setup_de_prueba($data) && !empty($data['ventas_en_dolares'])) ? 1 : 0,
             'base_de_datos'                 => 'empresa_prueba_1',
             // API key de Google Custom Search: la manda admin-api (RunDemoSetupService, configurable
             // desde admin-spa via AdminSetting); si no llega, se usa la key historica de demo.
