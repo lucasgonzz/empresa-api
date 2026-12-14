@@ -31,6 +31,12 @@ class Tareas_del_asistente_entrega_con_ventana_cerrada_Test extends TareasDelAsi
     const RESPUESTA = 'Dale, decime qué querés ver primero.';
 
     /**
+     * asistente-diario-20261214-b (Q2, CA10 del PLAN): el encabezado que ahora lleva SIEMPRE el resultado entregado, también cuando es
+     * uno solo. Es el de la tarea de `resultado_sellado()` por defecto: «Pedidos sin respuesta» a las 17:00 del viernes 27/11/2026.
+     */
+    const ENCABEZADO_DE_PEDIDOS = "Te dejo lo de tu tarea «Pedidos sin respuesta» del viernes 27/11 a las 17:00:\n";
+
+    /**
      * El resultado listo y sellado por un admin NUEVO con `via`. Deja el reloj a las 17:02 del viernes.
      *
      * @param  string|null  $via
@@ -73,7 +79,8 @@ class Tareas_del_asistente_entrega_con_ventana_cerrada_Test extends TareasDelAsi
         $turno = $this->el_dueno_escribe('Dale, contame', self::RESPUESTA);
 
         $this->assertSame('listo', $turno->estado);
-        $this->assertStringStartsWith(self::RESULTADO, (string) $turno->contenido, 'La respuesta del turno tiene que EMPEZAR con el resultado guardado.');
+        // CA10 (Q2): ahora el resultado guardado va precedido de su encabezado.
+        $this->assertStringStartsWith(self::ENCABEZADO_DE_PEDIDOS . self::RESULTADO, (string) $turno->contenido, 'La respuesta del turno tiene que EMPEZAR con el encabezado y el resultado guardado.');
         $this->assertStringContainsString(self::RESPUESTA, (string) $turno->contenido, 'Después del resultado sigue lo que contesta el modelo.');
         $this->assertGreaterThan(strlen(self::RESULTADO), strpos((string) $turno->contenido, self::RESPUESTA));
 
@@ -191,7 +198,8 @@ class Tareas_del_asistente_entrega_con_ventana_cerrada_Test extends TareasDelAsi
 
         $turno = $this->el_dueno_escribe('Dale, contame', self::RESPUESTA);
 
-        $this->assertStringStartsWith(self::RESULTADO, (string) $turno->contenido);
+        // CA10 (Q2): con su encabezado.
+        $this->assertStringStartsWith(self::ENCABEZADO_DE_PEDIDOS . self::RESULTADO, (string) $turno->contenido);
         $this->assertNotNull($this->ejecucion_cruda($ejecucion->id)->mostrada_at);
     }
 
@@ -224,7 +232,8 @@ class Tareas_del_asistente_entrega_con_ventana_cerrada_Test extends TareasDelAsi
 
         $bueno = $this->el_dueno_escribe('Probá de nuevo', self::RESPUESTA);
 
-        $this->assertStringStartsWith(self::RESULTADO, (string) $bueno->contenido);
+        // CA10 (Q2): con su encabezado.
+        $this->assertStringStartsWith(self::ENCABEZADO_DE_PEDIDOS . self::RESULTADO, (string) $bueno->contenido);
         $this->assertSame('2026-11-27 17:35:00', $this->ejecucion_cruda($ejecucion->id)->mostrada_at);
     }
 
@@ -301,7 +310,8 @@ class Tareas_del_asistente_entrega_con_ventana_cerrada_Test extends TareasDelAsi
 
         $primero = (string) $this->el_dueno_escribe('Hola', self::RESPUESTA)->contenido;
 
-        $this->assertStringStartsWith('«Cobranzas»', $primero, 'Con varias pendientes cada una va encabezada por su título.');
+        // CA10 (Q2): el encabezado ahora nombra la tarea y cuándo era (antes sólo «título»).
+        $this->assertStringStartsWith("Te dejo lo de tu tarea «Cobranzas» del viernes 27/11 a las 09:00:\n", $primero, 'Con varias pendientes cada una va encabezada por su título.');
 
         $pos_a = strpos($primero, 'RESULTADO-A');
         $pos_b = strpos($primero, 'RESULTADO-B');
@@ -323,7 +333,8 @@ class Tareas_del_asistente_entrega_con_ventana_cerrada_Test extends TareasDelAsi
 
         $segundo = (string) $this->el_dueno_escribe('¿Y lo otro?', self::RESPUESTA)->contenido;
 
-        $this->assertStringStartsWith('RESULTADO-D: dos pedidos de la tienda esperan.', $segundo, 'La cuarta sale en el turno siguiente (sola y sin encabezado).');
+        // CA10 (Q2): la cuarta también lleva su encabezado (antes salía sin encabezado).
+        $this->assertStringStartsWith("Te dejo lo de tu tarea «Pedidos» del viernes 27/11 a las 12:00:\nRESULTADO-D: dos pedidos de la tienda esperan.", $segundo, 'La cuarta sale en el turno siguiente (sola, con su encabezado).');
         $this->assertFalse(strpos($segundo, 'RESULTADO-A'));
         $this->assertNotNull($this->ejecucion_cruda($d->id)->mostrada_at);
     }

@@ -33,6 +33,12 @@ class Saludo_despues_de_una_tarea_con_plantilla_Test extends TareasDelAsistenteC
     const RESPUESTA_DEL_DOBLE = 'Hola Fabián, ¡qué bueno verte por acá!';
 
     /**
+     * asistente-diario-20261214-b (Q2, CA10 del PLAN): el encabezado que ahora lleva SIEMPRE el resultado entregado (tarea de
+     * `resultado_sellado_por_plantilla()`, 17:00 del viernes 27/11/2026).
+     */
+    const ENCABEZADO = "Te dejo lo de tu tarea «unas preguntas más para conocer tu negocio» del viernes 27/11 a las 17:00:\n";
+
+    /**
      * Deja el resultado listo y sellado por el admin como `plantilla` (el texto completo no salió). Reloj a las
      * 17:02 del viernes.
      *
@@ -64,7 +70,8 @@ class Saludo_despues_de_una_tarea_con_plantilla_Test extends TareasDelAsistenteC
         $turno = $this->el_dueno_escribe('Buenas', self::RESPUESTA_DEL_DOBLE);
 
         $this->assertSame('listo', $turno->estado);
-        $this->assertSame(self::PREGUNTA_GUARDADA, (string) $turno->contenido, 'La respuesta es sólo lo guardado, sin la respuesta del modelo.');
+        // CA10 (Q2): lo guardado sale con su encabezado (sigue sin la respuesta del modelo).
+        $this->assertSame(self::ENCABEZADO . self::PREGUNTA_GUARDADA, (string) $turno->contenido, 'La respuesta es sólo lo guardado (con su encabezado), sin la respuesta del modelo.');
         $this->assertStringNotContainsString(self::RESPUESTA_DEL_DOBLE, (string) $turno->contenido);
 
         $this->assertCount(0, $this->pedidos_al_modelo(), 'Ante un saludo no se llama al modelo.');
@@ -87,7 +94,8 @@ class Saludo_despues_de_una_tarea_con_plantilla_Test extends TareasDelAsistenteC
 
         $turno = $this->el_dueno_escribe('Buenas, ¿cuánto vendí hoy?', self::RESPUESTA_DEL_DOBLE);
 
-        $this->assertStringStartsWith(self::PREGUNTA_GUARDADA, (string) $turno->contenido, 'Empieza con lo guardado.');
+        // CA10 (Q2): empieza con el encabezado y lo guardado.
+        $this->assertStringStartsWith(self::ENCABEZADO . self::PREGUNTA_GUARDADA, (string) $turno->contenido, 'Empieza con lo guardado (con su encabezado).');
         $this->assertStringContainsString(self::RESPUESTA_DEL_DOBLE, (string) $turno->contenido, 'Sigue la respuesta del modelo.');
         $this->assertGreaterThan(strlen(self::PREGUNTA_GUARDADA), strpos((string) $turno->contenido, self::RESPUESTA_DEL_DOBLE));
 
