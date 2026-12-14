@@ -25,7 +25,7 @@ use Illuminate\Support\Facades\Storage;
  *   - 201 / 200: el admin lo tiene (200 = ya lo tenía: el reintento es idempotente por uuid).
  *   - 404: el admin todavía no tiene la cola (versión vieja). El bloque queda `no_disponible` y NO se
  *     reintenta: reintentar un 404 no lo vuelve 201.
- *   - 401 / 403 / 409 / 422 y topes 429: rechazo definitivo, con el motivo para el dueño en el bloque.
+ *   - 401 / 403 / 409 / 422 y topes 429 (incluido saldo_ia_agotado): rechazo definitivo, con el motivo para el dueño en el bloque.
  *   - Lo demás (5xx, timeout, red caída, un 429 ajeno al tope): se lanza y la cola reintenta (3
  *     intentos); si se agotan, failed() lo deja `fallida`.
  *
@@ -237,6 +237,7 @@ class EnviarPedidoDeImagenAlAdminJob implements ShouldQueue
             'tope_diario' => PedidosDeImagenIaHelper::TOPE_PARA_EL_DUENO,
             'tope_mensual_imagenes' => 'Llegaste al límite mensual de tu plan de imágenes. Podés generar más cuando se renueve el cupo.',
             'sin_plan_imagenes' => 'Tu negocio necesita un plan de imágenes activo para poder generarlas.',
+            'saldo_ia_agotado' => TopeDeTokensHelper::MENSAJE_LIMITE,
         ];
 
         if ($status === 503 && $code === 'imagenes_no_disponibles') {
