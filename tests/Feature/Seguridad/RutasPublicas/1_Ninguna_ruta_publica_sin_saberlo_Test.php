@@ -117,6 +117,15 @@ class Ninguna_ruta_publica_sin_saberlo_Test extends RutasPublicasTestCase
         'GET asistente/archivo/{uuid}' => 'Excel que armó el agente personal: token aleatorio de 48 caracteres guardado como sha256 (hash_equals), vence a los 7 días, el archivo sale de la fila y de la carpeta de su dueño en el disco privado (ArchivosDelAgenteIaHelper::para_descargar); throttle 60/min.',
         // Misión whatsapp-aviso-pedido (25/11/2026, contrato C2, decisión P3 de Lucas): el empuje inmediato del aviso de pedido nuevo.
         'POST api/tienda/pedidos/{id}/aviso-al-asistente' => 'La llama tienda-api apenas crea el pedido y no comparte ningún secreto con empresa (decisión P3 de Lucas: sin clave). Sólo adelanta un aviso que igual saldría: valida que el pedido sea del dueño de la instancia y de los últimos 30 minutos (404 si no), que el dueño tenga Agentes de IA, la casilla prendida y el canal conectado; empuja una sola vez por pedido y responde 202 {motivo}; throttle 60/min. Lo prueban AsistenteWhatsapp/43_Aviso_de_pedido_inmediato_Test.',
+        // Misión mcp-chatgpt-oauth (14/12/2026): el servidor OAuth con el que ChatGPT se conecta al MCP. Todo da 404 con mcp_oauth.enabled=false.
+        'GET .well-known/oauth-protected-resource' => 'Metadatos del recurso protegido (RFC 9728): sólo direcciones del servidor y el nombre del negocio, ningún dato privado. Los pide ChatGPT antes de tener credencial.',
+        'GET .well-known/oauth-protected-resource/api/mcp' => 'Igual que el anterior, en la ubicación exacta de la RFC 9728 para api/mcp; es la que anuncia el WWW-Authenticate del 401.',
+        'GET .well-known/oauth-authorization-server' => 'Metadatos del servidor de autorización (RFC 8414): sólo direcciones y capacidades, sin datos privados.',
+        'GET .well-known/openid-configuration' => 'Los mismos metadatos del servidor en la ubicación OIDC; en hosting compartido es la única alcanzable bajo /public.',
+        'GET mcp/oauth/authorize' => 'Pantalla de consentimiento que abre ChatGPT en el navegador: valida cliente registrado, redirect_uri exacto y PKCE S256; no muestra datos del negocio salvo su nombre; cabeceras contra clickjacking; throttle 30/min.',
+        'POST mcp/oauth/authorize' => 'Envío del consentimiento: CSRF de la sesión, pedido revalidado, documento + contraseña con un Hash::check siempre, 5 intentos por documento e IP y throttle 10/min; no inicia sesión ni toca el candado de sesión única (Oauth_autorizacion_Test).',
+        'POST api/mcp/oauth/register' => 'Registro dinámico de cliente (RFC 7591): sólo cliente público, redirect_uris https de chatgpt.com con las dos rutas de OpenAI; throttle 20/hora (Oauth_registro_Test).',
+        'POST api/mcp/oauth/token' => 'Canje del código (PKCE S256, un solo uso, 5 min) o del refresh token (rotación y revocación de la familia al reusarlo); guarda sólo sha256; throttle 60/min (Oauth_token_Test).',
     ];
 
     /**
