@@ -163,6 +163,9 @@ class CatalogoDeTablasDelResetHelper
         // Meta (campañas del agente): el registro de lo que el asistente armó en la cuenta publicitaria del dueño y las credenciales
         // de su API de conversiones son integración (como platform_connectors): se conservan.
         'meta_objetos_publicitarios', 'meta_conversiones_credenciales',
+        // Meta (guiones de video, etapa E3): contenido de marketing que escribió el dueño con el asistente. No apunta a ningún
+        // id de lo que se importa (artículos, ventas, clientes), así que un reset del negocio no lo toca.
+        'meta_guiones',
         'acceso_soporte_tokens', 'address_caja', 'addresses', 'afip_information', 'afip_selected_payment_methods', 'afip_tipo_comprobantes',
         'agente_contexto_archivos', 'agente_contexto_revisiones', 'ai_conocimiento_del_negocio', 'article_pdf_observations', 'article_pdfs',
         'article_price_type_groups', 'article_property_types', 'article_property_values', 'article_ticket_designs',
