@@ -98,7 +98,7 @@ class Inventario_de_videos_Test extends MetaTestCase
 
         $videos = $this->videos_por_id($resultado);
 
-        $this->assertSame(['8001', '8002', '8003', '8004', '8005', '9001'], array_keys($videos), 'Los 5 de la Página y el reel; la foto de Instagram no es un video.');
+        $this->assertSame(['8001', '8002', '8003', '8004', '8005', '9001'], array_map('strval', array_keys($videos)), 'Los 5 de la Página y el reel; la foto de Instagram no es un video.');
 
         // Un video de Facebook, completo.
         $uno = $videos['8002'];
@@ -219,7 +219,7 @@ class Inventario_de_videos_Test extends MetaTestCase
 
         $this->assertFalse($resultado['rechazada'], $resultado['texto']);
 
-        $this->assertSame(['8004', '8005', '9001'], array_keys($this->videos_por_id($resultado)), 'Sólo lo publicado desde el 13/12.');
+        $this->assertSame(['8004', '8005', '9001'], array_map('strval', array_keys($this->videos_por_id($resultado))), 'Sólo lo publicado desde el 13/12.');
 
         $this->assertSame('3', (string) $this->query_de($this->pedido_a('GET', '101/videos'))['limit']);
         $this->assertSame('3', (string) $this->query_de($this->pedido_a('GET', '201/media'))['limit']);
@@ -246,7 +246,7 @@ class Inventario_de_videos_Test extends MetaTestCase
         }
 
         $videos = $this->videos_por_id($resultado);
-        $this->assertSame(['8001', '8002', '8003', '8004', '8005', '9001'], array_keys($videos));
+        $this->assertSame(['8001', '8002', '8003', '8004', '8005', '9001'], array_map('strval', array_keys($videos)));
 
         $this->assertEquals(30, $videos['8002']['duracion_segundos']);
         $this->assertEquals(30, $videos['8002']['me_gusta']);
@@ -306,7 +306,7 @@ class Inventario_de_videos_Test extends MetaTestCase
 
         $videos = $this->videos_por_id($resultado);
 
-        $this->assertSame(['8001', '8002', '8003', '8004', '8005', '9001'], array_keys($videos), 'Los videos salen igual.');
+        $this->assertSame(['8001', '8002', '8003', '8004', '8005', '9001'], array_map('strval', array_keys($videos)), 'Los videos salen igual.');
         $this->assertNull($videos['8002']['reproducciones']);
         $this->assertNull($videos['9001']['reproducciones']);
         $this->assertEquals(1200, $videos['8001']['reproducciones'], 'Los demás conservan sus métricas.');
