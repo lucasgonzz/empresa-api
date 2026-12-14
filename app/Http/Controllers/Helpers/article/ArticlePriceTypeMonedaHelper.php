@@ -371,15 +371,25 @@ class ArticlePriceTypeMonedaHelper {
             $cotiza = false;
         }
 
-        if ($moneda_id === $nativa && !$cotiza && !is_null($guardada)) {
+        if ($moneda_id === $nativa && !$cotiza) {
 
-            $percentage_guardado = is_null($guardada->percentage) ? null : (float) $guardada->percentage;
-            $final_guardado      = is_null($guardada->final_price) ? null : (float) $guardada->final_price;
-            $setear_guardado     = (int) $guardada->setear_precio_final === 1;
+            if (is_null($guardada)) {
+                /*
+                 * Fila nativa que todavía no existe (ALTA, o ficha sin filas): manda sobre la pivot de la lista si
+                 * trae valores propios, igual que la edición de una fila guardada. Sin valores (la fila «de fábrica»
+                 * ya quedó normalizada arriba) no manda: la pivot sigue siendo la del motor en pesos.
+                 */
+                $cambio = $setear ? !is_null($final_price) : !is_null($percentage);
+            } else {
 
-            $cambio = $setear !== $setear_guardado
-                || (!$setear && !is_null($percentage) && self::distinto($percentage, $percentage_guardado))
-                || ($setear && !is_null($final_price) && self::distinto($final_price, $final_guardado));
+                $percentage_guardado = is_null($guardada->percentage) ? null : (float) $guardada->percentage;
+                $final_guardado      = is_null($guardada->final_price) ? null : (float) $guardada->final_price;
+                $setear_guardado     = (int) $guardada->setear_precio_final === 1;
+
+                $cambio = $setear !== $setear_guardado
+                    || (!$setear && !is_null($percentage) && self::distinto($percentage, $percentage_guardado))
+                    || ($setear && !is_null($final_price) && self::distinto($final_price, $final_guardado));
+            }
 
             if ($cambio) {
                 self::$ediciones_nativas[(int) $article->id][$price_type_id] = array(
