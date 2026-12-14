@@ -31,6 +31,13 @@ class PrecioGuardadoIaHelper
     /** El nombre de la guarda en AsistenteIaService::GUARDAS_DE_VERACIDAD. */
     const GUARDA = 'precio_guardado';
 
+    /**
+     * Las expresiones con las que una oración AFIRMA UN RESULTADO del turno («quedó en», «aplicado», «ya está»…), comparadas sin
+     * tildes ni mayúsculas (texto normalizado). La guarda sólo juzga esas oraciones: una que sólo informa («El Cinzano sigue con
+     * precio $7.500») no dice qué se hizo en este turno y no se contrasta con lo guardado.
+     */
+    const EXPRESIONES_DE_RESULTADO = '/\b(quedo|queda|quedaron|quedan|aplicado|aplicamos|aplique|guardado|guarde|actualizado|actualice|ahora tiene|ahora esta|ya esta|cargue|lo deje|precio( de venta)? final es)\b/u';
+
     /** Diferencia en pesos que todavía es «el mismo precio» (medio centavo). */
     const TOLERANCIA = 0.005;
 
@@ -43,6 +50,13 @@ class PrecioGuardadoIaHelper
      */
     public static function afirma_otro_precio($texto, AiMessage $assistant)
     {
+        // Primero lo barato: si ninguna oración afirma un resultado con montos, no hace falta ni leer las tarjetas.
+        if (!VeracidadDelTurnoIaHelper::alguna_oracion($texto, function ($oracion) {
+            return self::es_afirmacion_de_precio($oracion);
+        })) {
+            return false;
+        }
+
         $tarjetas = self::tarjetas_del_turno($assistant);
 
         if (!count($tarjetas)) {
@@ -52,6 +66,24 @@ class PrecioGuardadoIaHelper
         return VeracidadDelTurnoIaHelper::alguna_oracion($texto, function ($oracion) use ($tarjetas) {
             return self::oracion_afirma_otro_precio($oracion, $tarjetas);
         });
+    }
+
+    /**
+     * ¿La oración afirma un RESULTADO del turno sobre el precio y cita montos? Dice «precio» o «queda/quedó en», tiene una
+     * expresión de resultado (EXPRESIONES_DE_RESULTADO) y algún monto en pesos. No consulta la base.
+     *
+     * @param  string  $oracion
+     * @return bool
+     */
+    protected static function es_afirmacion_de_precio($oracion)
+    {
+        $o = VentaConDatosInventadosIaHelper::normalizar($oracion);
+
+        if (!preg_match('/\bprecio|\bqued(a|o|aria|an|aron) en\b/u', $o) || !preg_match(self::EXPRESIONES_DE_RESULTADO, $o)) {
+            return false;
+        }
+
+        return count(VentaConDatosInventadosIaHelper::montos_citados($oracion)) > 0;
     }
 
     /**
@@ -144,9 +176,6 @@ class PrecioGuardadoIaHelper
                 'precio'      => $precio,
                 'validos'     => $validos,
                 'objetivo'    => $objetivo,
-                'nombre'      => isset($resultado['nombre']) ? (string) $resultado['nombre'] : '',
-                'article_id'  => isset($resultado['id']) ? (int) $resultado['id'] : 0,
-                'user_id'     => (int) $accion->user_id,
             ];
         }
 
@@ -165,14 +194,7 @@ class PrecioGuardadoIaHelper
      */
     protected static function oracion_afirma_otro_precio($oracion, array $tarjetas)
     {
-        $o = VentaConDatosInventadosIaHelper::normalizar($oracion);
-
-        // Una oración sobre OTRO artículo del negocio no habla del precio del que se editó.
-        if (self::habla_de_otro_articulo($o, $tarjetas)) {
-            return false;
-        }
-
-        if (!preg_match('/\bprecio|\bqued(a|o|aria|an|aron) en\b/u', $o)) {
+        if (!self::es_afirmacion_de_precio($oracion)) {
             return false;
         }
 
@@ -224,68 +246,6 @@ class PrecioGuardadoIaHelper
     }
 
     /**
-     * true si la oración (normalizada) habla de otro artículo del negocio y no del editado: no nombra a ninguno de los artículos de
-     * las tarjetas confirmadas, pero sí alguna palabra que es parte del nombre de OTRO artículo («el Cinzano»). Sin nombre propio
-     * de otro artículo, se la toma como del editado (el caso real: «el precio de venta final es $9.000»).
-     *
-     * @param  string  $o  La oración normalizada.
-     * @param  array  $tarjetas  De tarjetas_del_turno().
-     * @return bool
-     */
-    protected static function habla_de_otro_articulo($o, array $tarjetas)
-    {
-        // Palabras de relleno que no identifican a ningún artículo.
-        $genericas = ['precio', 'venta', 'final', 'queda', 'quedo', 'quedan', 'sigue', 'costo', 'margen', 'ganancia', 'cambio', 'tambien',
-            'aplicado', 'ahora', 'tiene', 'cuesta', 'vale', 'para', 'este', 'esta', 'como', 'pero', 'desde', 'hasta', 'cada', 'unidad'];
-
-        $palabras_de_las_tarjetas = [];
-
-        foreach ($tarjetas as $tarjeta) {
-
-            foreach (preg_split('/\s+/', VentaConDatosInventadosIaHelper::normalizar($tarjeta['nombre'])) as $palabra) {
-                if (mb_strlen($palabra) >= 4) {
-                    $palabras_de_las_tarjetas[] = $palabra;
-                }
-            }
-        }
-
-        $palabras = array_unique(array_filter(preg_split('/\s+/', $o), function ($palabra) use ($genericas) {
-            return mb_strlen($palabra) >= 4 && !preg_match('/^\d/', $palabra) && !in_array($palabra, $genericas, true);
-        }));
-
-        // Si nombra al editado, es sobre el editado.
-        foreach ($palabras as $palabra) {
-            if (in_array($palabra, $palabras_de_las_tarjetas, true)) {
-                return false;
-            }
-        }
-
-        $dueno = count($tarjetas) ? (int) $tarjetas[0]['user_id'] : 0;
-
-        foreach ($palabras as $palabra) {
-
-            $coincidencias = Article::where('user_id', $dueno)->where('name', 'like', '%' . $palabra . '%')->limit(20)->get(['id', 'name']);
-
-            foreach ($coincidencias as $otro) {
-
-                $es_del_turno = false;
-
-                foreach ($tarjetas as $tarjeta) {
-                    if ((int) $tarjeta['article_id'] === (int) $otro->id) {
-                        $es_del_turno = true;
-                    }
-                }
-
-                if (!$es_del_turno && preg_match('/\b' . preg_quote($palabra, '/') . '\b/u', VentaConDatosInventadosIaHelper::normalizar($otro->name))) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
-    /**
      * La nota del reintento: dice cuál es el precio de venta que quedó guardado.
      *
      * @param  \App\Models\AiMessage  $assistant
@@ -314,11 +274,11 @@ class PrecioGuardadoIaHelper
      */
     public static function texto_honesto($texto, AiMessage $assistant)
     {
-        $tarjetas = self::tarjetas_del_turno($assistant);
-
-        if (!count($tarjetas) || !self::afirma_otro_precio($texto, $assistant)) {
+        if (!self::afirma_otro_precio($texto, $assistant)) {
             return $texto;
         }
+
+        $tarjetas = self::tarjetas_del_turno($assistant);
 
         if (count($tarjetas) === 1) {
 
