@@ -25,6 +25,12 @@ use Illuminate\Support\Facades\Log;
  * dos veces. Un fallo suma un intento (a los 3 queda `fallida`); un token vencido (190) no se reintenta y deja
  * el conector en «Reconectar».
  *
+ * Contra los duplicados (ronda 3): ANTES de escribir en un destino que ya tuvo un intento previo (una fila con
+ * `intentos > 0`, o una `fallida` que el dueño reconfirma) se LEE en Meta si el posteo ya salió
+ * (`published_posts` de la Página, `media` de Instagram). Si salió se guarda su id y no se escribe; si la lectura
+ * falla tampoco se escribe (cuenta como un intento fallido). Una respuesta 2xx sin id no se da por publicada ni
+ * por no publicada: se trata como un fallo que pasa por esa verificación en el intento siguiente.
+ *
  * PHP 7.4: sin match, sin nullsafe, sin str_contains ni argumentos nombrados.
  */
 class MetaPublicacionService
@@ -49,6 +55,12 @@ class MetaPublicacionService
 
     /** Código de Meta de «el contenedor de Instagram todavía se está procesando». */
     const CODIGO_CONTENEDOR_NO_LISTO = 9007;
+
+    /** Minutos de tolerancia hacia atrás al buscar el posteo ya publicado (relojes de Meta y de acá no coinciden al segundo). */
+    const MINUTOS_DE_TOLERANCIA_AL_VERIFICAR = 2;
+
+    /** Cuántos posteos recientes se piden a Meta al verificar si ya salió. */
+    const LIMITE_AL_VERIFICAR = 25;
 
     /* ─────────────────────────────── validar lo que pide el agente ─────────────────────────────── */
 
@@ -230,6 +242,10 @@ class MetaPublicacionService
             return $fila;
         }
 
+        // Una `fallida` que el dueño reconfirma ya tuvo un intento (pudo haber salido aunque figure fallida, p. ej.
+        // tras un timeout): antes de escribir se verifica en Meta.
+        $verificar_antes = (bool) $fila;
+
         if (!$fila) {
 
             $fila = new MetaPublicacion();
@@ -256,7 +272,7 @@ class MetaPublicacionService
         $fila->estado = MetaPublicacion::ESTADO_PUBLICANDO;
         $fila->save();
 
-        return $this->publicar($fila);
+        return $this->publicar($fila, true, $verificar_antes);
     }
 
     /**
@@ -272,9 +288,11 @@ class MetaPublicacionService
      *
      * @param  \App\Models\MetaPublicacion  $fila
      * @param  bool  $visible  false = Facebook queda sin publicar (`published=false`): sólo para la prueba real, nunca lo pide el agente.
+     * @param  bool  $verificar_antes  true = la fila ya tuvo un intento aunque `intentos` valga 0 (una fallida que se reconfirma):
+     *                                  se mira en Meta si el posteo ya salió antes de escribir. Con `intentos > 0` se verifica siempre.
      * @return \App\Models\MetaPublicacion
      */
-    public function publicar(MetaPublicacion $fila, $visible = true)
+    public function publicar(MetaPublicacion $fila, $visible = true, $verificar_antes = false)
     {
         $conexion = new MetaConexionService();
 
@@ -291,6 +309,9 @@ class MetaPublicacionService
         $destinos = $fila->destinos_como_lista();
         $es_programada = !is_null($fila->programada_para);
 
+        // ¿Hubo un intento antes? Entonces el posteo pudo haber salido aunque acá figure como no publicado.
+        $verificar = $verificar_antes || (int) $fila->intentos > 0;
+
         $errores = [];
         $token_invalido = false;
         $contenedor_no_listo = false;
@@ -304,7 +325,7 @@ class MetaPublicacionService
 
                 try {
 
-                    $fila->facebook_post_id = $this->publicar_en_facebook($cliente, $fila, $extra, $visible);
+                    $fila->facebook_post_id = $this->publicar_en_facebook($cliente, $fila, $extra, $visible, $verificar);
                     $fila->save();
 
                 } catch (MetaGraphException $e) {
@@ -317,7 +338,7 @@ class MetaPublicacionService
 
                 try {
 
-                    $fila->instagram_media_id = $this->publicar_en_instagram($cliente, $fila, $extra);
+                    $fila->instagram_media_id = $this->publicar_en_instagram($cliente, $fila, $extra, $verificar);
                     $fila->save();
 
                 } catch (MetaGraphException $e) {
@@ -428,11 +449,12 @@ class MetaPublicacionService
      * @param  \App\Models\MetaPublicacion  $fila
      * @param  array  $extra  `extra_config` del conector.
      * @param  bool  $visible
+     * @param  bool  $verificar  true = antes de escribir se mira en la Página si el posteo ya salió (y si salió se devuelve su id).
      * @return string
      *
-     * @throws MetaGraphException
+     * @throws MetaGraphException  Incluye no poder verificar y una respuesta sin id.
      */
-    protected function publicar_en_facebook(MetaGraphClient $cliente, MetaPublicacion $fila, array $extra, $visible)
+    protected function publicar_en_facebook(MetaGraphClient $cliente, MetaPublicacion $fila, array $extra, $visible, $verificar = false)
     {
         $pagina_id = (string) $extra['pagina_id'];
 
@@ -446,6 +468,16 @@ class MetaPublicacionService
 
         $de_pagina = new MetaGraphClient($pagina['access_token']);
 
+        if ($verificar) {
+
+            $ya_publicado = $this->buscar_posteo_ya_publicado($de_pagina, $fila, $pagina_id . '/published_posts', 'id,message,created_time', 'message', 'created_time', 'Facebook', 'Página de Facebook');
+
+            if (!is_null($ya_publicado)) {
+
+                return $ya_publicado;
+            }
+        }
+
         if (!empty($fila->imagen_url)) {
 
             $datos = ['url' => $fila->imagen_url, 'message' => $fila->texto];
@@ -458,7 +490,7 @@ class MetaPublicacionService
             $respuesta = $this->escribir($de_pagina, $pagina_id . '/photos', $datos);
 
             // `post_id` es el id del posteo en el muro (`<página>_<n>`); `id` es el de la foto.
-            return (string) (!empty($respuesta['post_id']) ? $respuesta['post_id'] : (isset($respuesta['id']) ? $respuesta['id'] : ''));
+            return $this->id_de_la_respuesta(!empty($respuesta['post_id']) ? $respuesta['post_id'] : (isset($respuesta['id']) ? $respuesta['id'] : ''), 'Facebook');
         }
 
         $datos = ['message' => $fila->texto];
@@ -470,7 +502,7 @@ class MetaPublicacionService
 
         $respuesta = $this->escribir($de_pagina, $pagina_id . '/feed', $datos);
 
-        return (string) (isset($respuesta['id']) ? $respuesta['id'] : '');
+        return $this->id_de_la_respuesta(isset($respuesta['id']) ? $respuesta['id'] : '', 'Facebook');
     }
 
     /**
@@ -479,13 +511,24 @@ class MetaPublicacionService
      * @param  \App\Services\Meta\MetaGraphClient  $cliente  Con el token del comercio.
      * @param  \App\Models\MetaPublicacion  $fila
      * @param  array  $extra  `extra_config` del conector.
+     * @param  bool  $verificar  true = antes de armar nada se mira en Instagram si el medio ya salió (y si salió se devuelve su id).
      * @return string
      *
-     * @throws MetaGraphException
+     * @throws MetaGraphException  Incluye no poder verificar y una respuesta sin id.
      */
-    protected function publicar_en_instagram(MetaGraphClient $cliente, MetaPublicacion $fila, array $extra)
+    protected function publicar_en_instagram(MetaGraphClient $cliente, MetaPublicacion $fila, array $extra, $verificar = false)
     {
         $instagram_id = (string) $extra['instagram_id'];
+
+        if ($verificar) {
+
+            $ya_publicado = $this->buscar_posteo_ya_publicado($cliente, $fila, $instagram_id . '/media', 'id,caption,timestamp', 'caption', 'timestamp', 'Instagram', 'cuenta de Instagram');
+
+            if (!is_null($ya_publicado)) {
+
+                return $ya_publicado;
+            }
+        }
 
         $contenedor = $cliente->post($instagram_id . '/media', ['image_url' => $fila->imagen_url, 'caption' => $fila->texto]);
 
@@ -499,7 +542,111 @@ class MetaPublicacionService
 
         $publicado = $this->escribir($cliente, $instagram_id . '/media_publish', ['creation_id' => (string) $contenedor['id']]);
 
-        return (string) (isset($publicado['id']) ? $publicado['id'] : '');
+        return $this->id_de_la_respuesta(isset($publicado['id']) ? $publicado['id'] : '', 'Instagram');
+    }
+
+    /**
+     * El id que devolvió Meta al publicar, o un error si no vino.
+     *
+     * Una respuesta 2xx sin id es ambigua: Meta pudo haber publicado igual. Guardar '' como si fuera un resultado
+     * dejaba la fila como «no publicada» y el reintento siguiente duplicaba el posteo; ahora se corta con un error
+     * común (suma un intento) y el intento siguiente VERIFICA en Meta antes de escribir.
+     *
+     * @param  mixed  $id  Lo que trajo la respuesta (puede ser vacío).
+     * @param  string  $destino  «Facebook» o «Instagram», para el mensaje.
+     * @return string
+     *
+     * @throws MetaGraphException  Si no hay id.
+     */
+    protected function id_de_la_respuesta($id, $destino)
+    {
+        $id = trim((string) $id);
+
+        if ($id === '') {
+
+            throw new MetaGraphException('Meta respondió sin confirmar la publicación en ' . $destino . ': revisá en tu '
+                . ($destino === 'Instagram' ? 'cuenta de Instagram' : 'Página de Facebook') . ' si salió antes de pedir otra.', 200);
+        }
+
+        return $id;
+    }
+
+    /**
+     * Mira en Meta si un posteo con el mismo texto ya salió (la verificación antes de reintentar).
+     *
+     * Pide los últimos posteos (`GET <ruta>?fields=…&limit=25`) y devuelve el id del primero cuyo texto (sin
+     * espacios en los bordes) es el de la fila y que se creó desde 2 minutos antes de la referencia: la hora
+     * programada o, si no es una programada, la de creación de la fila. Un posteo igual pero más viejo (de otra vez)
+     * no cuenta.
+     *
+     * Si la lectura falla NO se sigue (no se sabe si salió): se lanza un error claro que cuenta como un intento
+     * fallido. El token vencido (190) se deja pasar tal cual para que el flujo pida reconectar.
+     *
+     * @param  \App\Services\Meta\MetaGraphClient  $cliente  Con el token que puede leer esa ruta.
+     * @param  \App\Models\MetaPublicacion  $fila
+     * @param  string  $ruta  `<página>/published_posts` o `<instagram>/media`.
+     * @param  string  $campos  Campos que se piden (`id,message,created_time`).
+     * @param  string  $campo_texto  Campo con el texto (`message` o `caption`).
+     * @param  string  $campo_fecha  Campo con la fecha de creación (`created_time` o `timestamp`).
+     * @param  string  $destino  «Facebook» o «Instagram», para el mensaje.
+     * @param  string  $lugar  Dónde tiene que mirar el dueño («Página de Facebook»), para el mensaje.
+     * @return string|null  Id del posteo que ya estaba, o null si no está.
+     *
+     * @throws MetaGraphException  Si no se pudo consultar.
+     */
+    protected function buscar_posteo_ya_publicado(MetaGraphClient $cliente, MetaPublicacion $fila, $ruta, $campos, $campo_texto, $campo_fecha, $destino, $lugar)
+    {
+        try {
+
+            $respuesta = $cliente->get($ruta, ['fields' => $campos, 'limit' => self::LIMITE_AL_VERIFICAR]);
+
+        } catch (MetaGraphException $e) {
+
+            if ($e->es_token_invalido()) {
+
+                throw $e;
+            }
+
+            throw new MetaGraphException('No se pudo confirmar si la publicación ya salió en ' . $destino . ': revisá en tu ' . $lugar
+                . ' antes de pedir otra. No se publicó nada nuevo para no duplicarlo.', $e->status(), $e->meta_code(), $e->meta_subcode());
+        }
+
+        // Referencia: la hora programada o, si salió «ya», cuándo se creó la fila; con la tolerancia hacia atrás.
+        $referencia = $fila->programada_para ? $fila->programada_para : $fila->created_at;
+        $desde = $referencia ? Carbon::parse($referencia)->subMinutes(self::MINUTOS_DE_TOLERANCIA_AL_VERIFICAR) : null;
+
+        $texto_buscado = trim((string) $fila->texto);
+
+        $posteos = isset($respuesta['data']) && is_array($respuesta['data']) ? $respuesta['data'] : [];
+
+        foreach ($posteos as $posteo) {
+
+            if (!is_array($posteo) || empty($posteo['id']) || !isset($posteo[$campo_texto]) || !isset($posteo[$campo_fecha])) {
+
+                continue;
+            }
+
+            if (trim((string) $posteo[$campo_texto]) !== $texto_buscado) {
+
+                continue;
+            }
+
+            try {
+
+                $creado = Carbon::parse((string) $posteo[$campo_fecha]);
+
+            } catch (\Throwable $e) {
+
+                continue;
+            }
+
+            if (is_null($desde) || $creado->gte($desde)) {
+
+                return (string) $posteo['id'];
+            }
+        }
+
+        return null;
     }
 
     /**
