@@ -91,6 +91,8 @@ class UserProfileChangeDescriptionHelper
         'usa_provider_codes_repetidos',
         'condicion_iva_precios',
         'usar_condicion_fiscal_en_costeo',
+        // «Vendo en dólares» (misión venta-en-dolares): el dueño lo prende o apaga desde Configuración.
+        'vende_en_dolares',
     ];
 
     /**
@@ -161,6 +163,7 @@ class UserProfileChangeDescriptionHelper
         'usa_provider_codes_repetidos' => 'Permitir códigos de proveedor repetidos',
         'condicion_iva_precios' => 'Condición de IVA para precios',
         'usar_condicion_fiscal_en_costeo' => 'Calcular costos según la condición de IVA',
+        'vende_en_dolares' => 'Vendo en dólares',
     ];
 
     /**
@@ -403,6 +406,7 @@ class UserProfileChangeDescriptionHelper
             // true. Ese campo ya se muestra correctamente como texto plano vía la rama default de
             // format_value_for_display.
             'usar_condicion_fiscal_en_costeo',
+            'vende_en_dolares',
         ];
 
         return in_array($field_key, $bool_keys, true);

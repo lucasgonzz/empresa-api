@@ -75,7 +75,214 @@ class UserHelper {
         if (is_null($user)) {
             return false;
         }
+
+        // «Vender en dólares» ya no es sólo la extensión: es la configuración del dueño (misión
+        // venta-en-dolares). El resto de los slugs se siguen leyendo de la fila de extensiones.
+        if ($extencion_slug === 'ventas_en_dolares') {
+            return self::vende_en_dolares($user);
+        }
+
         return collect($user->extencions)->contains('slug', $extencion_slug);
+    }
+
+    /**
+     * El dueño del negocio a partir de un usuario cualquiera (dueño o empleado).
+     *
+     * @param  \App\Models\User|null  $user  Sin dato usa el dueño de la sesión.
+     * @return \App\Models\User|null  null si no hay usuario o su dueño no existe.
+     */
+    protected static function dueno_de_la_cuenta($user = null) {
+        $candidate = $user ?? self::user(true);
+
+        if (!$candidate) {
+            return null;
+        }
+
+        if ($candidate->owner_id) {
+            return $candidate->owner ?? User::find($candidate->owner_id);
+        }
+
+        return $candidate;
+    }
+
+    /**
+     * Memoria por proceso de la columna `users.vende_en_dolares`: `[user_id => [valor|null, instante]]`.
+     *
+     * La usa HistorialPreciosService::foto(), que corre por cada tanda de artículos y necesita saber si el
+     * dueño vende en dólares SIN agregar consultas (hay tests que miden las consultas exactas de la ficha, de
+     * la compra, del recálculo en lote y de la sincronización de descuentos). Se llena sola cada vez que se
+     * carga o se guarda un User (eventos `retrieved` y `saved`, registrados en AppServiceProvider), incluida la
+     * foto del dueño en sesión; sólo para un dueño que nadie cargó, foto() hace UNA lectura (query builder) por
+     * proceso y por dueño.
+     *
+     * 🔴 RIESGO Y MITIGACIÓN. Un worker de cola largo podría quedarse con un valor viejo si OTRO proceso cambia
+     * la opción. Se mitiga con una vigencia corta (VIGENCIA_FLAG_EN_SEGUNDOS): pasada, se relee. Un cambio en
+     * el mismo proceso se ve al instante (`saved`). Ante la duda, `olvidar_flag_en_memoria()` la vacía.
+     *
+     * @var array
+     */
+    protected static $flag_en_memoria = [];
+
+    /** Segundos que se confía en un valor memorizado antes de releerlo de la base. */
+    const VIGENCIA_FLAG_EN_SEGUNDOS = 30;
+
+    /**
+     * Anota el flag de un User recién cargado o guardado, si su foto trae la columna.
+     *
+     * @param  \App\Models\User  $user
+     * @return void
+     */
+    public static function recordar_flag_en_memoria($user)
+    {
+        if (!$user || !array_key_exists('vende_en_dolares', $user->getAttributes())) {
+            return;
+        }
+
+        $valor = $user->getAttributes()['vende_en_dolares'];
+
+        self::$flag_en_memoria[(int) $user->id] = [is_null($valor) ? null : (int) $valor, time()];
+    }
+
+    /**
+     * Vacía la memoria del flag (tests y procesos largos).
+     *
+     * @return void
+     */
+    public static function olvidar_flag_en_memoria()
+    {
+        self::$flag_en_memoria = [];
+    }
+
+    /**
+     * El flag `vende_en_dolares` de varios dueños (null, 0 o 1 por id), de memoria; los que no estén (o estén
+     * vencidos) se leen en UNA consulta y quedan memorizados.
+     *
+     * @param  int[]  $user_ids
+     * @return array  [user_id => int|null]
+     */
+    public static function flags_vende_en_dolares_de(array $user_ids)
+    {
+        $resultado = [];
+        $faltan = [];
+        $ahora = time();
+
+        foreach ($user_ids as $user_id) {
+            $user_id = (int) $user_id;
+            if (isset(self::$flag_en_memoria[$user_id]) && ($ahora - self::$flag_en_memoria[$user_id][1]) <= self::VIGENCIA_FLAG_EN_SEGUNDOS) {
+                $resultado[$user_id] = self::$flag_en_memoria[$user_id][0];
+            } else {
+                $faltan[] = $user_id;
+            }
+        }
+
+        if (count($faltan) > 0) {
+            $leidos = DB::table('users')->whereIn('id', $faltan)->pluck('vende_en_dolares', 'id');
+            foreach ($faltan as $user_id) {
+                $valor = $leidos->has($user_id) && !is_null($leidos[$user_id]) ? (int) $leidos[$user_id] : null;
+                self::$flag_en_memoria[$user_id] = [$valor, $ahora];
+                $resultado[$user_id] = $valor;
+            }
+        }
+
+        return $resultado;
+    }
+
+    /**
+     * La columna `users.vende_en_dolares` del dueño: null (todavía no migrado), 0 o 1.
+     *
+     * 🔴 La foto del dueño que guarda la sesión puede ser ANTERIOR a la columna (una sesión abierta
+     * antes del despliegue): ahí el atributo directamente no existe y se relee de la base. Con la
+     * columna en la foto, que es el caso normal, no cuesta ninguna consulta (el recálculo en lote
+     * cuenta sus consultas por tanda).
+     *
+     * @param  \App\Models\User  $owner
+     * @return int|null
+     */
+    protected static function flag_vende_en_dolares($owner) {
+        if (array_key_exists('vende_en_dolares', $owner->getAttributes())) {
+            $valor = $owner->getAttributes()['vende_en_dolares'];
+        } else {
+            try {
+                $valor = User::where('id', $owner->id)->value('vende_en_dolares');
+            } catch (\Throwable $e) {
+                // El código llegó antes que la migración: sin columna es «todavía no migrado».
+                Log::warning('vende_en_dolares: no se pudo leer users.vende_en_dolares del dueño '.$owner->id.': '.$e->getMessage());
+                $valor = null;
+            }
+        }
+
+        return is_null($valor) ? null : (int) $valor;
+    }
+
+    /**
+     * ¿El dueño tiene la fila de la extensión `ventas_en_dolares`? Es la lectura CRUDA, sin pasar por
+     * la configuración: sirve para saber si la cuenta es «legada» (motor de listas por moneda de
+     * siempre) y para que el comando de migración de datos decida el valor inicial.
+     *
+     * @param  \App\Models\User|null  $user  Dueño, empleado o null (el dueño de la sesión).
+     * @return bool
+     */
+    static function tiene_extension_ventas_en_dolares_cruda($user = null) {
+        $owner = self::dueno_de_la_cuenta($user);
+
+        if (!$owner) {
+            return false;
+        }
+
+        return collect($owner->extencions)->contains('slug', 'ventas_en_dolares');
+    }
+
+    /**
+     * ¿Este negocio vende en dólares? Es lo que contesta `hasExtencion('ventas_en_dolares')`:
+     * 1 = sí, 0 = no (aunque tenga la extensión: manda lo que eligió el dueño) y NULL = todavía no
+     * migrado, se lee como la extensión de siempre.
+     *
+     * Para TODO lo de presentación y lectura (cuentas en dólares, moneda en ventas, exportes,
+     * asistente). Para elegir el MOTOR de precios usar motor_precios_por_moneda().
+     *
+     * @param  \App\Models\User|null  $user  Dueño o empleado; se resuelve al dueño.
+     * @return bool
+     */
+    static function vende_en_dolares($user = null) {
+        $owner = self::dueno_de_la_cuenta($user);
+
+        if (!$owner) {
+            return false;
+        }
+
+        $flag = self::flag_vende_en_dolares($owner);
+
+        if (!is_null($flag)) {
+            return $flag === 1;
+        }
+
+        return self::tiene_extension_ventas_en_dolares_cruda($owner);
+    }
+
+    /**
+     * ¿Las listas de la cuenta se calculan con el motor LEGADO por moneda (article_price_type_monedas)?
+     * Sólo la cuenta que vende en dólares Y tiene la extensión desde antes: su motor queda exactamente
+     * como siempre. Es lo que reemplaza a `hasExtencion('ventas_en_dolares')` donde la pregunta es
+     * «con qué motor calculo», porque un negocio que sólo prendió la configuración (sin extensión) no
+     * puede cambiar los precios en pesos que hoy calcula el motor en pesos.
+     *
+     * @param  \App\Models\User|null  $user
+     * @return bool
+     */
+    static function motor_precios_por_moneda($user = null) {
+        return self::vende_en_dolares($user) && self::tiene_extension_ventas_en_dolares_cruda($user);
+    }
+
+    /**
+     * ¿La cuenta es «híbrida»? Vende en dólares pero NO tiene la extensión: los pesos los calcula el
+     * motor en pesos de siempre (y escribe la pivot que lee la tienda) y los dólares se agregan arriba
+     * (ArticlePriceTypeMonedaHelper::aplicar_otra_moneda_sobre_la_pivot()).
+     *
+     * @param  \App\Models\User|null  $user
+     * @return bool
+     */
+    static function listas_en_dolares_sobre_pesos($user = null) {
+        return self::vende_en_dolares($user) && !self::tiene_extension_ventas_en_dolares_cruda($user);
     }
 
     /**
@@ -118,8 +325,9 @@ class UserHelper {
      * al núcleo, así que un negocio sin la extensión que vende o gasta en dólares tiene que ver esa
      * dimensión en el asistente y en los reportes, y uno que nunca los usó sigue viendo lo de siempre.
      *
-     * 🔴 La elección del MOTOR de precios sigue en la extensión (`hasExtencion('ventas_en_dolares')`):
-     * esto es solo para qué se muestra.
+     * 🔴 La elección del MOTOR de precios NO sale de acá ni de `hasExtencion('ventas_en_dolares')` (que desde la
+     * misión venta-en-dolares contesta la configuración «Vendo en dólares»): la decide `motor_precios_por_moneda()`.
+     * Esto es solo para qué se muestra.
      *
      * Las dos consultas se memorizan: el asistente pregunta en cada herramienta, y `expenses` no tiene
      * índice para esto (se recorre entera). Un minuto de atraso, en el peor caso, para el primer
