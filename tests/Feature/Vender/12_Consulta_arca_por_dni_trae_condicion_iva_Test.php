@@ -121,4 +121,40 @@ class Consulta_arca_por_dni_trae_condicion_iva_Test extends TestCase
 
         $this->assertSame($this->datos_padron_a13(), $data);
     }
+
+    /**
+     * La constancia sin domicilio fiscal trae 'Sin asignar' / null por defecto: no tiene que pisar un
+     * domicilio real del A13. La condición de IVA sí viene de la constancia.
+     *
+     * @group cliente_desde_arca
+     * @test
+     */
+    public function la_constancia_sin_domicilio_no_pisa_el_domicilio_del_padron()
+    {
+        $padron = $this->datos_padron_a13();
+        $padron['localidad'] = 'GUALEGUAY';
+        $padron['provincia'] = 'ENTRE RIOS';
+        $padron['direccion'] = 'CARMEN GADEA 787';
+
+        $controlador = $this->controlador_con_constancia([
+            'hubo_un_error' => false,
+            'afip_data'     => [
+                'nombre'        => 'LUCAS',
+                'apellido'      => 'GONZALEZ',
+                'cuit'          => '20423548984',
+                'localidad'     => 'Sin asignar',
+                'provincia'     => 'Sin asignar',
+                'direccion'     => null,
+                'condicion_iva' => 'MONOTRIBUTO',
+            ],
+        ]);
+
+        $data = $controlador->completar_con_constancia($padron, '42354898');
+
+        $this->assertSame('MONOTRIBUTO', $data['condicion_iva']);
+        $this->assertSame('GUALEGUAY', $data['localidad']);
+        $this->assertSame('ENTRE RIOS', $data['provincia']);
+        $this->assertSame('CARMEN GADEA 787', $data['direccion']);
+        $this->assertSame('42354898', $data['dni']);
+    }
 }
