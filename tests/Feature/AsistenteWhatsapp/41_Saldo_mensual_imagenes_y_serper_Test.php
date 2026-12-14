@@ -3,6 +3,7 @@
 namespace Tests\Feature\AsistenteWhatsapp;
 
 use App\Http\Controllers\Helpers\DimensionSearchRunHelper;
+use App\Http\Controllers\Helpers\asistente_ia\BloquesIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PedidosDeImagenIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\TopeDeTokensHelper;
 use App\Jobs\EnviarPedidoDeImagenAlAdminJob;
@@ -573,6 +574,44 @@ class Saldo_mensual_imagenes_y_serper_Test extends AsistenteWhatsappTestCase
         $cuerpos = $this->cuerpos_al_admin();
 
         $this->assertArrayNotHasKey('saldo_ia', end($cuerpos));
+    }
+
+    /**
+     * El admin, con el nuevo contrato, rechaza el alta con 429 `saldo_ia_agotado` (el saldo del mes se agotó entre
+     * el pedido y el alta): es un rechazo DEFINITIVO. El job no lanza (la cola no reintenta), no vuelve a llamar al
+     * admin, el pedido queda fallido y el bloque le muestra al dueño el mensaje del saldo del mes.
+     *
+     * @test
+     */
+    public function el_429_saldo_ia_agotado_del_admin_es_definitivo_y_le_muestra_el_saldo_al_dueno()
+    {
+        $this->conectar_con_el_admin();
+
+        $pedido = $this->pedido_pendiente();
+
+        AiMessage::whereKey($pedido->ai_message_id)->update(['bloques' => json_encode([[
+            'tipo'   => BloquesIaHelper::TIPO_IMAGEN,
+            'uuid'   => $pedido->uuid,
+            'estado' => 'pendiente',
+        ]])]);
+
+        Http::fake(['admin.saldo.test/*' => Http::sequence()
+            ->push(['proveedor' => 'openai', 'acepta_referencia' => true], 200)
+            ->push(['code' => 'saldo_ia_agotado', 'message' => 'sin saldo'], 429)]);
+
+        (new EnviarPedidoDeImagenAlAdminJob($pedido->id))->handle();
+
+        $this->assertCount(2, $this->cuerpos_al_admin(), 'Capacidades + alta, sin reintento.');
+
+        $pedido->refresh();
+
+        $this->assertSame('fallida', $pedido->estado);
+        $this->assertStringContainsString('saldo_ia_agotado', (string) $pedido->error);
+
+        $bloque = AiMessage::find($pedido->ai_message_id)->bloques[0];
+
+        $this->assertSame('fallida', $bloque['estado']);
+        $this->assertSame(TopeDeTokensHelper::MENSAJE_LIMITE, $bloque['error']);
     }
 
     /* -------------------------------------------------------------------------------------------------
