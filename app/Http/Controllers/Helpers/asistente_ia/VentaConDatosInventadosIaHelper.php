@@ -300,11 +300,21 @@ class VentaConDatosInventadosIaHelper
 
                 $articulos = isset($payload['articles']) && is_array($payload['articles']) ? $payload['articles'] : [];
 
+                // Los descuentos de la venta: el precio de una unidad también puede decirse ya descontado.
+                $de_la_venta = [];
+
+                foreach ((isset($payload['discounts']) && is_array($payload['discounts']) ? $payload['discounts'] : []) as $descuento_de_venta) {
+                    if (isset($descuento_de_venta['percentage']) && is_numeric($descuento_de_venta['percentage'])) {
+                        $de_la_venta[] = (float) $descuento_de_venta['percentage'];
+                    }
+                }
+
                 foreach ($articulos as $articulo) {
 
                     if (isset($articulo['price']) && is_numeric($articulo['price'])) {
 
                         $conocidos[] = (float) $articulo['price'];
+                        $conocidos = array_merge($conocidos, self::precios_con_descuento((float) $articulo['price'], $de_la_venta));
 
                         if (isset($articulo['amount']) && is_numeric($articulo['amount'])) {
                             $conocidos[] = round((float) $articulo['price'] * (float) $articulo['amount'], 2);
@@ -333,6 +343,8 @@ class VentaConDatosInventadosIaHelper
                     $conocidos[] = (float) $resumen['descuento']['monto'];
                 }
 
+                $de_la_venta = isset($resumen['descuento']['porcentaje']) && is_numeric($resumen['descuento']['porcentaje']) ? [(float) $resumen['descuento']['porcentaje']] : [];
+
                 foreach (['articulos', 'promos'] as $clave) {
                     $renglones = isset($resumen[$clave]) && is_array($resumen[$clave]) ? $resumen[$clave] : [];
 
@@ -345,6 +357,16 @@ class VentaConDatosInventadosIaHelper
 
                         // P7: el precio de lista del artículo y el de una unidad de su caja también son conocidos.
                         if ($clave === 'articulos' && isset($renglon['precio']) && is_numeric($renglon['precio'])) {
+
+                            // Precio de una unidad con el descuento del renglón y/o el de la venta, y el subtotal del renglón por unidad.
+                            $del_renglon = isset($renglon['descuento']) && is_numeric($renglon['descuento']) ? [(float) $renglon['descuento']] : [];
+
+                            $conocidos = array_merge($conocidos, self::precios_con_descuento((float) $renglon['precio'], array_merge($del_renglon, $de_la_venta)));
+
+                            if (isset($renglon['subtotal'], $renglon['cantidad']) && is_numeric($renglon['subtotal']) && (float) $renglon['cantidad'] > 0) {
+                                $conocidos[] = round((float) $renglon['subtotal'] / (float) $renglon['cantidad'], 2);
+                            }
+
                             $conocidos = array_merge($conocidos, self::precios_conocidos_del_articulo(isset($renglon['articulo_id']) ? $renglon['articulo_id'] : null, (float) $renglon['precio']));
                         }
                     }
@@ -360,6 +382,30 @@ class VentaConDatosInventadosIaHelper
         }
 
         return $tarjetas;
+    }
+
+    /**
+     * El precio de UNA unidad con cada combinación de descuentos (P7, ronda 2): el de cada descuento solo y todos juntos, en cadena.
+     *
+     * @param  float  $precio  El precio de lista del renglón.
+     * @param  array<int, float>  $porcentajes  Los descuentos que alcanzan al renglón (del renglón y de la venta).
+     * @return array<int, float>
+     */
+    protected static function precios_con_descuento($precio, array $porcentajes)
+    {
+        $precios = [];
+        $en_cadena = $precio;
+
+        foreach ($porcentajes as $porcentaje) {
+
+            $precios[] = round($precio * (1 - $porcentaje / 100), 2);
+
+            $en_cadena = $en_cadena * (1 - $porcentaje / 100);
+        }
+
+        $precios[] = round($en_cadena, 2);
+
+        return $precios;
     }
 
     /**
@@ -680,7 +726,8 @@ class VentaConDatosInventadosIaHelper
             $antes       = self::normalizar(mb_substr($oracion, $desde, $largo_antes - $desde));
             $despues     = self::normalizar(mb_substr(substr($oracion, $coincidencia[0][1] + strlen($coincidencia[0][0])), 0, 25));
 
-            $de_antes   = (bool) preg_match('/(^|\s)(a|sale|salen|unitario|unitario de|cada una|cada uno)$/u', $antes);
+            $de_antes   = (bool) preg_match('/(^|\s)(a|sale|salen|unitario|unitario de|cada una|cada uno)$/u', $antes)
+                && self::es_de_una_cantidad_o_unidad($oracion, $antes);
             $de_despues = (bool) preg_match('/^(c\/u|cada\b|por (?!ciento)\w+|la unidad|el (kilo|metro|litro|rollo)|la caja)/u', $despues);
 
             if ($de_antes || $de_despues) {
@@ -689,6 +736,33 @@ class VentaConDatosInventadosIaHelper
         }
 
         return $montos;
+    }
+
+    /**
+     * ¿El «a $X» / «sale $X» de la oración habla del precio de una cantidad o unidad? (P7, ronda 2). Hace falta una cantidad («7 chapas»,
+     * «2 kg») o «cada»/«unidad» en la oración, y no vale tras «pasa», «sube», «llega», «baja»… («el saldo pasa a $500.000») ni en una oración
+     * de saldo, deuda, envío o flete («el envío sale $7.000 aparte»).
+     *
+     * @param  string  $oracion  La oración original.
+     * @param  string  $antes  Lo que va antes del monto, normalizado.
+     * @return bool
+     */
+    protected static function es_de_una_cantidad_o_unidad($oracion, $antes)
+    {
+        $normalizada = self::normalizar($oracion);
+
+        if (preg_match('/\b(saldo|deuda|debe|adeuda|envio|flete|vuelto|cuenta corriente)\b/u', $normalizada)) {
+            return false;
+        }
+
+        if (preg_match('/\b(pasa|pasan|sube|suben|llega|llegan|baja|bajan|asciende|queda|quedan|quedaria|subio|bajo)\s+(a|hasta)$/u', $antes)) {
+            return false;
+        }
+
+        // Sin los montos: «7 chapas» es una cantidad; «$500.000 aparte» no.
+        $sin_montos = self::normalizar((string) preg_replace('/\$\s?\d[\d\.]*(?:,\d{1,2})?/u', ' ', $oracion));
+
+        return (bool) preg_match('/\bcada\b|\bunidad|\bc\/u\b|\b\d+ [a-z]{3,}/u', $sin_montos);
     }
 
     /**

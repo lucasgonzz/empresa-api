@@ -141,9 +141,12 @@ class PrecioGuardadoIaHelper
             }
 
             $tarjetas[] = [
-                'precio'   => $precio,
-                'validos'  => $validos,
-                'objetivo' => $objetivo,
+                'precio'      => $precio,
+                'validos'     => $validos,
+                'objetivo'    => $objetivo,
+                'nombre'      => isset($resultado['nombre']) ? (string) $resultado['nombre'] : '',
+                'article_id'  => isset($resultado['id']) ? (int) $resultado['id'] : 0,
+                'user_id'     => (int) $accion->user_id,
             ];
         }
 
@@ -163,6 +166,11 @@ class PrecioGuardadoIaHelper
     protected static function oracion_afirma_otro_precio($oracion, array $tarjetas)
     {
         $o = VentaConDatosInventadosIaHelper::normalizar($oracion);
+
+        // Una oración sobre OTRO artículo del negocio no habla del precio del que se editó.
+        if (self::habla_de_otro_articulo($o, $tarjetas)) {
+            return false;
+        }
 
         if (!preg_match('/\bprecio|\bqued(a|o|aria|an|aron) en\b/u', $o)) {
             return false;
@@ -213,6 +221,68 @@ class PrecioGuardadoIaHelper
         }
 
         return true;
+    }
+
+    /**
+     * true si la oración (normalizada) habla de otro artículo del negocio y no del editado: no nombra a ninguno de los artículos de
+     * las tarjetas confirmadas, pero sí alguna palabra que es parte del nombre de OTRO artículo («el Cinzano»). Sin nombre propio
+     * de otro artículo, se la toma como del editado (el caso real: «el precio de venta final es $9.000»).
+     *
+     * @param  string  $o  La oración normalizada.
+     * @param  array  $tarjetas  De tarjetas_del_turno().
+     * @return bool
+     */
+    protected static function habla_de_otro_articulo($o, array $tarjetas)
+    {
+        // Palabras de relleno que no identifican a ningún artículo.
+        $genericas = ['precio', 'venta', 'final', 'queda', 'quedo', 'quedan', 'sigue', 'costo', 'margen', 'ganancia', 'cambio', 'tambien',
+            'aplicado', 'ahora', 'tiene', 'cuesta', 'vale', 'para', 'este', 'esta', 'como', 'pero', 'desde', 'hasta', 'cada', 'unidad'];
+
+        $palabras_de_las_tarjetas = [];
+
+        foreach ($tarjetas as $tarjeta) {
+
+            foreach (preg_split('/\s+/', VentaConDatosInventadosIaHelper::normalizar($tarjeta['nombre'])) as $palabra) {
+                if (mb_strlen($palabra) >= 4) {
+                    $palabras_de_las_tarjetas[] = $palabra;
+                }
+            }
+        }
+
+        $palabras = array_unique(array_filter(preg_split('/\s+/', $o), function ($palabra) use ($genericas) {
+            return mb_strlen($palabra) >= 4 && !preg_match('/^\d/', $palabra) && !in_array($palabra, $genericas, true);
+        }));
+
+        // Si nombra al editado, es sobre el editado.
+        foreach ($palabras as $palabra) {
+            if (in_array($palabra, $palabras_de_las_tarjetas, true)) {
+                return false;
+            }
+        }
+
+        $dueno = count($tarjetas) ? (int) $tarjetas[0]['user_id'] : 0;
+
+        foreach ($palabras as $palabra) {
+
+            $coincidencias = Article::where('user_id', $dueno)->where('name', 'like', '%' . $palabra . '%')->limit(20)->get(['id', 'name']);
+
+            foreach ($coincidencias as $otro) {
+
+                $es_del_turno = false;
+
+                foreach ($tarjetas as $tarjeta) {
+                    if ((int) $tarjeta['article_id'] === (int) $otro->id) {
+                        $es_del_turno = true;
+                    }
+                }
+
+                if (!$es_del_turno && preg_match('/\b' . preg_quote($palabra, '/') . '\b/u', VentaConDatosInventadosIaHelper::normalizar($otro->name))) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**

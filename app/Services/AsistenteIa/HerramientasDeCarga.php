@@ -3127,8 +3127,9 @@ class HerramientasDeCarga
 
             $confirmada = ConfirmacionPorTextoIaHelper::confirmar_del_agente($conversation, (int) $respuesta['tarjeta_id']);
 
-            // P7 (asistente-diario-20261214): en el acto el modelo lee el resultado, no la propuesta: los importes de cada renglón también.
-            foreach (['renglones', 'nota_de_importes'] as $clave_de_importes) {
+            // P7 y K9 (asistente-diario-20261214): en el acto el modelo lee el resultado, no la propuesta: los importes de cada renglón
+            // y lo que K9 dice del precio (margen, precio que queda, exacto, IVA y su nota) también.
+            foreach (['renglones', 'nota_de_importes', 'precio_que_queda', 'margen_calculado', 'exacto', 'lleva_iva', 'nota_del_precio'] as $clave_de_importes) {
 
                 if (is_array($confirmada) && !empty($confirmada['ok']) && array_key_exists($clave_de_importes, $respuesta)) {
 
