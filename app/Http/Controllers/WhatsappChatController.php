@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Http\Controllers\Helpers\PruebaHelper;
 use App\Http\Controllers\Helpers\WhatsappChatHelper;
 use App\Http\Controllers\Helpers\WhatsappPhoneHelper;
+use App\Http\Controllers\Helpers\WhatsappSaldoAgotadoHelper;
 use App\Http\Controllers\Helpers\WhatsappTemplateHelper;
 use App\Models\Client;
 use App\Models\WhatsappBotConfig;
@@ -848,6 +849,15 @@ class WhatsappChatController extends Controller
             return response()->json(['message' => 'No hay una configuración de WhatsApp activa para esta empresa.'], 422);
         }
 
+        // Saldo de IA del mes agotado: no se genera la sugerencia (el borrador que hubiera queda intacto).
+        if (WhatsappSaldoAgotadoHelper::corta($chat, $config)) {
+            return response()->json([
+                'suggestion' => '',
+                'message'    => WhatsappSaldoAgotadoHelper::MENSAJE_SUGERENCIA,
+                'code'       => WhatsappSaldoAgotadoHelper::CODIGO,
+            ], 422);
+        }
+
         // El proceso se declara distinto del de la respuesta automática ('whatsapp_respuesta')
         // aunque sea la misma llamada HTTP: el gasto tiene otro dueño (lo pidió una persona a
         // mano) y hay que poder distinguirlos al mirar los números. `userId(false)` es el
@@ -924,6 +934,14 @@ class WhatsappChatController extends Controller
         $chat = $this->find_owned_chat($id);
         if (is_null($chat)) {
             return response()->json(['message' => 'Chat no encontrado.'], 404);
+        }
+
+        // Saldo de IA del mes agotado: el resumen es una llamada paga más, así que también se corta.
+        if (WhatsappSaldoAgotadoHelper::corta($chat, $chat->bot_config())) {
+            return response()->json([
+                'message' => WhatsappSaldoAgotadoHelper::MENSAJE_RESUMEN,
+                'code'    => WhatsappSaldoAgotadoHelper::CODIGO,
+            ], 422);
         }
 
         // Igual que en suggest(): el resumen lo pidió una persona, así que el gasto se
