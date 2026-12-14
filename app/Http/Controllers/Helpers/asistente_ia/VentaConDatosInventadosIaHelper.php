@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Helpers\asistente_ia;
 
 use App\Models\AiMessage;
 use App\Models\AiMessageAction;
+use App\Models\Article;
 use Carbon\Carbon;
 use Illuminate\Support\Str;
 
@@ -31,6 +32,11 @@ use Illuminate\Support\Str;
  * la tarjeta del turno no tiene («$30.516,79» cuando la tarjeta dice $31.470,43), también dispara, y la
  * oración se cambia por el total de la tarjeta con el porqué (ver afirma_otro_total()).
  *
+ * Precio unitario (P7, misión asistente-diario-20261214): el texto tampoco puede citar como precio de UNA unidad un monto que
+ * no está en la tarjeta (de venta o de presupuesto) del turno. Caso real (San Cayetano, conv. 86): «a $604,36 por chapa
+ * ($60.436, y a $3,50 es 0)» cuando la tarjeta decía 7 × $ 60.436 = $ 423.052: el unitario mal movido y la medida del
+ * nombre del artículo («3,50 M») tomada por un precio (ver afirma_otro_precio_unitario()).
+ *
  * PHP 7.4: sin match, sin str_contains, sin argumentos nombrados, sin union types.
  */
 class VentaConDatosInventadosIaHelper
@@ -52,6 +58,9 @@ class VentaConDatosInventadosIaHelper
 
     /** Diferencia en pesos que todavía es «el mismo total» (centavos de redondeo). */
     const TOLERANCIA_TOTAL = 0.5;
+
+    /** Diferencia en pesos que todavía es «el mismo precio unitario» (redondeo al peso, P7). */
+    const TOLERANCIA_DE_PRECIO = 1.0;
 
     const DIAS = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'];
 
@@ -81,12 +90,13 @@ class VentaConDatosInventadosIaHelper
      */
     public static function es_turno_de_venta($texto, array $herramientas_pedidas, AiMessage $assistant)
     {
-        if (in_array('proponer_venta', $herramientas_pedidas, true)) {
+        // P7: un presupuesto también tiene renglones con precio unitario y total que la tarjeta fija.
+        if (in_array('proponer_venta', $herramientas_pedidas, true) || in_array('proponer_presupuesto', $herramientas_pedidas, true)) {
             return true;
         }
 
         return AiMessageAction::where('ai_message_id', (int) $assistant->id)
-            ->where('tipo', AiMessageAction::TIPO_VENTA)
+            ->whereIn('tipo', [AiMessageAction::TIPO_VENTA, AiMessageAction::TIPO_PRESUPUESTO])
             ->exists();
     }
 
@@ -264,8 +274,9 @@ class VentaConDatosInventadosIaHelper
      */
     protected static function tarjetas_de_venta(AiMessage $assistant)
     {
+        // P7: también los presupuestos del turno (su total y el precio de cada renglón los fija la tarjeta igual que en una venta).
         $ventas = AiMessageAction::where('ai_message_id', (int) $assistant->id)
-            ->where('tipo', AiMessageAction::TIPO_VENTA)
+            ->whereIn('tipo', [AiMessageAction::TIPO_VENTA, AiMessageAction::TIPO_PRESUPUESTO])
             ->get();
 
         $tarjetas = [];
@@ -273,42 +284,144 @@ class VentaConDatosInventadosIaHelper
         foreach ($ventas as $venta) {
 
             $datos = is_array($venta->datos) ? $venta->datos : [];
-            $resumen = isset($datos['resumen']) && is_array($datos['resumen']) ? $datos['resumen'] : [];
-
-            if (!isset($resumen['total']) || !is_numeric($resumen['total'])) {
-                continue;
-            }
 
             $conocidos = [];
 
-            if (isset($resumen['sub_total']) && is_numeric($resumen['sub_total'])) {
-                $conocidos[] = (float) $resumen['sub_total'];
-            }
+            if ($venta->tipo === AiMessageAction::TIPO_PRESUPUESTO) {
 
-            if (isset($resumen['descuento']['monto']) && is_numeric($resumen['descuento']['monto'])) {
-                $conocidos[] = (float) $resumen['descuento']['monto'];
-            }
+                $payload = isset($datos['payload']) && is_array($datos['payload']) ? $datos['payload'] : [];
 
-            foreach (['articulos', 'promos'] as $clave) {
-                $renglones = isset($resumen[$clave]) && is_array($resumen[$clave]) ? $resumen[$clave] : [];
+                if (!isset($payload['total']) || !is_numeric($payload['total'])) {
+                    continue;
+                }
 
-                foreach ($renglones as $renglon) {
-                    foreach (['precio', 'subtotal'] as $campo) {
-                        if (isset($renglon[$campo]) && is_numeric($renglon[$campo])) {
-                            $conocidos[] = (float) $renglon[$campo];
+                $total = (float) $payload['total'];
+                $porque = '';
+
+                $articulos = isset($payload['articles']) && is_array($payload['articles']) ? $payload['articles'] : [];
+
+                foreach ($articulos as $articulo) {
+
+                    if (isset($articulo['price']) && is_numeric($articulo['price'])) {
+
+                        $conocidos[] = (float) $articulo['price'];
+
+                        if (isset($articulo['amount']) && is_numeric($articulo['amount'])) {
+                            $conocidos[] = round((float) $articulo['price'] * (float) $articulo['amount'], 2);
+                        }
+
+                        $conocidos = array_merge($conocidos, self::precios_conocidos_del_articulo(isset($articulo['id']) ? $articulo['id'] : null, (float) $articulo['price']));
+                    }
+                }
+
+            } else {
+
+                $resumen = isset($datos['resumen']) && is_array($datos['resumen']) ? $datos['resumen'] : [];
+
+                if (!isset($resumen['total']) || !is_numeric($resumen['total'])) {
+                    continue;
+                }
+
+                $total = (float) $resumen['total'];
+                $porque = self::porque_del_total($resumen);
+
+                if (isset($resumen['sub_total']) && is_numeric($resumen['sub_total'])) {
+                    $conocidos[] = (float) $resumen['sub_total'];
+                }
+
+                if (isset($resumen['descuento']['monto']) && is_numeric($resumen['descuento']['monto'])) {
+                    $conocidos[] = (float) $resumen['descuento']['monto'];
+                }
+
+                foreach (['articulos', 'promos'] as $clave) {
+                    $renglones = isset($resumen[$clave]) && is_array($resumen[$clave]) ? $resumen[$clave] : [];
+
+                    foreach ($renglones as $renglon) {
+                        foreach (['precio', 'subtotal'] as $campo) {
+                            if (isset($renglon[$campo]) && is_numeric($renglon[$campo])) {
+                                $conocidos[] = (float) $renglon[$campo];
+                            }
+                        }
+
+                        // P7: el precio de lista del artículo y el de una unidad de su caja también son conocidos.
+                        if ($clave === 'articulos' && isset($renglon['precio']) && is_numeric($renglon['precio'])) {
+                            $conocidos = array_merge($conocidos, self::precios_conocidos_del_articulo(isset($renglon['articulo_id']) ? $renglon['articulo_id'] : null, (float) $renglon['precio']));
                         }
                     }
                 }
             }
 
             $tarjetas[] = [
-                'total'     => (float) $resumen['total'],
-                'conocidos' => $conocidos,
-                'porque'    => self::porque_del_total($resumen),
+                'total'          => $total,
+                'conocidos'      => $conocidos,
+                'porque'         => $porque,
+                'renglones_texto' => self::renglones_de_la_tarjeta($venta),
             ];
         }
 
         return $tarjetas;
+    }
+
+    /**
+     * Los precios de un artículo que el texto puede citar sin que sea un error (P7): el precio de lista que tiene hoy y,
+     * si se vende por caja (presentación de 2 o más), el de una unidad de esa caja («$ 60.436 de lista», «la botella a $ X»).
+     *
+     * @param  mixed  $article_id
+     * @param  float  $precio_de_la_tarjeta  El precio del renglón en la tarjeta.
+     * @return array<int, float>
+     */
+    protected static function precios_conocidos_del_articulo($article_id, $precio_de_la_tarjeta)
+    {
+        if (!is_numeric($article_id)) {
+            return [];
+        }
+
+        $articulo = Article::find((int) $article_id);
+
+        if (is_null($articulo)) {
+            return [];
+        }
+
+        $conocidos = [];
+
+        if (is_numeric($articulo->final_price) && (float) $articulo->final_price > 0) {
+            $conocidos[] = (float) $articulo->final_price;
+        }
+
+        if (is_numeric($articulo->presentacion) && (float) $articulo->presentacion >= 2) {
+
+            $conocidos[] = round($precio_de_la_tarjeta / (float) $articulo->presentacion, 2);
+
+            if (is_numeric($articulo->final_price) && (float) $articulo->final_price > 0) {
+                $conocidos[] = round((float) $articulo->final_price / (float) $articulo->presentacion, 2);
+            }
+        }
+
+        return $conocidos;
+    }
+
+    /**
+     * Los renglones de artículo de la tarjeta tal como los ve la persona («7 × Chapa — $ 60.436 = $ 423.052»).
+     *
+     * @param  \App\Models\AiMessageAction  $accion
+     * @return array<int, string>
+     */
+    protected static function renglones_de_la_tarjeta(AiMessageAction $accion)
+    {
+        $presentacion = json_decode(json_encode($accion->presentacion), true);
+
+        $renglones = is_array($presentacion) && isset($presentacion['renglones']) && is_array($presentacion['renglones']) ? $presentacion['renglones'] : [];
+
+        $textos = [];
+
+        foreach ($renglones as $renglon) {
+
+            if (isset($renglon['etiqueta']) && $renglon['etiqueta'] === 'Artículo' && isset($renglon['valor'])) {
+                $textos[] = (string) $renglon['valor'];
+            }
+        }
+
+        return $textos;
     }
 
     /**
@@ -534,6 +647,144 @@ class VentaConDatosInventadosIaHelper
     }
 
     /**
+     * Los montos que la oración presenta como precio de UNA unidad (P7, asistente-diario-20261214).
+     *
+     * Un monto es unitario si lo PRECEDE (hasta 30 caracteres, en la misma oración) «a», «sale(n)», «precio unitario (de)»,
+     * «cada una/uno» o lo SIGUE «c/u», «cada», «por <palabra>» (no «por ciento»), «la unidad», «el kilo|metro|litro|rollo»
+     * o «la caja». «a $604,36 por chapa» y «y a $3,50 es 0» son unitarios; «Total $423.052» y «($60.436,» no.
+     *
+     * @param  string  $oracion
+     * @return array<int, float>
+     */
+    public static function montos_unitarios($oracion)
+    {
+        $oracion = (string) $oracion;
+
+        if (!preg_match_all('/\$\s?(\d[\d\.]*(?:,\d{1,2})?)/u', $oracion, $coincidencias, PREG_OFFSET_CAPTURE | PREG_SET_ORDER)) {
+            return [];
+        }
+
+        $montos = [];
+
+        foreach ($coincidencias as $coincidencia) {
+
+            $numero = self::a_numero($coincidencia[1][0]);
+
+            if (is_null($numero)) {
+                continue;
+            }
+
+            // Lo que va antes del «$» (30 caracteres) y lo que va después del monto (25), normalizados.
+            $largo_antes = mb_strlen(substr($oracion, 0, $coincidencia[0][1]));
+            $desde       = max(0, $largo_antes - 30);
+            $antes       = self::normalizar(mb_substr($oracion, $desde, $largo_antes - $desde));
+            $despues     = self::normalizar(mb_substr(substr($oracion, $coincidencia[0][1] + strlen($coincidencia[0][0])), 0, 25));
+
+            $de_antes   = (bool) preg_match('/(^|\s)(a|sale|salen|unitario|unitario de|cada una|cada uno)$/u', $antes);
+            $de_despues = (bool) preg_match('/^(c\/u|cada\b|por (?!ciento)\w+|la unidad|el (kilo|metro|litro|rollo)|la caja)/u', $despues);
+
+            if ($de_antes || $de_despues) {
+                $montos[] = $numero;
+            }
+        }
+
+        return $montos;
+    }
+
+    /**
+     * true si la oración cita como precio unitario un monto que ninguna tarjeta del turno tiene (P7).
+     *
+     * Vale un monto unitario que es (con redondeo al peso) el total, un precio o un subtotal de alguna tarjeta, el precio
+     * de lista de un artículo o el de una unidad de su caja.
+     *
+     * @param  string  $oracion
+     * @param  array  $tarjetas  De tarjetas_de_venta().
+     * @return bool
+     */
+    protected static function oracion_cita_otro_precio_unitario($oracion, array $tarjetas)
+    {
+        $montos = self::montos_unitarios($oracion);
+
+        if (!count($montos)) {
+            return false;
+        }
+
+        $validos = [];
+        $suma = 0.0;
+
+        foreach ($tarjetas as $tarjeta) {
+
+            $validos[] = (float) $tarjeta['total'];
+            $suma += (float) $tarjeta['total'];
+
+            foreach ($tarjeta['conocidos'] as $otro) {
+                $validos[] = (float) $otro;
+            }
+        }
+
+        if (count($tarjetas) > 1) {
+            $validos[] = $suma;
+        }
+
+        foreach ($montos as $monto) {
+
+            $es_valido = false;
+
+            foreach ($validos as $valido) {
+                if (abs($monto - $valido) <= self::TOLERANCIA_DE_PRECIO) {
+                    $es_valido = true;
+                }
+            }
+
+            if (!$es_valido) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * true si el texto cita como precio de una unidad un monto que no es el de ninguna tarjeta (de venta o de presupuesto)
+     * del turno. Sin tarjeta en el turno, no dispara.
+     *
+     * 🔴 EL CASO REAL (San Cayetano, 13/12, conv. 86): «7 chapas… a $604,36 por chapa ($60.436, y a $3,50 es 0). Total
+     * $423.052» con la tarjeta en 7 × $ 60.436 = $ 423.052. El total estaba bien; el unitario, no.
+     *
+     * @param  string  $texto
+     * @param  \App\Models\AiMessage  $assistant
+     * @return bool
+     */
+    public static function afirma_otro_precio_unitario($texto, AiMessage $assistant)
+    {
+        $tarjetas = self::tarjetas_de_venta($assistant);
+
+        if (!count($tarjetas)) {
+            return false;
+        }
+
+        return VeracidadDelTurnoIaHelper::alguna_oracion($texto, function ($oracion) use ($tarjetas) {
+            return self::oracion_cita_otro_precio_unitario($oracion, $tarjetas);
+        });
+    }
+
+    /**
+     * El texto que reemplaza las oraciones con otro precio unitario: el detalle determinista de la tarjeta. Con varias
+     * tarjetas en el turno no se elige una: se dice que el precio de cada renglón es el de su tarjeta.
+     *
+     * @param  array  $tarjetas  De tarjetas_de_venta().
+     * @return string
+     */
+    protected static function aviso_de_precio_unitario(array $tarjetas)
+    {
+        if (count($tarjetas) !== 1 || !count($tarjetas[0]['renglones_texto'])) {
+            return 'Ojo: el precio de cada renglón es el que figura en su tarjeta.';
+        }
+
+        return 'El detalle es: ' . implode('; ', $tarjetas[0]['renglones_texto']) . '. Total ' . FormatoIaHelper::monto($tarjetas[0]['total']) . '.';
+    }
+
+    /**
      * El aviso que reemplaza las oraciones con otro total: el de la tarjeta, con el porqué. Con varias
      * ventas en el turno no se elige una: se dice que cada total es el de su tarjeta.
      *
@@ -568,6 +819,8 @@ class VentaConDatosInventadosIaHelper
             . 'decile que desde acá queda con la fecha de hoy. Y el cobro es el que figura en la tarjeta: no digas otro. '
             . 'El total también es el de la tarjeta (el `total` que devolvió proponer_venta): no lo recalcules; si no es tu cuenta, decí por qué '
             . '(descuento o recargo del método de pago, la lista, el descuento de cada artículo o de la venta). '
+            . 'El precio de cada renglón (de una venta o de un presupuesto) es el de la tarjeta, el `precio_unitario` de `renglones`: copialo tal cual. '
+            . 'Una medida del nombre del artículo no es un precio. '
             . VeracidadDelTurnoIaHelper::FRASE_DE_LA_RESPUESTA_COMPLETA;
     }
 
@@ -618,6 +871,13 @@ class VentaConDatosInventadosIaHelper
             $texto = VeracidadDelTurnoIaHelper::sin_las_oraciones($texto, function ($oracion) use ($tarjetas) {
                 return self::oracion_cita_otro_total($oracion, $tarjetas);
             }, self::aviso_de_total($tarjetas));
+        }
+
+        // P7: la oración con otro precio unitario se cambia por el detalle de la tarjeta.
+        if (count($tarjetas) && self::afirma_otro_precio_unitario($texto, $assistant)) {
+            $texto = VeracidadDelTurnoIaHelper::sin_las_oraciones($texto, function ($oracion) use ($tarjetas) {
+                return self::oracion_cita_otro_precio_unitario($oracion, $tarjetas);
+            }, self::aviso_de_precio_unitario($tarjetas));
         }
 
         return $texto;

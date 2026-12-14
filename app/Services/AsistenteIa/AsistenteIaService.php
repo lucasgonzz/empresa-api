@@ -5213,7 +5213,8 @@ CONFIRMACION;
 
             return VentaConDatosInventadosIaHelper::afirma_otra_fecha($saneado)
                 || VentaConDatosInventadosIaHelper::afirma_otro_cobro($saneado, $assistant_message)
-                || VentaConDatosInventadosIaHelper::afirma_otro_total($saneado, $assistant_message);
+                || VentaConDatosInventadosIaHelper::afirma_otro_total($saneado, $assistant_message)
+                || VentaConDatosInventadosIaHelper::afirma_otro_precio_unitario($saneado, $assistant_message);
         }
 
         /* K9 (asistente-diario-20261214): un precio de venta que no es el que quedó guardado al confirmar una edición o un alta de artículo. */

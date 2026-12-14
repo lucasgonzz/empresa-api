@@ -3125,7 +3125,18 @@ class HerramientasDeCarga
 
         try {
 
-            return ConfirmacionPorTextoIaHelper::confirmar_del_agente($conversation, (int) $respuesta['tarjeta_id']);
+            $confirmada = ConfirmacionPorTextoIaHelper::confirmar_del_agente($conversation, (int) $respuesta['tarjeta_id']);
+
+            // P7 (asistente-diario-20261214): en el acto el modelo lee el resultado, no la propuesta: los importes de cada renglón también.
+            foreach (['renglones', 'nota_de_importes'] as $clave_de_importes) {
+
+                if (is_array($confirmada) && !empty($confirmada['ok']) && array_key_exists($clave_de_importes, $respuesta)) {
+
+                    $confirmada[$clave_de_importes] = $respuesta[$clave_de_importes];
+                }
+            }
+
+            return $confirmada;
 
         } catch (\Throwable $e) {
 
