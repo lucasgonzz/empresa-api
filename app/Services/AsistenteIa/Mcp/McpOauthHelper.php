@@ -3,6 +3,9 @@
 namespace App\Services\AsistenteIa\Mcp;
 
 use App\Models\McpOauthClient;
+use App\Models\McpOauthCode;
+use App\Models\User;
+use Carbon\Carbon;
 
 /**
  * Servidor de autorización OAuth 2.1 mínimo con el que ChatGPT se conecta al MCP de empresa (misión mcp-chatgpt-oauth,
@@ -176,8 +179,236 @@ class McpOauthHelper
     }
 
     /* ------------------------------------------------------------------------------------------
+     | Autorización
+     |----------------------------------------------------------------------------------------- */
+
+    /**
+     * Valida un pedido de autorización (el GET que muestra la pantalla y el POST que la envía; el POST se revalida entero,
+     * nada de lo que viene del navegador se da por bueno).
+     *
+     * El resultado separa dos clases de error:
+     *  - `fatal` (texto): el pedido no permite redirigir con seguridad (`response_type`, cliente o `redirect_uri` malos). Se
+     *    muestra en la página con 400 y NUNCA se redirige.
+     *  - `error` (`error` + `descripcion`): con cliente y redirect válidos, se vuelve al redirect con el error.
+     *
+     * @param  array<string, mixed>  $entrada  Parámetros del pedido (query o formulario).
+     * @return array{fatal: string|null, error: array<string, string>|null, cliente: McpOauthClient|null, parametros: array<string, string>}
+     */
+    public static function validar_pedido_autorizacion(array $entrada)
+    {
+        $parametros = [
+            'response_type'         => self::texto($entrada, 'response_type'),
+            'client_id'             => self::texto($entrada, 'client_id'),
+            'redirect_uri'          => self::texto($entrada, 'redirect_uri', 500),
+            'state'                 => self::state_del_pedido($entrada),
+            'code_challenge'        => self::texto($entrada, 'code_challenge'),
+            'code_challenge_method' => self::texto($entrada, 'code_challenge_method'),
+            'scope'                 => self::texto($entrada, 'scope'),
+            'resource'              => self::texto($entrada, 'resource', 500),
+        ];
+
+        $resultado = ['fatal' => null, 'error' => null, 'cliente' => null, 'parametros' => $parametros];
+
+        if ($parametros['response_type'] !== 'code') {
+
+            $resultado['fatal'] = 'El pedido no es válido: response_type tiene que ser "code".';
+
+            return $resultado;
+        }
+
+        $cliente = $parametros['client_id'] === '' ? null : McpOauthClient::where('client_id', $parametros['client_id'])->first();
+
+        if (is_null($cliente) || !hash_equals((string) $cliente->client_id, $parametros['client_id'])) {
+
+            $resultado['fatal'] = 'El pedido no es válido: no conocemos a esa aplicación.';
+
+            return $resultado;
+        }
+
+        $resultado['cliente'] = $cliente;
+
+        // `redirect_uri` obligatorio e idéntico a uno registrado (si falta no se infiere: no hay a dónde volver con seguridad).
+        $registrados = (array) $cliente->redirect_uris;
+
+        if ($parametros['redirect_uri'] === '' || !in_array($parametros['redirect_uri'], $registrados, true)) {
+
+            $resultado['fatal'] = 'El pedido no es válido: la dirección de retorno no coincide con la registrada.';
+
+            return $resultado;
+        }
+
+        $resultado['parametros'] = $parametros;
+
+        // A partir de acá los errores vuelven al redirect (con state e iss).
+        // `state` demasiado largo: se rechaza (nunca se recorta, el cliente lo compara con el suyo) y no se devuelve.
+        if (self::state_excede($entrada)) {
+
+            $resultado['error'] = ['error' => 'invalid_request', 'descripcion' => 'El parámetro state supera los ' . self::MAX_STATE . ' caracteres.'];
+
+            return $resultado;
+        }
+
+        $desafio = $parametros['code_challenge'];
+
+        if ($desafio === '' || $parametros['code_challenge_method'] !== 'S256' || preg_match('/^[A-Za-z0-9_-]{43,128}$/', $desafio) !== 1) {
+
+            $resultado['error'] = ['error' => 'invalid_request', 'descripcion' => 'Se requiere PKCE con code_challenge_method=S256.'];
+
+            return $resultado;
+        }
+
+        if (!self::resource_coincide($entrada, McpOauthInstalacionHelper::recurso())) {
+
+            $resultado['error'] = ['error' => 'invalid_target', 'descripcion' => 'El parámetro resource no es el de este servidor.'];
+
+            return $resultado;
+        }
+
+        if (is_null(self::normalizar_scope($parametros['scope']))) {
+
+            $resultado['error'] = ['error' => 'invalid_scope', 'descripcion' => 'Scope no soportado.'];
+
+            return $resultado;
+        }
+
+        // Sin `resource` se infiere el del servidor: el formulario lo reenvía resuelto y el POST revalida contra el mismo.
+        $resultado['parametros']['resource'] = McpOauthInstalacionHelper::recurso();
+
+        return $resultado;
+    }
+
+    /**
+     * La URL de redirección de vuelta al cliente con los parámetros dados, más el `iss` (RFC 9207).
+     *
+     * @param  string  $redirect_uri  Redirect ya validado (sin query).
+     * @param  array<string, mixed>  $parametros  Parámetros a agregar (`code` o `error`, y `state` si hay).
+     * @return string
+     */
+    public static function url_de_retorno($redirect_uri, array $parametros)
+    {
+        $parametros['iss'] = McpOauthInstalacionHelper::issuer();
+
+        return $redirect_uri . '?' . http_build_query($parametros, '', '&', PHP_QUERY_RFC3986);
+    }
+
+    /**
+     * Emite un código de autorización para un pedido ya validado y devuelve el código EN CLARO (64 hex). En la base queda sólo
+     * su sha256.
+     *
+     * @param  McpOauthClient  $cliente  Cliente que pidió la autorización.
+     * @param  \App\Models\User  $persona  Persona que dijo «Permitir».
+     * @param  array<string, string>  $parametros  Parámetros del pedido ya validado.
+     * @return string
+     */
+    public static function emitir_codigo(McpOauthClient $cliente, User $persona, array $parametros)
+    {
+        $codigo = bin2hex(random_bytes(32));
+
+        McpOauthCode::create([
+            'code_hash'      => hash('sha256', $codigo),
+            'client_id'      => $cliente->client_id,
+            'user_id'        => $persona->id,
+            'owner_id'       => McpOauthInstalacionHelper::owner_id_de($persona),
+            'redirect_uri'   => $parametros['redirect_uri'],
+            'code_challenge' => $parametros['code_challenge'],
+            'scope'          => McpOauthInstalacionHelper::scope(),
+            'resource'       => McpOauthInstalacionHelper::recurso(),
+            'expires_at'     => Carbon::now()->addSeconds((int) config('mcp_oauth.ttl_code_seg', 300)),
+        ]);
+
+        $cliente->forceFill(['last_used_at' => Carbon::now()])->save();
+
+        return $codigo;
+    }
+
+    /* ------------------------------------------------------------------------------------------
      | Auxiliares
      |----------------------------------------------------------------------------------------- */
+
+    /**
+     * Un texto escalar del arreglo de entrada (string vacío si falta o no es escalar), recortado a un largo.
+     *
+     * @param  array<string, mixed>  $entrada  Parámetros.
+     * @param  string  $clave  Nombre del parámetro.
+     * @param  int  $largo  Tope de caracteres.
+     * @return string
+     */
+    private static function texto(array $entrada, $clave, $largo = 300)
+    {
+        if (!isset($entrada[$clave]) || !is_scalar($entrada[$clave]) || is_bool($entrada[$clave])) {
+
+            return '';
+        }
+
+        return substr((string) $entrada[$clave], 0, $largo);
+    }
+
+    /**
+     * El `state` del pedido, completo: vacío si falta, no es texto o supera {@see MAX_STATE} (en ese caso
+     * `validar_pedido_autorizacion()` rechaza el pedido; jamás se devuelve recortado).
+     *
+     * @param  array<string, mixed>  $entrada  Parámetros del pedido.
+     * @return string
+     */
+    private static function state_del_pedido(array $entrada)
+    {
+        if (!isset($entrada['state']) || !is_string($entrada['state']) || strlen($entrada['state']) > self::MAX_STATE) {
+
+            return '';
+        }
+
+        return $entrada['state'];
+    }
+
+    /**
+     * Si el pedido trae un `state` de texto más largo que {@see MAX_STATE}.
+     *
+     * @param  array<string, mixed>  $entrada  Parámetros del pedido.
+     * @return bool
+     */
+    private static function state_excede(array $entrada)
+    {
+        return isset($entrada['state']) && is_string($entrada['state']) && strlen($entrada['state']) > self::MAX_STATE;
+    }
+
+    /**
+     * Si el `resource` del pedido (cuando viene) es la audiencia dada. Ausente o vacío vale.
+     *
+     * @param  array<string, mixed>  $entrada  Pedido (o cuerpo del canje).
+     * @param  string  $audiencia  La audiencia esperada.
+     * @return bool
+     */
+    private static function resource_coincide(array $entrada, $audiencia)
+    {
+        if (!array_key_exists('resource', $entrada) || is_null($entrada['resource']) || $entrada['resource'] === '') {
+
+            return true;
+        }
+
+        return is_string($entrada['resource']) && hash_equals(rtrim((string) $audiencia, '/'), rtrim($entrada['resource'], '/'));
+    }
+
+    /**
+     * Normaliza el scope pedido: el único que otorga el servidor es `mcp`. Ausente = `mcp`; `offline_access` se acepta y se
+     * descarta (ChatGPT lo pide para recibir refresh tokens, que acá se emiten siempre); cualquier otro es inválido.
+     *
+     * @param  string  $pedido  Scope del pedido (separado por espacios).
+     * @return string|null  El scope otorgado, o null si pide algo que el servidor no otorga.
+     */
+    private static function normalizar_scope($pedido)
+    {
+        $propio = McpOauthInstalacionHelper::scope();
+
+        foreach (preg_split('/\s+/', trim((string) $pedido), -1, PREG_SPLIT_NO_EMPTY) as $scope) {
+
+            if (!in_array($scope, [$propio, self::SCOPE_OFFLINE], true)) {
+
+                return null;
+            }
+        }
+
+        return $propio;
+    }
 
     /**
      * Un error de registro (DCR).

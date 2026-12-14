@@ -34,6 +34,10 @@ Route::get('.well-known/oauth-protected-resource/api/mcp', 'McpOauthMetadataCont
 Route::get('.well-known/oauth-authorization-server', 'McpOauthMetadataController@servidor_json');
 Route::get('.well-known/openid-configuration', 'McpOauthMetadataController@servidor_json');
 
+// Consentimiento OAuth: la pantalla que abre ChatGPT en el navegador del comerciante (límite propio por punto).
+Route::get('mcp/oauth/authorize', 'McpOauthController@pantalla')->middleware('throttle:mcp-oauth-ver');
+Route::post('mcp/oauth/authorize', 'McpOauthController@decidir')->middleware('throttle:mcp-oauth-enviar');
+
 // Para recibir notificaciones desde MercadoLibre
 Route::post('/mercadolibre/webhook', 'MercadoPagoController@webhook');
 

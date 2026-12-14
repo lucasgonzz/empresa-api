@@ -51,6 +51,19 @@ class Handler extends ExceptionHandler
             Log::error('Error: ', ['error' => $e]);
             (new \App\Services\GitHubErrorReporterService())->report($e);
         });
+
+        // Misión mcp-chatgpt-oauth: si la pantalla de consentimiento estuvo abierta mucho tiempo, el token CSRF de la sesión ya
+        // no coincide. En vez del «Page Expired» de Laravel, un aviso en castellano que dice qué hacer. Laravel convierte la
+        // TokenMismatchException en un HttpException(419) antes de llegar acá, con la original como `previous`.
+        $this->renderable(function (\Symfony\Component\HttpKernel\Exception\HttpException $e, $request) {
+            if ($e->getStatusCode() === 419 && $e->getPrevious() instanceof \Illuminate\Session\TokenMismatchException
+                && $request->is('mcp/oauth/authorize')) {
+                return response()->view('mcp.oauth.aviso', [
+                    'mensaje' => 'La página estuvo abierta mucho tiempo. Volvé a ChatGPT y tocá Conectar otra vez.',
+                    'detalle' => '',
+                ], 419, ['Cache-Control' => 'no-store', 'X-Frame-Options' => 'DENY']);
+            }
+        });
     }
 
     /**
