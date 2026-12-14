@@ -7,6 +7,7 @@ use App\Http\Controllers\Helpers\asistente_ia\TopeDeTokensHelper;
 use App\Models\AiConversation;
 use App\Models\AiMessage;
 use App\Models\IaImagenPedido;
+use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Log\Events\MessageLogged;
@@ -270,9 +271,20 @@ class Consumo_openai_de_la_imagen_Test extends IaAppTestCase
      */
     public function sin_la_columna_del_registro_la_entrega_sigue_andando()
     {
-        $pedido = $this->pedido_pendiente();
+        $this->sin_la_columna('ia_imagen_pedidos', 'consumo_registrado_en', function () {
+            /* `sin_la_columna()` revierte la transacción: el dueño y el pedido se arman acá adentro. */
+            $this->dueno = User::create([
+                'name'         => 'Dueño de la app',
+                'company_name' => 'Ferretería de la app ' . uniqid(),
+                'email'        => 'ia-app-' . uniqid() . '@test.local',
+                'doc_number'   => self::DOCUMENTO . substr(uniqid(), -5),
+                'password'     => \Illuminate\Support\Facades\Hash::make(self::CLAVE),
+            ]);
+            config(['app.USER_ID' => $this->dueno->id]);
+            $this->dar_extension($this->dueno);
 
-        $this->sin_la_columna('ia_imagen_pedidos', 'consumo_registrado_en', function () use ($pedido) {
+            $pedido = $this->pedido_pendiente();
+
             $this->entregar($pedido, 'lista', $this->consumo(['costo_usd' => '0.050000']))
                 ->assertStatus(200)
                 ->assertExactJson(['ok' => true, 'estado' => 'lista']);

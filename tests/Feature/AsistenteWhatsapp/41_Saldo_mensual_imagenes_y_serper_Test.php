@@ -113,10 +113,12 @@ class Saldo_mensual_imagenes_y_serper_Test extends AsistenteWhatsappTestCase
      */
     public function sin_las_columnas_del_consumo_el_gasto_no_lanza_y_no_suma_imagenes()
     {
-        $this->con_tope_de_gasto(10);
-        $this->tokens_por(3.00);
-
         $this->sin_la_columna('ia_imagen_pedidos', 'costo_usd', function () {
+            /* `sin_la_columna()` revierte la transacción: el dueño y sus tokens se arman acá adentro. */
+            $this->comercio = $this->otro_dueno();
+            $this->con_tope_de_gasto(10);
+            $this->tokens_por(3.00);
+
             $dueno = $this->comercio->fresh();
 
             $this->assertEqualsWithDelta(3.0, TopeDeTokensHelper::gasto_del_mes($dueno), 0.000001);
@@ -560,6 +562,8 @@ class Saldo_mensual_imagenes_y_serper_Test extends AsistenteWhatsappTestCase
 
         $segundo = $this->pedido_pendiente();
 
+        /* El primer fake ya tiene la secuencia agotada y gana sobre uno nuevo: se arranca con un cliente HTTP limpio. */
+        Http::swap(new \Tests\Fakes\HttpFactorySinSalida(app('events')));
         Http::fake(['admin.saldo.test/*' => Http::sequence()
             ->push(['proveedor' => 'openai', 'acepta_referencia' => true], 200)
             ->push(['ok' => true, 'estado' => 'pendiente', 'proveedor' => 'openai'], 201)]);
