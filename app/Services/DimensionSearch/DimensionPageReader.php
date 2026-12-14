@@ -294,7 +294,7 @@ class DimensionPageReader extends BusquedaPorCodigoDeBarrasService
                 return ['respuesta' => $respuesta, 'excepcion' => $excepcion];
             });
         } catch (TopeSerperDemoAgotado $e) {
-            return $fallo(TopeSerperDemo::MENSAJE, ['tope_demo' => true]);
+            return $fallo($e->getMessage(), ['tope_demo' => true]);
         } catch (ProductFactsException $e) {
             // La demo tenía el candado tomado por otra llamada: no se llamó.
             return $fallo($e->getMessage());

@@ -6,6 +6,7 @@ use App\Models\AiMessage;
 use App\Models\AiMessageImagen;
 use App\Models\Article;
 use App\Models\IaImagenPedido;
+use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -70,6 +71,21 @@ class PedidosDeImagenIaHelper
     const NO_DISPONIBLE_PARA_EL_DUENO = 'La generación de imágenes todavía no está disponible para tu sistema.';
 
     /**
+     * Lo que se le dice al modelo cuando el saldo de IA del mes se agotó y no se pidió la imagen (misión
+     * saldo-mensual-agentes, 14/12/2026). Sin plata, sin números: el agente se lo cuenta al dueño con sus palabras.
+     */
+    const SALDO_AGOTADO_PARA_EL_MODELO = 'No se pidió la imagen: se usó todo el saldo de IA del mes. Las imágenes vuelven el mes que viene; si la persona necesita más, que le escriba a soporte para ampliarlo. Contáselo en una línea, sin prometer otra cosa.';
+
+    /** Tope de un consumo informado por el admin: una imagen cuesta centavos; más que esto es un dato roto. */
+    const MAX_COSTO_USD_DEL_CONSUMO = 5;
+
+    /** Tope de tokens de un consumo informado (una imagen usa unos miles). */
+    const MAX_TOKENS_DEL_CONSUMO = 10000000;
+
+    /** Los contadores de tokens que puede traer el consumo del admin (todos opcionales). */
+    const TOKENS_DEL_CONSUMO = ['input_tokens', 'output_tokens', 'input_text_tokens', 'input_image_tokens', 'output_image_tokens'];
+
+    /**
      * El tope diario configurado.
      *
      * @return int
@@ -118,6 +134,16 @@ class PedidosDeImagenIaHelper
         if (!($assistant_message instanceof AiMessage) || (int) $assistant_message->id <= 0) {
 
             return self::sin_pedido('No hay un mensaje donde mostrar la imagen.', true);
+        }
+
+        /*
+         * Misión saldo-mensual-agentes: el saldo del mes también lo consumen las imágenes (su costo real llega con
+         * la entrega). Con el saldo agotado no se deja ni el pedido: se corta ANTES del tope diario, porque ese
+         * se renueva mañana y éste el mes que viene. Sin tope de gasto efectivo, saldo_agotado() es false.
+         */
+        if (TopeDeTokensHelper::saldo_agotado(User::find((int) $owner_id))) {
+
+            return self::sin_pedido(self::SALDO_AGOTADO_PARA_EL_MODELO, false);
         }
 
         $tope = self::tope_diario();
@@ -664,6 +690,133 @@ class PedidosDeImagenIaHelper
         if (is_null($mime) || !isset(self::MIMES_DEL_RESULTADO[$mime])) {
 
             return 'La imagen tiene que ser png, jpg o webp.';
+        }
+
+        return null;
+    }
+
+    /**
+     * Registra el costo real de una imagen que informó el admin en la entrega (`consumo`, contrato §12.1 de la
+     * misión saldo-mensual-agentes), UNA sola vez por pedido.
+     *
+     * `$consumo` es un string JSON escalar (el multipart no lleva objetos); por si algún día llega ya armado, un
+     * array se acepta igual. Es válido si trae `costo_usd` numérico entre 0 y MAX_COSTO_USD_DEL_CONSUMO y, de los
+     * tokens (`input_tokens`, `output_tokens`, `input_text_tokens`, `input_image_tokens`, `output_image_tokens`),
+     * los que vengan son enteros entre 0 y MAX_TOKENS_DEL_CONSUMO. Un consumo inválido NO bloquea la entrega: se
+     * ignora con un warning que no vuelca el cuerpo (ni valores del consumo).
+     *
+     * El período al que cuenta es el `periodo` (YYYY-MM) que informó el admin si viene bien formado; si no, el
+     * mes (zona de la app, Argentina) en que se creó el pedido. Así una imagen cobrada en un mes consume ese
+     * saldo aunque la entrega llegue tarde.
+     *
+     * La escritura es atómica y condicional (`consumo_registrado_en` null): un reintento de la entrega, una `lista`
+     * tardía de un pedido que venció o un consumo distinto en otra entrega no pisan ni duplican lo ya registrado.
+     * Una base sin migrar (sin las columnas) no rompe: warning y sigue.
+     *
+     * @param  \App\Models\IaImagenPedido  $pedido
+     * @param  mixed  $consumo  El string JSON del campo `consumo` (o null si el admin no lo mandó).
+     * @return bool  true si ESTA llamada lo registró.
+     */
+    public static function registrar_consumo(IaImagenPedido $pedido, $consumo): bool
+    {
+        if (is_null($consumo) || $consumo === '' || $consumo === []) {
+
+            return false;
+        }
+
+        $datos = is_array($consumo) ? $consumo : json_decode((string) $consumo, true);
+
+        $motivo = self::motivo_de_consumo_invalido($datos);
+
+        if (!is_null($motivo)) {
+            Log::warning('PedidosDeImagenIaHelper: se ignora el consumo de la imagen (' . $motivo . ').', [
+                'uuid' => (string) $pedido->uuid,
+            ]);
+
+            return false;
+        }
+
+        $periodo = isset($datos['periodo']) && is_string($datos['periodo']) && preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $datos['periodo'])
+            ? $datos['periodo']
+            : (is_null($pedido->created_at) ? TopeDeTokensHelper::periodo_actual() : $pedido->created_at->copy()->timezone(config('app.timezone'))->format('Y-m'));
+
+        /* Lo que se guarda para auditar: sólo los campos conocidos, nunca el cuerpo tal cual llegó. */
+        $uso = ['version' => isset($datos['version']) ? (int) $datos['version'] : 1];
+
+        if (isset($datos['modelo']) && is_string($datos['modelo'])) {
+            $uso['modelo'] = mb_substr($datos['modelo'], 0, 50);
+        }
+
+        $uso['costo_usd'] = round((float) $datos['costo_usd'], 6);
+
+        foreach (self::TOKENS_DEL_CONSUMO as $campo) {
+            if (isset($datos[$campo])) {
+                $uso[$campo] = (int) $datos[$campo];
+            }
+        }
+
+        try {
+            $afectadas = IaImagenPedido::whereKey($pedido->id)
+                ->whereNull('consumo_registrado_en')
+                ->update([
+                    'costo_usd'             => round((float) $datos['costo_usd'], 6),
+                    'uso_openai'            => json_encode($uso),
+                    'consumo_registrado_en' => now(),
+                    'consumo_periodo'       => $periodo,
+                ]);
+        } catch (\Throwable $e) {
+            Log::warning('PedidosDeImagenIaHelper: no se pudo registrar el consumo de la imagen (¿falta migrar?).', [
+                'uuid'  => (string) $pedido->uuid,
+                'error' => get_class($e),
+            ]);
+
+            return false;
+        }
+
+        return $afectadas > 0;
+    }
+
+    /**
+     * Por qué un consumo no es válido, o null si lo es. El texto nunca incluye valores del consumo.
+     *
+     * @param  mixed  $datos  El consumo ya decodificado.
+     * @return string|null
+     */
+    protected static function motivo_de_consumo_invalido($datos)
+    {
+        if (!is_array($datos)) {
+
+            return 'no es un JSON de objeto';
+        }
+
+        if (!isset($datos['costo_usd']) || !is_numeric($datos['costo_usd'])) {
+
+            return 'falta el costo o no es numérico';
+        }
+
+        $costo = (float) $datos['costo_usd'];
+
+        if (!is_finite($costo) || $costo < 0 || $costo > self::MAX_COSTO_USD_DEL_CONSUMO) {
+
+            return 'el costo está fuera de rango';
+        }
+
+        foreach (self::TOKENS_DEL_CONSUMO as $campo) {
+
+            if (!isset($datos[$campo])) {
+                continue;
+            }
+
+            $valor = $datos[$campo];
+
+            if (is_string($valor) && ctype_digit($valor)) {
+                $valor = (int) $valor;
+            }
+
+            if (!is_int($valor) || $valor < 0 || $valor > self::MAX_TOKENS_DEL_CONSUMO) {
+
+                return 'los tokens no son enteros entre 0 y el tope';
+            }
         }
 
         return null;
