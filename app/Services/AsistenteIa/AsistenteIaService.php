@@ -43,6 +43,7 @@ use App\Http\Controllers\Helpers\asistente_ia\PermisosDeLecturaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PermisosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ProgresoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PromesaDeAccionFuturaIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\PrecioGuardadoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\VentaConDatosInventadosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ProveedorIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ReporteContableIaHelper;
@@ -382,7 +383,7 @@ class AsistenteIaService
      *   - 'tarea_que_ofrece' (misión asistente-diario-20261211, L5): el turno de una tarea programada termina con «¿Querés que lo consulte
      *     ahora?»: nadie va a contestar, hay que hacerlo. Reintento con la nota «nadie va a contestar»; si insiste, sale sin esa última oración.
      */
-    const GUARDAS_DE_VERACIDAD = ['carga_sin_propuesta', 'soporte', 'anotacion', 'promesa', VentaConDatosInventadosIaHelper::GUARDA, 'solo_anotacion', OnboardingCierreFalsoIaHelper::GUARDA, FotoPrometidaIaHelper::GUARDA, \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::GUARDA_FALLA_INVENTADA, \App\Http\Controllers\Helpers\asistente_ia\TareaProgramadaEnLaCharlaIaHelper::GUARDA_TAREA_QUE_OFRECE, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_COMBO, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_TARJETA, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_FOTO];
+    const GUARDAS_DE_VERACIDAD = ['carga_sin_propuesta', 'soporte', 'anotacion', 'promesa', VentaConDatosInventadosIaHelper::GUARDA, PrecioGuardadoIaHelper::GUARDA, 'solo_anotacion', OnboardingCierreFalsoIaHelper::GUARDA, FotoPrometidaIaHelper::GUARDA, \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::GUARDA_FALLA_INVENTADA, \App\Http\Controllers\Helpers\asistente_ia\TareaProgramadaEnLaCharlaIaHelper::GUARDA_TAREA_QUE_OFRECE, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_COMBO, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_TARJETA, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_FOTO];
 
     /**
      * Los pares (tipo, id, texto) que dejaron las tools de la respuesta que se está generando, sin
@@ -1891,7 +1892,7 @@ class AsistenteIaService
 
                     $messages[] = [
                         'role'    => 'user',
-                        'content' => $this->nota_de_veracidad($guarda_de_veracidad, $tools, $conversation),
+                        'content' => $this->nota_de_veracidad($guarda_de_veracidad, $tools, $conversation, $assistant_message),
                     ];
 
                     /* Armar una carga es decisión del Profundo, como en cualquier turno que toca una carga. */
@@ -5215,6 +5216,11 @@ CONFIRMACION;
                 || VentaConDatosInventadosIaHelper::afirma_otro_total($saneado, $assistant_message);
         }
 
+        /* K9 (asistente-diario-20261214): un precio de venta que no es el que quedó guardado al confirmar una edición o un alta de artículo. */
+        if ($guarda === PrecioGuardadoIaHelper::GUARDA) {
+            return PrecioGuardadoIaHelper::afirma_otro_precio($saneado, $assistant_message);
+        }
+
         /* Onboarding: «ya no me quedan preguntas» con temas que faltan en la base (sólo con el onboarding en curso). */
         if ($guarda === OnboardingCierreFalsoIaHelper::GUARDA) {
             return OnboardingCierreFalsoIaHelper::afirma_que_termino($saneado)
@@ -5286,9 +5292,10 @@ CONFIRMACION;
      * @param  string  $guarda
      * @param  array<int, array<string, mixed>>  $tools
      * @param  AiConversation|null  $conversation  La del turno (la guarda del onboarding lee de ahí al dueño).
+     * @param  AiMessage|null  $assistant_message  El mensaje del turno (la guarda del precio guardado lee de ahí lo confirmado).
      * @return string
      */
-    protected function nota_de_veracidad($guarda, array $tools, $conversation = null): string
+    protected function nota_de_veracidad($guarda, array $tools, $conversation = null, $assistant_message = null): string
     {
         if ($guarda === 'soporte') {
             return PedidoDeAyudaASoporteIaHelper::nota_para_reintentar($this->codigo_de_la_herramienta(PedidoDeAyudaASoporteIaHelper::HERRAMIENTA));
@@ -5308,6 +5315,10 @@ CONFIRMACION;
 
         if ($guarda === VentaConDatosInventadosIaHelper::GUARDA) {
             return VentaConDatosInventadosIaHelper::nota_para_reintentar();
+        }
+
+        if ($guarda === PrecioGuardadoIaHelper::GUARDA && $assistant_message instanceof AiMessage) {
+            return PrecioGuardadoIaHelper::nota_para_reintentar($assistant_message);
         }
 
         if ($guarda === OnboardingCierreFalsoIaHelper::GUARDA) {
@@ -5352,6 +5363,10 @@ CONFIRMACION;
     {
         if ($guarda === VentaConDatosInventadosIaHelper::GUARDA && $assistant_message instanceof AiMessage) {
             return VentaConDatosInventadosIaHelper::texto_honesto($texto, $assistant_message);
+        }
+
+        if ($guarda === PrecioGuardadoIaHelper::GUARDA && $assistant_message instanceof AiMessage) {
+            return PrecioGuardadoIaHelper::texto_honesto($texto, $assistant_message);
         }
 
         if ($guarda === OnboardingCierreFalsoIaHelper::GUARDA) {

@@ -253,6 +253,27 @@ class EjecutorGenericoIaHelper
             $ya_dijo_las_listas = $operacion === Catalogo::OP_ALTA || count($margenes) > 0;
 
             $resultado = self::con_el_precio_de_venta($contexto, $resultado, (int) $id, $ya_dijo_las_listas);
+
+            /*
+             * K9 (asistente-diario-20261214): si la persona dictó un precio final y el margen de 2 decimales no lo dejó
+             * justo, el resultado trae un aviso con el número REAL y la oferta del precio manual. `texto` no cambia (hay
+             * tests que lo comparan); el `aviso` viaja al modelo en `detalle`.
+             */
+            if ($operacion === Catalogo::OP_EDICION && isset($datos['precio_final_objetivo']) && isset($resultado['precio_de_venta']) && is_numeric($resultado['precio_de_venta'])) {
+
+                $pedido = (float) $datos['precio_final_objetivo'];
+                $guardado = (float) $resultado['precio_de_venta'];
+
+                if (abs($guardado - $pedido) >= PrecioFinalObjetivoIaHelper::TOLERANCIA_DE_EXACTO) {
+
+                    $aviso_del_precio = 'El precio de venta quedó en '.FormatoIaHelper::monto($guardado).', no exactamente en '.FormatoIaHelper::monto($pedido)
+                        .' (el margen se guarda con 2 decimales). Decíselo con ese número y ofrecé fijarlo como precio manual si lo quiere justo.';
+
+                    $resultado['aviso'] = (isset($resultado['aviso']) && is_string($resultado['aviso']) && $resultado['aviso'] !== '')
+                        ? $resultado['aviso'].' '.$aviso_del_precio
+                        : $aviso_del_precio;
+                }
+            }
         }
 
         return $resultado;
