@@ -645,7 +645,9 @@ class McpOauthHelper
      */
     private static function tiene_tokens_vivos($user_id)
     {
-        return McpOauthToken::where('user_id', $user_id)->whereNull('revoked_at')->where('refresh_expires_at', '>', Carbon::now())->exists();
+        // Sólo cuentan los tokens de la dirección actual: si cambió la base pública, los viejos ya no sirven (hay que reconectar).
+        return McpOauthToken::where('user_id', $user_id)->whereNull('revoked_at')->where('refresh_expires_at', '>', Carbon::now())
+            ->where('resource', McpOauthInstalacionHelper::recurso())->exists();
     }
 
     /**
@@ -862,6 +864,7 @@ class McpOauthHelper
         McpOauthConexion::where('user_id', $persona->id)->update([
             'puede_importar_excel' => false,
             'conectada_at'         => null,
+            'ultimo_uso_at'        => null,
         ]);
     }
 

@@ -107,4 +107,52 @@ class Oauth_endurecimiento_Test extends McpOauthTestCase
 
         $this->assertSame(0, $this->filas('mcp_oauth_tokens', ['user_id' => $this->dueno->id, 'revoked_at' => null]));
     }
+
+    /**
+     * 3: desconectar limpia también `ultimo_uso_at` (la próxima conexión no hereda el uso de la anterior).
+     *
+     * @test
+     */
+    public function test_desconectar_limpia_el_ultimo_uso()
+    {
+        $oauth = $this->token_oauth();
+
+        $this->como_otro_cliente();
+        $this->rpc('tools/list', [], 2, $oauth['access'], $this->inicializar($oauth['access']))->assertStatus(200);
+
+        $this->assertNotNull($this->traer('mcp_oauth_conexiones', ['user_id' => $this->dueno->id])[0]->ultimo_uso_at, 'Había uso.');
+
+        $this->como_otro_cliente();
+        $this->actingAs($this->dueno, 'web');
+        $this->deleteJson('api/mcp/conexion/chatgpt')->assertStatus(200)->assertJsonPath('ultimo_uso_at', null);
+
+        $conexion = $this->traer('mcp_oauth_conexiones', ['user_id' => $this->dueno->id])[0];
+
+        $this->assertNull($conexion->ultimo_uso_at);
+        $this->assertNull($conexion->conectada_at);
+    }
+
+    /**
+     * 3: la ficha sólo cuenta como conectados los tokens de la dirección ACTUAL: si cambió la base pública, los tokens viejos
+     * (que ya dan 401) no dejan la tarjeta en «Conectado».
+     *
+     * @test
+     */
+    public function test_la_ficha_ignora_tokens_de_otra_direccion()
+    {
+        $this->token_oauth();
+
+        $this->como_otro_cliente();
+        $this->actingAs($this->dueno, 'web');
+        $this->getJson('api/mcp/conexion/chatgpt')->assertJsonPath('conectada', true);
+
+        config(['mcp_oauth.base' => 'https://otra.test/public']);
+
+        $this->como_otro_cliente();
+        $this->actingAs($this->dueno, 'web');
+        $this->getJson('api/mcp/conexion/chatgpt')
+            ->assertStatus(200)
+            ->assertJsonPath('conectada', false)
+            ->assertJsonPath('url', 'https://otra.test/public/api/mcp');
+    }
 }
