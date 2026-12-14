@@ -288,4 +288,20 @@ class McpOauthInstalacionHelper
 
         return null;
     }
+
+    /**
+     * Normaliza un número de documento escrito en un formulario: pasa los caracteres de ancho completo a ASCII, y deja sólo
+     * letras y dígitos ASCII (fuera espacios de cualquier tipo —incluido el NBSP—, puntos y guiones). Sirve para armar la clave
+     * del límite de intentos: la base compara con collation unicode_ci y trata «９０１» igual que «901», así que el contador
+     * tiene que hacer lo mismo.
+     *
+     * @param  string  $documento
+     * @return string
+     */
+    public static function normalizar_documento($documento)
+    {
+        $ascii = mb_convert_kana((string) $documento, 'a', 'UTF-8');
+
+        return (string) preg_replace('/[^0-9A-Za-z]/', '', $ascii);
+    }
 }

@@ -135,21 +135,33 @@ class McpOauthController extends Controller
             return $this->volver($parametros, ['error' => 'access_denied', 'error_description' => 'El usuario no permitió el acceso.']);
         }
 
-        // Límite de intentos fallidos por documento + IP (además del throttle de la ruta).
+        // Límite de intentos fallidos. El documento se NORMALIZA antes de armar la clave: la base compara con unicode_ci y un
+        // dígito de ancho completo o un espacio no separable al final seguirían encontrando a la misma persona con un contador
+        // nuevo cada vez. Además se cuenta por la persona encontrada (con la IP), no sólo por lo que se escribió.
         $documento = trim($this->campo($request, 'doc_number'));
 
-        $clave_del_limite = 'mcp-oauth-login:' . sha1($documento) . '|' . $request->ip();
+        $normalizado = McpOauthInstalacionHelper::normalizar_documento($documento);
+
+        $persona = $normalizado === '' ? null : $this->persona_por_documento($normalizado, $documento);
+
+        $claves_del_limite = ['mcp-oauth-login:' . sha1($normalizado) . '|' . $request->ip()];
+
+        if (!is_null($persona)) {
+
+            $claves_del_limite[] = 'mcp-oauth-login-persona:' . $persona->id . '|' . $request->ip();
+        }
 
         $maximo = max(1, (int) config('mcp_oauth.login_max_intentos', 5));
 
         $minutos = max(1, (int) config('mcp_oauth.login_bloqueo_min', 15));
 
-        if (RateLimiter::tooManyAttempts($clave_del_limite, $maximo)) {
+        foreach ($claves_del_limite as $clave_del_limite) {
 
-            return $this->vista($pedido, 429, 'Hiciste muchos intentos. Esperá ' . $minutos . ' minutos y probá de nuevo.', $documento);
+            if (RateLimiter::tooManyAttempts($clave_del_limite, $maximo)) {
+
+                return $this->vista($pedido, 429, 'Hiciste muchos intentos. Esperá ' . $minutos . ' minutos y probá de nuevo.', $documento);
+            }
         }
-
-        $persona = $documento === '' ? null : $this->persona_por_documento($documento);
 
         $clave_ingresada = $this->campo($request, 'password');
 
@@ -161,12 +173,18 @@ class McpOauthController extends Controller
 
         if (is_null($persona) || $clave_ingresada === '' || !$verificada) {
 
-            RateLimiter::hit($clave_del_limite, $minutos * 60);
+            foreach ($claves_del_limite as $clave_del_limite) {
+
+                RateLimiter::hit($clave_del_limite, $minutos * 60);
+            }
 
             return $this->vista($pedido, 422, 'El número de documento o la contraseña no son correctos.', $documento);
         }
 
-        RateLimiter::clear($clave_del_limite);
+        foreach ($claves_del_limite as $clave_del_limite) {
+
+            RateLimiter::clear($clave_del_limite);
+        }
 
         // Recién con la contraseña correcta se explica por qué no puede (no se revela nada a quien no la sabe).
         $motivo = McpOauthInstalacionHelper::motivo_de_rechazo($persona);
@@ -185,12 +203,14 @@ class McpOauthController extends Controller
      * La persona de la instalación con ese documento (la primera por id), o null. Si la instalación tiene dueño resuelto, sólo
      * el dueño y sus empleados: una persona de otro dueño «no existe» para este consentimiento.
      *
-     * @param  string  $documento
+     * @param  string  $documento  El documento normalizado.
+     * @param  string  $documento_crudo  El documento como lo escribió la persona (recortado).
      * @return \App\Models\User|null
      */
-    private function persona_por_documento($documento)
+    private function persona_por_documento($documento, $documento_crudo = '')
     {
-        $consulta = User::where('doc_number', $documento);
+        // Primero el documento normalizado; si no está, tal como lo escribió (hay documentos guardados con puntos).
+        $consulta = User::whereIn('doc_number', array_values(array_unique(array_filter([$documento, $documento_crudo]))));
 
         $owner_id = McpOauthInstalacionHelper::owner_id();
 
