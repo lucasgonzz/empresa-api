@@ -196,6 +196,8 @@ class DemoSetupCredencialesDelPayloadTest extends EmpresaTestCase
             // y devuelven un bool / dos enteros: no loguean ni devuelven el payload.
             'self::es_setup_de_prueba', 'es_setup_de_prueba',
             'self::configuracion_del_dueno', 'configuracion_del_dueno',
+            // Sólo lee `company_name` y devuelve el nombre recortado (string o null): no loguea ni devuelve el payload.
+            'self::nombre_del_negocio_de_la_prueba', 'nombre_del_negocio_de_la_prueba',
         ];
 
         foreach ($usos as $uso) {
