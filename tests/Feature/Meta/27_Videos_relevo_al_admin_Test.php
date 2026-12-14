@@ -277,7 +277,7 @@ class Videos_relevo_al_admin_Test extends MetaTestCase
      */
     protected function fake_meta_de_nuevo(array $stubs)
     {
-        Http::swap(new \Illuminate\Http\Client\Factory());
+        Http::swap(new \Tests\Fakes\HttpFactorySinSalida(app('events')));
 
         $this->fake_meta($stubs);
     }
@@ -435,7 +435,7 @@ class Videos_relevo_al_admin_Test extends MetaTestCase
      */
     public function los_errores_del_admin_vuelven_con_la_forma_del_contrato()
     {
-        $llamar = function (array $stub) {
+        $llamar = function ($stub) {
             $this->fake_meta_de_nuevo([$this->patron_del_admin() => $stub]);
 
             return $this->postJson('api/meta-videos', $this->cuerpo_del_alta());
