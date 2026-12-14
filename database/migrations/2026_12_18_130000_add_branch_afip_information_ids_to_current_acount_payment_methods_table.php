@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\Schema;
 class AddBranchAfipInformationIdsToCurrentAcountPaymentMethodsTable extends Migration
 {
     /**
-     * Agrega la columna nullable (reintentable: no falla si ya existe).
+     * Agrega la columna nullable si todavía no existe.
      *
      * @return void
      */
