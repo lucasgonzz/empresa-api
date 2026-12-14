@@ -192,6 +192,10 @@ class DemoSetupCredencialesDelPayloadTest extends EmpresaTestCase
             'apply_flag_rules', 'crear_depositos', 'crear_price_types', 'crear_client_con_mail_del_user_demo',
             'password_inicial', 'conectar_mercado_pago_desde_payload', 'conectar_zipnova_desde_payload',
             'credencial_del_payload', 'array_key_exists', 'function',
+            // Sólo leen claves puntuales (`prueba`, `redondear_centenas_en_vender`, `omitir_cuentas_corrientes`)
+            // y devuelven un bool / dos enteros: no loguean ni devuelven el payload.
+            'self::es_setup_de_prueba', 'es_setup_de_prueba',
+            'self::configuracion_del_dueno', 'configuracion_del_dueno',
         ];
 
         foreach ($usos as $uso) {
