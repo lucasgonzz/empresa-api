@@ -58,6 +58,13 @@ class AiAvisoDelAsistente extends Model
 
     const TIPO_META_TOPE = 'meta_tope';
 
+    /**
+     * El aviso «se agotó el saldo de IA del mes y tu agente de WhatsApp dejó de contestar solo» (misión
+     * whatsapp-corte-saldo-agotado, 14/12/2026): una fila por dueño y mes (`uuid` = `YYYY-MM`) que nace sin
+     * sellar y sale por el canal de recordatorios. Ver AvisoDeSaldoAgotadoIaHelper.
+     */
+    const TIPO_SALDO_AGOTADO_WHATSAPP = 'saldo_agotado_whatsapp';
+
     protected $table = 'ai_avisos_del_asistente';
 
     protected $guarded = [];
