@@ -319,6 +319,11 @@ class HerramientasDeCarga
          */
         AiMessageAction::TIPO_GASTO_META,
         AiMessageAction::TIPO_LISTA_CLIENTES_META,
+        /*
+         * 🔴 Publicar un reel en Facebook o Instagram (misión meta-campanas-agente, etapa E4): contenido PÚBLICO con la marca del
+         * cliente que sale del sistema. El dueño mira el video y confirma él, también en modo directo.
+         */
+        AiMessageAction::TIPO_PUBLICACION_VIDEO_META,
     ];
 
     /**
@@ -332,6 +337,20 @@ class HerramientasDeCarga
     const TIPOS_DE_GASTO_META = [
         AiMessageAction::TIPO_GASTO_META,
         AiMessageAction::TIPO_LISTA_CLIENTES_META,
+    ];
+
+    /**
+     * Las tarjetas de META que se confirman por texto con las MISMAS guardas que el gasto (misión meta-campanas-agente, ronda 1 de
+     * E3/E4): las de TIPOS_DE_GASTO_META más la publicación de un reel (contenido PÚBLICO con la marca del cliente). Por MCP no
+     * se confirman nunca; por WhatsApp sólo con un sí explícito del dueño que tenía el bloque a la vista (ver
+     * ConfirmacionPorTextoIaHelper::rechazo()). La publicación de imágenes (`publicacion_meta`) queda afuera: deuda anotada.
+     *
+     * @var array<int, string>
+     */
+    const TIPOS_DE_META_CON_BLOQUE = [
+        AiMessageAction::TIPO_GASTO_META,
+        AiMessageAction::TIPO_LISTA_CLIENTES_META,
+        AiMessageAction::TIPO_PUBLICACION_VIDEO_META,
     ];
 
     /**

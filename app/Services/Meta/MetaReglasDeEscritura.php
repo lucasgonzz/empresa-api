@@ -27,6 +27,15 @@ class MetaReglasDeEscritura
     /** Subida de datos de clientes (cifrados) a un público: `<id>/users`. */
     const PATRON_DE_USUARIOS = '#^[0-9]+/users$#';
 
+    /**
+     * Publicar un video por URL en una Página (misión meta-campanas-agente, etapa E4): `<id de la Página>/videos`. Anclada y sin
+     * comodines: el id es numérico y no hay ningún otro segmento.
+     */
+    const PATRON_DE_VIDEO_DE_PAGINA = '#^[0-9]+/videos$#D';
+
+    /** Las únicas claves de un video publicado en una Página. */
+    const CLAVES_DE_VIDEO_DE_PAGINA = ['file_url', 'description'];
+
     /** Edición de un objeto existente: sólo el id. */
     const PATRON_DE_OBJETO = '#^[0-9]+$#';
 
@@ -85,6 +94,11 @@ class MetaReglasDeEscritura
         if (preg_match(self::PATRON_DE_OBJETO, $ruta) === 1) {
 
             return self::motivo_de_edicion($ruta, $datos, $autorizacion);
+        }
+
+        if (preg_match(self::PATRON_DE_VIDEO_DE_PAGINA, $ruta) === 1) {
+
+            return self::motivo_de_video_de_pagina($datos);
         }
 
         return 'la ruta no está en la lista blanca';
@@ -321,6 +335,34 @@ class MetaReglasDeEscritura
 
         if (!isset($datos['file_url']) || !is_string($datos['file_url']) || strpos($datos['file_url'], 'https://') !== 0) {
             return 'el video se sube desde una dirección https';
+        }
+
+        return null;
+    }
+
+    /**
+     * Reglas de un video publicado en la Página por URL (el reel de la etapa E4): sólo `file_url` (https) y `description`
+     * (texto). Nada de `published`, `scheduled_publish_time`, `targeting` ni ninguna otra clave.
+     *
+     * @param  array  $datos
+     * @return string|null
+     */
+    protected static function motivo_de_video_de_pagina(array $datos)
+    {
+        foreach (array_keys($datos) as $clave) {
+
+            if (!in_array($clave, self::CLAVES_DE_VIDEO_DE_PAGINA, true)) {
+                return 'la clave ' . $clave . ' no está permitida al publicar un video en la Página';
+            }
+        }
+
+        if (!isset($datos['file_url']) || !is_string($datos['file_url']) || strpos($datos['file_url'], 'https://') !== 0
+            || filter_var($datos['file_url'], FILTER_VALIDATE_URL) === false) {
+            return 'el video se publica desde una dirección https';
+        }
+
+        if (isset($datos['description']) && !is_string($datos['description'])) {
+            return 'la descripción tiene que ser texto';
         }
 
         return null;

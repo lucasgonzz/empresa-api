@@ -125,6 +125,11 @@ class EjecutorAccionesIaHelper {
          */
         AiMessageAction::TIPO_GASTO_META,
         AiMessageAction::TIPO_LISTA_CLIENTES_META,
+        /*
+         * Publicar un reel (misión meta-campanas-agente, etapa E4): SALE DEL SISTEMA (Graph y el admin) y un rollback no despublica:
+         * reserva corta y ejecución después. Se suma AL FINAL de la lista (lo fija el test 42 del chat).
+         */
+        AiMessageAction::TIPO_PUBLICACION_VIDEO_META,
     ];
 
     /**
@@ -867,6 +872,13 @@ class EjecutorAccionesIaHelper {
 
             case AiMessageAction::TIPO_LISTA_CLIENTES_META:
                 return PropuestaListaDeClientesMetaIaHelper::ejecutar($contexto, $accion);
+
+            /*
+             * Misión meta-campanas-agente (etapa E4): publicar (o programar) un reel en Facebook e Instagram. Ver
+             * PropuestaVideoMetaIaHelper.
+             */
+            case AiMessageAction::TIPO_PUBLICACION_VIDEO_META:
+                return PropuestaVideoMetaIaHelper::ejecutar($contexto, $accion);
         }
 
         throw new AccionIaException(422, 'Esta tarjeta no se puede confirmar.');

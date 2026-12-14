@@ -491,6 +491,11 @@ class Confirmacion_en_dos_etapas_Test extends EmpresaTestCase
                  */
                 AiMessageAction::TIPO_GASTO_META,
                 AiMessageAction::TIPO_LISTA_CLIENTES_META,
+                /*
+                 * Misión meta-campanas-agente, etapa E4: publicar un reel editado en Facebook e Instagram también SALE
+                 * del sistema (habla con Graph): mismo motivo que la publicación de imágenes.
+                 */
+                AiMessageAction::TIPO_PUBLICACION_VIDEO_META,
             ],
             EjecutorAccionesIaHelper::TIPOS_DE_DOS_ETAPAS
         );

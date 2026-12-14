@@ -291,6 +291,12 @@ class AiMessageAction extends Model
      */
     const TIPO_LISTA_CLIENTES_META = 'lista_clientes_meta';
 
+    /**
+     * Misión meta-campanas-agente (14/12/2026, etapa E4): PUBLICAR (o programar) un REEL con un video editado en la Página de
+     * Facebook y/o en Instagram. Contenido público que sale del sistema: 🔴 nunca se auto-confirma. Ver PropuestaVideoMetaIaHelper.
+     */
+    const TIPO_PUBLICACION_VIDEO_META = 'publicacion_video_meta';
+
     protected $guarded = [];
 
     /**

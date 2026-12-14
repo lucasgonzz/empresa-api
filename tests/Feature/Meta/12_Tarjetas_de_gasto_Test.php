@@ -120,11 +120,12 @@ class Tarjetas_de_gasto_Test extends MetaTestCase
 
         // Al final de la lista de dos etapas, en este orden (lo mismo que fija el test 42 del chat).
         $dos_etapas = EjecutorAccionesIaHelper::TIPOS_DE_DOS_ETAPAS;
+        // (E4 suma después de estas dos la tarjeta de publicar un reel: lo que ya estaba no se mueve, sólo se agrega al final.)
         $this->assertSame(
-            [AiMessageAction::TIPO_GASTO_META, AiMessageAction::TIPO_LISTA_CLIENTES_META],
-            array_slice($dos_etapas, -2)
+            [AiMessageAction::TIPO_GASTO_META, AiMessageAction::TIPO_LISTA_CLIENTES_META, AiMessageAction::TIPO_PUBLICACION_VIDEO_META],
+            array_slice($dos_etapas, -3)
         );
-        $this->assertSame(AiMessageAction::TIPO_PUBLICACION_META, $dos_etapas[count($dos_etapas) - 3], 'Lo que ya estaba no se mueve.');
+        $this->assertSame(AiMessageAction::TIPO_PUBLICACION_META, $dos_etapas[count($dos_etapas) - 4], 'Lo que ya estaba no se mueve.');
     }
 
     /**

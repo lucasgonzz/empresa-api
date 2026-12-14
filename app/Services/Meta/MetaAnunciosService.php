@@ -2,6 +2,8 @@
 
 namespace App\Services\Meta;
 
+use App\Http\Controllers\Helpers\MetaVideoHelper;
+use App\Models\MetaVideo;
 use App\Models\MetaObjetoPublicitario;
 use App\Models\User;
 use Carbon\Carbon;
@@ -613,13 +615,40 @@ class MetaAnunciosService
      * Sube un video por URL pública (`POST act_x/advideos {file_url, name}`) y espera a que Meta lo procese.
      *
      * @param  int  $owner_id
-     * @param  array  $input  `video_url` (https), `nombre`.
+     * @param  array  $input  `nombre` y `video_url` (https) o `video_uuid` (un video editado del dueño: la URL firmada de corta vida
+     *                        se la pide al admin en este momento; el id de Meta queda guardado en `meta_videos.meta_ad_video_id`).
      * @return array  `['video_id', 'estado', 'texto']` o `['error' => texto]`.
      */
     public function subir_video($owner_id, array $input)
     {
         $url = isset($input['video_url']) ? trim((string) $input['video_url']) : '';
         $nombre = isset($input['nombre']) ? trim((string) $input['nombre']) : '';
+        $video_local = null;
+
+        // Un video editado del circuito del crudo (misión meta-campanas-agente, etapa E4): se rechaza antes de tocar a Meta.
+        if (isset($input['video_uuid']) && trim((string) $input['video_uuid']) !== '') {
+
+            $video_local = MetaVideoHelper::del_dueno($owner_id, strtolower(trim((string) $input['video_uuid'])));
+
+            if (!$video_local) {
+
+                return ['error' => 'No encontré ese video entre los tuyos (video_uuid). Consultalos con consultar_videos_para_anuncios.'];
+            }
+
+            if ($video_local->estado !== MetaVideo::ESTADO_EDITADO) {
+
+                return ['error' => 'Ese video todavía no está editado (estado: ' . $video_local->estado . '): sólo se puede usar uno editado.'];
+            }
+
+            $enlace = MetaVideoHelper::enlace($video_local);
+
+            if ($enlace['status'] !== 200) {
+
+                return ['error' => isset($enlace['body']['error']) ? (string) $enlace['body']['error'] : 'No pude pedir el enlace del video editado.'];
+            }
+
+            $url = (string) $enlace['body']['url'];
+        }
 
         if (strpos($url, 'https://') !== 0) {
 
@@ -679,6 +708,12 @@ class MetaAnunciosService
             if ($estado === 'ready') {
 
                 $this->registrar($owner_id, $contexto, MetaObjetoPublicitario::NIVEL_VIDEO, $video_id, $nombre, ['estado_meta' => 'READY']);
+
+                if ($video_local) {
+
+                    $video_local->meta_ad_video_id = $video_id;
+                    $video_local->save();
+                }
 
                 return ['ok' => true, 'video_id' => $video_id, 'estado' => 'ready', 'texto' => 'El video quedó listo en Meta (id ' . $video_id . ').'];
             }

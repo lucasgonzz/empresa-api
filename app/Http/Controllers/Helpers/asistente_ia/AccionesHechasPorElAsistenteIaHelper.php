@@ -114,6 +114,7 @@ class AccionesHechasPorElAsistenteIaHelper
         // Misión meta-campanas-agente (14/12/2026).
         AiMessageAction::TIPO_GASTO_META           => 'gasto en anuncios de Meta',
         AiMessageAction::TIPO_LISTA_CLIENTES_META  => 'lista de clientes a Meta',
+        AiMessageAction::TIPO_PUBLICACION_VIDEO_META => 'reel en redes',
     ];
 
     /**

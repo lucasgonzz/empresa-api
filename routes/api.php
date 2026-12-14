@@ -983,6 +983,15 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
         Route::get('integraciones/meta/activos', 'MetaConexionController@activos');
         Route::put('integraciones/meta/seleccion', 'MetaConexionController@seleccion');
         Route::post('integraciones/meta/disconnect', 'MetaConexionController@disconnect');
+
+        // Videos del dueño para anunciar (misión meta-campanas-agente, 14/12/2026, etapa E4): el ERP es un relé del video crudo
+        // hacia el admin (V1 a V5). Contrato con la SPA en `.mision/CONTRATO-SPA-E4.md`.
+        Route::get('meta-videos', 'MetaVideoController@index');
+        Route::post('meta-videos', 'MetaVideoController@store');
+        Route::post('meta-videos/{uuid}/partes', 'MetaVideoController@parte');
+        Route::post('meta-videos/{uuid}/completar', 'MetaVideoController@completar');
+        Route::get('meta-videos/{uuid}', 'MetaVideoController@show');
+        Route::post('meta-videos/{uuid}/enlace', 'MetaVideoController@enlace');
     });
     // Solapa "Cuenta" del módulo: conexión, reputación, si puede publicar y la cola.
     Route::get('mercado-libre/cuenta', 'MercadoLibreConexionController@cuenta');
@@ -2018,6 +2027,9 @@ Route::middleware('admin.api.key:siempre')
         // BORRA un secreto. 200 {ok, borrada, publicaciones_canceladas} · 422 falta_meta_user_id. Un cliente viejo
         // sin la ruta responde 404/405 y el admin reintenta.
         Route::delete('meta/conexion', 'AdminSync\\MetaConexionController@destroy');
+        // Aviso del admin de que el video quedó editado o rechazado (misión meta-campanas-agente, 14/12/2026, etapa E4, contrato V6).
+        // `siempre`: sin clave, 401. Idempotente: el admin reintenta. Un uuid que no es de este sistema contesta 404.
+        Route::post('meta-videos/{uuid}/estado', 'AdminSync\\MetaVideoEstadoController@store');
         // Acceso de soporte de un solo uso (misión acceso-soporte-firmado, 30/10/2026): el admin pide un token que
         // se canjea por una sesión del dueño en `acceso-soporte/canjear` (pública, más arriba). `siempre` es lo
         // que firma el pedido: esta ruta ABRE LA PUERTA de un comercio, así que una instancia sin
