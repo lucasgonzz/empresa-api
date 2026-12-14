@@ -1554,6 +1554,14 @@ Route::middleware(['auth:sanctum', 'check_extencion_empresa:agentes_ia'])->group
     Route::post('stock-suggestion/{id}/resumen', 'StockSuggestionController@regenerar_resumen');
 });
 
+/*
+ * OAuth del MCP para ChatGPT (misión mcp-chatgpt-oauth, 14/12/2026): registro dinámico del cliente y canje del código o del
+ * refresh token. FUERA de `auth:sanctum` a propósito: ChatGPT es un cliente público y todavía no tiene ninguna credencial
+ * (sin Bearer, DelimitarAccesoPorToken los deja pasar). La seguridad es PKCE, el `redirect_uri` registrado y el límite de
+ * pedidos de cada punto (limitadores con clave propia en RouteServiceProvider). Con `mcp_oauth.enabled = false` dan 404.
+ */
+Route::post('mcp/oauth/register', 'McpOauthController@registrar')->middleware('throttle:mcp-oauth-registro');
+
 // Chat con el asistente de IA del negocio (misión chat-ia-y-modulo-ia), gateado por auth
 // Sanctum + la extensión 'agentes_ia' (ver ExtencionAgentesIaSeeder). La tenencia adentro
 // del controller es por PERSONA (auth_user_id + user_id): el gate corta a quien no tiene la

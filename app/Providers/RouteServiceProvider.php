@@ -97,6 +97,8 @@ class RouteServiceProvider extends ServiceProvider
 
         $this->definir_limites_de_recuperar_clave();
 
+        $this->definir_limites_del_oauth_del_mcp();
+
         $this->routes(function () {
             Route::middleware('web')
                 ->namespace($this->namespace)
@@ -164,6 +166,39 @@ class RouteServiceProvider extends ServiceProvider
 
         RateLimiter::for('recuperar-clave-cambiar', function (Request $request) {
             return $this->limites_de_recuperar_clave($request, 10, 30);
+        });
+    }
+
+    /**
+     * Limitadores del OAuth del MCP para ChatGPT (misión mcp-chatgpt-oauth, 14/12/2026): uno por punto, con CLAVE PROPIA.
+     *
+     * 🔴 Con `throttle:N,M` numéricos todos los puntos de una IP compartirían un mismo contador (lección del admin): ChatGPT sale
+     * por IPs compartidas y el registro, la pantalla y el token se pisarían entre sí. Cada limitador antepone su nombre a la
+     * clave. Los valores dejan margen para los pocos usuarios de un comercio.
+     *
+     *  - `mcp-oauth-registro`: 20 por hora y por IP (el registro es de una sola vez).
+     *  - `mcp-oauth-token`: 60 por minuto y por IP (canje del código y renovaciones).
+     *  - `mcp-oauth-ver`: 30 por minuto y por IP (abrir la pantalla de consentimiento).
+     *  - `mcp-oauth-enviar`: 10 por minuto y por IP (enviar el consentimiento; además el login cuenta sus intentos fallidos).
+     *
+     * @return void
+     */
+    protected function definir_limites_del_oauth_del_mcp()
+    {
+        RateLimiter::for('mcp-oauth-registro', function (Request $request) {
+            return Limit::perHour(20)->by('mcp-oauth-registro:' . $request->ip());
+        });
+
+        RateLimiter::for('mcp-oauth-token', function (Request $request) {
+            return Limit::perMinute(60)->by('mcp-oauth-token:' . $request->ip());
+        });
+
+        RateLimiter::for('mcp-oauth-ver', function (Request $request) {
+            return Limit::perMinute(30)->by('mcp-oauth-ver:' . $request->ip());
+        });
+
+        RateLimiter::for('mcp-oauth-enviar', function (Request $request) {
+            return Limit::perMinute(10)->by('mcp-oauth-enviar:' . $request->ip());
         });
     }
 
