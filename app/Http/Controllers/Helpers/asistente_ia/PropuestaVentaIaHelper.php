@@ -92,6 +92,14 @@ class PropuestaVentaIaHelper
     /** Tope de renglones por venta (contrato §4). */
     const MAX_ITEMS = 50;
 
+    /**
+     * Lo que se le dice al modelo junto a `renglones` (P7, asistente-diario-20261214): los importes van tal cual, no se
+     * recalculan, y un número del nombre del artículo no es un precio. Caso real: «a $604,36 por chapa» (60.436 mal
+     * movido) y «a $3,50» (la medida «3,50 M» del nombre de la chapa).
+     */
+    const NOTA_DE_IMPORTES = 'Los importes de cada renglón van TAL CUAL: precio_unitario es UNA unidad y subtotal la cantidad por ese precio. '
+        . 'No los recalcules. Un número del nombre del artículo (una medida como 3,50 m, un calibre) no es un precio.';
+
     /** Tope de candidatos que se ofrecen cuando un nombre es ambiguo. */
     const TOPE_CANDIDATOS = 10;
 
@@ -391,7 +399,37 @@ class PropuestaVentaIaHelper
             $reemplaza_a
         );
 
-        return AccionesIaHelper::respuesta_de_propuesta($creada, self::resumen_en_una_linea($renglones, $cliente, $cobro, $metodo, $caja, $totales, $promos));
+        // P7: el precio de cada renglón, ya formateado, para que el modelo lo copie y no lo reconstruya.
+        return AccionesIaHelper::respuesta_de_propuesta(
+            $creada,
+            self::resumen_en_una_linea($renglones, $cliente, $cobro, $metodo, $caja, $totales, $promos),
+            ['renglones' => self::renglones_para_la_ia($renglones), 'nota_de_importes' => self::NOTA_DE_IMPORTES]
+        );
+    }
+
+    /**
+     * Los renglones de una venta o un presupuesto como los lee el MODELO, con los importes ya formateados (P7,
+     * asistente-diario-20261214). La tarjeta los muestra a la persona, pero la respuesta de la herramienta sólo traía el
+     * total: el modelo reconstruía el precio unitario (y lo escribió mal). Todo viene formateado: copia, no calcula.
+     *
+     * @param  array  $renglones  Los renglones de artículo (`article`, `cantidad`, `precio`, y a veces `descuento` y `caja_de`).
+     * @return array  Por renglón: `texto` (el de la tarjeta), `cantidad`, `precio_unitario` y `subtotal`.
+     */
+    public static function renglones_para_la_ia(array $renglones): array
+    {
+        $para_la_ia = [];
+
+        foreach ($renglones as $renglon) {
+
+            $para_la_ia[] = [
+                'texto'           => self::renglon_de_articulo($renglon),
+                'cantidad'        => self::numero((float) $renglon['cantidad']),
+                'precio_unitario' => FormatoIaHelper::monto($renglon['precio']),
+                'subtotal'        => FormatoIaHelper::monto(round(self::importe_del_renglon($renglon), 2)),
+            ];
+        }
+
+        return $para_la_ia;
     }
 
     /**
