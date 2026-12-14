@@ -5,7 +5,6 @@ namespace Tests\Feature\ChatIa;
 use App\Http\Controllers\Helpers\article\ArticlePricesHelper;
 use App\Http\Controllers\Helpers\ArticleHelper;
 use App\Http\Controllers\Helpers\asistente_ia\FormatoIaHelper;
-use App\Http\Controllers\Helpers\asistente_ia\PrecioGuardadoIaHelper;
 use App\Models\AiConversation;
 use App\Models\AiMessage;
 use App\Models\AiMessageAction;
@@ -15,12 +14,10 @@ use App\Models\ExtencionEmpresa;
 use App\Models\Iva;
 use App\Models\PriceType;
 use App\Models\User;
-use App\Services\AsistenteIa\AsistenteIaService;
 use App\Services\AsistenteIa\HerramientasDeCarga;
 use Database\Seeders\testing\TestingFerreteriaSeeder;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
 use Tests\EmpresaTestCase;
 
 /**
@@ -40,8 +37,8 @@ use Tests\EmpresaTestCase;
  *  - CA5: los límites (precio manual, listas, objetivo por debajo del margen 0, valores inválidos, otra entidad) dan un
  *    error claro y no arman tarjeta.
  *  - CA6: compatibilidad: la edición directa del margen también muestra «Precio de venta: antes → después».
- *  - CA7–CA8: la guarda de veracidad `PrecioGuardadoIaHelper` detecta y corrige la afirmación de un precio distinto del
- *    guardado (a mano y por el servicio completo con la IA simulada).
+ *  - CA7–CA8 (retirados): la guarda de veracidad K9-B (`PrecioGuardadoIaHelper`) salió de la tanda por decisión del Coordinador
+ *    tras la revisión 3; se retiraron la clase y sus métodos de test.
  *
  * Fixture (mismo molde que 72_Alta_con_categoria_y_precio_de_venta_Test y U238): dueño del TestingFerreteriaSeeder con
  * `listas_de_precio = 0`, ganancia general 0, sin impuesto sobre ventas (el fixture trae un IIBB de 3,5 % que divide el
@@ -53,10 +50,6 @@ use Tests\EmpresaTestCase;
  * margen más cercano NO se fija a mano acá (CA3 lo verifica por propiedad contra la simulación del propio sistema).
  *
  * 🔴 Ningún test sale a la red (Http::fake y clave de prueba).
- *
- * 🔴 Contrato del detector de K9-B: el PLAN §2 no nombra el método que detecta; este archivo usa
- * `PrecioGuardadoIaHelper::afirma_otro_precio($texto, AiMessage $assistant)` por analogía con
- * `VentaConDatosInventadosIaHelper::afirma_otro_total()` (devuelve bool).
  *
  * IMPORTANTE (PHP 7.4): sin match, str_contains, ?->, argumentos nombrados, union types, promoción de constructor,
  * readonly, enum ni #[...].
@@ -71,8 +64,6 @@ class K9_Precio_final_dictado_Test extends EmpresaTestCase
     /** El precio final que dicta la persona en el caso real. */
     const OBJETIVO = 9000;
 
-    /** La oración del caso real que afirma un precio que no quedó guardado. */
-    const ORACION_DEL_CASO_REAL = 'Quedó aplicado: el MARTINI ROSSO ahora tiene margen de ganancia del 34,30 % y el precio de venta final es $9.000 (costo $6.700).';
 
     /** @var User */
     protected $dueno;
@@ -341,32 +332,6 @@ class K9_Precio_final_dictado_Test extends EmpresaTestCase
         }
 
         return $precio;
-    }
-
-    /**
-     * Arma el turno de K9-B: una tarjeta de edición del margen (34,30 → precio guardado 8.998,10) propuesta Y
-     * confirmada dentro del mismo mensaje del asistente. Con la fecha de creación del mensaje unos minutos atrás,
-     * para que `resuelta_at >= created_at` valga sin depender del segundo en que corre el test.
-     *
-     * @return array{0: AiConversation, 1: AiMessage, 2: int}  Conversación, mensaje y id de la tarjeta.
-     */
-    protected function turno_con_el_margen_confirmado()
-    {
-        list($conversation, $assistant) = $this->conversacion();
-
-        $respuesta = $this->herramienta($conversation, $assistant, 'proponer_edicion', [
-            'entidad'  => 'article',
-            'registro' => $this->martini->id,
-            'cambios'  => ['percentage_gain' => 34.3],
-        ]);
-
-        $this->assertTrue(!empty($respuesta['ok']), json_encode($respuesta));
-
-        $this->confirmar($conversation, $assistant, $respuesta['tarjeta_id'])->assertStatus(200);
-
-        AiMessage::where('id', $assistant->id)->update(['created_at' => now()->subMinutes(5)]);
-
-        return [$conversation, AiMessage::find($assistant->id), $respuesta['tarjeta_id']];
     }
 
     // =====================================================================
@@ -683,136 +648,10 @@ class K9_Precio_final_dictado_Test extends EmpresaTestCase
     }
 
     // =====================================================================
-    // CA7 — la guarda de veracidad: el detector
+    // CA7–CA8 — retirados: K9-B sale de la tanda por decisión del Coordinador (achique tras la revisión 3).
+    // La guarda de veracidad `PrecioGuardadoIaHelper` (detector, reintento y texto honesto) se retiró de la misión porque borraba
+    // oraciones correctas; sus métodos de test (ca7_*, ca8_*) se retiraron con ella. Queda K9-A (CA1–CA6 y CA9).
     // =====================================================================
-
-    /**
-     * CA7 (K9-B, detector): con la tarjeta del margen 34,30 confirmada en el turno (precio guardado 8.998,10), la
-     * oración del caso real («el precio de venta final es $9.000») dispara; las que dicen el número guardado, la
-     * ganancia o el costo, no. Sin una edición confirmada en el turno la guarda no corre.
-     *
-     * 🔴 Negativos que hoy están verdes por no existir la clase: el test entero falla igual (la clase no existe).
-     *
-     * @test
-     */
-    public function ca7_el_detector_dispara_con_el_precio_que_no_quedo_y_no_con_los_numeros_guardados()
-    {
-        list(, $assistant) = $this->turno_con_el_margen_confirmado();
-
-        $this->assertEqualsWithDelta(8998.10, (float) DB::table('articles')->where('id', $this->martini->id)->value('final_price'), self::DELTA);
-
-        $this->assertTrue(PrecioGuardadoIaHelper::afirma_otro_precio(self::ORACION_DEL_CASO_REAL, $assistant), 'El caso real: dijo $9.000 y quedó 8.998,10.');
-
-        $negativos = [
-            'El precio de venta quedó en $ 8.998,10 (costo $ 6.700).',
-            'Quedó en $ 8.998,10, no justo en $ 9.000.',
-            'La ganancia es de $ 2.298,10 por botella.',
-        ];
-
-        foreach ($negativos as $texto) {
-            $this->assertFalse(PrecioGuardadoIaHelper::afirma_otro_precio($texto, $assistant), $texto);
-        }
-
-        // Sin edición confirmada en el turno (otro mensaje del asistente, posterior a la confirmación) no corre.
-        $otro = AiMessage::create(['ai_conversation_id' => $assistant->ai_conversation_id, 'rol' => 'assistant', 'estado' => 'pendiente']);
-
-        AiMessage::where('id', $otro->id)->update(['created_at' => now()->addMinutes(5)]);
-
-        $this->assertFalse(PrecioGuardadoIaHelper::afirma_otro_precio(self::ORACION_DEL_CASO_REAL, AiMessage::find($otro->id)), 'Sin edición confirmada en el turno, nada.');
-    }
-
-    // =====================================================================
-    // CA8 — por el servicio, con la IA simulada
-    // =====================================================================
-
-    /**
-     * Una respuesta de texto del proveedor simulado (formato Anthropic que usa el servicio con deepseek).
-     *
-     * @param  string  $texto
-     * @return array
-     */
-    protected function respuesta_de_texto($texto)
-    {
-        return ['model' => 'x', 'stop_reason' => 'end_turn', 'content' => [['type' => 'text', 'text' => $texto]], 'usage' => ['input_tokens' => 1, 'output_tokens' => 1]];
-    }
-
-    /**
-     * CA8 (K9-B, por el servicio): la tarjeta del margen 34,30 quedó propuesta en el mensaje anterior, la persona
-     * escribe «Sí» (confirmación determinista) y el modelo contesta dos veces la oración del caso real. La tarjeta
-     * queda confirmada, la persona NO lee «$9.000» sino el precio guardado, y hubo un solo reintento cuya nota dice
-     * «quedó GUARDADO».
-     *
-     * @test
-     */
-    public function ca8_por_el_servicio_el_precio_inventado_reintenta_y_no_llega()
-    {
-        config([
-            'services.deepseek.api_key'        => 'clave-deepseek-de-prueba-k9',
-            'services.deepseek.model'          => 'deepseek-general-k9',
-            'services.deepseek.model_agil'     => 'deepseek-flash-k9',
-            'services.deepseek.model_profundo' => 'deepseek-pro-k9',
-            'broadcasting.default'             => 'null',
-        ]);
-
-        $this->dueno_con(['agente_proveedor' => 'deepseek', 'agente_pensamiento' => 'agil']);
-
-        // El turno anterior: la tarjeta del margen 34,30 propuesta, y el «¿Lo cargo así?» del asistente.
-        list($conversation, $anterior) = $this->conversacion('Ponele margen 34,3 al Martini');
-
-        $propuesta = $this->herramienta($conversation, $anterior, 'proponer_edicion', [
-            'entidad'  => 'article',
-            'registro' => $this->martini->id,
-            'cambios'  => ['percentage_gain' => 34.3],
-        ]);
-
-        $this->assertTrue(!empty($propuesta['ok']), json_encode($propuesta, JSON_UNESCAPED_UNICODE));
-
-        $anterior->contenido = '¿Lo cargo así?';
-        $anterior->estado = 'listo';
-        $anterior->canal = AiMessage::CANAL_WHATSAPP;
-        $anterior->save();
-
-        // El «Sí» y el mensaje del asistente que lo atiende.
-        AiMessage::create(['ai_conversation_id' => $conversation->id, 'rol' => 'user', 'contenido' => 'Sí', 'estado' => 'listo', 'canal' => AiMessage::CANAL_WHATSAPP]);
-
-        $assistant = AiMessage::create([
-            'ai_conversation_id'   => $conversation->id,
-            'rol'                  => 'assistant',
-            'estado'               => 'pendiente',
-            'acciones_habilitadas' => true,
-            'canal'                => AiMessage::CANAL_WHATSAPP,
-        ]);
-
-        $secuencia = Http::sequence()
-            ->push($this->respuesta_de_texto(self::ORACION_DEL_CASO_REAL), 200)
-            ->push($this->respuesta_de_texto(self::ORACION_DEL_CASO_REAL), 200)
-            ->whenEmpty(Http::response(['error' => ['type' => 'api_error', 'message' => 'agotada k9']], 500));
-
-        Http::fake(['api.deepseek.com/*' => $secuencia, '*' => Http::response(['error' => 'sin stub'], 500)]);
-
-        $this->actuar_como_el_dueno();
-
-        $texto = (new AsistenteIaService())->responder($conversation, $assistant);
-
-        $this->assertSame(AiMessageAction::ESTADO_CONFIRMADA, AiMessageAction::find($propuesta['tarjeta_id'])->estado_guardado(), 'El «Sí» confirmó la tarjeta.');
-        $this->assertEqualsWithDelta(8998.10, (float) DB::table('articles')->where('id', $this->martini->id)->value('final_price'), self::DELTA);
-
-        $this->assertStringNotContainsString('$9.000', $texto, 'La persona no lee un precio que no quedó.');
-        $this->assertStringContainsString('$ 8.998,10', $texto, 'Lee el precio que quedó guardado.');
-
-        $bodies = [];
-
-        foreach (Http::recorded() as $par) {
-            if (strpos($par[0]->url(), 'api.deepseek.com') !== false) {
-                // Defecto del test, no del comportamiento: el cuerpo viaja con unicode escapado («qued\u00f3»). Se lo
-                // decodifica y se lo vuelve a escribir con los acentos para buscar la frase tal cual.
-                $bodies[] = json_encode(json_decode($par[0]->body(), true), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-            }
-        }
-
-        $this->assertCount(2, $bodies, 'La respuesta y un solo reintento.');
-        $this->assertStringContainsString('quedó GUARDADO', $bodies[1], 'La nota del reintento dice cuál es el precio guardado.');
-    }
 
     // =====================================================================
     // Ronda 2 de la revisión
@@ -840,97 +679,5 @@ class K9_Precio_final_dictado_Test extends EmpresaTestCase
         $this->assertFalse(isset($respuesta['lleva_iva']) ? $respuesta['lleva_iva'] : null);
         $this->assertStringContainsString('no menciones el IVA', (string) (isset($respuesta['nota_del_precio']) ? $respuesta['nota_del_precio'] : ''));
         $this->assertStringContainsString('$ 9.000,11', (string) (isset($respuesta['nota_del_precio']) ? $respuesta['nota_del_precio'] : ''));
-    }
-
-    /**
-     * Ronda 2, hallazgo 2 (K9-B): una oración correcta sobre OTRO artículo no es una afirmación del precio del editado: ni
-     * dispara la guarda ni se reemplaza por el precio del Martini.
-     *
-     * @test
-     */
-    public function ca7_una_oracion_sobre_otro_articulo_no_dispara_la_guarda_ni_se_reemplaza()
-    {
-        list(, $assistant) = $this->turno_con_el_margen_confirmado();
-
-        Article::create(['name' => 'zz-k9 CINZANO', 'user_id' => $this->dueno->id, 'status' => 'active', 'cost' => 5000, 'percentage_gain' => 50]);
-
-        $otras = [
-            'El precio del Cinzano es $7.500.',
-            'El Cinzano sigue con precio $7.500, ¿le cambio el margen también?',
-        ];
-
-        foreach ($otras as $texto) {
-            $this->assertFalse(PrecioGuardadoIaHelper::afirma_otro_precio($texto, $assistant), $texto);
-            $this->assertSame($texto, PrecioGuardadoIaHelper::texto_honesto($texto, $assistant), 'No se reemplaza por el precio del Martini.');
-        }
-
-        // Y la del Martini sigue disparando aunque haya otro artículo en el negocio.
-        $this->assertTrue(PrecioGuardadoIaHelper::afirma_otro_precio(self::ORACION_DEL_CASO_REAL, $assistant));
-    }
-
-    /**
-     * Ronda 3 (achique): la guarda sólo juzga oraciones que AFIRMAN UN RESULTADO del turno («quedó», «aplicado», «ya está»…).
-     * Con artículos de nombre parecido en el negocio («ESTUCHE PARA BOTELLA», «VERMUT CINZANO») la afirmación falsa sigue
-     * disparando, y las oraciones que sólo informan del Cinzano no se juzgan.
-     *
-     * @test
-     */
-    public function ca7_la_guarda_juzga_las_afirmaciones_de_resultado_y_no_las_que_solo_informan()
-    {
-        list(, $assistant) = $this->turno_con_el_margen_confirmado();
-
-        foreach (['zz-k9 ESTUCHE PARA BOTELLA', 'zz-k9 VERMUT CINZANO'] as $nombre) {
-            Article::create(['name' => $nombre, 'user_id' => $this->dueno->id, 'status' => 'active', 'cost' => 5000, 'percentage_gain' => 50]);
-        }
-
-        $dispara = [
-            'Quedó aplicado: el precio de venta final de la botella es $9.000 (costo $6.700).',
-            'Ya está: el vermut quedó en $9.000.',
-        ];
-
-        foreach ($dispara as $texto) {
-            $this->assertTrue(PrecioGuardadoIaHelper::afirma_otro_precio($texto, $assistant), $texto);
-        }
-
-        $informan = [
-            'El precio del Cinzano es $7.500.',
-            'El Cinzano sigue con precio $7.500, ¿le cambio el margen también?',
-        ];
-
-        foreach ($informan as $texto) {
-            $this->assertFalse(PrecioGuardadoIaHelper::afirma_otro_precio($texto, $assistant), $texto);
-            $this->assertSame($texto, PrecioGuardadoIaHelper::texto_honesto($texto, $assistant));
-        }
-    }
-
-    /**
-     * Ronda 3: la guarda no busca artículos por nombre (nada de LIKE sobre `articles`), y una oración que no afirma un resultado ni
-     * siquiera consulta la base.
-     *
-     * @test
-     */
-    public function ca7_la_guarda_no_hace_consultas_de_nombres_de_articulos()
-    {
-        list(, $assistant) = $this->turno_con_el_margen_confirmado();
-
-        DB::flushQueryLog();
-        DB::enableQueryLog();
-
-        PrecioGuardadoIaHelper::afirma_otro_precio('El Cinzano sigue con precio $7.500, ¿le cambio el margen también?', $assistant);
-
-        $sin_resultado = count(DB::getQueryLog());
-
-        PrecioGuardadoIaHelper::afirma_otro_precio(self::ORACION_DEL_CASO_REAL, $assistant);
-
-        $consultas = DB::getQueryLog();
-
-        DB::disableQueryLog();
-
-        $con_like = array_filter($consultas, function ($consulta) {
-            return stripos($consulta['query'], ' like ') !== false;
-        });
-
-        $this->assertSame(0, $sin_resultado, 'Una oración que sólo informa no consulta la base.');
-        $this->assertCount(0, $con_like, 'Sin búsquedas de artículos por nombre.');
     }
 }
