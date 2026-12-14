@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Http\Controllers\Helpers\UserHelper;
 use App\Http\Controllers\Helpers\article\precios\RecalculoDePreciosEnLote;
 use Illuminate\Support\Facades\Auth;
 use App\Http\Controllers\Helpers\formulas\FormulaCostPropagationHelper;
@@ -206,20 +207,16 @@ class HistorialPreciosService
             }
             // Misión venta-en-dolares (14/12/2026): «tiene filas por moneda» sigue a la configuración «Vendo en
             // dólares» del dueño (users.vende_en_dolares: 1 sí, 0 no) y, mientras la cuenta no migró (NULL), a la
-            // extensión de siempre (la consulta de arriba). Una sola lectura por tanda de los dueños de los
-            // artículos (nunca una por artículo), con SQL crudo y una sola tabla.
-            $ids_de_duenos = $articulos->pluck('user_id')->unique()->values()->all();
-            if (count($ids_de_duenos) > 0) {
-                $marcas = implode(',', array_fill(0, count($ids_de_duenos), '?'));
-                foreach (DB::select('SELECT u.id, u.vende_en_dolares FROM users u WHERE u.id IN (' . $marcas . ')', $ids_de_duenos) as $dueno) {
-                    if (is_null($dueno->vende_en_dolares)) {
-                        continue;
-                    }
-                    if ((int) $dueno->vende_en_dolares === 1) {
-                        $con_moneda[$dueno->id] = true;
-                    } else {
-                        unset($con_moneda[$dueno->id]);
-                    }
+            // extensión de siempre (la consulta de arriba). El flag sale de la memoria por proceso de UserHelper
+            // (se llena al cargar o guardar un User): sin consultas nuevas por tanda.
+            foreach (UserHelper::flags_vende_en_dolares_de($articulos->pluck('user_id')->unique()->values()->all()) as $dueno_id => $flag) {
+                if (is_null($flag)) {
+                    continue;
+                }
+                if ($flag === 1) {
+                    $con_moneda[$dueno_id] = true;
+                } else {
+                    unset($con_moneda[$dueno_id]);
                 }
             }
             $ids_con_moneda = [];

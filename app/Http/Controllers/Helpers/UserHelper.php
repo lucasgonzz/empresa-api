@@ -106,6 +106,88 @@ class UserHelper {
     }
 
     /**
+     * Memoria por proceso de la columna `users.vende_en_dolares`: `[user_id => [valor|null, instante]]`.
+     *
+     * La usa HistorialPreciosService::foto(), que corre por cada tanda de artículos y necesita saber si el
+     * dueño vende en dólares SIN agregar consultas (hay tests que miden las consultas exactas de la ficha, de
+     * la compra, del recálculo en lote y de la sincronización de descuentos). Se llena sola cada vez que se
+     * carga o se guarda un User (eventos `retrieved` y `saved`, registrados en AppServiceProvider), incluida la
+     * foto del dueño en sesión; sólo para un dueño que nadie cargó, foto() hace UNA lectura (query builder) por
+     * proceso y por dueño.
+     *
+     * 🔴 RIESGO Y MITIGACIÓN. Un worker de cola largo podría quedarse con un valor viejo si OTRO proceso cambia
+     * la opción. Se mitiga con una vigencia corta (VIGENCIA_FLAG_EN_SEGUNDOS): pasada, se relee. Un cambio en
+     * el mismo proceso se ve al instante (`saved`). Ante la duda, `olvidar_flag_en_memoria()` la vacía.
+     *
+     * @var array
+     */
+    protected static $flag_en_memoria = [];
+
+    /** Segundos que se confía en un valor memorizado antes de releerlo de la base. */
+    const VIGENCIA_FLAG_EN_SEGUNDOS = 30;
+
+    /**
+     * Anota el flag de un User recién cargado o guardado, si su foto trae la columna.
+     *
+     * @param  \App\Models\User  $user
+     * @return void
+     */
+    public static function recordar_flag_en_memoria($user)
+    {
+        if (!$user || !array_key_exists('vende_en_dolares', $user->getAttributes())) {
+            return;
+        }
+
+        $valor = $user->getAttributes()['vende_en_dolares'];
+
+        self::$flag_en_memoria[(int) $user->id] = [is_null($valor) ? null : (int) $valor, time()];
+    }
+
+    /**
+     * Vacía la memoria del flag (tests y procesos largos).
+     *
+     * @return void
+     */
+    public static function olvidar_flag_en_memoria()
+    {
+        self::$flag_en_memoria = [];
+    }
+
+    /**
+     * El flag `vende_en_dolares` de varios dueños (null, 0 o 1 por id), de memoria; los que no estén (o estén
+     * vencidos) se leen en UNA consulta y quedan memorizados.
+     *
+     * @param  int[]  $user_ids
+     * @return array  [user_id => int|null]
+     */
+    public static function flags_vende_en_dolares_de(array $user_ids)
+    {
+        $resultado = [];
+        $faltan = [];
+        $ahora = time();
+
+        foreach ($user_ids as $user_id) {
+            $user_id = (int) $user_id;
+            if (isset(self::$flag_en_memoria[$user_id]) && ($ahora - self::$flag_en_memoria[$user_id][1]) <= self::VIGENCIA_FLAG_EN_SEGUNDOS) {
+                $resultado[$user_id] = self::$flag_en_memoria[$user_id][0];
+            } else {
+                $faltan[] = $user_id;
+            }
+        }
+
+        if (count($faltan) > 0) {
+            $leidos = DB::table('users')->whereIn('id', $faltan)->pluck('vende_en_dolares', 'id');
+            foreach ($faltan as $user_id) {
+                $valor = $leidos->has($user_id) && !is_null($leidos[$user_id]) ? (int) $leidos[$user_id] : null;
+                self::$flag_en_memoria[$user_id] = [$valor, $ahora];
+                $resultado[$user_id] = $valor;
+            }
+        }
+
+        return $resultado;
+    }
+
+    /**
      * La columna `users.vende_en_dolares` del dueño: null (todavía no migrado), 0 o 1.
      *
      * 🔴 La foto del dueño que guarda la sesión puede ser ANTERIOR a la columna (una sesión abierta
