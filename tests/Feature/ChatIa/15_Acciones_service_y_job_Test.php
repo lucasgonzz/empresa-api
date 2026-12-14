@@ -106,6 +106,8 @@ class Acciones_service_y_job_Test extends TestCase
         'consultar_permisos_de_empleados',
         // asistente-diario-20261209 (J3): verificar cómo quedó una actualización masiva, al final de las de lectura.
         'consultar_actualizacion_masiva',
+        // asistente-diario-20261214-b (Q1, CA7 del PLAN): el pedido a proveedores con lo vendido, un Excel por proveedor, al final de las de lectura.
+        'exportar_pedido_de_reposicion',
     ];
 
     /**

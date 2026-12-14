@@ -168,6 +168,9 @@ class Tools_de_lectura_Test extends TestCase
             'consultar_permisos_de_empleados'          => [],
             // asistente-diario-20261209 (J3): cómo quedó una actualización masiva (sin masiva_id: la última).
             'consultar_actualizacion_masiva'           => [],
+            // asistente-diario-20261214-b (Q1, CA7 del PLAN): el pedido a proveedores con lo vendido. Sin ventas en el período a propósito:
+            // contesta con el error "No hubo ventas" y sin archivos, igual que exportar_ventas_excel (el camino entero lo cubre Q1_Pedido_de_reposicion).
+            'exportar_pedido_de_reposicion'            => ['desde' => '2026-12-01', 'hasta' => '2026-12-02'],
         ];
 
         $nombres = $this->service->nombres_de_lectura();

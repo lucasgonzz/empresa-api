@@ -56,6 +56,9 @@ class EntregaDeResultadosDeTareasIaHelper
      */
     const LARGO_MINIMO_POR_RESULTADO = 200;
 
+    /** Largo máximo del título de la tarea en el encabezado (con «…» si se recorta). */
+    const LARGO_MAXIMO_DEL_TITULO = 80;
+
     /** Lo que separa los resultados entre sí y de la respuesta del modelo (cuenta dentro del largo máximo). */
     const SEPARADOR = "\n\n";
 
@@ -164,6 +167,8 @@ class EntregaDeResultadosDeTareasIaHelper
                     'id'     => (int) $ejecucion->id,
                     'titulo' => isset($titulos[$ejecucion->tarea_id]) ? trim((string) $titulos[$ejecucion->tarea_id]) : 'tu asistente',
                     'texto'  => $texto,
+                    // Cuándo era la tarea (la hora de la zona de la app, ART), cruda de la base: para el encabezado (Q2).
+                    'cuando' => (string) $ejecucion->getRawOriginal('ocurrencia_at'),
                 ];
             }
 
@@ -332,16 +337,38 @@ class EntregaDeResultadosDeTareasIaHelper
     }
 
     /**
-     * El encabezado de un resultado: su título entre comillas angulares si el mensaje lleva más de uno, nada si
-     * lleva uno solo.
+     * El encabezado de un resultado, SIEMPRE (misión asistente-diario-20261214-b, Q2): de qué tarea es y de cuándo, para que no quede
+     * pegado sin explicación delante de la respuesta de otro pedido (San Cayetano: el control de efectivo apareció arriba del stock
+     * de las virutas). «Te dejo lo de tu tarea «<título>» del <día> <dd/mm> a las <HH:MM>:» + salto de línea; sin una fecha válida
+     * en `cuando`, «Te dejo lo de tu tarea «<título>»:». El título se recorta a 80 caracteres con «…».
      *
-     * @param  array{id: int, titulo: string, texto: string}  $pendiente
-     * @param  int  $cantidad  Cuántos resultados lleva el mensaje.
+     * @param  array{id: int, titulo: string, texto: string, cuando?: string}  $pendiente
+     * @param  int  $cantidad  Cuántos resultados lleva el mensaje (ya no cambia el texto; se conserva por compatibilidad).
      * @return string
      */
     protected static function encabezado_de(array $pendiente, $cantidad): string
     {
-        return $cantidad > 1 ? '«' . $pendiente['titulo'] . "»\n" : '';
+        // El título, en una sola línea y recortado.
+        $titulo = trim(preg_replace('/\s+/u', ' ', (string) $pendiente['titulo']));
+
+        if (mb_strlen($titulo) > self::LARGO_MAXIMO_DEL_TITULO) {
+
+            $titulo = rtrim(mb_substr($titulo, 0, self::LARGO_MAXIMO_DEL_TITULO - 1)) . '…';
+        }
+
+        // Cuándo era la tarea: sólo si la fecha es válida.
+        $cuando = '';
+
+        if (!empty($pendiente['cuando']) && preg_match('/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/', (string) $pendiente['cuando'], $partes)
+            && checkdate((int) $partes[2], (int) $partes[3], (int) $partes[1])) {
+
+            // Día de la semana (0 = domingo) por el calendario, sin depender del idioma del servidor.
+            $dia_de_la_semana = (int) date('w', mktime(12, 0, 0, (int) $partes[2], (int) $partes[3], (int) $partes[1]));
+
+            $cuando = ' del ' . FormatoIaHelper::DIAS[$dia_de_la_semana] . ' ' . $partes[3] . '/' . $partes[2] . ' a las ' . $partes[4] . ':' . $partes[5];
+        }
+
+        return 'Te dejo lo de tu tarea «' . $titulo . '»' . $cuando . ":\n";
     }
 
     /**

@@ -3193,6 +3193,8 @@ REGLA;
   volvé a llamar a la herramienta y pasá el link NUEVO que devuelva; si no lo regeneraste, no digas
   que lo volviste a armar ni que es otro.
 - 🔴 Un listado de ventas de más de 30 va DIRECTO en Excel con exportar_ventas_excel, sin preguntar formato; si la persona ya eligió formato en la charla, no lo vuelvas a preguntar. Si exportar_ventas_excel contesta que la persona no puede exportar, no insistas ni preguntes formato: seguí con la alternativa y pasale el listado por tandas con consultar_datos (respeta sus permisos).
+- 🔴 «Armame el pedido para los proveedores con lo vendido», «qué le pido a cada proveedor», «reponer lo vendido»: exportar_pedido_de_reposicion con el período. Sin proveedor arma un Excel por cada proveedor, con la cantidad a pedir igual a la vendida: no pidas el proveedor antes, no listes los artículos en el texto y no los mandes a exportar_excel. exportar_articulos_excel con proveedor trae TODO el catálogo de ese proveedor, no lo vendido.
+- 🔴 «X para Y» («riel para ménsula SC», «tapa para inodoro»): el artículo pedido es X; Y dice para qué es. Buscá X con las otras palabras que no son de Y (la línea, la medida, la marca: «riel SC») y contestá con X. Si lo que encontraste son los Y («MENSULA P/RIEL SC»), no los des como respuesta: buscá X otra vez sin Y y, si de verdad no hay, decilo y ofrecé los Y aparte.
 REGLA;
     }
 
@@ -8380,6 +8382,34 @@ CONFIRMACION;
                     );
                 },
             ],
+            /*
+             * Misión asistente-diario-20261214-b (Q1), AL FINAL del registro por el prefijo del caché. Servian (13/12): el dueño pidió el
+             * pedido a los proveedores con lo vendido en noviembre, un Excel por proveedor, y el asistente listó en texto (cortado por
+             * largo) y terminó diciendo que no podía. PedidoDeReposicionIaHelper arma las filas y los archivos en el servidor.
+             */
+            [
+                'name' => 'exportar_pedido_de_reposicion',
+                'description' => 'PEDIDO A PROVEEDORES A PARTIR DE LO VENDIDO: arma un EXCEL (.xlsx) POR PROVEEDOR (el de la ficha de cada artículo) con lo que se vendió en el período y la cantidad a pedir, y devuelve un LINK por proveedor. Las filas las arma el SISTEMA (nunca las escribas vos). Sin proveedor van TODOS: no lo pidas antes. Por defecto la cantidad a pedir es la VENDIDA; con cantidad vendida_menos_stock es lo vendido menos el stock. Hasta 15 proveedores por vez (pagina para seguir). Usala para "armame el pedido para los proveedores", "qué le pido a cada proveedor", "reponer lo vendido". 🔴 Nunca armes un pedido con exportar_excel ni con exportar_articulos_excel (con proveedor trae TODO su catálogo, no lo vendido). Pasá cada link tal cual, con el nombre de su proveedor.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'desde' => ['type' => 'string', 'description' => 'Primer día del período vendido, AAAA-MM-DD.'],
+                        'hasta' => ['type' => 'string', 'description' => 'Último día (inclusive), AAAA-MM-DD.'],
+                        'proveedor' => ['type' => 'string', 'description' => 'Opcional: UN solo proveedor, por su nombre. Sin esto, todos los proveedores.'],
+                        'cantidad' => ['type' => 'string', 'enum' => ['vendida', 'vendida_menos_stock'], 'description' => 'Qué cantidad pedir: vendida (por defecto) o vendida_menos_stock.'],
+                        'pagina' => ['type' => 'integer', 'description' => 'Opcional: la página de proveedores (de a 15). Por defecto 1.'],
+                    ],
+                    'required' => ['desde', 'hasta'],
+                ],
+                'handler' => function (array $input, $owner_id, $conversation = null, $assistant_message = null) {
+                    return \App\Http\Controllers\Helpers\asistente_ia\PedidoDeReposicionIaHelper::exportar(
+                        (int) $owner_id,
+                        ($conversation instanceof AiConversation) ? $conversation : null,
+                        ($assistant_message instanceof AiMessage) ? $assistant_message : null,
+                        $input
+                    );
+                },
+            ],
         ];
     }
 
@@ -8426,7 +8456,7 @@ CONFIRMACION;
     protected function es_lectura_sin_efectos(string $herramienta): bool
     {
         // Aunque se ofrecen con las consultas, estas herramientas guardan archivos, tokens o contexto.
-        if (in_array($herramienta, ['exportar_excel', 'consultar_link_de_pdf', 'buscar_producto_por_codigo_de_barras', 'exportar_articulos_excel', 'exportar_ventas_excel'], true)) {
+        if (in_array($herramienta, ['exportar_excel', 'consultar_link_de_pdf', 'buscar_producto_por_codigo_de_barras', 'exportar_articulos_excel', 'exportar_ventas_excel', 'exportar_pedido_de_reposicion'], true)) {
             return false;
         }
         if ($herramienta === 'buscar_ficha_de_articulo') {
