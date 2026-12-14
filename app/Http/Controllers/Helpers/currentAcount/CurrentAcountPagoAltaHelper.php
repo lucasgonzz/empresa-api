@@ -60,6 +60,11 @@ class CurrentAcountPagoAltaHelper {
          * sin la extension, el asistente y el endoso) = el pago de siempre, sin ninguna consulta ni columna nueva.
          */
         'business_unit_id',
+        /*
+         * Pago de un tercero (misión pago-terceros-cc): id del cliente que hizo el pago. Null (pantalla sin la casilla,
+         * endoso de cheques y asistente) = el pago de siempre.
+         */
+        'third_party_client_id',
     ];
 
     /**
@@ -135,6 +140,17 @@ class CurrentAcountPagoAltaHelper {
             throw \Illuminate\Validation\ValidationException::withMessages(['cuenta_corriente' => 'El total del pago no puede ser negativo (llegó '.$negativo.'). Revisá los montos de las formas de pago; no se registró el pago.']);
         }
 
+        /*
+         * Pago de un tercero (misión pago-terceros-cc): se valida acá, antes de crear nada. Devuelve null sin tercero
+         * y rechaza con 422 un tercero inválido (no es cliente, es el mismo titular, ajeno o borrado).
+         */
+        $tercero = ThirdPartyPaymentHelper::resolve_third_party_client(
+            $pedido->model_name,
+            $pedido->model_id,
+            $pedido->third_party_client_id,
+            UserHelper::userId()
+        );
+
         \App\Http\Controllers\Helpers\caja\MovimientoCajaHelper::validar_cajas_para_operacion(
             \App\Http\Controllers\Helpers\caja\MovimientoCajaHelper::cajas_del_payload($pedido->current_acount_payment_methods)
         );
@@ -195,6 +211,15 @@ class CurrentAcountPagoAltaHelper {
 
                 $pago->to_pay_id = $to_pay_ids[0];
             }
+        }
+
+        /*
+         * Pago de un tercero: se escribe DESPUÉS del create y sólo cuando hay tercero (mismo patrón que `to_pay_ids`),
+         * así el INSERT del cobro de todos los días no cambia. No toca saldo, imputación ni caja.
+         */
+        if (!is_null($tercero)) {
+
+            $pago->third_party_client_id = $tercero->id;
         }
 
         $pago->save();
@@ -270,6 +295,16 @@ class CurrentAcountPagoAltaHelper {
         // Cuentas por unidad (c3): un cobro con unidad que quedo con sobrante prende el flag que hace re-imputar a las ventas nuevas.
         if (!is_null($unidad_del_pago)) {
             CuentaPorUnidadHelper::marcar_cobro_con_unidad($pedido->credit_account_id);
+        }
+
+        /*
+         * Pago de un tercero: la respuesta siempre trae la clave `third_party_client_id` (null si no hay tercero). Se fija
+         * en memoria y se sincroniza como "original" para que ningún save posterior intente escribir la columna.
+         */
+        if (!array_key_exists('third_party_client_id', $pago->getAttributes())) {
+
+            $pago->setAttribute('third_party_client_id', null);
+            $pago->syncOriginalAttribute('third_party_client_id');
         }
 
         return $pago;
