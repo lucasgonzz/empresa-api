@@ -88,24 +88,32 @@ class PropuestaVideoMetaIaHelper
             'instagram_id'    => isset($extra['instagram_id']) ? (string) $extra['instagram_id'] : null,
         ];
 
+        $presentacion = [
+            'titulo'    => $programada ? self::TITULO_PROGRAMAR : self::TITULO_PUBLICAR,
+            'renglones' => $renglones,
+            'aviso'     => self::AVISO_PUBLICO,
+        ];
+
+        // La clave de duplicado se calcula antes de sumar el bloque: no cambia con la redacción.
+        $clave = 'publicacion_video_meta:' . md5(json_encode($datos));
+
+        // El bloque queda guardado: el sí por WhatsApp sólo vale si el dueño lo tenía a la vista (ConfirmacionPorTextoIaHelper::rechazo()).
+        $datos['bloque'] = PropuestaGastoMetaIaHelper::bloque($presentacion);
+
         $creada = AccionesIaHelper::crear(
             $contexto,
             $mensaje,
             AiMessageAction::TIPO_PUBLICACION_VIDEO_META,
-            'publicacion_video_meta:' . md5(json_encode($datos)),
+            $clave,
             $datos,
-            [
-                'titulo'    => $programada ? self::TITULO_PROGRAMAR : self::TITULO_PUBLICAR,
-                'renglones' => $renglones,
-                'aviso'     => self::AVISO_PUBLICO,
-            ],
+            $presentacion,
             EntradaDeCargaIa::valor($input, 'reemplaza_a')
         );
 
         return AccionesIaHelper::respuesta_de_propuesta(
             $creada,
             ($programada ? 'Programar para el ' . $programada->format('d/m/Y H:i') . ' un reel en ' : 'Publicar ahora un reel en ') . self::nombre_de_destinos($pedido['destinos']) . '.',
-            ['video_uuid' => (string) $video->uuid, 'destinos' => $pedido['destinos'], 'programada_para' => $programada ? $programada->format('Y-m-d H:i') : null]
+            ['video_uuid' => (string) $video->uuid, 'destinos' => $pedido['destinos'], 'programada_para' => $programada ? $programada->format('Y-m-d H:i') : null, 'bloque' => $datos['bloque'], 'nota_del_bloque' => PropuestaGastoMetaIaHelper::NOTA_DEL_BLOQUE]
         );
     }
 

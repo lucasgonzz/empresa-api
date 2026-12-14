@@ -340,6 +340,20 @@ class HerramientasDeCarga
     ];
 
     /**
+     * Las tarjetas de META que se confirman por texto con las MISMAS guardas que el gasto (misión meta-campanas-agente, ronda 1 de
+     * E3/E4): las de TIPOS_DE_GASTO_META más la publicación de un reel (contenido PÚBLICO con la marca del cliente). Por MCP no
+     * se confirman nunca; por WhatsApp sólo con un sí explícito del dueño que tenía el bloque a la vista (ver
+     * ConfirmacionPorTextoIaHelper::rechazo()). La publicación de imágenes (`publicacion_meta`) queda afuera: deuda anotada.
+     *
+     * @var array<int, string>
+     */
+    const TIPOS_DE_META_CON_BLOQUE = [
+        AiMessageAction::TIPO_GASTO_META,
+        AiMessageAction::TIPO_LISTA_CLIENTES_META,
+        AiMessageAction::TIPO_PUBLICACION_VIDEO_META,
+    ];
+
+    /**
      * Los tres ENVÍOS A CLIENTES (misión asistente-envios-a-clientes, 16/10/2026), juntos para las
      * guardas que valen solo para ellos: el sí explícito y el corte de MCP en
      * ConfirmacionPorTextoIaHelper::rechazo(), y el bloque que AsistenteIaService agrega al mensaje.
