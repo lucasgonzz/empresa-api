@@ -50,6 +50,13 @@ class MetaVideosService
     const REPRODUCCIONES_MINIMAS_PARA_EL_FRIO = 100;
     const CUPO_DEL_FRIO = 3;
 
+    /** Segundos de tiempo promedio de visualización que tiene que superar un reel de Instagram para entrar al frío (el gancho). */
+    const SEGUNDOS_MINIMOS_DE_REEL_PARA_EL_FRIO = 3;
+
+    /** Por qué un reel de Instagram no trae retención y con qué se lo evalúa en su lugar. */
+    const CRITERIO_DE_REEL_DE_INSTAGRAM = 'Instagram no informa la duración del reel, así que no hay retención: se usó el tiempo promedio de visualización '
+        . '(entra al frío si es de 3 segundos o más) y las reproducciones para ordenar.';
+
     /** Cuántos artículos más vendidos se comparan contra el texto de los videos (se leen de a 100). */
     const ARTICULOS_PARA_EL_CARRITO = 200;
 
@@ -332,6 +339,7 @@ class MetaVideosService
                 'comentarios'              => isset($fila['comments_count']) ? (int) $fila['comments_count'] : null,
                 'compartidos'              => null,
                 'guardados'                => null,
+                'criterio'                 => self::CRITERIO_DE_REEL_DE_INSTAGRAM,
             ];
 
             if ($con_metricas) {
@@ -379,7 +387,20 @@ class MetaVideosService
         // Frío: la mayor retención entre los que tienen reproducciones suficientes (los 3 primeros; empata el que salió antes).
         $candidatos = [];
 
+        // Los reels de Instagram no tienen retención (Instagram no informa la duración): van aparte, por tiempo promedio.
+        $reels = [];
+
         foreach ($videos as $posicion => $video) {
+
+            if ($video['plataforma'] === 'instagram') {
+
+                if (!is_null($video['tiempo_promedio_segundos']) && $video['tiempo_promedio_segundos'] >= self::SEGUNDOS_MINIMOS_DE_REEL_PARA_EL_FRIO) {
+
+                    $reels[] = ['id' => (string) $video['id'], 'reproducciones' => (int) $video['reproducciones'], 'posicion' => $posicion];
+                }
+
+                continue;
+            }
 
             if (!is_null($video['retencion_pct']) && !is_null($video['reproducciones']) && $video['reproducciones'] >= self::REPRODUCCIONES_MINIMAS_PARA_EL_FRIO) {
 
@@ -397,9 +418,21 @@ class MetaVideosService
             return $b['retencion'] <=> $a['retencion'];
         });
 
+        // Entre los reels elegibles manda la cantidad de reproducciones (empata el que salió antes).
+        usort($reels, function ($a, $b) {
+
+            if ($a['reproducciones'] === $b['reproducciones']) {
+
+                return $a['posicion'] <=> $b['posicion'];
+            }
+
+            return $b['reproducciones'] <=> $a['reproducciones'];
+        });
+
+        // Primero los de Facebook por retención; si sobra cupo, los reels de Instagram.
         $frio = [];
 
-        foreach (array_slice($candidatos, 0, self::CUPO_DEL_FRIO) as $candidato) {
+        foreach (array_slice(array_merge($candidatos, $reels), 0, self::CUPO_DEL_FRIO) as $candidato) {
 
             $frio[] = $candidato['id'];
         }
