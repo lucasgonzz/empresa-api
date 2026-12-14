@@ -18,6 +18,7 @@ use App\Services\Meta\MetaPublicacionService;
 use App\Services\Meta\MetaPublicosService;
 use App\Services\Meta\MetaRendimientoService;
 use App\Services\Meta\MetaSegmentacionService;
+use App\Services\Meta\MetaVideosService;
 
 /**
  * Las cuatro herramientas con las que el asistente trabaja con la cuenta de Meta del dueño (misión
@@ -53,6 +54,11 @@ use App\Services\Meta\MetaSegmentacionService;
  *
  * Van AL FINAL de build_tools() (después del soporte de la prueba) para no mover el prefijo del caché. El MCP no
  * las tiene (McpHerramientasHelper no cambia).
+ *
+ * ETAPA E3 (misma misión): con el mismo interruptor se suman, a continuación de las 14, tres herramientas más:
+ * consultar_videos_de_redes (LECTURA del inventario de videos de la Página y de Instagram, con métricas y propuesta por
+ * etapa), guardar_guion_de_video (guarda un guion en la base local, no sale a Meta; en un turno desatendido se rechaza) y
+ * consultar_guiones_de_video (lectura).
  *
  * IMPORTANTE (PHP 7.4): nada de nullsafe, match, str_contains ni argumentos nombrados.
  */
@@ -94,6 +100,23 @@ class HerramientasDeMeta
     const PROPONER_GASTO = 'proponer_gasto_en_meta';
 
     const PROPONER_LISTA = 'proponer_lista_de_clientes_en_meta';
+
+    // Etapa E3: inventario de videos y guiones, a continuación de las 14 (en este orden).
+    const VIDEOS_DE_REDES = 'consultar_videos_de_redes';
+
+    const GUARDAR_GUION = 'guardar_guion_de_video';
+
+    const CONSULTAR_GUIONES = 'consultar_guiones_de_video';
+
+    /** Las herramientas de videos y guiones, en el orden en que se ofrecen después de las 14. */
+    const DE_VIDEOS = [
+        self::VIDEOS_DE_REDES, self::GUARDAR_GUION, self::CONSULTAR_GUIONES,
+    ];
+
+    /** La única de videos que escribe (en la base local: no sale a Meta); en un turno desatendido se rechaza. */
+    const ESCRITURAS_DE_VIDEOS = [
+        self::GUARDAR_GUION,
+    ];
 
     /** Las lecturas de anuncios (sirven también en un turno desatendido). */
     const LECTURAS_DE_ANUNCIOS = [
@@ -165,7 +188,7 @@ class HerramientasDeMeta
 
             $todas[3]['description'] = 'Lee cómo vienen los anuncios de Meta del negocio, por campaña: gasto, alcance, impresiones, clics y resultados (por ejemplo conversaciones iniciadas), más los totales, de la cuenta publicitaria que el dueño eligió. Pasá `desde` y `hasta` (AAAA-MM-DD, hasta 90 días); sin fechas son los últimos 7 días. SÓLO LEE. Para ver el detalle por conjunto o por anuncio, día por día y con recomendaciones, usá consultar_metricas_de_anuncios. Mostrá los números tal cual, con la moneda de la cuenta.';
 
-            $todas = array_merge($todas, self::definiciones_de_anuncios());
+            $todas = array_merge($todas, self::definiciones_de_anuncios(), self::definiciones_de_videos());
         }
 
         if (!$solo_lecturas) {
@@ -197,7 +220,7 @@ class HerramientasDeMeta
 
         if (self::anuncios_prendidos()) {
 
-            $nombres = array_merge($nombres, self::LECTURAS_DE_ANUNCIOS, self::ESCRITURAS_DE_ANUNCIOS);
+            $nombres = array_merge($nombres, self::LECTURAS_DE_ANUNCIOS, self::ESCRITURAS_DE_ANUNCIOS, self::DE_VIDEOS);
         }
 
         return $nombres;
@@ -233,7 +256,7 @@ class HerramientasDeMeta
      */
     public static function escribe($tool_name)
     {
-        return in_array((string) $tool_name, array_merge([self::PROPONER, self::CANCELAR], self::ESCRITURAS_DE_ANUNCIOS), true);
+        return in_array((string) $tool_name, array_merge([self::PROPONER, self::CANCELAR], self::ESCRITURAS_DE_ANUNCIOS, self::ESCRITURAS_DE_VIDEOS), true);
     }
 
     /**
@@ -312,8 +335,8 @@ class HerramientasDeMeta
             return self::resultado(['error' => 'El dueño todavía no conectó su cuenta de Meta: tiene que conectarla desde Integraciones → Facebook e Instagram.']);
         }
 
-        // Las 14 herramientas de anuncios (misión meta-campanas-agente): sólo con el interruptor prendido.
-        if (in_array((string) $tool_name, array_merge(self::LECTURAS_DE_ANUNCIOS, self::ESCRITURAS_DE_ANUNCIOS), true)) {
+        // Las herramientas de anuncios y de videos (misión meta-campanas-agente): sólo con el interruptor prendido.
+        if (in_array((string) $tool_name, array_merge(self::LECTURAS_DE_ANUNCIOS, self::ESCRITURAS_DE_ANUNCIOS, self::DE_VIDEOS), true)) {
 
             if (!self::anuncios_prendidos()) {
 
@@ -359,7 +382,7 @@ class HerramientasDeMeta
     }
 
     /**
-     * Ejecuta una de las 14 herramientas de anuncios.
+     * Ejecuta una de las 14 herramientas de anuncios o de las de videos y guiones (etapa E3).
      *
      * @param  string  $tool_name
      * @param  array  $input
@@ -421,6 +444,18 @@ class HerramientasDeMeta
             case self::PAUSAR:
 
                 return self::resultado((new MetaAnunciosService())->pausar($owner->id, $input));
+
+            case self::VIDEOS_DE_REDES:
+
+                return self::resultado((new MetaVideosService())->consultar_videos($owner->id, $input));
+
+            case self::GUARDAR_GUION:
+
+                return self::resultado((new MetaVideosService())->guardar_guion($owner->id, $input));
+
+            case self::CONSULTAR_GUIONES:
+
+                return self::resultado((new MetaVideosService())->consultar_guiones($owner->id));
         }
 
         // Las dos tarjetas: necesitan un mensaje donde dejarlas.
@@ -568,6 +603,41 @@ class HerramientasDeMeta
                 'name'         => self::PROPONER_LISTA,
                 'description'  => 'Arma la TARJETA para subir la lista de clientes del sistema (email y teléfono, cifrados con SHA-256) a Meta como público personalizado. Requiere que el dueño haya aceptado las condiciones de públicos personalizados de Meta: si no, devuelve el enlace para aceptarlas. No sale nada hasta que el dueño confirma (siempre, también en modo directo; por WhatsApp sólo con un sí claro después de leer el bloque). Después de armarla pegá en tu mensaje el bloque que devuelve, tal cual, y pedile el sí.',
                 'input_schema' => ['type' => 'object', 'properties' => ['reemplaza_a' => ['type' => 'integer', 'description' => 'Id de una tarjeta anterior que ésta corrige (opcional).']]],
+            ],
+        ];
+    }
+
+    /**
+     * Las definiciones de las herramientas de videos y guiones (etapa E3), en el orden de DE_VIDEOS.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    protected static function definiciones_de_videos()
+    {
+        $vacio = new \stdClass();
+
+        return [
+            [
+                'name'         => self::VIDEOS_DE_REDES,
+                'description'  => 'Lee los videos que el negocio YA tiene publicados en su Página de Facebook y en Instagram (reels) con sus métricas: enlace, duración, reproducciones, retención (qué porcentaje del video se mira, en promedio), me gusta, comentarios, compartidos y guardados. Devuelve además una `propuesta` por etapa del embudo: `frio` (los 3 de mayor retención con 100 reproducciones o más), `remarketing` (los que hablan de testimonios, envíos, cuotas, garantía o cómo comprar) y `carrito` (los que nombran un artículo de los más vendidos). Pasá `desde` (AAAA-MM-DD) y `limite` (hasta 50, 25 por defecto) si hace falta acotar. Si el resultado trae una `nota` sobre permisos, contásela al dueño tal cual: hay que volver a conectar la cuenta para ver reproducciones y retención. Explicale la propuesta con los números y dejale la decisión. SÓLO LEE: no publica ni gasta nada.',
+                'input_schema' => ['type' => 'object', 'properties' => [
+                    'desde'  => ['type' => 'string', 'description' => 'AAAA-MM-DD: sólo los videos publicados desde ese día (opcional).'],
+                    'limite' => ['type' => 'integer', 'description' => 'Cuántos videos traer por plataforma, de 1 a 50 (opcional, 25 por defecto).'],
+                ]],
+            ],
+            [
+                'name'         => self::GUARDAR_GUION,
+                'description'  => 'Guarda el GUION de un video que el dueño tiene que grabar (`etapa`: frio, remarketing, carrito o contenido; `titulo` de hasta 150 caracteres; `texto`: lo que tiene que decir, de corrido y en primera persona, para leerlo mirando a cámara). Queda pendiente de grabar. La respuesta trae las instrucciones de grabación de ComercioCity (una sola toma, «voy de vuelta» si se equivoca, celular vertical, luz de frente): pasáselas al dueño junto con el guion. Esto sólo guarda el guion: no publica nada.',
+                'input_schema' => ['type' => 'object', 'properties' => [
+                    'etapa'  => ['type' => 'string', 'enum' => ['frio', 'remarketing', 'carrito', 'contenido']],
+                    'titulo' => ['type' => 'string', 'description' => 'Título corto del video (hasta 150 caracteres).'],
+                    'texto'  => ['type' => 'string', 'description' => 'El guion completo, tal cual se lee.'],
+                ], 'required' => ['etapa', 'titulo', 'texto']],
+            ],
+            [
+                'name'         => self::CONSULTAR_GUIONES,
+                'description'  => 'Lista los guiones de video que se guardaron para el negocio (los últimos 50, el más nuevo primero) con su etapa, título, texto y si ya se grabó, más las instrucciones de grabación. SÓLO LEE.',
+                'input_schema' => ['type' => 'object', 'properties' => $vacio],
             ],
         ];
     }
