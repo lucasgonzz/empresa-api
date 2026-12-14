@@ -132,7 +132,7 @@ class SerperImageSearchProvider implements ImageSearchProvider
             );
         } catch (TopeSerperDemoAgotado $e) {
             // Sin red: el motor lo trata como cupo agotado (corta la corrida, no cuenta como error).
-            return $this->fallo_por_tope_demo();
+            return $this->fallo_por_tope_demo($e->getMessage());
         } catch (ProductFactsException $e) {
             // La demo tenía el candado tomado por otra búsqueda más de 20 s: no se llamó.
             return $this->fallo($e->getMessage());
@@ -258,12 +258,14 @@ class SerperImageSearchProvider implements ImageSearchProvider
      * El fallo de una búsqueda que no se hizo porque la demo llegó a su tope de búsquedas de Serper
      * (misión tope-serper-demos). Es fallo() con `tope_demo => true`: con esa marca el motor no lo
      * cuenta como error del proveedor sino como cupo agotado (ArticleImageAssignmentEngine).
+     * Misión saldo-mensual-agentes: el mismo fallo sirve para el saldo de IA agotado, con su texto.
      *
+     * @param  string $mensaje  El texto del corte (el de la demo por defecto, o el del saldo).
      * @return array
      */
-    protected function fallo_por_tope_demo()
+    protected function fallo_por_tope_demo($mensaje = TopeSerperDemo::MENSAJE)
     {
-        $fallo = $this->fallo(TopeSerperDemo::MENSAJE);
+        $fallo = $this->fallo($mensaje);
         $fallo['tope_demo'] = true;
 
         return $fallo;

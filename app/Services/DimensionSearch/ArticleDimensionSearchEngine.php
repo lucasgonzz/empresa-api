@@ -319,7 +319,7 @@ class ArticleDimensionSearchEngine
             // En una demo, con las búsquedas agotadas no se sale a la red.
             if (TopeSerperDemo::agotado($this->owner)) {
                 $cupo_a_mitad = true;
-                $diagnostico[] = $this->entrada_no_usada($plan, TopeSerperDemo::CRITERIO_NO_BUSCADO);
+                $diagnostico[] = $this->entrada_no_usada($plan, TopeSerperDemo::criterio_no_buscado($this->owner));
                 break;
             }
 
@@ -501,7 +501,7 @@ class ArticleDimensionSearchEngine
             $this->cerrar($item, [
                 'status'         => DimensionSearchItem::STATUS_SIN_PROCESAR,
                 'motivo'         => 'sin_cupo',
-                'motivo_detalle' => TopeSerperDemo::DETALLE_SIN_BUSCAR,
+                'motivo_detalle' => TopeSerperDemo::detalle_sin_buscar($this->owner),
                 'diagnostico'    => $diagnostico,
             ], $gasto);
 
@@ -1255,7 +1255,7 @@ class ArticleDimensionSearchEngine
                 return ['respuesta' => $respuesta, 'excepcion' => $excepcion];
             });
         } catch (TopeSerperDemoAgotado $e) {
-            $fallo = $this->busqueda_fallida(TopeSerperDemo::MENSAJE);
+            $fallo = $this->busqueda_fallida($e->getMessage());
             $fallo['tope_demo'] = true;
 
             return $fallo;

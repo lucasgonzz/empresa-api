@@ -3,7 +3,9 @@
 namespace App\Jobs;
 
 use App\Http\Controllers\Helpers\asistente_ia\PedidosDeImagenIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\TopeDeTokensHelper;
 use App\Models\IaImagenPedido;
+use App\Models\User;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -26,6 +28,9 @@ use Illuminate\Support\Facades\Storage;
  *   - 401 / 403 / 409 / 422 y topes 429: rechazo definitivo, con el motivo para el dueño en el bloque.
  *   - Lo demás (5xx, timeout, red caída, un 429 ajeno al tope): se lanza y la cola reintenta (3
  *     intentos); si se agotan, failed() lo deja `fallida`.
+ *
+ * Misión saldo-mensual-agentes: el alta lleva `saldo_ia` (periodo y gasto sin imágenes en micro-USD) sólo si el
+ * plan del negocio tiene un tope de gasto efectivo (TopeDeTokensHelper::contexto_de_saldo).
  *
  * Sin la configuración del admin (`services.admin_api.url` / `client_uuid` / `inbound_key`) no hay a quién
  * mandarlo, o el admin lo rechazaría: `no_disponible`, sin salir a la red, y el log dice qué falta.
@@ -173,6 +178,28 @@ class EnviarPedidoDeImagenAlAdminJob implements ShouldQueue
             }
 
             $datos['referencia_base64'] = base64_encode($binario);
+        }
+
+        /*
+         * Misión saldo-mensual-agentes (Addendum): si el plan del negocio tiene un tope de gasto efectivo, el alta lleva
+         * `saldo_ia` = {periodo YYYY-MM (Argentina), gasto_sin_imagenes_microusd (tokens + Serper del mes)}. El admin
+         * suma las imágenes que ya tiene y compara contra el límite de SU plan de Agentes (el límite nunca viaja).
+         * Sin tope efectivo no se manda y el admin usa el circuito del plan de imágenes (ERP anterior). Calcularlo
+         * nunca bloquea el alta: si falla, el alta sale sin el contexto.
+         */
+        if ($capacidades->successful()) {
+            try {
+                $saldo_ia = TopeDeTokensHelper::contexto_de_saldo(User::find((int) $pedido->user_id));
+
+                if (!is_null($saldo_ia)) {
+                    $datos['saldo_ia'] = $saldo_ia;
+                }
+            } catch (\Throwable $e) {
+                Log::warning('EnviarPedidoDeImagenAlAdminJob: no se pudo calcular el saldo de IA; el alta sale sin saldo_ia.', [
+                    'ia_imagen_pedido_id' => $pedido->id,
+                    'error'               => get_class($e),
+                ]);
+            }
         }
 
         $response = $capacidades->successful() ? $http->post($ruta, $datos) : $capacidades;
