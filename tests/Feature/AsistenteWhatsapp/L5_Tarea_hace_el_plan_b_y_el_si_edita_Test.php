@@ -288,7 +288,12 @@ class Test_L5_Tarea_hace_el_plan_b_y_el_si_edita_Test extends TareasDelAsistente
 
         $turno = $this->el_dueno_escribe('Buenas', 'Hola, ¿qué tal?');
 
-        $this->assertSame(self::PREGUNTA_K3, (string) $turno->contenido);
+        // Misión asistente-diario-20261214-b, Q2 (CA10): el resultado de una tarea entregado por plantilla lleva SIEMPRE su encabezado
+        // (título, día y hora de la tarea) delante de lo guardado; el texto guardado sigue completo detrás.
+        $this->assertSame(
+            "Te dejo lo de tu tarea «Resumen de ventas del día» del viernes 27/11 a las 17:00:\n" . self::PREGUNTA_K3,
+            (string) $turno->contenido
+        );
         $this->assertCount(0, $this->pedidos_al_modelo(), 'Ante un saludo no se llama al modelo.');
     }
 
