@@ -744,4 +744,66 @@ class Embudo_con_tienda_Test extends MetaTestCase
             $this->assertNotNull(MetaReglasDeEscritura::motivo_de_rechazo_del_post('act_301/customaudiences', $cuerpo), 'Se corta: ' . $motivo);
         }
     }
+
+    /**
+     * 🔴 Enmienda 17. La validación del público del sitio se decide por la FORMA de la regla (fuentes de tipo píxel), con o
+     * sin `subtype`: sin subtype y con una fuente que no es píxel mezclada, con un id raro o con más de 180 días, se corta.
+     * Un público de interacción (sólo `page` / `ig_business`, sin subtype) sigue pasando.
+     *
+     * @group meta
+     * @test
+     */
+    public function la_regla_de_pixel_se_valida_aunque_no_haya_subtype()
+    {
+        $this->prender_anuncios();
+
+        $parte = function ($tipo, $id, $retencion) {
+
+            return [
+                'event_sources'     => [['id' => $id, 'type' => $tipo]],
+                'retention_seconds' => $retencion,
+                'filter'            => ['operator' => 'and', 'filters' => [['field' => 'event', 'operator' => 'eq', 'value' => 'AddToCart']]],
+            ];
+        };
+
+        $regla = function (array $partes) {
+
+            return ['inclusions' => ['operator' => 'or', 'rules' => $partes]];
+        };
+
+        $this->assertNull(MetaReglasDeEscritura::motivo_de_rechazo_del_post('act_301/customaudiences', ['name' => 'Web', 'rule' => $regla([$parte('pixel', self::PIXEL, 1209600)])]), 'Sin subtype y con píxel válido pasa.');
+        $this->assertNull(MetaReglasDeEscritura::motivo_de_rechazo_del_post('act_301/customaudiences', ['name' => 'Interacción', 'rule' => $regla([$parte('page', '101', 63072000), $parte('ig_business', '201', 63072000)])]), 'La interacción sigue pasando.');
+
+        $prohibidos = [
+            'píxel mezclado con una Página'  => $regla([$parte('pixel', self::PIXEL, 1209600), $parte('page', '101', 1209600)]),
+            'id de píxel no numérico'        => $regla([$parte('pixel', '12345/../me', 1209600)]),
+            'más de 180 días'                => $regla([$parte('pixel', self::PIXEL, 15552001)]),
+            'retención en cero'              => $regla([$parte('pixel', self::PIXEL, 0)]),
+        ];
+
+        foreach ($prohibidos as $motivo => $regla_mala) {
+
+            $this->assertNotNull(MetaReglasDeEscritura::motivo_de_rechazo_del_post('act_301/customaudiences', ['name' => 'Web', 'rule' => $regla_mala]), 'Sin subtype se corta: ' . $motivo);
+            $this->assertNotNull(MetaReglasDeEscritura::motivo_de_rechazo_del_post('act_301/customaudiences', ['name' => 'Web', 'rule' => json_encode($regla_mala)]), 'Con la regla como texto JSON también: ' . $motivo);
+        }
+    }
+
+    /**
+     * 🔴 Enmienda 17. Los públicos del sitio que arma la receta (sin subtype) pasan por esa misma validación: cada cuerpo
+     * que sale a Graph la cumple.
+     *
+     * @group meta
+     * @test
+     */
+    public function los_publicos_de_la_receta_pasan_por_la_validacion()
+    {
+        $resultado = $this->armar_embudo_con_tienda();
+
+        $this->assertFalse($resultado['rechazada'], $resultado['texto']);
+
+        foreach ($this->publicos_creados_por_nombre() as $nombre => $cuerpo) {
+
+            $this->assertNull(MetaReglasDeEscritura::motivo_de_rechazo_del_post('act_301/customaudiences', $cuerpo), $nombre . ' tiene que pasar la lista blanca.');
+        }
+    }
 }

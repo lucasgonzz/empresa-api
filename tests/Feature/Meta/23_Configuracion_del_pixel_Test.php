@@ -14,8 +14,9 @@ use Illuminate\Support\Facades\Schema;
  * empresa es dueña del esquema; tienda-api (misma base y misma APP_KEY) lo lee. El contrato es EXACTO:
  *   - `online_configurations.meta_pixel_id`              VARCHAR(30) NULL
  *   - `online_configurations.meta_eventos_activos`       TINYINT(1) NOT NULL DEFAULT 0
- *   - `online_configurations.meta_capi_token`            TEXT NULL (cifrado con `Crypt::encryptString`, `$hidden`, nunca en respuestas)
- *   - `online_configurations.meta_capi_test_event_code`  VARCHAR(30) NULL (`$hidden`)
+ *   - ENMIENDA 17: los secretos NO viven en `online_configurations` (la tienda en producción la serializa entera salvo su
+ *     `$hidden` y los filtraría): van a la tabla `meta_conversiones_credenciales` (`online_configuration_id`, `user_id`,
+ *     `capi_token` TEXT NULL cifrado con `Crypt::encryptString`, `test_event_code` VARCHAR(30) NULL), con `$hidden` en las dos.
  *   - `orders.meta_purchase_enviado_at`                  TIMESTAMP NULL
  *   - `orders.meta_datos_navegador`                      TEXT NULL (enmienda 14)
  *
@@ -70,7 +71,15 @@ class Configuracion_del_pixel_Test extends MetaTestCase
      */
     protected function fila_cruda()
     {
-        return DB::table('online_configurations')->where('id', $this->configuracion->id)->first();
+        $fila = (array) DB::table('online_configurations')->where('id', $this->configuracion->id)->first();
+
+        // Enmienda 17: los secretos viven en la tabla propia; se presentan acá con los nombres del formulario.
+        $credencial = DB::table('meta_conversiones_credenciales')->where('online_configuration_id', $this->configuracion->id)->first();
+
+        $fila['meta_capi_token'] = $credencial ? $credencial->capi_token : null;
+        $fila['meta_capi_test_event_code'] = $credencial ? $credencial->test_event_code : null;
+
+        return (object) $fila;
     }
 
     /**
@@ -101,8 +110,10 @@ class Configuracion_del_pixel_Test extends MetaTestCase
         $esperadas = [
             ['online_configurations', 'meta_pixel_id', 'varchar(30)', 'YES'],
             ['online_configurations', 'meta_eventos_activos', 'tinyint(1)', 'NO'],
-            ['online_configurations', 'meta_capi_token', 'text', 'YES'],
-            ['online_configurations', 'meta_capi_test_event_code', 'varchar(30)', 'YES'],
+            ['meta_conversiones_credenciales', 'online_configuration_id', 'bigint(20) unsigned', 'NO'],
+            ['meta_conversiones_credenciales', 'user_id', 'bigint(20) unsigned', 'YES'],
+            ['meta_conversiones_credenciales', 'capi_token', 'text', 'YES'],
+            ['meta_conversiones_credenciales', 'test_event_code', 'varchar(30)', 'YES'],
             ['orders', 'meta_purchase_enviado_at', 'timestamp', 'YES'],
             ['orders', 'meta_datos_navegador', 'text', 'YES'],
         ];
@@ -194,11 +205,12 @@ class Configuracion_del_pixel_Test extends MetaTestCase
 
             $this->assertStringNotContainsString(self::TOKEN_CAPI, $contenido);
             $this->assertStringNotContainsString('"meta_capi_token":', $contenido);
-            $this->assertStringNotContainsString('meta_capi_test_event_code', $contenido);
+            $this->assertStringNotContainsString('"meta_capi_test_event_code":', $contenido);
             $this->assertStringNotContainsString('TEST12345', $contenido);
         }
 
         $this->assertTrue((bool) $put->json('model.has_meta_capi_token'), 'La respuesta avisa que hay un token guardado, sin mostrarlo.');
+        $this->assertTrue((bool) $put->json('model.has_meta_capi_test_event_code'), 'Y que hay un código de prueba cargado, sin mostrarlo.');
 
         $propia = null;
 
@@ -260,7 +272,7 @@ class Configuracion_del_pixel_Test extends MetaTestCase
             'meta_capi_test_event_code' => 'TEST12345',
         ])->assertStatus(200);
 
-        $this->guardar_configuracion([], ['meta_pixel_id', 'meta_eventos_activos', 'meta_capi_token', 'meta_capi_test_event_code', 'has_meta_capi_token'])->assertStatus(200);
+        $this->guardar_configuracion([], ['meta_pixel_id', 'meta_eventos_activos', 'meta_capi_token', 'meta_capi_test_event_code', 'has_meta_capi_token', 'has_meta_capi_test_event_code'])->assertStatus(200);
 
         $fila = $this->fila_cruda();
 
@@ -339,9 +351,17 @@ class Configuracion_del_pixel_Test extends MetaTestCase
     {
         $modelo = new OnlineConfiguration();
 
-        foreach (['meta_capi_token', 'meta_capi_test_event_code', 'mail_password', 'mp_access_token'] as $oculto) {
+        foreach (['mail_password', 'mp_access_token'] as $oculto) {
 
             $this->assertContains($oculto, $modelo->getHidden(), $oculto . ' va en $hidden.');
+        }
+
+        // Enmienda 17: el modelo de las credenciales oculta las dos columnas secretas.
+        $credencial = new \App\Models\MetaConversionesCredencial();
+
+        foreach (['capi_token', 'test_event_code'] as $oculto) {
+
+            $this->assertContains($oculto, $credencial->getHidden(), $oculto . ' va en $hidden.');
         }
 
         $this->guardar_configuracion(['meta_capi_token' => self::TOKEN_CAPI, 'meta_capi_test_event_code' => 'TEST12345'])->assertStatus(200);
@@ -350,5 +370,101 @@ class Configuracion_del_pixel_Test extends MetaTestCase
 
         $this->assertArrayNotHasKey('meta_capi_token', $serializado);
         $this->assertArrayNotHasKey('meta_capi_test_event_code', $serializado);
+    }
+
+    /**
+     * 🔴 Enmienda 17. Las columnas secretas NO existen en `online_configurations`: la tienda en producción la serializa
+     * entera salvo su `$hidden` viejo y las filtraría en un endpoint público.
+     *
+     * @group meta
+     * @test
+     */
+    public function las_columnas_secretas_no_existen_en_online_configurations()
+    {
+        foreach (['meta_capi_token', 'meta_capi_test_event_code'] as $columna) {
+
+            $this->assertFalse(Schema::hasColumn('online_configurations', $columna), $columna . ' no puede estar en online_configurations.');
+        }
+
+        $this->assertTrue(Schema::hasColumn('online_configurations', 'meta_pixel_id'));
+        $this->assertTrue(Schema::hasColumn('online_configurations', 'meta_eventos_activos'));
+    }
+
+    /**
+     * 🔴 Enmienda 17. La tabla nueva guarda el token CIFRADO (se descifra con `Crypt::decryptString`, como hace tienda-api),
+     * el código de prueba, una sola fila por configuración y el dueño.
+     *
+     * @group meta
+     * @test
+     */
+    public function la_tabla_nueva_guarda_el_token_cifrado()
+    {
+        $this->guardar_configuracion(['meta_capi_token' => self::TOKEN_CAPI, 'meta_capi_test_event_code' => 'TEST12345'])->assertStatus(200);
+        $this->guardar_configuracion(['meta_capi_token' => 'EAAB-otro-token'])->assertStatus(200);
+
+        $filas = DB::table('meta_conversiones_credenciales')->where('online_configuration_id', $this->configuracion->id)->get();
+
+        $this->assertCount(1, $filas, 'Una fila por configuración (updateOrCreate).');
+        $this->assertNotSame('EAAB-otro-token', $filas[0]->capi_token);
+        $this->assertSame('EAAB-otro-token', Crypt::decryptString($filas[0]->capi_token));
+        $this->assertSame('TEST12345', $filas[0]->test_event_code, 'Un código ausente se conserva.');
+        $this->assertSame((int) $this->dueno->id, (int) $filas[0]->user_id);
+    }
+
+    /**
+     * 🔴 Enmienda 17. El modelo serializado ENTERO (y la respuesta del PUT) no contiene el token ni el código de prueba, ni
+     * cifrados ni en claro.
+     *
+     * @group meta
+     * @test
+     */
+    public function el_modelo_serializado_entero_no_trae_secretos()
+    {
+        $put = $this->guardar_configuracion(['meta_capi_token' => self::TOKEN_CAPI, 'meta_capi_test_event_code' => 'TEST12345']);
+        $put->assertStatus(200);
+
+        $cifrado = DB::table('meta_conversiones_credenciales')->where('online_configuration_id', $this->configuracion->id)->value('capi_token');
+
+        $serializado = json_encode(OnlineConfiguration::find($this->configuracion->id)->toArray()) . $put->getContent();
+
+        foreach ([self::TOKEN_CAPI, (string) $cifrado, 'TEST12345'] as $secreto) {
+
+            $this->assertStringNotContainsString($secreto, $serializado);
+        }
+    }
+
+    /**
+     * 🔴 Enmienda 17. Un código de prueba vacío de forma EXPLÍCITA lo borra; un token vacío no borra el token.
+     *
+     * @group meta
+     * @test
+     */
+    public function vacio_explicito_borra_el_codigo_pero_no_el_token()
+    {
+        $this->guardar_configuracion(['meta_capi_token' => self::TOKEN_CAPI, 'meta_capi_test_event_code' => 'TEST12345'])->assertStatus(200);
+        $this->guardar_configuracion(['meta_capi_token' => '', 'meta_capi_test_event_code' => ''])->assertStatus(200);
+
+        $this->assertNull($this->fila_cruda()->meta_capi_test_event_code);
+        $this->assertSame(self::TOKEN_CAPI, Crypt::decryptString($this->fila_cruda()->meta_capi_token));
+
+        $respuesta = $this->guardar_configuracion([]);
+        $this->assertTrue((bool) $respuesta->json('model.has_meta_capi_token'));
+        $this->assertFalse((bool) $respuesta->json('model.has_meta_capi_test_event_code'));
+    }
+
+    /**
+     * 🔴 Enmienda 17. `Order` de empresa no serializa `meta_datos_navegador` (IP y user agent de un comprador).
+     *
+     * @group meta
+     * @test
+     */
+    public function order_no_serializa_los_datos_del_navegador()
+    {
+        $this->assertContains('meta_datos_navegador', (new \App\Models\Order())->getHidden());
+
+        $pedido = new \App\Models\Order();
+        $pedido->setRawAttributes(['id' => 1, 'meta_datos_navegador' => '{"client_ip_address":"1.2.3.4"}']);
+
+        $this->assertArrayNotHasKey('meta_datos_navegador', $pedido->toArray());
     }
 }
