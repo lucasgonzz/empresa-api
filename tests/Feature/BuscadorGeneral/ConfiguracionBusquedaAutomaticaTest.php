@@ -4,6 +4,7 @@ namespace Tests\Feature\BuscadorGeneral;
 
 use App\Http\Controllers\Helpers\UserProfileChangeDescriptionHelper;
 use App\Models\User;
+use Database\Seeders\ActivarBusquedaAutomaticaServianSeeder;
 use Tests\EmpresaTestCase;
 
 class ConfiguracionBusquedaAutomaticaTest extends EmpresaTestCase
@@ -90,6 +91,46 @@ class ConfiguracionBusquedaAutomaticaTest extends EmpresaTestCase
         $descriptions = UserProfileChangeDescriptionHelper::build_change_descriptions($before, $after, null, null);
 
         $this->assertStringContainsString('Buscar automáticamente', implode("\n", $descriptions));
+    }
+
+    /**
+     * El seeder de despliegue sólo prende la opción de los dueños en los frentes de Servian.
+     *
+     * @dataProvider urls_del_despliegue
+     */
+    public function test_el_seeder_respeta_el_comercio_y_solo_toca_duenos(string $url, bool $enabled): void
+    {
+        config(['app.url' => $url]);
+
+        /** Cuentas de prueba que comparten el esquema, una de ellas empleada. */
+        $owner = auth()->user();
+        $employee = User::create([
+            'name' => 'Empleado de despliegue',
+            'email' => 'empleado-despliegue-busqueda@example.test',
+            'password' => bcrypt('clave-de-prueba'),
+            'owner_id' => $owner->id,
+        ]);
+
+        $this->seed(ActivarBusquedaAutomaticaServianSeeder::class);
+        $this->seed(ActivarBusquedaAutomaticaServianSeeder::class);
+
+        $this->assertSame($enabled, $owner->fresh()->global_search_auto_enabled);
+        $this->assertFalse($employee->fresh()->global_search_auto_enabled);
+    }
+
+    /**
+     * URLs oficiales de los dos frentes, una URL de otro cliente y un dominio parecido.
+     *
+     * @return array<string, array{string, bool}>
+     */
+    public function urls_del_despliegue(): array
+    {
+        return [
+            'principal de Servian' => ['https://api-servian.comerciocity.com/public', true],
+            'rotación de Servian' => ['https://api-servian2.comerciocity.com/public', true],
+            'otro cliente' => ['https://api-otro.comerciocity.com/public', false],
+            'host parecido' => ['https://api-servian.comerciocity.com.example.test/public', false],
+        ];
     }
 
     /**
