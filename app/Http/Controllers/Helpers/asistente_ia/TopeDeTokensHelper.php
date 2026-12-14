@@ -70,8 +70,17 @@ use Illuminate\Support\Facades\Log;
  * mandó un tope de gasto, MANDA EL GASTO: el tope de tokens no corta ni avisa, y el negocio corta por
  * gasto o por interacciones del día. Sin tope de gasto, todo funciona exactamente como antes.
  *
- * 🔴 LOS DÓLARES NO SALEN DE ESTE PROYECTO. `consumo_usd` y `tope_usd` son de uso interno: el dueño ve un
- * porcentaje (porcentaje_del_plan()), y las columnas del plan en dólares están en el `$hidden` de User.
+ * 🔴 EL DUEÑO VE DÓLARES, NUNCA TARIFAS (misión config-asistente-consumo-plan, 14/12/2026; antes decía que los
+ * dólares no salían de este proyecto). Decisión de Lucas: en Configuración del asistente → «Uso del plan» el dueño ve
+ * su saldo, lo gastado y el desglose por rubro EN DÓLARES (GET api/mi-consumo-ia/detalle, PlanUsageDetailHelper).
+ * Lo que NUNCA sale son las TARIFAS: `plan_ia_precios` (precio por millón de tokens de cada modelo), el precio por
+ * consulta de Serper y los nombres de modelo; sólo costos ya calculados. `mi-consumo-ia` (el pie del panel y ia-spa)
+ * sigue sin dólares: ahí el dueño ve un porcentaje (porcentaje_del_plan()). Las columnas del plan en dólares siguen
+ * en el `$hidden` de User, así que tampoco viajan por `api/user`.
+ *
+ * 🔴 EL DESGLOSE SALE DE LA MISMA CUENTA QUE CORTA AL AGENTE. gasto_del_mes() usa desglose_de_tokens() (una sola
+ * consulta y una sola regla), y la tarifa de cada modelo se decide sobre la SUMA de sus procesos —no proceso por
+ * proceso— para que el total no cambie ni en el caso borde de un modelo sin tarifa (ver tarifa_para()).
  *
  * LA TABLA DE PRECIOS LA MANDA EL ADMIN, junto con el plan (`users.plan_ia_precios`): sigue viviendo
  * SOLO en su config/ia_precios.php, y cuando cambia la reenvía a todos con `ia:sincronizar-precios`.
@@ -101,6 +110,32 @@ class TopeDeTokensHelper
      * distinto de estas filas (el mensaje que contesta), ver interacciones_del_dia().
      */
     const PROCESO_CHAT = 'chat_mensaje';
+
+    /** Rubro de los procesos de IA que no son del agente de WhatsApp ni de embeddings (el asistente y las funciones de IA del sistema). */
+    const RUBRO_ASISTENTE = 'asistente_personal';
+
+    /** Rubro de los procesos del agente de WhatsApp. */
+    const RUBRO_WHATSAPP = 'agente_whatsapp';
+
+    /** Rubro de los embeddings de OpenAI (indexar el catálogo y buscar). */
+    const RUBRO_EMBEDDINGS = 'embeddings';
+
+    /**
+     * La clasificación ÚNICA de los procesos de `ai_token_usages` en rubros, por prefijo exacto (misión
+     * config-asistente-consumo-plan, 14/12/2026). Procesos medidos en el código: `whatsapp_respuesta`,
+     * `whatsapp_sugerencia`, `whatsapp_resumen`, `whatsapp_simulacion_prueba` (agente de WhatsApp);
+     * `embeddings_articulos`, `embeddings_busqueda` (embeddings). Todo lo demás es del rubro asistente personal:
+     * el chat (`chat_*`), `transcripcion_audio`, `agente_sueno`, las importaciones (`import_*`), el escaneo de
+     * facturas, la validación de imágenes, las descripciones, las medidas y los resúmenes. Son funciones de IA
+     * del sistema que no son el agente de WhatsApp: se agrupan con el asistente y el detalle por proceso, con
+     * nombre en español, las distingue.
+     *
+     * @var array<string, string>
+     */
+    const PREFIJOS_DE_RUBRO = [
+        'whatsapp_'   => self::RUBRO_WHATSAPP,
+        'embeddings_' => self::RUBRO_EMBEDDINGS,
+    ];
 
     /**
      * Lo que se le contesta al dueño cuando superó el tope MENSUAL de tokens de su plan. Va como el
@@ -175,7 +210,8 @@ class TopeDeTokensHelper
      * `supero_gasto` y `cerca_del_mes`. Con tope de gasto, `tope_tokens` sale null porque ya no rige:
      * `supero_tokens` queda en false y `supero` es el O de gasto e interacciones. Sin tope de gasto,
      * `consumo_usd` y `tope_usd` son null, no se hace ninguna consulta de más y lo demás es lo de siempre.
-     * 🔴 `consumo_usd` y `tope_usd` no se le muestran al dueño.
+     * 🔴 `consumo_usd` y `tope_usd` no viajan en mi-consumo-ia (el dueño ve el porcentaje); su detalle en dólares es
+     * GET api/mi-consumo-ia/detalle (ver el 🔴 del docblock de la clase). Las tarifas nunca salen.
      *
      * @param  \App\Models\User|null  $owner
      * @return array{consumo_tokens:int, consumo_interacciones:int, consumo_usd:float|null, tope_tokens:int|null, tope_interacciones:int|null, tope_usd:float|null, supero:bool, cerca:bool, cerca_del_mes:bool, supero_tokens:bool, supero_interacciones:bool, supero_gasto:bool}
@@ -271,7 +307,23 @@ class TopeDeTokensHelper
      */
     public static function gasto_del_mes($owner)
     {
-        return round(self::gasto_sin_imagenes_del_mes($owner) + self::gasto_de_imagenes_del_mes($owner), 6);
+        return self::gasto_del_periodo($owner, null);
+    }
+
+    /**
+     * El gasto CONSOLIDADO del dueño en un período (`YYYY-MM`, null = el mes actual): la MISMA fórmula que
+     * gasto_del_mes() —que es esta con el mes actual—: `round(round(tokens + Serper, 6) + imágenes, 6)`.
+     *
+     * Lo usa el detalle del consumo (PlanUsageDetailHelper) para que `plan.gastado_usd` sea exactamente lo que mide
+     * el corte. ⚠️ Un mes anterior se costea con la tabla de precios de HOY (no hay historia de tarifas): es una cota.
+     *
+     * @param  \App\Models\User|null  $owner
+     * @param  string|null  $periodo  `YYYY-MM` en la zona de la app; null = el mes actual.
+     * @return float  Dólares, con seis decimales.
+     */
+    public static function gasto_del_periodo($owner, $periodo)
+    {
+        return round(self::gasto_sin_imagenes_del_periodo($owner, $periodo) + self::gasto_de_imagenes($owner, is_null($periodo) ? self::periodo_actual() : $periodo), 6);
     }
 
     /**
@@ -287,6 +339,20 @@ class TopeDeTokensHelper
      */
     public static function gasto_sin_imagenes_del_mes($owner)
     {
+        return self::gasto_sin_imagenes_del_periodo($owner, null);
+    }
+
+    /**
+     * El gasto de tokens + Serper de un período (null = el mes actual), sin imágenes. Es la cuenta de siempre de
+     * gasto_sin_imagenes_del_mes(), con la ventana parametrizada: los tokens salen de desglose_de_tokens() (una
+     * sola consulta y una sola regla para el corte y para el detalle del dueño) y Serper de costo_de_serper().
+     *
+     * @param  \App\Models\User|null  $owner
+     * @param  string|null  $periodo  `YYYY-MM`; null = el mes actual.
+     * @return float  Dólares, con seis decimales.
+     */
+    public static function gasto_sin_imagenes_del_periodo($owner, $periodo)
+    {
         $owner_id = is_null($owner) ? 0 : (int) $owner->id;
 
         if ($owner_id <= 0) {
@@ -294,35 +360,196 @@ class TopeDeTokensHelper
             return 0.0;
         }
 
+        list($desde, $hasta) = self::rango_del_periodo($periodo);
+
+        /* Los costos SIN redondear por proceso: se suman y se redondea una sola vez, como antes. */
+        $desglose = self::desglose_sin_redondear($owner, $desde, $hasta);
+        $gasto = 0.0;
+
+        foreach ($desglose['procesos'] as $datos) {
+            $gasto += $datos['costo_usd'];
+        }
+
+        /* Las búsquedas de Serper del período, a razón del precio por consulta del admin (si lo mandó). */
+        $costo_de_serper = self::costo_de_serper($owner, $desde, $hasta);
+
+        if (! is_null($costo_de_serper)) {
+
+            $gasto += $costo_de_serper;
+        }
+
+        return round($gasto, 6);
+    }
+
+    /**
+     * La ventana de un período: de su primer instante al último, en la zona de la app (Argentina).
+     *
+     * @param  string|null  $periodo  `YYYY-MM`; null (o vacío) = el mes actual. Quien llama valida el formato.
+     * @return array{0: \Carbon\Carbon, 1: \Carbon\Carbon}  [desde, hasta], los dos inclusive.
+     */
+    public static function rango_del_periodo($periodo)
+    {
+        $base = (is_null($periodo) || $periodo === '') ? Carbon::now() : Carbon::parse($periodo . '-01 00:00:00');
+
+        return [$base->copy()->startOfMonth(), $base->copy()->endOfMonth()];
+    }
+
+    /**
+     * Cuánto cuestan en dólares las consultas de Serper cobradas del dueño en un rango: consultas × el precio por
+     * consulta que empujó el admin. null si el admin nunca mandó el precio (no se puede costear: el gasto no suma
+     * nada, como siempre). Nunca lanza (SerperUsageService y AdminSyncSettingHelper tampoco).
+     *
+     * @param  \App\Models\User|null  $owner
+     * @param  \Carbon\Carbon  $desde
+     * @param  \Carbon\Carbon  $hasta
+     * @return float|null  Dólares sin redondear, o null sin precio.
+     */
+    public static function costo_de_serper($owner, Carbon $desde, Carbon $hasta)
+    {
+        $owner_id = is_null($owner) ? 0 : (int) $owner->id;
+        $usd_por_consulta = AdminSyncSettingHelper::serper_usd_por_consulta();
+
+        if ($owner_id <= 0 || is_null($usd_por_consulta)) {
+
+            return null;
+        }
+
+        return SerperUsageService::consultas_cobradas($owner_id, $desde, $hasta) * $usd_por_consulta;
+    }
+
+    /**
+     * El rubro (asistente personal, agente de WhatsApp o embeddings) al que pertenece un proceso de
+     * `ai_token_usages`. Prefijo exacto (`strpos === 0`); lo que no tiene prefijo conocido es del asistente
+     * personal (ver PREFIJOS_DE_RUBRO). Es la única clasificación: el detalle del consumo y quien la necesite
+     * la piden acá.
+     *
+     * @param  string|null  $proceso
+     * @return string  Una de las RUBRO_*.
+     */
+    public static function rubro_de_proceso($proceso)
+    {
+        $proceso = (string) $proceso;
+
+        foreach (self::PREFIJOS_DE_RUBRO as $prefijo => $rubro) {
+            if (strpos($proceso, $prefijo) === 0) {
+
+                return $rubro;
+            }
+        }
+
+        return self::RUBRO_ASISTENTE;
+    }
+
+    /**
+     * Los tokens y el costo en dólares de cada proceso de IA del dueño en un rango (la consulta que usa también el
+     * corte, ver gasto_sin_imagenes_del_periodo()).
+     *
+     * Devuelve `costos_disponibles` (hay tabla de precios en el dueño) y, por proceso, `tokens` (las cuatro
+     * puntas sumadas) y `costo_usd` redondeado a 6 decimales, o null en todos si no hay tabla de precios: sin
+     * tarifas no hay plata que mostrar (el corte, en cambio, sigue costeando con la tarifa de reemplazo).
+     * Nunca expone la tarifa: sólo el costo ya calculado.
+     *
+     * @param  \App\Models\User|null  $owner
+     * @param  \Carbon\Carbon  $desde
+     * @param  \Carbon\Carbon  $hasta
+     * @return array{costos_disponibles: bool, procesos: array<string, array{tokens: int, costo_usd: float|null}>}
+     */
+    public static function desglose_de_tokens($owner, Carbon $desde, Carbon $hasta)
+    {
+        $crudo = self::desglose_sin_redondear($owner, $desde, $hasta);
+        $procesos = [];
+
+        foreach ($crudo['procesos'] as $proceso => $datos) {
+            $procesos[$proceso] = [
+                'tokens'    => $datos['tokens'],
+                'costo_usd' => $crudo['costos_disponibles'] ? round($datos['costo_usd'], 6) : null,
+            ];
+        }
+
+        return ['costos_disponibles' => $crudo['costos_disponibles'], 'procesos' => $procesos];
+    }
+
+    /**
+     * El desglose por proceso con los costos SIN redondear (para que sumarlos dé lo mismo que antes del
+     * desglose). Es la única consulta a `ai_token_usages` del gasto.
+     *
+     * 🔴 LA TARIFA SE DECIDE POR (MODELO, PROVEEDOR) SOBRE LA SUMA DE SUS PROCESOS, igual que cuando se agrupaba sólo
+     * por modelo, y después se aplica a cada proceso (el costo es lineal). Decidirla por proceso cambiaría el total:
+     * tarifa_de_reemplazo() mira si la fila usó entrada o salida, y un `gpt-*` desconocido con un proceso sólo de
+     * entrada saldría a tarifa de embedding (la única de OpenAI) en vez de la más cara de la tabla.
+     *
+     * La consulta va por el índice (user_id, created_at): un dueño, un rango; agrupa en la base.
+     *
+     * @param  \App\Models\User|null  $owner
+     * @param  \Carbon\Carbon  $desde
+     * @param  \Carbon\Carbon  $hasta
+     * @return array{costos_disponibles: bool, procesos: array<string, array{tokens: int, costo_usd: float}>}
+     */
+    protected static function desglose_sin_redondear($owner, Carbon $desde, Carbon $hasta)
+    {
+        $owner_id = is_null($owner) ? 0 : (int) $owner->id;
+        $precios = self::precios_de($owner);
+        $resultado = ['costos_disponibles' => ! empty($precios), 'procesos' => []];
+
+        if ($owner_id <= 0) {
+
+            return $resultado;
+        }
+
         /* `proveedor` va en el agrupado porque de él sale la tarifa de un modelo que no está en la tabla. */
-        $seleccion = 'modelo, proveedor';
+        $seleccion = 'modelo, proveedor, proceso';
 
         foreach (array_keys(self::PUNTAS) as $columna) {
             $seleccion .= ', COALESCE(SUM(' . $columna . '), 0) as ' . $columna;
         }
 
         $filas = AiTokenUsage::where('user_id', $owner_id)
-            ->whereBetween('created_at', [Carbon::now()->startOfMonth(), Carbon::now()->endOfMonth()])
-            ->groupBy('modelo', 'proveedor')
+            ->whereBetween('created_at', [$desde, $hasta])
+            ->groupBy('modelo', 'proveedor', 'proceso')
             ->selectRaw($seleccion)
             ->get();
 
-        $precios = self::precios_de($owner);
-        $gasto = 0.0;
+        /* Primero, la suma de los procesos de cada (modelo, proveedor): sobre ella se decide la tarifa. */
+        $sumas = [];
 
         foreach ($filas as $fila) {
-            $gasto += self::costo_de_la_fila($fila, $precios);
+            $clave = (string) $fila->modelo . '|' . (string) $fila->proveedor;
+
+            if (! isset($sumas[$clave])) {
+                $sumas[$clave] = new \stdClass();
+                $sumas[$clave]->modelo = $fila->modelo;
+                $sumas[$clave]->proveedor = $fila->proveedor;
+
+                foreach (array_keys(self::PUNTAS) as $columna) {
+                    $sumas[$clave]->{$columna} = 0;
+                }
+            }
+
+            foreach (array_keys(self::PUNTAS) as $columna) {
+                $sumas[$clave]->{$columna} += (int) $fila->{$columna};
+            }
         }
 
-        /* Las búsquedas de Serper del mes, a razón del precio por consulta del admin (si lo mandó). */
-        $usd_por_consulta = AdminSyncSettingHelper::serper_usd_por_consulta();
+        $tarifas = [];
 
-        if (! is_null($usd_por_consulta)) {
-
-            $gasto += SerperUsageService::consultas_cobradas($owner_id, Carbon::now()->startOfMonth(), Carbon::now()->endOfMonth()) * $usd_por_consulta;
+        foreach ($sumas as $clave => $suma) {
+            $tarifas[$clave] = self::tarifa_para($suma, $precios);
         }
 
-        return round($gasto, 6);
+        /* Después, cada proceso con la tarifa de su modelo. */
+        foreach ($filas as $fila) {
+            $proceso = (string) $fila->proceso;
+            $tarifa = $tarifas[(string) $fila->modelo . '|' . (string) $fila->proveedor];
+
+            if (! isset($resultado['procesos'][$proceso])) {
+                $resultado['procesos'][$proceso] = ['tokens' => 0, 'costo_usd' => 0.0];
+            }
+
+            $resultado['procesos'][$proceso]['tokens'] += self::tokens_de_la_fila($fila);
+            $resultado['procesos'][$proceso]['costo_usd'] += self::costo_con_tarifa($fila, $tarifa);
+        }
+
+        return $resultado;
     }
 
     /**
@@ -342,6 +569,19 @@ class TopeDeTokensHelper
      */
     public static function gasto_de_imagenes_del_mes($owner)
     {
+        return self::gasto_de_imagenes($owner, self::periodo_actual());
+    }
+
+    /**
+     * Cuántos dólares llevan gastados en imágenes de OpenAI el dueño en un período (`YYYY-MM`): la misma cuenta
+     * que gasto_de_imagenes_del_mes(), que es esta con el mes actual. Nunca lanza (suma 0 y deja un warning).
+     *
+     * @param  \App\Models\User|null  $owner
+     * @param  string  $periodo  `YYYY-MM`, el `consumo_periodo` que informó el admin.
+     * @return float  Dólares, con seis decimales.
+     */
+    public static function gasto_de_imagenes($owner, $periodo)
+    {
         $owner_id = is_null($owner) ? 0 : (int) $owner->id;
 
         if ($owner_id <= 0) {
@@ -353,7 +593,7 @@ class TopeDeTokensHelper
             $total = DB::table('ia_imagen_pedidos')
                 ->where('user_id', $owner_id)
                 ->whereNotNull('consumo_registrado_en')
-                ->where('consumo_periodo', self::periodo_actual())
+                ->where('consumo_periodo', (string) $periodo)
                 ->sum('costo_usd');
         } catch (\Throwable $e) {
             Log::warning('TopeDeTokensHelper: no se pudo leer el gasto de imágenes del mes; se cuenta 0.', [
@@ -426,14 +666,12 @@ class TopeDeTokensHelper
     }
 
     /**
-     * El costo en dólares de una fila agrupada por modelo. Una fila sin tokens (una llamada que volvió sin
-     * `usage` se graba en cero, ver AiTokenUsageHelper) no cuesta nada, tenga tarifa o no, y no avisa.
+     * Los tokens de una fila: las cuatro puntas sumadas (lo mismo que cuenta tokens_del_mes()).
      *
-     * @param  \App\Models\AiTokenUsage  $fila
-     * @param  array  $precios
-     * @return float
+     * @param  \App\Models\AiTokenUsage|\stdClass  $fila
+     * @return int
      */
-    protected static function costo_de_la_fila($fila, array $precios)
+    protected static function tokens_de_la_fila($fila)
     {
         $tokens = 0;
 
@@ -441,9 +679,25 @@ class TopeDeTokensHelper
             $tokens += (int) $fila->{$columna};
         }
 
-        if ($tokens === 0) {
+        return $tokens;
+    }
 
-            return 0.0;
+    /**
+     * La tarifa con la que se costea una fila (agrupada por modelo y proveedor; ya no hay un costo por fila: ver costo_con_tarifa()): la del modelo (exacta o por
+     * prefijo) o, si no está en la tabla, la de reemplazo —con un warning una vez por día—. null si la fila no
+     * tiene tokens: no cuesta nada y no avisa.
+     *
+     * La decide quien arma el desglose sobre la SUMA de los procesos del modelo (ver desglose_sin_redondear()).
+     *
+     * @param  \App\Models\AiTokenUsage|\stdClass  $fila  Con `modelo`, `proveedor` y las cuatro puntas.
+     * @param  array  $precios
+     * @return array|null
+     */
+    protected static function tarifa_para($fila, array $precios)
+    {
+        if (self::tokens_de_la_fila($fila) === 0) {
+
+            return null;
         }
 
         $tarifa = self::tarifa_de($fila->modelo, $precios);
@@ -454,6 +708,24 @@ class TopeDeTokensHelper
                 'modelo'    => (string) $fila->modelo,
                 'proveedor' => (string) $fila->proveedor,
             ]);
+        }
+
+        return $tarifa;
+    }
+
+    /**
+     * El costo en dólares de una fila con una tarifa ya decidida: lineal en cada punta, por eso se puede aplicar a
+     * cada proceso de un modelo con la tarifa decidida sobre la suma.
+     *
+     * @param  \App\Models\AiTokenUsage|\stdClass  $fila
+     * @param  array|null  $tarifa  La de tarifa_para(); null = sin costo.
+     * @return float
+     */
+    protected static function costo_con_tarifa($fila, $tarifa)
+    {
+        if (is_null($tarifa)) {
+
+            return 0.0;
         }
 
         $costo = 0.0;
@@ -639,7 +911,7 @@ class TopeDeTokensHelper
      * @param  \App\Models\User|null  $owner
      * @return float|null
      */
-    protected static function tope_de_gasto_vigente($owner)
+    public static function tope_de_gasto_vigente($owner)
     {
         $tope = is_null($owner) ? 0.0 : (float) $owner->plan_ia_tope_gasto_usd_mensual;
 
