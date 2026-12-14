@@ -7,6 +7,7 @@ use App\Models\AiTokenUsage;
 use App\Services\ProductFacts\SerperUsageService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -79,6 +80,15 @@ use Illuminate\Support\Facades\Log;
  * ⚠️ El gasto es una COTA SUPERIOR de lo que se pagó, por la misma razón que en el admin: DeepSeek cobra la
  * mitad fuera de su horario pico y la tabla trae su precio pleno. Para un tope sirve: corta antes de lo
  * justo y nunca después.
+ *
+ * 🔴 EL SALDO DEL MES LO CONSUMEN TOKENS, SERPER E IMÁGENES (misión saldo-mensual-agentes, 14/12/2026). Los
+ * paquetes nuevos son una mensualidad fija con un saldo en dólares y SIN cupo diario de interacciones ni
+ * tope de tokens (llegan en null = sin cupo, ver tope_valido()). El gasto del mes es la suma de tres
+ * partes: tokens + búsquedas de Serper (gasto_sin_imagenes_del_mes()) + el costo real de las imágenes que el
+ * admin entregó con su consumo (gasto_de_imagenes_del_mes(), `ia_imagen_pedidos.costo_usd`). Una imagen
+ * cuenta UNA vez por pedido y en el mes que informó el admin (`consumo_periodo`), y no pasa por
+ * `ai_token_usages`: así no se cuenta dos veces. saldo_agotado() es la guarda liviana que usan Serper y el
+ * pedido de imágenes; el agente se corta con estado().
  */
 class TopeDeTokensHelper
 {
@@ -232,8 +242,12 @@ class TopeDeTokensHelper
     }
 
     /**
-     * Cuántos dólares lleva gastados el dueño en el mes calendario, a la tarifa de `plan_ia_precios`:
-     * agrupa `ai_token_usages` por modelo y multiplica las cuatro puntas.
+     * El gasto del mes CONSOLIDADO del dueño, en dólares: tokens + Serper (gasto_sin_imagenes_del_mes()) más
+     * el costo real de las imágenes registradas del mes (gasto_de_imagenes_del_mes()). Es el número que mide
+     * estado() y saldo_agotado() contra el tope.
+     *
+     * Los tokens, a la tarifa de `plan_ia_precios`: agrupa `ai_token_usages` por modelo y multiplica las
+     * cuatro puntas (lo describe gasto_sin_imagenes_del_mes()).
      *
      * Suma TODOS los procesos, igual que tokens_del_mes() y por la misma razón (ver el docblock de la
      * clase): el chat, las fotos, el escaneo de facturas, las importaciones.
@@ -256,6 +270,22 @@ class TopeDeTokensHelper
      * @return float  Dólares, con seis decimales para comparar sin ruido.
      */
     public static function gasto_del_mes($owner)
+    {
+        return round(self::gasto_sin_imagenes_del_mes($owner) + self::gasto_de_imagenes_del_mes($owner), 6);
+    }
+
+    /**
+     * El gasto del mes SIN las imágenes: los tokens a la tarifa de `plan_ia_precios` más las consultas de
+     * Serper cobradas (lo que antes era todo el gasto_del_mes()). Es lo que el ERP le informa al admin en el
+     * alta de una imagen (`saldo_ia.gasto_sin_imagenes_microusd`): las imágenes las suma el admin con las
+     * que ya tiene cobradas o reservadas.
+     *
+     * Ver gasto_del_mes() para las reglas de tarifas, de Serper y de «un modelo sin tarifa nunca es gratis».
+     *
+     * @param  \App\Models\User|null  $owner
+     * @return float  Dólares, con seis decimales.
+     */
+    public static function gasto_sin_imagenes_del_mes($owner)
     {
         $owner_id = is_null($owner) ? 0 : (int) $owner->id;
 
@@ -293,6 +323,106 @@ class TopeDeTokensHelper
         }
 
         return round($gasto, 6);
+    }
+
+    /**
+     * Cuántos dólares llevan gastados en imágenes de OpenAI el dueño en el mes calendario: la suma de
+     * `ia_imagen_pedidos.costo_usd` de los pedidos con consumo registrado cuyo `consumo_periodo` es el mes
+     * actual (zona de la app, Argentina).
+     *
+     * El período es el que informó el admin al entregar (o el mes del pedido si no lo informó, ver
+     * PedidosDeImagenIaHelper::registrar_consumo()), así una imagen que el admin cobró en noviembre no
+     * consume el saldo de diciembre. Sin consumo informado (admin viejo, `costo_usd` null) no suma nada.
+     *
+     * NUNCA LANZA: una base que todavía no migró las columnas (un deploy sube los archivos antes de migrar) o
+     * una tabla ausente suman 0 y dejan un warning; el saldo sigue siendo el de tokens + Serper.
+     *
+     * @param  \App\Models\User|null  $owner
+     * @return float  Dólares, con seis decimales.
+     */
+    public static function gasto_de_imagenes_del_mes($owner)
+    {
+        $owner_id = is_null($owner) ? 0 : (int) $owner->id;
+
+        if ($owner_id <= 0) {
+
+            return 0.0;
+        }
+
+        try {
+            $total = DB::table('ia_imagen_pedidos')
+                ->where('user_id', $owner_id)
+                ->whereNotNull('consumo_registrado_en')
+                ->where('consumo_periodo', self::periodo_actual())
+                ->sum('costo_usd');
+        } catch (\Throwable $e) {
+            Log::warning('TopeDeTokensHelper: no se pudo leer el gasto de imágenes del mes; se cuenta 0.', [
+                'owner_id' => $owner_id,
+                'error'    => get_class($e),
+            ]);
+
+            return 0.0;
+        }
+
+        return round((float) $total, 6);
+    }
+
+    /**
+     * El mes actual en la zona de la app (Argentina), como lo usa el saldo: `YYYY-MM`.
+     *
+     * @return string
+     */
+    public static function periodo_actual()
+    {
+        return Carbon::now()->format('Y-m');
+    }
+
+    /**
+     * ¿El saldo mensual de IA del dueño ya se agotó? false si no tiene tope de gasto efectivo (sin tope, o un
+     * tope sin tabla de precios, que no rige); si tiene, el gasto del mes consolidado alcanzó o pasó el tope.
+     *
+     * Es la guarda liviana de las búsquedas pagas de Serper y del pedido de imágenes: no arma el estado
+     * completo ni consulta interacciones. Sin caché, por el mismo criterio de la clase (un corte con un
+     * número viejo deja pasar lo que ya no debe).
+     *
+     * @param  \App\Models\User|null  $owner  El dueño (un empleado se resuelve a su dueño en quien llama).
+     * @return bool
+     */
+    public static function saldo_agotado($owner)
+    {
+        $tope_usd = self::tope_de_gasto_vigente($owner);
+
+        if (is_null($tope_usd)) {
+
+            return false;
+        }
+
+        return self::supera(self::gasto_del_mes($owner), $tope_usd);
+    }
+
+    /**
+     * El contexto de saldo que el ERP le manda al admin en el alta de una imagen (Addendum del plan):
+     * `{periodo: YYYY-MM, gasto_sin_imagenes_microusd: int}`, o null si el plan no tiene un tope efectivo
+     * (ahí el alta va sin `saldo_ia` y el admin usa el circuito del plan de imágenes).
+     *
+     * El gasto es el de tokens + Serper del mes de Argentina SIN imágenes, en micro-USD enteros: las
+     * imágenes las suma el admin con las suyas. El límite nunca viaja: el admin lo toma del plan de Agentes
+     * que tiene asignado.
+     *
+     * @param  \App\Models\User|null  $owner
+     * @return array{periodo: string, gasto_sin_imagenes_microusd: int}|null
+     */
+    public static function contexto_de_saldo($owner)
+    {
+        if (is_null(self::tope_de_gasto_vigente($owner))) {
+
+            return null;
+        }
+
+        return [
+            'periodo'                     => self::periodo_actual(),
+            'gasto_sin_imagenes_microusd' => max(0, (int) round(self::gasto_sin_imagenes_del_mes($owner) * 1000000)),
+        ];
     }
 
     /**

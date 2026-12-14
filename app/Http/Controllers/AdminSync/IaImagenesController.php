@@ -9,6 +9,7 @@ use App\Http\Controllers\Helpers\asistente_ia\PedidosDeImagenIaHelper;
 use App\Models\IaImagenPedido;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 
 /**
  * El admin entrega una imagen generada para un pedido del agente (misión app-ia-y-memoria,
@@ -20,6 +21,9 @@ use Illuminate\Http\Request;
  * 🔴 LA CLAVE SE EXIGE SIEMPRE (ClaveEstrictaDeAdmin): esta ruta ESCRIBE un archivo en el disco del
  * cliente y lo muestra en el chat del dueño. Y la tenencia es por dueño: en una base compartida, un
  * uuid de otro negocio da 404 igual que uno que no existe.
+ *
+ * Opcional `consumo` (string JSON, misión saldo-mensual-agentes, §12.1): el costo real de la imagen, que se
+ * registra una sola vez por uuid y suma al saldo mensual de IA (PedidosDeImagenIaHelper::registrar_consumo).
  *
  * Idempotente: un segundo `lista` del mismo uuid contesta 200 sin tocar nada (el admin reintenta ante un
  * timeout), y un `fallida` que llega después de una imagen que ya está no la borra.
@@ -74,6 +78,24 @@ class IaImagenesController extends Controller
         if (!is_null($error) && (!is_string($error) || mb_strlen($error) > 500)) {
 
             return $this->invalido('`error` tiene que ser un texto de hasta 500 caracteres.');
+        }
+
+        /*
+         * Misión saldo-mensual-agentes (§12.1): el costo real de la imagen viaja en `consumo` (string JSON, opcional).
+         * Se registra ANTES del early-return de `lista` para que un reintento de la entrega, o una `lista` tardía
+         * de un pedido que ya venció, lo registre una sola vez (la escritura es condicional, ver registrar_consumo).
+         * Nunca cambia la respuesta: un consumo inválido, un admin viejo que no lo manda o una base sin migrar
+         * siguen devolviendo 200 con la imagen como siempre.
+         */
+        if ($request->has('consumo')) {
+            try {
+                PedidosDeImagenIaHelper::registrar_consumo($pedido, $request->input('consumo'));
+            } catch (\Throwable $e) {
+                Log::warning('IaImagenesController: no se pudo registrar el consumo de la imagen; la entrega sigue.', [
+                    'uuid'  => (string) $pedido->uuid,
+                    'error' => get_class($e),
+                ]);
+            }
         }
 
         /* Ya está: un reintento del admin no cambia nada (ni valida de nuevo la imagen). */

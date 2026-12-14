@@ -3,6 +3,7 @@
 namespace App\Services\ProductFacts;
 
 use App\Http\Controllers\Helpers\PruebaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\TopeDeTokensHelper;
 use App\Models\ImageAssignmentRun;
 use App\Models\SerperUsageEvent;
 use App\Models\User;
@@ -41,6 +42,14 @@ use Illuminate\Support\Facades\Log;
  * leyó `serper_usage_events` (en REPEATABLE READ vería la foto vieja). Hoy ninguno de los dos caminos
  * (el proveedor de imágenes y la ficha) llama adentro de una transacción.
  *
+ * Misión saldo-mensual-agentes (14/12/2026): este mismo embudo frena Serper cuando el negocio agotó el SALDO de IA
+ * de su plan (tokens + Serper + imágenes, TopeDeTokensHelper::saldo_agotado()), en una demo o fuera de ella. Es
+ * un corte aparte del de la demo: `aplica()`, `estado()` y `restantes()` (el contrato `tope_demo` de la SPA) NO
+ * cambian; `ejecutar()` tira SaldoDeIaAgotado (una TopeSerperDemoAgotado, así los `catch` de siempre la
+ * atajan) y `agotado()` da true para que las corridas no arranquen. Los textos salen de mensaje(),
+ * detalle_sin_buscar() y criterio_no_buscado(), que dicen el del saldo si el corte es por saldo y el de la demo
+ * si no. Sin tope de gasto efectivo el saldo nunca corta. `/resolve` (SerperLinkResolver) es gratis y no pasa por acá.
+ *
  * PHP 7.4: sin match, sin str_contains, sin argumentos nombrados, sin operador nullsafe.
  */
 class TopeSerperDemo
@@ -59,6 +68,15 @@ class TopeSerperDemo
 
     /** Si otra búsqueda del mismo dueño tiene el candado más de esto, no se busca. */
     const SEGUNDOS_DE_ESPERA_DEL_CANDADO = 20;
+
+    /** Lo que ve el negocio cuando se le terminó el saldo de IA del mes y por eso no se busca (misión saldo-mensual-agentes). */
+    const MENSAJE_SALDO = 'Se usó todo el saldo de IA de este mes. Las búsquedas en internet vuelven el mes que viene; si necesitás más, escribinos para ampliarlo.';
+
+    /** El detalle de un artículo de una asignación que no llegó a buscarse porque se agotó el saldo de IA. */
+    const DETALLE_SIN_BUSCAR_SALDO = 'No se llegó a buscar: se usó todo el saldo de IA de este mes. Podés cargarle la foto a mano.';
+
+    /** El diagnóstico de un criterio (código o nombre) que no se buscó porque se agotó el saldo de IA. */
+    const CRITERIO_NO_BUSCADO_SALDO = 'No se buscó: se usó todo el saldo de IA de este mes.';
 
     /** Cuando no se consiguió el candado: no se llamó a Serper. */
     const MENSAJE_OCUPADO = 'El buscador está ocupado con otra búsqueda de la demo. Probá de nuevo en un momento.';
@@ -137,7 +155,71 @@ class TopeSerperDemo
      */
     public static function agotado($dueno = null, bool $asignacion_de_imagenes = false)
     {
+        // Misión saldo-mensual-agentes: sin saldo de IA tampoco arrancan las corridas, sea o no una demo.
+        if (self::saldo_agotado($dueno)) {
+            return true;
+        }
+
         return self::aplica($dueno, $asignacion_de_imagenes) && self::restantes($dueno, $asignacion_de_imagenes) <= 0;
+    }
+
+    /**
+     * ¿El dueño agotó el saldo de IA de su plan en el mes? (tokens + Serper + imágenes). false sin tope de
+     * gasto efectivo, y sin consultar nada más que su plan. Un empleado se resuelve a su dueño.
+     *
+     * @param  \App\Models\User|int|null $dueno
+     * @return bool
+     */
+    public static function saldo_agotado($dueno = null)
+    {
+        $id = self::dueno_id($dueno);
+
+        if ($id <= 0) {
+            return false;
+        }
+
+        $modelo = User::find($id);
+
+        // Un id que llegó suelto puede ser el de un empleado: el plan vive en su dueño.
+        if (!is_null($modelo) && !empty($modelo->owner_id)) {
+            $modelo = User::find((int) $modelo->owner_id);
+        }
+
+        return !is_null($modelo) && TopeDeTokensHelper::saldo_agotado($modelo);
+    }
+
+    /**
+     * El texto para la persona cuando no se busca: el del saldo si el corte es por saldo de IA, y si no el de la
+     * demo (MENSAJE). Los llamadores lo usan en lugar de la constante.
+     *
+     * @param  \App\Models\User|int|null $dueno
+     * @return string
+     */
+    public static function mensaje($dueno = null)
+    {
+        return self::saldo_agotado($dueno) ? self::MENSAJE_SALDO : self::MENSAJE;
+    }
+
+    /**
+     * El detalle de un artículo no buscado: DETALLE_SIN_BUSCAR_SALDO por saldo, DETALLE_SIN_BUSCAR en la demo.
+     *
+     * @param  \App\Models\User|int|null $dueno
+     * @return string
+     */
+    public static function detalle_sin_buscar($dueno = null)
+    {
+        return self::saldo_agotado($dueno) ? self::DETALLE_SIN_BUSCAR_SALDO : self::DETALLE_SIN_BUSCAR;
+    }
+
+    /**
+     * El diagnóstico de un criterio no buscado: CRITERIO_NO_BUSCADO_SALDO por saldo, CRITERIO_NO_BUSCADO en la demo.
+     *
+     * @param  \App\Models\User|int|null $dueno
+     * @return string
+     */
+    public static function criterio_no_buscado($dueno = null)
+    {
+        return self::saldo_agotado($dueno) ? self::CRITERIO_NO_BUSCADO_SALDO : self::CRITERIO_NO_BUSCADO;
     }
 
     /**
@@ -166,7 +248,8 @@ class TopeSerperDemo
     /**
      * Corre una llamada a Serper respetando el tope de la demo.
      *
-     * Fuera de una demo llama directo. En una demo: toma el candado del dueño, mira cuántas quedan y,
+     * Con el saldo de IA agotado tira SaldoDeIaAgotado sin llamar (antes que nada). Fuera de una demo llama
+     * directo. En una demo: toma el candado del dueño, mira cuántas quedan y,
      * si quedan, corre la llamada (que adentro registra el evento con SerperUsageService::record(): el
      * registro TIENE que quedar adentro del candado, o el siguiente no lo vería). Si no quedan, tira
      * TopeSerperDemoAgotado sin llamar. Si no consigue el candado en SEGUNDOS_DE_ESPERA_DEL_CANDADO,
@@ -176,11 +259,17 @@ class TopeSerperDemo
      * @param  callable                  $llamada  La llamada a Serper con su registro.
      * @return mixed  Lo que devuelva la llamada.
      *
+     * @throws \App\Services\ProductFacts\SaldoDeIaAgotado  Sin saldo de IA (es una TopeSerperDemoAgotado).
      * @throws \App\Services\ProductFacts\TopeSerperDemoAgotado
      * @throws \App\Services\ProductFacts\ProductFactsException
      */
     public static function ejecutar($dueno, callable $llamada, bool $asignacion_de_imagenes = false)
     {
+        // Misión saldo-mensual-agentes: con el saldo de IA agotado no se llama (demo o no), ni se toma el candado.
+        if (self::saldo_agotado($dueno)) {
+            throw new SaldoDeIaAgotado(self::MENSAJE_SALDO);
+        }
+
         if (!self::aplica($dueno, $asignacion_de_imagenes)) {
             return $llamada();
         }

@@ -18,6 +18,11 @@ use Illuminate\Database\Eloquent\Model;
  * que comparten este API y el admin. `estado`: pendiente | lista | fallida | no_disponible (el admin
  * no tiene la cola: versión vieja o sin configuración). `path` la ruta en el disco local
  * (`ia_imagenes/{owner}/{uuid}.{ext}`) cuando está lista.
+ *
+ * Misión saldo-mensual-agentes (14/12/2026): el admin entrega junto con la imagen su costo real (`consumo`,
+ * contrato §12.1). Se guarda una sola vez en `costo_usd` / `uso_openai` (`consumo_registrado_en` es la marca) y
+ * cuenta para el saldo mensual de IA en `consumo_periodo` (YYYY-MM). Pedido sin esas columnas llenas = sin
+ * consumo informado: no suma.
  */
 class IaImagenPedido extends Model
 {
@@ -37,7 +42,8 @@ class IaImagenPedido extends Model
      * @var array<string, string>
      */
     protected $casts = [
-        'enviado_al_admin_en' => 'datetime',
+        'enviado_al_admin_en'   => 'datetime',
+        'consumo_registrado_en' => 'datetime',
     ];
 
     /**
