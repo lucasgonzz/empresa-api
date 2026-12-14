@@ -333,6 +333,7 @@ class Ronda2_correcciones_Test extends MetaTestCase
 
         $this->conector_con_anuncios();
         $this->fake_meta($this->stubs_de_anuncios([
+            $this->patron_graph(self::CAMPANA_ID . '?*') => Http::response(['id' => self::CAMPANA_ID, 'status' => 'PAUSED'], 200),
             $this->patron_graph('act_301/adsets') => function () use (&$fallar, &$conjuntos_creados) {
 
                 if ($fallar && $conjuntos_creados >= 1) {
@@ -436,7 +437,9 @@ class Ronda2_correcciones_Test extends MetaTestCase
     public function reutiliza_con_el_mismo_pedido_en_pausa()
     {
         $this->conector_con_anuncios();
-        $this->fake_meta($this->stubs_de_anuncios());
+        $this->fake_meta($this->stubs_de_anuncios([
+            $this->patron_graph(self::CAMPANA_ID . '?*') => Http::response(['id' => self::CAMPANA_ID, 'status' => 'PAUSED'], 200),
+        ]));
 
         $turno = $this->turno_del_agente();
 
@@ -536,5 +539,64 @@ class Ronda2_correcciones_Test extends MetaTestCase
         $this->assertNotEmpty($lista['datos']['nota_del_bloque']);
         $this->assertSame($gasto['datos']['nota_del_bloque'], $lista['datos']['nota_del_bloque'], 'La misma nota que gasto_meta.');
         $this->assertSame($lista['datos']['nota'], $gasto['datos']['nota']);
+    }
+
+    /**
+     * 🔴 Ronda 4. La huella cubre todo el pedido: con la misma ubicación, el mismo tope y los mismos presupuestos pero otra
+     * edad se arma un embudo nuevo con otro nombre (y lo mismo pasaría con géneros o público ampliado).
+     *
+     * @group meta
+     * @test
+     */
+    public function otra_edad_es_otro_embudo()
+    {
+        $this->conector_con_anuncios();
+        $this->fake_meta($this->stubs_de_anuncios([
+            $this->patron_graph(self::CAMPANA_ID . '?*') => Http::response(['id' => self::CAMPANA_ID, 'status' => 'PAUSED'], 200),
+        ]));
+
+        $turno = $this->turno_del_agente();
+
+        $this->assertFalse($this->herramienta('armar_embudo_en_meta', $this->pedido_de_embudo(), $turno)['rechazada']);
+        $segundo = $this->herramienta('armar_embudo_en_meta', $this->pedido_de_embudo(['edad_min' => 30, 'edad_max' => 60]), $turno);
+
+        $this->assertFalse($segundo['rechazada'], $segundo['texto']);
+
+        $campanas = $this->cuerpos_de('POST', 'act_301/campaigns');
+
+        $this->assertCount(2, $campanas, 'Otra edad, otra segmentación: otro embudo.');
+        $this->assertNotSame($campanas[0]['name'], $campanas[1]['name']);
+    }
+
+    /**
+     * 🔴 Ronda 4. Una campaña PAUSED en el registro pero ACTIVE en Meta no se retoma: no crea nada y avisa que está activa.
+     *
+     * @group meta
+     * @test
+     */
+    public function pausada_en_el_registro_pero_activa_en_meta_no_se_retoma()
+    {
+        $estado_en_meta = 'PAUSED';
+
+        $this->conector_con_anuncios();
+        $this->fake_meta($this->stubs_de_anuncios([
+            $this->patron_graph(self::CAMPANA_ID . '?*') => function () use (&$estado_en_meta) {
+                return Http::response(['id' => self::CAMPANA_ID, 'status' => $estado_en_meta], 200);
+            },
+        ]));
+
+        $turno = $this->turno_del_agente();
+
+        $this->assertFalse($this->herramienta('armar_embudo_en_meta', $this->pedido_de_embudo(), $turno)['rechazada']);
+
+        $estado_en_meta = 'ACTIVE';
+
+        $segundo = $this->herramienta('armar_embudo_en_meta', $this->pedido_de_embudo(), $turno);
+
+        $this->assertTrue($segundo['rechazada'], $segundo['texto']);
+        $this->assertStringContainsString('Ya existe un embudo activo', $segundo['texto']);
+        $this->assertCount(1, $this->cuerpos_de('POST', 'act_301/campaigns'));
+        $this->assertCount(2, $this->cuerpos_de('POST', 'act_301/adsets'));
+        $this->assertSame('ACTIVE', $this->objeto_del_registro(self::CAMPANA_ID)->estado_meta, 'El registro quedó como Meta.');
     }
 }

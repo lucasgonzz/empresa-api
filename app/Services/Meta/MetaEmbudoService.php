@@ -176,6 +176,10 @@ class MetaEmbudoService
         $comercio = $this->base->nombre_del_comercio($contexto);
         $nombre_base = $comercio . ' | Embudo';
 
+        // 🔴 La huella cubre TODO lo que entra a armar() y cambia lo que se manda a Meta (no sólo unos campos): el pedido normalizado
+        // (claves y listas ordenadas, números como números), con lo ya resuelto (montos en unidades menores, ubicación de Meta e
+        // intereses vigentes) en lugar de lo crudo. Sólo se saca lo que no viaja a Meta (`fecha_fin` queda para la tarjeta de gasto).
+        // Un parámetro nuevo que se agregue al pedido entra solo en la huella.
         $ids_de_intereses = [];
 
         foreach ($intereses['validos'] as $interes) {
@@ -183,15 +187,18 @@ class MetaEmbudoService
             $ids_de_intereses[] = (string) (isset($interes['id']) ? $interes['id'] : '');
         }
 
-        sort($ids_de_intereses);
+        $para_la_huella = $input;
 
-        $huella = md5(json_encode([
-            'tope'        => $tope_menores,
-            'frio'        => $con_remarketing ? $frio_menores : $diario_menores,
-            'remarketing' => $con_remarketing ? $remarketing_menores : 0,
-            'ubicacion'   => $geo,
-            'intereses'   => $ids_de_intereses,
-        ]));
+        unset($para_la_huella['fecha_fin'], $para_la_huella['presupuesto_diario_total'], $para_la_huella['tope_total'], $para_la_huella['ubicacion'], $para_la_huella['intereses']);
+
+        $para_la_huella['publico_ampliado'] = !array_key_exists('publico_ampliado', $input) || filter_var($input['publico_ampliado'], FILTER_VALIDATE_BOOLEAN);
+        $para_la_huella['_tope'] = $tope_menores;
+        $para_la_huella['_frio'] = $con_remarketing ? $frio_menores : $diario_menores;
+        $para_la_huella['_remarketing'] = $con_remarketing ? $remarketing_menores : 0;
+        $para_la_huella['_ubicacion'] = $geo;
+        $para_la_huella['_intereses'] = $ids_de_intereses;
+
+        $huella = md5(json_encode($this->normalizar_para_la_huella($para_la_huella)));
 
         $existentes = $this->base->embudos_del_registro($owner_id, $nombre_base);
 
@@ -214,6 +221,26 @@ class MetaEmbudoService
                 $registrada = $existente;
 
                 break;
+            }
+        }
+
+        // Antes de retomarla se relee su estado en Meta: si allá ya no está en pausa, es un embudo vigente (no se toca ni se arma otro).
+        if ($registrada) {
+
+            try {
+
+                $en_meta = $contexto['cliente']->get((string) $registrada->meta_id, ['fields' => 'status']);
+
+            } catch (MetaGraphException $e) {
+
+                return ['error' => $this->base->falla($contexto, $e) . ' No armé nada: no pude confirmar que el embudo ' . $registrada->meta_id . ' siga en pausa.'];
+            }
+
+            if (isset($en_meta['status']) && (string) $en_meta['status'] !== 'PAUSED') {
+
+                $registrada->update(['estado_meta' => (string) $en_meta['status']]);
+
+                return ['error' => $this->texto_de_embudo_vigente($owner_id, $registrada, $contexto)];
             }
         }
 
@@ -337,6 +364,55 @@ class MetaEmbudoService
             'avisos'      => $avisos,
             'texto'       => $encabezado . ': campaña ' . $campana_id . ' (tope de gasto ' . $this->pesos($tope_en_meta) . ', presupuesto diario total ' . $this->pesos($suma_diaria) . '), ' . count($creados) . ' conjunto' . (count($creados) === 1 ? '' : 's') . ' (ids ' . implode(', ', array_slice($ids, 1)) . ') y los públicos. Nada gasta todavía. Faltan los anuncios (crear_anuncio_en_meta) y, para activarlo, la tarjeta de gasto: proponer_gasto_en_meta con operacion activar y los ids ' . implode(', ', $ids) . '. ' . implode(' ', $avisos),
         ];
+    }
+
+    /**
+     * Normaliza un valor para la huella: claves ordenadas, listas ordenadas, números como números (los montos enteros) y sin nulos.
+     *
+     * @param  mixed  $valor
+     * @return mixed
+     */
+    protected function normalizar_para_la_huella($valor)
+    {
+        if (is_array($valor)) {
+
+            $limpio = [];
+
+            foreach ($valor as $clave => $elemento) {
+
+                if (is_null($elemento)) {
+                    continue;
+                }
+
+                $limpio[$clave] = $this->normalizar_para_la_huella($elemento);
+            }
+
+            if (array_keys($limpio) === range(0, count($limpio) - 1)) {
+
+                // Una lista: el orden no cambia lo que se manda.
+                usort($limpio, function ($a, $b) {
+                    return strcmp(json_encode($a), json_encode($b));
+                });
+
+                return $limpio;
+            }
+
+            ksort($limpio);
+
+            return $limpio;
+        }
+
+        if (is_string($valor) && is_numeric($valor)) {
+
+            $valor = $valor + 0;
+        }
+
+        if (is_float($valor) && floor($valor) == $valor) {
+
+            return (int) $valor;
+        }
+
+        return $valor;
     }
 
     /**
