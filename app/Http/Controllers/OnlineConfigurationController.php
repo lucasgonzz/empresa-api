@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Controllers\Helpers\MetaPixelConfiguracionHelper;
 use App\Http\Controllers\Helpers\TenenciaDeLaTiendaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\AvisosDelDuenoIaHelper;
 use App\Exceptions\MailRechazadoPorElServidorException;
@@ -252,6 +253,10 @@ class OnlineConfigurationController extends Controller
         if ($request->filled('mail_password')) {
             $model->mail_password = $request->mail_password;
         }
+
+        // Misión meta-campanas-agente (E2): píxel de Meta y token de la API de conversiones de la tienda. La lógica (token
+        // de sólo escritura, formato del píxel, claves ausentes que no pisan lo guardado) vive en el helper.
+        MetaPixelConfiguracionHelper::aplicar($model, $request);
 
         // Login con Google de la tienda online (prompt 589, grupo 164): credenciales que carga
         // el dueño del comercio desde el modal (prompt 588), reemplazando el .env compartido de
