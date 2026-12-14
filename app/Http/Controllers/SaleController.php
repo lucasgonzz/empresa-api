@@ -28,6 +28,7 @@ use App\Http\Controllers\Helpers\puntos\PuntosCanjeHelper;
 use App\Http\Controllers\Helpers\comisiones\ventasTerminadas\VentaTerminadaComisionesHelper;
 use App\Http\Controllers\Helpers\sale\AcopioHelper;
 use App\Http\Controllers\Helpers\sale\CambioDeCuentaDeVentaHelper;
+use App\Http\Controllers\Helpers\sale\SalePdfFileNameHelper;
 use App\Http\Controllers\Helpers\sale\DescuentosEnPreciosEsquemaHelper;
 use App\Http\Controllers\Helpers\sale\ForzarTotalEsquemaHelper;
 use App\Http\Controllers\Helpers\sale\GuardadaOfflineEsquemaHelper;
@@ -2071,6 +2072,12 @@ class SaleController extends Controller
         }
 
         /**
+         * Nombre sugerido del PDF (ticket 205): null = el nombre de siempre (opción apagada, venta
+         * fiscal o fuera de alcance); con texto, el PDF sale inline con «Cliente - Venta N.pdf».
+         */
+        $suggested_file_name = SalePdfFileNameHelper::suggested_file_name($sale, $afip_ticket_id);
+
+        /**
          * Diseño de PDF armado con cajas (misión diseno-pdf-configurable, 1/10/2026): el perfil se
          * resuelve con las MISMAS reglas que NewSalePdf y, SOLO si tiene `page_layout`, la venta
          * sale con SaleLayoutPdf. Sin diseño (todos los perfiles hasta que alguien diseña uno), o si
@@ -2083,11 +2090,24 @@ class SaleController extends Controller
             $pdf = SaleLayoutPdf::try_render($sale, $perfil_con_diseno, $afip_ticket_id);
 
             if ($pdf) {
-                $pdf->emit();
+                if (is_null($suggested_file_name)) {
+                    $pdf->emit();
+                } else {
+                    // Mismo PDF, con el nombre sugerido nuevo.
+                    SalePdfFileNameHelper::send_inline_pdf($pdf->Output('S'), $suggested_file_name);
+                    return;
+                }
             }
         }
 
-        $pdf = new NewSalePdf($sale, $profile_id, $afip_ticket_id, $origin);
+        if (is_null($suggested_file_name)) {
+            $pdf = new NewSalePdf($sale, $profile_id, $afip_ticket_id, $origin);
+        } else {
+            // El último argumento (false) arma el PDF sin emitirlo; se emite con el nombre nuevo.
+            $pdf = new NewSalePdf($sale, $profile_id, $afip_ticket_id, $origin, false);
+            SalePdfFileNameHelper::send_inline_pdf($pdf->Output('S'), $suggested_file_name);
+            return;
+        }
     }
 
     function afipTicketA4Pdf(Request $request, $id) {
