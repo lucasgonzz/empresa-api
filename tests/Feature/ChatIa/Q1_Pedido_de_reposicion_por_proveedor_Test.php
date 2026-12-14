@@ -4,7 +4,7 @@ namespace Tests\Feature\ChatIa;
 
 use App\Http\Controllers\Helpers\ConsultasSistemaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ArchivosDelAgenteIaHelper;
-use App\Http\Controllers\Helpers\asistente_ia\McpHerramientasHelper;
+use App\Services\AsistenteIa\Mcp\McpHerramientasHelper;
 use App\Models\AiArchivo;
 use App\Models\AiConversation;
 use App\Models\PermissionEmpresa;
