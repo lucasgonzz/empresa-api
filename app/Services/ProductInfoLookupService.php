@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Services\ImageSearch\ImageSearchProviderFactory;
 use App\Services\ProductFacts\SerperUsageService;
 use App\Services\ProductFacts\TopeSerperDemo;
+use App\Services\ProductFacts\SaldoDeIaAgotado;
 use App\Services\ProductFacts\TopeSerperDemoAgotado;
 use App\Services\Traits\GoogleSearchHelpers;
 use Carbon\Carbon;
@@ -464,7 +465,8 @@ class ProductInfoLookupService
                 }
             });
         } catch (TopeSerperDemoAgotado $e) {
-            $error = 'Serper: limite de la demo';
+            // Misión saldo-mensual-agentes: sin saldo de IA el error dice el del saldo; en una demo, el de siempre.
+            $error = $e instanceof SaldoDeIaAgotado ? $e->getMessage() : 'Serper: limite de la demo';
             return [];
         } catch (\Exception $e) {
             Log::warning('[DescripcionesIA] Serper: error de conexion.', ['query' => $query, 'error' => get_class($e)]);
