@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Helpers;
 
+use App\Models\MetaConversionesCredencial;
 use App\Models\OnlineConfiguration;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Schema;
@@ -11,12 +12,15 @@ use Illuminate\Validation\ValidationException;
  * Guarda en la configuración online de la tienda lo del píxel de Meta y de la API de conversiones (misión
  * meta-campanas-agente, etapa E2, 14/12/2026).
  *
- * Los cuatro campos viven en `online_configurations` (`meta_pixel_id`, `meta_eventos_activos`, `meta_capi_token`,
- * `meta_capi_test_event_code`); tienda-api los lee de la misma base. Reglas:
+ * Lo público (`meta_pixel_id`, `meta_eventos_activos`) vive en `online_configurations`; los secretos (token de la API de
+ * conversiones y código de pruebas) viven en la tabla propia `meta_conversiones_credenciales` (enmienda 17: la tienda ya
+ * publicada serializa `online_configurations` entera salvo su `$hidden` y los filtraría). tienda-api lee las dos. Reglas:
  *   - Una pantalla abierta desde antes de la actualización (sin las claves nuevas) NO pisa lo que el dueño ya cargó.
  *   - El token es de sólo escritura (molde `mail_password`): ausente, vacío o con espacios conserva el guardado, y el
  *     cast `encrypted` del modelo lo cifra con la APP_KEY (la misma que usa tienda-api para descifrarlo). Nunca se
- *     devuelve: el modelo lo oculta y la pantalla sólo sabe si hay uno (`has_meta_capi_token`).
+ *     devuelve: la pantalla sólo sabe si hay uno (`has_meta_capi_token`).
+ *   - El código de pruebas: ausente conserva; vacío de forma explícita lo borra.
+ *   - Los secretos se guardan con updateOrCreate por `online_configuration_id` (una fila por configuración).
  *   - El id del píxel entra en la dirección que arma tienda-api (`/<pixel>/events`): sólo dígitos (8 a 20), y el código
  *     de eventos de prueba sólo letras, números, guion y guion bajo (hasta 30). Si no, 422 y no se toca nada.
  *   - Con la base sin migrar (código nuevo antes que la migración) se ignora todo sin romper el guardado.
@@ -41,7 +45,7 @@ class MetaPixelConfiguracionHelper
      */
     public static function aplicar(OnlineConfiguration $model, Request $request)
     {
-        if (!Schema::hasColumn('online_configurations', 'meta_pixel_id')) {
+        if (!Schema::hasColumn('online_configurations', 'meta_pixel_id') || !Schema::hasTable('meta_conversiones_credenciales')) {
 
             return;
         }
@@ -78,21 +82,33 @@ class MetaPixelConfiguracionHelper
             $model->meta_pixel_id = $pixel;
         }
 
-        if ($cambia_el_codigo) {
-
-            $model->meta_capi_test_event_code = $codigo;
-        }
-
         // Booleano NOT NULL: si la clave no viene (pantalla vieja) se conserva el valor actual y nunca se pisa con null.
         $model->meta_eventos_activos = $request->boolean('meta_eventos_activos', (bool) $model->meta_eventos_activos);
 
-        // El token es de sólo escritura: sólo se pisa si viene con contenido (el cast `encrypted` lo cifra).
+        // Los secretos van a la tabla propia. El token es de sólo escritura: sólo se pisa si viene con contenido (el cast
+        // `encrypted` lo cifra); el código de pruebas se pisa o se borra sólo si la clave viene.
         $token = self::texto_o_null($request->input('meta_capi_token'));
+
+        if (is_null($token) && !$cambia_el_codigo) {
+
+            return;
+        }
+
+        $credencial = MetaConversionesCredencial::firstOrNew(['online_configuration_id' => $model->id]);
+
+        $credencial->user_id = $model->user_id;
 
         if (!is_null($token)) {
 
-            $model->meta_capi_token = $token;
+            $credencial->capi_token = $token;
         }
+
+        if ($cambia_el_codigo) {
+
+            $credencial->test_event_code = $codigo;
+        }
+
+        $credencial->save();
     }
 
     /**

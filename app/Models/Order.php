@@ -12,6 +12,12 @@ class Order extends Model
     protected $guarded = [];
 
     /**
+     * Misión meta-campanas-agente (E2, enmienda 17): IP, user agent y cookies de Meta del comprador, guardados por
+     * tienda-api para el Purchase del servidor. Nunca viajan en una respuesta.
+     */
+    protected $hidden = ['meta_datos_navegador'];
+
+    /**
      * Los tres json del envío por correo (misión zipnova-envios, 14/9/2026): la cotización que hizo
      * el servidor de la tienda, la opción que eligió el comprador y el destinatario con su dirección.
      * Los escribe `tienda-api` al crear el pedido (copiados del carrito); el ERP los lee para
