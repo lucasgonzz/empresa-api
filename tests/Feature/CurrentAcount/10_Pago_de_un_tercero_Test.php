@@ -650,6 +650,8 @@ class Pago_de_un_tercero_Test extends TestCase
             'credit_account_id'              => $e['cuenta_titular']->id,
             'model_name'                     => 'client',
             'model_id'                       => $e['titular']->id,
+            // Copia del payload de los llamadores reales (ChequeController, PropuestaPagoIaHelper): mandan is_provisorio = 0.
+            'is_provisorio'                  => 0,
             'haber'                          => 200,
             'description'                    => 'Pago por helper sin tercero',
             'current_date'                   => 1,
