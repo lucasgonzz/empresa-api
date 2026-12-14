@@ -116,6 +116,10 @@ class IaAppHelper
         'GET api/mcp/conexion',
         'POST api/mcp/conexion',
         'DELETE api/mcp/conexion',
+        // La conexión con ChatGPT por OAuth (misión mcp-chatgpt-oauth): se administra desde el mismo lugar que la de Claude.
+        'GET api/mcp/conexion/chatgpt',
+        'PUT api/mcp/conexion/chatgpt/permisos',
+        'DELETE api/mcp/conexion/chatgpt',
     ];
 
     /**

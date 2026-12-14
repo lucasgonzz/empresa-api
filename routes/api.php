@@ -1677,6 +1677,10 @@ Route::middleware(['auth:sanctum', 'check_extencion_empresa:agentes_ia'])->group
             Route::delete('mcp/conexion', 'McpConexionController@revocar');
             // Misión mcp-listas-excel: el permiso «Puede importar Excel» de la clave (sólo desde el sistema).
             Route::put('mcp/conexion/permisos', 'McpConexionController@permisos');
+            // Misión mcp-chatgpt-oauth: la conexión de ChatGPT por OAuth, administrada desde el sistema (404 con el OAuth apagado).
+            Route::get('mcp/conexion/chatgpt', 'McpConexionController@estado_chatgpt');
+            Route::put('mcp/conexion/chatgpt/permisos', 'McpConexionController@permisos_chatgpt');
+            Route::delete('mcp/conexion/chatgpt', 'McpConexionController@desconectar_chatgpt');
         });
 
         /*

@@ -773,6 +773,87 @@ class McpOauthHelper
     }
 
     /* ------------------------------------------------------------------------------------------
+     | Administración de la conexión (tarjeta de ChatGPT del modal de configuración del asistente)
+     |----------------------------------------------------------------------------------------- */
+
+    /**
+     * La ficha de la conexión de la persona con ChatGPT: el JSON que consume la tarjeta del SPA.
+     *
+     * `conectada` = tiene algún token sin revocar con el refresh sin vencer. Sin conexión, las fechas y el permiso de Excel
+     * salen en null / false (nada queda colgado para la próxima conexión).
+     *
+     * @param  \App\Models\User  $persona
+     * @return array{disponible: bool, conectada: bool, conectada_at: string|null, ultimo_uso_at: string|null, url: string, puede_importar_excel: bool}
+     */
+    public static function ficha_de_administracion(User $persona)
+    {
+        $conectada = self::tiene_tokens_vivos($persona->id);
+
+        $conexion = $conectada ? McpOauthConexion::where('user_id', $persona->id)->first() : null;
+
+        return [
+            'disponible'           => true,
+            'conectada'            => $conectada,
+            'conectada_at'         => is_null($conexion) || is_null($conexion->conectada_at) ? null : $conexion->conectada_at->toIso8601String(),
+            'ultimo_uso_at'        => is_null($conexion) || is_null($conexion->ultimo_uso_at) ? null : $conexion->ultimo_uso_at->toIso8601String(),
+            'url'                  => McpOauthInstalacionHelper::recurso(),
+            'puede_importar_excel' => !is_null($conexion) && (bool) $conexion->puede_importar_excel,
+        ];
+    }
+
+    /**
+     * Prende o apaga el permiso «Puede importar Excel» de la conexión de la persona.
+     *
+     * @param  \App\Models\User  $persona
+     * @param  bool  $prender
+     * @return bool  false si ChatGPT no está conectado (no hay a quién dárselo: nada queda guardado).
+     */
+    public static function cambiar_permiso_de_excel(User $persona, $prender)
+    {
+        if (!self::tiene_tokens_vivos($persona->id)) {
+
+            return false;
+        }
+
+        $conexion = McpOauthConexion::where('user_id', $persona->id)->first();
+
+        if (is_null($conexion)) {
+
+            $conexion = McpOauthConexion::create([
+                'user_id'              => $persona->id,
+                'owner_id'             => McpOauthInstalacionHelper::owner_id_de($persona),
+                'puede_importar_excel' => false,
+                'conectada_at'         => Carbon::now(),
+            ]);
+        }
+
+        $conexion->forceFill(['puede_importar_excel' => (bool) $prender])->save();
+
+        return true;
+    }
+
+    /**
+     * Desconecta a la persona de ChatGPT: revoca todos sus tokens vivos, anula sus códigos sin canjear y apaga el permiso de
+     * Excel. Los tokens de OTRA persona del mismo dueño no se tocan. Es idempotente.
+     *
+     * @param  \App\Models\User  $persona
+     * @return void
+     */
+    public static function desconectar(User $persona)
+    {
+        $ahora = Carbon::now();
+
+        McpOauthToken::where('user_id', $persona->id)->whereNull('revoked_at')->update(['revoked_at' => $ahora]);
+
+        McpOauthCode::where('user_id', $persona->id)->whereNull('used_at')->update(['used_at' => $ahora]);
+
+        McpOauthConexion::where('user_id', $persona->id)->update([
+            'puede_importar_excel' => false,
+            'conectada_at'         => null,
+        ]);
+    }
+
+    /* ------------------------------------------------------------------------------------------
      | Auxiliares
      |----------------------------------------------------------------------------------------- */
 
