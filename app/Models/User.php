@@ -62,6 +62,8 @@ class User extends Authenticatable
         'sale_ticket_show_payment_discount' => 'boolean',
         // Opción del negocio: elegir el punto de venta fiscal según el medio de pago (apagada por defecto).
         'auto_afip_information_by_payment_method' => 'boolean',
+        // Opción del negocio: incluir cliente y número de venta en el nombre sugerido del PDF de cuenta corriente (apagada por defecto).
+        'current_acount_sale_pdf_name_with_client_and_num' => 'boolean',
         // Preferencia del negocio: con qué valor arranca «Total de las facturas» en una compra nueva.
         'provider_order_total_from_afip_tickets_default' => 'boolean',
         // Autopartes: un artículo sin vehículos propios toma los de sus equivalentes (encendida por defecto).
