@@ -94,16 +94,25 @@ class ConfiguracionBusquedaAutomaticaTest extends EmpresaTestCase
     }
 
     /**
-     * El seeder de despliegue sólo prende la opción de los dueños en los frentes de Servian.
+     * El seeder sólo prende la opción del dueño señalado en los frentes de Servian.
      *
      * @dataProvider urls_del_despliegue
      */
-    public function test_el_seeder_respeta_el_comercio_y_solo_toca_duenos(string $url, bool $enabled): void
+    public function test_el_seeder_elige_solo_al_dueno_del_despliegue(string $url, string $id_source, bool $enabled): void
     {
         config(['app.url' => $url]);
 
-        /** Cuentas de prueba que comparten el esquema, una de ellas empleada. */
+        /** Dueño de la cuenta que se está actualizando. */
         $owner = auth()->user();
+
+        /** Otro comercio que comparte el esquema. */
+        $other_owner = User::create([
+            'name' => 'Otro comercio de despliegue',
+            'email' => 'otro-comercio-despliegue-busqueda@example.test',
+            'password' => bcrypt('clave-de-prueba'),
+        ]);
+
+        /** Empleado del comercio que se está actualizando. */
         $employee = User::create([
             'name' => 'Empleado de despliegue',
             'email' => 'empleado-despliegue-busqueda@example.test',
@@ -111,25 +120,38 @@ class ConfiguracionBusquedaAutomaticaTest extends EmpresaTestCase
             'owner_id' => $owner->id,
         ]);
 
+        /** Valores que el despliegue podría dejar en la configuración del usuario de la instancia. */
+        $configured_ids = [
+            'owner' => (string) $owner->id,
+            'employee' => (string) $employee->id,
+            'missing' => null,
+            'malformed' => $owner->id.'no-es-un-id',
+        ];
+        config(['app.USER_ID' => $configured_ids[$id_source]]);
+
         $this->seed(ActivarBusquedaAutomaticaServianSeeder::class);
         $this->seed(ActivarBusquedaAutomaticaServianSeeder::class);
 
         $this->assertSame($enabled, $owner->fresh()->global_search_auto_enabled);
+        $this->assertFalse($other_owner->fresh()->global_search_auto_enabled);
         $this->assertFalse($employee->fresh()->global_search_auto_enabled);
     }
 
     /**
-     * URLs oficiales de los dos frentes, una URL de otro cliente y un dominio parecido.
+     * Casos de ambos frentes y configuraciones que deben quedar sin cambios.
      *
-     * @return array<string, array{string, bool}>
+     * @return array<string, array{string, string, bool}>
      */
     public function urls_del_despliegue(): array
     {
         return [
-            'principal de Servian' => ['https://api-servian.comerciocity.com/public', true],
-            'rotación de Servian' => ['https://api-servian2.comerciocity.com/public', true],
-            'otro cliente' => ['https://api-otro.comerciocity.com/public', false],
-            'host parecido' => ['https://api-servian.comerciocity.com.example.test/public', false],
+            'principal de Servian' => ['https://api-servian.comerciocity.com/public', 'owner', true],
+            'rotación de Servian' => ['https://api-servian2.comerciocity.com/public', 'owner', true],
+            'otro cliente' => ['https://api-otro.comerciocity.com/public', 'owner', false],
+            'host parecido' => ['https://api-servian.comerciocity.com.example.test/public', 'owner', false],
+            'id de un empleado' => ['https://api-servian.comerciocity.com/public', 'employee', false],
+            'id ausente' => ['https://api-servian.comerciocity.com/public', 'missing', false],
+            'id mal formado' => ['https://api-servian.comerciocity.com/public', 'malformed', false],
         ];
     }
 
