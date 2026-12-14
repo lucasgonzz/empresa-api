@@ -105,6 +105,26 @@ class PropuestaGastoMetaIaHelper
             $objetos[] = $fila;
         }
 
+        // Se lee cada objeto de Meta para anotar su fecha de fin en la foto.
+        $fines = [];
+
+        $falla = self::sincronizar_con_meta($objetos, $meta, $base, $fines);
+
+        if (!is_null($falla)) {
+
+            return RespuestaDeCargaIa::error($falla . ' No armé la tarjeta.');
+        }
+
+        // Los conjuntos de esas campañas que ya están ACTIVE en Meta (aunque no vengan en objeto_ids) también gastan.
+        $hermanos = [];
+
+        $falla = self::hermanos_activos($contexto->owner_id, $objetos, $meta, $base, $hermanos);
+
+        if (!is_null($falla)) {
+
+            return RespuestaDeCargaIa::error($falla . ' No armé la tarjeta.');
+        }
+
         $pedido = self::armar_operaciones($operacion, $objetos, $input, $base, $meta);
 
         if (isset($pedido['error'])) {
@@ -112,11 +132,11 @@ class PropuestaGastoMetaIaHelper
             return RespuestaDeCargaIa::error($pedido['error']);
         }
 
-        $presentacion = self::presentacion($operacion, $objetos, $pedido, $base, $meta);
+        $presentacion = self::presentacion($operacion, $objetos, $pedido, $base, $meta, $hermanos);
 
         $datos = [
             'operacion'   => $operacion,
-            'objetos'     => self::instantanea($objetos),
+            'objetos'     => self::instantanea($objetos, $fines),
             'operaciones' => $pedido['operaciones'],
             'fecha_fin'   => $pedido['fecha_fin'],
             'bloque'      => self::bloque($presentacion),
@@ -137,6 +157,170 @@ class PropuestaGastoMetaIaHelper
             $presentacion['titulo'] . ' (' . count($objetos) . ' objeto' . (count($objetos) === 1 ? '' : 's') . ').',
             ['operacion' => $operacion, 'bloque' => $datos['bloque']]
         );
+    }
+
+    /**
+     * Lee de Meta el estado, el presupuesto diario, el tope y el fin de cada objeto y deja el registro local igual.
+     *
+     * @param  array  $objetos  Filas del registro (se actualizan en el lugar).
+     * @param  array  $meta  Contexto de la cuenta.
+     * @param  MetaAnunciosService  $base
+     * @param  array  $fines  Se llena con `[meta_id => end_time|null]`.
+     * @return string|null  El motivo si Meta no contestó, o null.
+     */
+    protected static function sincronizar_con_meta(array $objetos, array $meta, MetaAnunciosService $base, array &$fines)
+    {
+        foreach ($objetos as $objeto) {
+
+            try {
+
+                $actual = $meta['cliente']->get((string) $objeto->meta_id, ['fields' => self::CAMPOS_A_RELEER]);
+
+            } catch (MetaGraphException $e) {
+
+                return $base->falla($meta, $e);
+            }
+
+            // Sólo se anota el fin (para que «Cambió» también lo compare). El resto de la foto sigue saliendo del registro:
+            // los tests de aceptación CA8 fijan que un presupuesto o tope distinto en Meta al proponer da 422 al confirmar.
+            $fines[(string) $objeto->meta_id] = self::fin_de($actual);
+        }
+
+        return null;
+    }
+
+    /**
+     * Lo que Meta dijo de un objeto, como columnas del registro.
+     *
+     * @param  array  $actual  La respuesta de Graph.
+     * @return array
+     */
+    protected static function cambios_del_registro(array $actual)
+    {
+        $cambios = [];
+
+        if (isset($actual['status'])) {
+
+            $cambios['estado_meta'] = (string) $actual['status'];
+        }
+
+        if (isset($actual['daily_budget'])) {
+
+            $cambios['presupuesto_diario'] = (int) $actual['daily_budget'];
+        }
+
+        if (isset($actual['spend_cap'])) {
+
+            $cambios['spend_cap'] = (int) $actual['spend_cap'];
+        }
+
+        return $cambios;
+    }
+
+    /**
+     * El `end_time` de una respuesta de Graph (o null si no tiene).
+     *
+     * @param  array  $actual
+     * @return string|null
+     */
+    protected static function fin_de(array $actual)
+    {
+        return isset($actual['end_time']) && trim((string) $actual['end_time']) !== '' ? (string) $actual['end_time'] : null;
+    }
+
+    /**
+     * Los conjuntos de las campañas involucradas que NO vienen en la lista y que en Meta ya están ACTIVE (gastan igual).
+     *
+     * @param  int  $owner_id
+     * @param  array  $objetos
+     * @param  array  $meta
+     * @param  MetaAnunciosService  $base
+     * @param  array  $hermanos  Se llena con las filas del registro (ya sincronizadas) de esos conjuntos.
+     * @return string|null  El motivo si Meta no contestó, o null.
+     */
+    protected static function hermanos_activos($owner_id, array $objetos, array $meta, MetaAnunciosService $base, array &$hermanos)
+    {
+        $en_la_lista = [];
+
+        foreach ($objetos as $objeto) {
+
+            $en_la_lista[(string) $objeto->meta_id] = true;
+        }
+
+        $campanas = self::campanas_de($objetos, $base);
+
+        if (!count($campanas)) {
+
+            return null;
+        }
+
+        $candidatos = MetaObjetoPublicitario::where('owner_id', (int) $owner_id)
+            ->where('nivel', MetaObjetoPublicitario::NIVEL_CONJUNTO)
+            ->whereIn('padre_meta_id', array_keys($campanas))
+            ->orderBy('id')
+            ->get();
+
+        foreach ($candidatos as $candidato) {
+
+            if (isset($en_la_lista[(string) $candidato->meta_id])) {
+                continue;
+            }
+
+            try {
+
+                $actual = $meta['cliente']->get((string) $candidato->meta_id, ['fields' => self::CAMPOS_A_RELEER]);
+
+            } catch (MetaGraphException $e) {
+
+                return $base->falla($meta, $e);
+            }
+
+            $candidato->update(self::cambios_del_registro($actual));
+
+            if (isset($actual['status']) && (string) $actual['status'] === 'ACTIVE') {
+
+                $hermanos[] = $candidato;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Las campañas de una lista de objetos (la propia, o la del conjunto o el anuncio), por id de Meta.
+     *
+     * @param  array  $objetos
+     * @param  MetaAnunciosService  $base
+     * @return array<string, MetaObjetoPublicitario>
+     */
+    protected static function campanas_de(array $objetos, MetaAnunciosService $base)
+    {
+        $campanas = [];
+
+        foreach ($objetos as $objeto) {
+
+            if ($objeto->nivel === MetaObjetoPublicitario::NIVEL_CAMPANA) {
+
+                $campanas[(string) $objeto->meta_id] = $objeto;
+
+                continue;
+            }
+
+            $actual = $objeto;
+
+            // Del anuncio al conjunto y de ahí a la campaña (máximo dos saltos).
+            for ($salto = 0; $salto < 2 && $actual && $actual->nivel !== MetaObjetoPublicitario::NIVEL_CAMPANA; $salto++) {
+
+                $actual = empty($actual->padre_meta_id) ? null : $base->objeto_del_registro($objeto->owner_id, $actual->padre_meta_id);
+            }
+
+            if ($actual && $actual->nivel === MetaObjetoPublicitario::NIVEL_CAMPANA) {
+
+                $campanas[(string) $actual->meta_id] = $actual;
+            }
+        }
+
+        return $campanas;
     }
 
     /**
@@ -259,10 +443,11 @@ class PropuestaGastoMetaIaHelper
     /**
      * La foto de lo que el dueño está viendo (en unidades menores), para comparar al confirmar.
      *
-     * @param  array  $objetos  Filas del registro.
+     * @param  array  $objetos  Filas del registro (ya sincronizadas con Meta).
+     * @param  array  $fines  `[meta_id => end_time|null]` que Meta devolvió.
      * @return array
      */
-    protected static function instantanea(array $objetos)
+    protected static function instantanea(array $objetos, array $fines = [])
     {
         $foto = [];
 
@@ -275,6 +460,7 @@ class PropuestaGastoMetaIaHelper
                 'estado'             => (string) $objeto->estado_meta,
                 'presupuesto_diario' => is_null($objeto->presupuesto_diario) ? null : (int) $objeto->presupuesto_diario,
                 'spend_cap'          => is_null($objeto->spend_cap) ? null : (int) $objeto->spend_cap,
+                'fin'                => isset($fines[(string) $objeto->meta_id]) ? $fines[(string) $objeto->meta_id] : null,
             ];
         }
 
@@ -289,9 +475,10 @@ class PropuestaGastoMetaIaHelper
      * @param  array  $pedido  Lo que devolvió armar_operaciones().
      * @param  MetaAnunciosService  $base
      * @param  array  $meta
+     * @param  array  $hermanos  Conjuntos ya ACTIVE en Meta que no vienen en la lista (gastan igual).
      * @return array
      */
-    protected static function presentacion($operacion, array $objetos, array $pedido, MetaAnunciosService $base, array $meta)
+    protected static function presentacion($operacion, array $objetos, array $pedido, MetaAnunciosService $base, array $meta, array $hermanos = [])
     {
         $campanas = [];
         $conjuntos = [];
@@ -315,26 +502,9 @@ class PropuestaGastoMetaIaHelper
         }
 
         // La campaña de los conjuntos y anuncios que no la trajeron en la lista.
-        foreach ($objetos as $objeto) {
+        foreach (self::campanas_de($objetos, $base) as $id_de_campana => $campana_de_la_lista) {
 
-            if ($objeto->nivel !== MetaObjetoPublicitario::NIVEL_CAMPANA && !empty($objeto->padre_meta_id)) {
-
-                $padre = $base->objeto_del_registro($objeto->owner_id, $objeto->padre_meta_id);
-
-                if ($padre && $padre->nivel === MetaObjetoPublicitario::NIVEL_CAMPANA) {
-
-                    $campanas[(string) $padre->meta_id] = $padre;
-
-                } elseif ($padre && !empty($padre->padre_meta_id)) {
-
-                    $abuelo = $base->objeto_del_registro($objeto->owner_id, $padre->padre_meta_id);
-
-                    if ($abuelo && $abuelo->nivel === MetaObjetoPublicitario::NIVEL_CAMPANA) {
-
-                        $campanas[(string) $abuelo->meta_id] = $abuelo;
-                    }
-                }
-            }
+            $campanas[$id_de_campana] = $campana_de_la_lista;
         }
 
         $lineas_de_conjuntos = [];
@@ -346,6 +516,14 @@ class PropuestaGastoMetaIaHelper
             $diario_total += $diario;
 
             $lineas_de_conjuntos[] = $conjunto->nombre . ' (' . self::pesos($base->a_pesos($diario, $meta)) . ' por día)';
+        }
+
+        // Lo que ya está activo en esas campañas sigue gastando: entra en el total diario.
+        foreach ($hermanos as $hermano) {
+
+            $diario_total += (int) $hermano->presupuesto_diario;
+
+            $lineas_de_conjuntos[] = $hermano->nombre . ' (' . self::pesos($base->a_pesos((int) $hermano->presupuesto_diario, $meta)) . ' por día, ya activo)';
         }
 
         $tope_total = 0;
@@ -400,7 +578,7 @@ class PropuestaGastoMetaIaHelper
      * @param  array  $presentacion
      * @return string
      */
-    protected static function bloque(array $presentacion)
+    public static function bloque(array $presentacion)
     {
         $lineas = [$presentacion['titulo']];
 
@@ -580,6 +758,16 @@ class PropuestaGastoMetaIaHelper
             return 'el estado pasó de ' . $objeto['estado'] . ' a ' . $actual['status'];
         }
 
+        // El fin: si Meta hoy tiene otra fecha que la de la tarjeta (y no es la que se pide), cambió.
+        $fin_de_la_tarjeta = isset($objeto['fin']) ? $objeto['fin'] : null;
+
+        $fin_de_hoy = self::fin_de($actual);
+
+        if (!self::mismo_momento($fin_de_la_tarjeta, $fin_de_hoy) && !(isset($pedido['end_time']) && self::mismo_momento((string) $pedido['end_time'], $fin_de_hoy))) {
+
+            return 'la fecha de fin pasó de ' . (is_null($fin_de_la_tarjeta) ? 'sin fecha' : $fin_de_la_tarjeta) . ' a ' . (is_null($fin_de_hoy) ? 'sin fecha' : $fin_de_hoy);
+        }
+
         foreach (['daily_budget' => 'presupuesto_diario', 'spend_cap' => 'spend_cap'] as $campo => $clave) {
 
             if (!isset($actual[$campo]) || is_null($objeto[$clave])) {
@@ -596,6 +784,26 @@ class PropuestaGastoMetaIaHelper
         }
 
         return null;
+    }
+
+    /**
+     * ¿Dos fechas de Meta son el mismo momento? (null = sin fecha; se compara por instante y no por texto).
+     *
+     * @param  string|null  $a
+     * @param  string|null  $b
+     * @return bool
+     */
+    protected static function mismo_momento($a, $b)
+    {
+        if (is_null($a) || is_null($b)) {
+
+            return is_null($a) && is_null($b);
+        }
+
+        $ta = strtotime($a);
+        $tb = strtotime($b);
+
+        return $ta !== false && $tb !== false ? $ta === $tb : $a === $b;
     }
 
     /**

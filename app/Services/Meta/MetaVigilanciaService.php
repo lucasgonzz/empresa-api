@@ -199,7 +199,7 @@ class MetaVigilanciaService extends MetaMetricasService
                 'level'          => 'adset',
                 'time_increment' => 1,
                 'time_range'     => json_encode([
-                    'since' => $hoy->copy()->subDays(self::DIAS_RECIENTES + self::DIAS_DE_REFERENCIA)->format('Y-m-d'),
+                    'since' => $hoy->copy()->subDays(self::DIAS_RECIENTES + self::DIAS_DE_REFERENCIA - 1)->format('Y-m-d'),
                     'until' => $hoy->format('Y-m-d'),
                 ]),
                 'fields'         => 'campaign_id,adset_id,adset_name,spend,actions',
@@ -211,7 +211,8 @@ class MetaVigilanciaService extends MetaMetricasService
             return 0;
         }
 
-        $inicio_reciente = $hoy->copy()->subDays(self::DIAS_RECIENTES)->format('Y-m-d');
+        // Los últimos 3 días son hoy-2, hoy-1 y hoy (la referencia llega hasta hoy-3).
+        $inicio_reciente = $hoy->copy()->subDays(self::DIAS_RECIENTES - 1)->format('Y-m-d');
 
         // Acumulados por conjunto: gasto y resultados de los días recientes y de la referencia.
         $acumulado = [];
@@ -314,14 +315,13 @@ class MetaVigilanciaService extends MetaMetricasService
             return 0;
         }
 
-        $hoy = Carbon::today();
-
         try {
 
+            // El tope (`spend_cap`) es de toda la vida de la campaña: se lee el gasto de toda su vida, no de una ventana.
             $respuesta = $meta['cliente']->get($meta['cuenta'] . '/insights', [
-                'level'      => 'campaign',
-                'time_range' => json_encode(['since' => $hoy->copy()->subDays(self::DIAS_RECIENTES + self::DIAS_DE_REFERENCIA)->format('Y-m-d'), 'until' => $hoy->format('Y-m-d')]),
-                'fields'     => 'campaign_id,campaign_name,spend',
+                'level'       => 'campaign',
+                'date_preset' => 'maximum',
+                'fields'      => 'campaign_id,campaign_name,spend',
                 'limit'      => self::MAXIMO_DE_FILAS,
             ]);
 

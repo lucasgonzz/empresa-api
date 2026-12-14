@@ -142,7 +142,10 @@ class MetaEmbudoService
         $comercio = $this->base->nombre_del_comercio($contexto);
         $nombre_de_campana = $comercio . ' | Embudo';
 
-        $campana = $this->base->crear_objeto($contexto, 'campaigns', [
+        // 🔴 Idempotente: si un intento anterior ya dejó esta campaña en el registro, se reutiliza (no se crea otra).
+        $registrada = $this->base->objeto_del_registro_por_nombre($owner_id, MetaObjetoPublicitario::NIVEL_CAMPANA, $nombre_de_campana);
+
+        $campana = $registrada ? ['id' => (string) $registrada->meta_id] : $this->base->crear_objeto($contexto, 'campaigns', [
             'name'                            => $nombre_de_campana,
             'objective'                       => 'OUTCOME_ENGAGEMENT',
             'status'                          => 'PAUSED',
@@ -159,12 +162,15 @@ class MetaEmbudoService
 
         $campana_id = $campana['id'];
 
-        $this->base->registrar($owner_id, $contexto, MetaObjetoPublicitario::NIVEL_CAMPANA, $campana_id, $nombre_de_campana, [
-            'estado_meta'   => 'PAUSED',
-            'spend_cap'     => $tope_menores,
-            'ai_message_id' => $ai_message_id,
-            'datos'         => ['fecha_fin' => isset($input['fecha_fin']) && trim((string) $input['fecha_fin']) !== '' ? trim((string) $input['fecha_fin']) : null],
-        ]);
+        if (!$registrada) {
+
+            $this->base->registrar($owner_id, $contexto, MetaObjetoPublicitario::NIVEL_CAMPANA, $campana_id, $nombre_de_campana, [
+                'estado_meta'   => 'PAUSED',
+                'spend_cap'     => $tope_menores,
+                'ai_message_id' => $ai_message_id,
+                'datos'         => ['fecha_fin' => isset($input['fecha_fin']) && trim((string) $input['fecha_fin']) !== '' ? trim((string) $input['fecha_fin']) : null],
+            ]);
+        }
 
         // 5. Los públicos (los que ya existen en el registro se reutilizan).
         $avisos = [];
@@ -280,6 +286,14 @@ class MetaEmbudoService
         if (preg_match('/^[0-9]{10,15}$/', (string) $numero) === 1) {
 
             $objeto_promocionado['whatsapp_phone_number'] = $numero;
+        }
+
+        // 🔴 Idempotente: el conjunto de esa campaña con ese nombre que ya está en el registro se reutiliza.
+        $registrado = $this->base->objeto_del_registro_por_nombre($owner_id, MetaObjetoPublicitario::NIVEL_CONJUNTO, $datos['nombre'], $campana_id);
+
+        if ($registrado) {
+
+            return ['id' => (string) $registrado->meta_id];
         }
 
         $conjunto = $this->base->crear_objeto($contexto, 'adsets', [

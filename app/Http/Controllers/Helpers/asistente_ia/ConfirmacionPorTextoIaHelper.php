@@ -78,6 +78,10 @@ class ConfirmacionPorTextoIaHelper
     const MENSAJE_VARIOS_ENVIOS = 'No mandé nada: había más de un envío esperando el sí en el mismo mensaje, y un solo '
         . '"sí" no alcanza para saber a cuál contesta. Proponé un envío por vez y pedile el sí a cada uno.';
 
+    /** Más de una tarjeta de gasto en Meta esperando el sí en el mismo mensaje: se confirma de a una. */
+    const MENSAJE_VARIOS_GASTOS = 'No confirmé nada: había más de una tarjeta de gasto en Meta esperando el sí, y un solo "sí" no alcanza '
+        . 'para saber a cuál contesta. Que el dueño elija cuál confirma, o proponé una por vez y pedile el sí a cada una.';
+
     /** Lo que se le contesta al modelo cuando quiere confirmar un GASTO EN META sin un sí explícito (misión meta-campanas-agente). */
     const MENSAJE_GASTO_SIN_SI = 'El dueño no dijo que sí a este gasto en Meta: no lo hice. Mostrale el bloque, preguntale si lo confirma '
         . 'y esperá a que te conteste que sí en un mensaje suyo. Si te pidió un cambio, armá la tarjeta de nuevo.';
@@ -502,7 +506,10 @@ class ConfirmacionPorTextoIaHelper
          * 5. Un solo envío esperando: en el mensaje que lo propuso, como siempre; y si el sí contesta un
          * mensaje de `mostrado_en` (que no propuso nada), en toda la conversación.
          */
-        $envios = AiMessageAction::whereIn('tipo', HerramientasDeCarga::TIPOS_DE_ENVIO)
+        // Una tarjeta de gasto en Meta cuenta contra las otras de gasto (un solo «sí» no puede confirmar dos que mueven plata).
+        $es_de_gasto = in_array((string) $accion->tipo, HerramientasDeCarga::TIPOS_DE_GASTO_META, true);
+
+        $envios = AiMessageAction::whereIn('tipo', $es_de_gasto ? HerramientasDeCarga::TIPOS_DE_GASTO_META : HerramientasDeCarga::TIPOS_DE_ENVIO)
                                  ->where('estado', AiMessageAction::ESTADO_PROPUESTA);
 
         if ((int) $a_la_vista->id === (int) $propuso->id) {
@@ -516,7 +523,7 @@ class ConfirmacionPorTextoIaHelper
 
         if ($envios->count() > 1) {
 
-            return self::MENSAJE_VARIOS_ENVIOS;
+            return $es_de_gasto ? self::MENSAJE_VARIOS_GASTOS : self::MENSAJE_VARIOS_ENVIOS;
         }
 
         return null;

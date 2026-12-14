@@ -86,6 +86,8 @@ class PropuestaListaDeClientesMetaIaHelper
             'nombre_del_publico' => $nombre,
             'clientes'           => $cantidad,
             'cuenta'             => $meta['cuenta'],
+            // El bloque que el dueño tiene que ver antes de decir que sí (sin él, el sí por WhatsApp se rechaza siempre).
+            'bloque'             => PropuestaGastoMetaIaHelper::bloque($presentacion),
         ];
 
         $creada = AccionesIaHelper::crear(
@@ -98,7 +100,7 @@ class PropuestaListaDeClientesMetaIaHelper
             EntradaDeCargaIa::valor($input, 'reemplaza_a')
         );
 
-        return AccionesIaHelper::respuesta_de_propuesta($creada, 'Subir ' . $cantidad . ' cliente' . ($cantidad === 1 ? '' : 's') . ' cifrados a Meta.', ['clientes' => $cantidad]);
+        return AccionesIaHelper::respuesta_de_propuesta($creada, 'Subir ' . $cantidad . ' cliente' . ($cantidad === 1 ? '' : 's') . ' cifrados a Meta.', ['clientes' => $cantidad, 'bloque' => $datos['bloque']]);
     }
 
     /**

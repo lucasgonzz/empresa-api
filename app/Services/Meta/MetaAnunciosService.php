@@ -206,6 +206,28 @@ class MetaAnunciosService
     }
 
     /**
+     * El objeto del registro del dueño con ese nivel y ese nombre (y, si se pasa, esa campaña o conjunto padre).
+     * Sirve para no volver a crear lo que un intento anterior ya dejó armado.
+     *
+     * @param  int  $owner_id
+     * @param  string  $nivel  `MetaObjetoPublicitario::NIVEL_*`.
+     * @param  string  $nombre
+     * @param  string|null  $padre_meta_id
+     * @return \App\Models\MetaObjetoPublicitario|null
+     */
+    public function objeto_del_registro_por_nombre($owner_id, $nivel, $nombre, $padre_meta_id = null)
+    {
+        $consulta = MetaObjetoPublicitario::where('owner_id', (int) $owner_id)->where('nivel', $nivel)->where('nombre', (string) $nombre);
+
+        if (!is_null($padre_meta_id)) {
+
+            $consulta->where('padre_meta_id', (string) $padre_meta_id);
+        }
+
+        return $consulta->orderBy('id')->first();
+    }
+
+    /**
      * Un objeto del registro del dueño (null si no existe o si no es de ese nivel).
      *
      * @param  int  $owner_id
