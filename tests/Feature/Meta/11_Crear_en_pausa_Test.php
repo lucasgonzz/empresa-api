@@ -69,13 +69,18 @@ class Crear_en_pausa_Test extends MetaTestCase
         $turno = $this->turno_del_agente();
         $con_anuncios = $this->nombres_de_herramientas($turno);
 
+        // Etapas E3 y E4 de la misión: las herramientas de videos y guiones se suman al final (después de las 14), así que el
+        // prefijo de las 4 + 14 no se mueve; sólo cambia cuántas hay al final.
+        $de_videos = $this->herramientas_de_videos();
+        $cantidad = 18 + count($de_videos);
+
         $this->assertSame(
-            array_merge(self::HERRAMIENTAS, $this->herramientas_de_anuncios()),
-            array_slice($con_anuncios, -18),
-            'Al final de build_tools(): las 4 de hoy y las 14 nuevas, en el orden del plan.'
+            array_merge(self::HERRAMIENTAS, $this->herramientas_de_anuncios(), $de_videos),
+            array_slice($con_anuncios, -$cantidad),
+            'Al final de build_tools(): las 4 de hoy, las 14 nuevas y las de videos, en el orden del plan.'
         );
         $this->assertCount(14, $this->herramientas_de_anuncios());
-        $this->assertSame(array_merge(self::HERRAMIENTAS, $this->herramientas_de_anuncios()), HerramientasDeMeta::nombres());
+        $this->assertSame(array_merge(self::HERRAMIENTAS, $this->herramientas_de_anuncios(), $de_videos), HerramientasDeMeta::nombres());
 
         foreach ($this->herramientas_de_anuncios() as $nombre) {
             $this->assertTrue(HerramientasDeMeta::maneja($nombre), $nombre . ' tiene que estar en HerramientasDeMeta.');
@@ -104,7 +109,7 @@ class Crear_en_pausa_Test extends MetaTestCase
 
         // Sólo lecturas (turno desatendido o mensaje sin tarjetas): las 2 de siempre + las 6 nuevas.
         $this->assertEqualsCanonicalizing(
-            array_merge(['consultar_publicaciones_en_redes', 'consultar_rendimiento_de_anuncios'], self::LECTURAS_DE_ANUNCIOS),
+            array_merge(['consultar_publicaciones_en_redes', 'consultar_rendimiento_de_anuncios'], self::LECTURAS_DE_ANUNCIOS, self::LECTURAS_DE_VIDEOS),
             $this->nombres_de_definiciones(true)
         );
 
@@ -114,7 +119,7 @@ class Crear_en_pausa_Test extends MetaTestCase
         $sin_anuncios = $this->nombres_de_herramientas($turno);
 
         $this->assertSame(self::HERRAMIENTAS, array_slice($sin_anuncios, -4));
-        $this->assertSame($sin_anuncios, array_merge(array_slice($con_anuncios, 0, count($con_anuncios) - 18), self::HERRAMIENTAS), 'Lo anterior no se mueve.');
+        $this->assertSame($sin_anuncios, array_merge(array_slice($con_anuncios, 0, count($con_anuncios) - $cantidad), self::HERRAMIENTAS), 'Lo anterior no se mueve.');
         $this->assertSame(self::HERRAMIENTAS, HerramientasDeMeta::nombres());
 
         $apagadas = [];

@@ -1212,4 +1212,162 @@ abstract class MetaTestCase extends EmpresaTestCase
             return !is_null($valor);
         });
     }
+
+    /* ═══════════════════════════════════════════════════════════════════════════════════════════════
+     * Misión meta-campanas-agente (14/12/2026), ETAPA E3 — helpers de los tests 25 y 26 (inventario de videos y guiones).
+     * 🔴 SÓLO AGREGADOS: ningún helper de arriba cambia. Todo con `fake_meta()` (comodín final 599).
+     * ═══════════════════════════════════════════════════════════════════════════════════════════════ */
+
+    /** Las lecturas de videos y guiones (sirven también en un turno desatendido). */
+    const LECTURAS_DE_VIDEOS = [
+        'consultar_videos_de_redes',
+        'consultar_guiones_de_video',
+    ];
+
+    /** La escritura local de guiones (no sale a Meta, pero en un turno desatendido no guarda). */
+    const ESCRITURAS_DE_VIDEOS = [
+        'guardar_guion_de_video',
+    ];
+
+    /** Los dos permisos de métricas que hay que tener para ver reproducciones y retención. */
+    const PERMISOS_DE_METRICAS = ['read_insights', 'instagram_manage_insights'];
+
+    /** Métricas vigentes de un video de Página (enmienda 13: nunca `total_video_impressions` ni parecidas). */
+    const METRICAS_DE_VIDEO_DE_PAGINA = 'total_video_views,total_video_avg_time_watched,total_video_complete_views';
+
+    /** Métricas vigentes de un reel de Instagram (enmienda 13: nunca `plays`, `impressions` ni `video_views`). */
+    const METRICAS_DE_REEL = 'views,reach,saved,shares,total_interactions,ig_reels_avg_watch_time';
+
+    /**
+     * Las herramientas de videos y guiones, en el orden en que se ofrecen (a continuación de las 14 de anuncios).
+     *
+     * @return array<int,string>
+     */
+    protected function herramientas_de_videos()
+    {
+        return [
+            'consultar_videos_de_redes',
+            'guardar_guion_de_video',
+            'consultar_guiones_de_video',
+        ];
+    }
+
+    /**
+     * El conector con anuncios y los dos permisos de métricas (`read_insights`, `instagram_manage_insights`).
+     *
+     * @param  array  $extra_config  Pisadas de `extra_config_conectada()`.
+     * @return \App\Models\PlatformConnector
+     */
+    protected function conector_con_metricas(array $extra_config = [])
+    {
+        return $this->conector_con_anuncios(array_merge([
+            'scopes' => array_merge(self::PERMISOS, self::PERMISOS_DE_METRICAS),
+        ], $extra_config));
+    }
+
+    /**
+     * Los 5 videos de la Página de la escena (lo que contesta `GET 101/videos`). Duraciones, fechas y textos fijan la
+     * propuesta por etapa: 8003 es un testimonio con envío (remarketing) y 8005 nombra a la «amoladora bosch» (carrito).
+     *
+     * @return array
+     */
+    protected function videos_de_pagina_en_meta()
+    {
+        $fila = function ($id, $titulo, $descripcion, $largo, $dia, $comentarios, $reacciones) {
+            return [
+                'id'            => $id,
+                'title'         => $titulo,
+                'description'   => $descripcion,
+                'length'        => $largo,
+                'created_time'  => '2026-12-' . $dia . 'T10:00:00+0000',
+                'permalink_url' => '/101/videos/' . $id . '/',
+                'comments'      => ['summary' => ['total_count' => $comentarios]],
+                'reactions'     => ['summary' => ['total_count' => $reacciones]],
+            ];
+        };
+
+        return ['data' => [
+            $fila('8001', 'Presentación del local', 'Un recorrido por la ferretería', 60.0, '10', 4, 12),
+            $fila('8002', 'Cómo elegir un taladro', 'Tips para no equivocarte', 30.0, '11', 2, 30),
+            $fila('8003', 'Opinión de Marta', 'Testimonio de Marta: le llegó el envío en un día', 40.0, '12', 7, 55),
+            $fila('8004', 'Oferta de la semana', 'Pinturas con descuento', 20.0, '13', 0, 3),
+            $fila('8005', 'La amoladora en acción', 'Mirá la amoladora bosch cortando hierro', 50.0, '14', 1, 9),
+        ]];
+    }
+
+    /**
+     * Las métricas de un video de Página tal como las devuelve Graph (`values[0].value`).
+     *
+     * @param  int  $reproducciones  `total_video_views`.
+     * @param  int  $milisegundos  `total_video_avg_time_watched` (en milisegundos).
+     * @param  int  $completas  `total_video_complete_views`.
+     * @return array
+     */
+    protected function metricas_de_video_de_pagina($reproducciones, $milisegundos, $completas = 0)
+    {
+        return ['data' => [
+            ['name' => 'total_video_views', 'period' => 'lifetime', 'values' => [['value' => $reproducciones]]],
+            ['name' => 'total_video_avg_time_watched', 'period' => 'lifetime', 'values' => [['value' => $milisegundos]]],
+            ['name' => 'total_video_complete_views', 'period' => 'lifetime', 'values' => [['value' => $completas]]],
+        ]];
+    }
+
+    /**
+     * Los stubs de la escena de videos: token de Página, los 5 videos y sus métricas, un reel y una foto de Instagram y
+     * las métricas del reel. Retención = tiempo promedio / duración: 8001 75 %, 8002 80 %, 8003 30 %, 8004 95 % (sólo
+     * 50 reproducciones: no entra al frío), 8005 60 %. `$sobre` GANA sobre los de acá (se registra primero).
+     *
+     * @param  array  $sobre  Patrón => respuesta que pisan o suman.
+     * @return array
+     */
+    protected function stubs_de_videos_de_redes(array $sobre = [])
+    {
+        $por_defecto = [
+            $this->patron_graph('101?*')                 => Http::response(['access_token' => self::TOKEN_DE_PAGINA, 'id' => '101'], 200),
+            $this->patron_graph('101/videos*')           => Http::response($this->videos_de_pagina_en_meta(), 200),
+            $this->patron_graph('8001/video_insights*')  => Http::response($this->metricas_de_video_de_pagina(1200, 45000, 300), 200),
+            $this->patron_graph('8002/video_insights*')  => Http::response($this->metricas_de_video_de_pagina(900, 24000, 400), 200),
+            $this->patron_graph('8003/video_insights*')  => Http::response($this->metricas_de_video_de_pagina(5000, 12000, 100), 200),
+            $this->patron_graph('8004/video_insights*')  => Http::response($this->metricas_de_video_de_pagina(50, 19000, 40), 200),
+            $this->patron_graph('8005/video_insights*')  => Http::response($this->metricas_de_video_de_pagina(300, 30000, 80), 200),
+            $this->patron_graph('201/media?*')           => Http::response(['data' => [
+                [
+                    'id' => '9001', 'caption' => 'Hasta 6 cuotas sin interés en herramienta eléctrica', 'media_type' => 'VIDEO',
+                    'media_product_type' => 'REELS', 'timestamp' => '2026-12-15T10:00:00+0000',
+                    'permalink' => 'https://www.instagram.com/reel/AAA/', 'like_count' => 40, 'comments_count' => 3,
+                ],
+                [
+                    'id' => '9002', 'caption' => 'Foto del local', 'media_type' => 'IMAGE', 'media_product_type' => 'FEED',
+                    'timestamp' => '2026-12-15T11:00:00+0000', 'permalink' => 'https://www.instagram.com/p/BBB/', 'like_count' => 9, 'comments_count' => 0,
+                ],
+            ]], 200),
+            $this->patron_graph('9001/insights*')        => Http::response(['data' => [
+                ['name' => 'views', 'period' => 'lifetime', 'values' => [['value' => 2000]]],
+                ['name' => 'reach', 'period' => 'lifetime', 'values' => [['value' => 1500]]],
+                ['name' => 'saved', 'period' => 'lifetime', 'values' => [['value' => 20]]],
+                ['name' => 'shares', 'period' => 'lifetime', 'values' => [['value' => 15]]],
+                ['name' => 'total_interactions', 'period' => 'lifetime', 'values' => [['value' => 80]]],
+                ['name' => 'ig_reels_avg_watch_time', 'period' => 'lifetime', 'values' => [['value' => 8000]]],
+            ]], 200),
+        ];
+
+        return $sobre + $por_defecto;
+    }
+
+    /**
+     * Los videos que devolvió `consultar_videos_de_redes`, indexados por id.
+     *
+     * @param  array  $resultado  Lo que devolvió `herramienta()`.
+     * @return array<string,array>
+     */
+    protected function videos_por_id(array $resultado)
+    {
+        $por_id = [];
+
+        foreach ((isset($resultado['datos']['videos']) ? $resultado['datos']['videos'] : []) as $video) {
+            $por_id[(string) $video['id']] = $video;
+        }
+
+        return $por_id;
+    }
 }
