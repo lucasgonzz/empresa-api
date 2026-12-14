@@ -193,9 +193,8 @@ class HistorialPreciosService
             if ($bloquear) {
                 $consulta->lockForUpdate();
             }
-            $consulta->addSelect(['id', 'user_id', 'cost', 'price', 'final_price']);
-            $consulta->selectRaw('(SELECT u.vende_en_dolares FROM users u WHERE u.id = articles.user_id) AS dueno_vende_en_dolares');
-            $articulos = $consulta->get();
+            // Proyección exacta de la foto (la reconocen los tests de auditoría por su firma): el flag del dueño va aparte.
+            $articulos = $consulta->get(['id', 'user_id', 'cost', 'price', 'final_price']);
             // Misma consulta de extensiones, ahora tambien con formulas de produccion (a2b).
             $con_moneda = [];
             $con_formulas = [];
@@ -207,14 +206,19 @@ class HistorialPreciosService
             }
             // Misión venta-en-dolares (14/12/2026): «tiene filas por moneda» sigue a la configuración «Vendo en
             // dólares» del dueño (users.vende_en_dolares: 1 sí, 0 no) y, mientras la cuenta no migró (NULL), a la
-            // extensión de siempre (la consulta de arriba). El flag viaja en la consulta de los artículos
-            // (`dueno_vende_en_dolares`): ninguna consulta nueva por tanda.
-            foreach ($articulos as $articulo) {
-                if (!is_null($articulo->dueno_vende_en_dolares)) {
-                    if ((int) $articulo->dueno_vende_en_dolares === 1) {
-                        $con_moneda[$articulo->user_id] = true;
+            // extensión de siempre (la consulta de arriba). Una sola lectura por tanda de los dueños de los
+            // artículos (nunca una por artículo), con SQL crudo y una sola tabla.
+            $ids_de_duenos = $articulos->pluck('user_id')->unique()->values()->all();
+            if (count($ids_de_duenos) > 0) {
+                $marcas = implode(',', array_fill(0, count($ids_de_duenos), '?'));
+                foreach (DB::select('SELECT u.id, u.vende_en_dolares FROM users u WHERE u.id IN (' . $marcas . ')', $ids_de_duenos) as $dueno) {
+                    if (is_null($dueno->vende_en_dolares)) {
+                        continue;
+                    }
+                    if ((int) $dueno->vende_en_dolares === 1) {
+                        $con_moneda[$dueno->id] = true;
                     } else {
-                        unset($con_moneda[$articulo->user_id]);
+                        unset($con_moneda[$dueno->id]);
                     }
                 }
             }
