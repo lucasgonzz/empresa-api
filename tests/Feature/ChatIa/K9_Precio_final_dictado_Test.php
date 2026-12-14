@@ -189,16 +189,17 @@ class K9_Precio_final_dictado_Test extends EmpresaTestCase
      * @param  string  $nombre
      * @param  bool  $con_iva  true: `aplicar_iva` 1 con IVA 21 % (el precio lo suma al vender).
      * @param  float  $precio_manual  Distinto de 0: precio cargado a mano (el margen no lo mueve).
+     * @param  float  $margen  El margen del artículo (para un precio manual de verdad tiene que ser 0).
      * @return Article
      */
-    protected function articulo_k9($nombre, $con_iva = false, $precio_manual = 0)
+    protected function articulo_k9($nombre, $con_iva = false, $precio_manual = 0, $margen = 19.4)
     {
         $articulo = Article::create([
             'name'            => $nombre,
             'user_id'         => $this->dueno->id,
             'status'          => 'active',
             'cost'            => 6700,
-            'percentage_gain' => 19.4,
+            'percentage_gain' => $margen,
             'aplicar_iva'     => $con_iva ? 1 : 0,
             'iva_id'          => Iva::where('percentage', 21)->first()->id,
             'price'           => $precio_manual,
@@ -516,7 +517,11 @@ class K9_Precio_final_dictado_Test extends EmpresaTestCase
         $resultado = $this->resultado_de($respuesta['tarjeta_id']);
 
         $this->assertEqualsWithDelta((float) $guardado->final_price, (float) $resultado['precio_de_venta'], self::DELTA, 'El precio del resultado es el releído.');
-        $this->assertSame('Artículo zz-k9 MARTINI ROSSO actualizado', $resultado['texto'], 'El texto no cambia.');
+        // Defecto del test, no del comportamiento: el sistema guarda el nombre con la primera letra en mayúscula
+        // («Zz-k9 …»), como siempre. Se compara con el nombre tal como quedó guardado en la base.
+        $nombre_guardado = (string) DB::table('articles')->where('id', $this->martini->id)->value('name');
+
+        $this->assertSame('Artículo ' . $nombre_guardado . ' actualizado', $resultado['texto'], 'El texto no cambia.');
 
         $aviso = (string) (isset($resultado['aviso']) ? $resultado['aviso'] : '');
 
@@ -563,7 +568,12 @@ class K9_Precio_final_dictado_Test extends EmpresaTestCase
     public function ca5_los_limites_dan_un_error_claro_y_no_arman_tarjeta()
     {
         // 1) Precio manual: el margen no mueve su precio.
-        $manual = $this->articulo_k9('zz-k9 MARTINI MANUAL', false, 7500);
+        // Defecto del test, no del comportamiento: ArticleHelper::setFinalPrice anula `price` cuando el margen es > 0,
+        // así que con margen 19,4 el artículo no quedaba manual. Con margen 0 el precio manual queda de verdad.
+        $manual = $this->articulo_k9('zz-k9 MARTINI MANUAL', false, 7500, 0);
+
+        $this->assertEqualsWithDelta(7500, (float) DB::table('articles')->where('id', $manual->id)->value('price'), self::DELTA, 'La ficha quedó con precio manual.');
+        $this->assertEqualsWithDelta(7500, (float) DB::table('articles')->where('id', $manual->id)->value('final_price'), self::DELTA);
 
         list($conversation, , $respuesta) = $this->pedir_precio_final($manual, self::OBJETIVO);
 
@@ -794,7 +804,9 @@ class K9_Precio_final_dictado_Test extends EmpresaTestCase
 
         foreach (Http::recorded() as $par) {
             if (strpos($par[0]->url(), 'api.deepseek.com') !== false) {
-                $bodies[] = $par[0]->body();
+                // Defecto del test, no del comportamiento: el cuerpo viaja con unicode escapado («qued\u00f3»). Se lo
+                // decodifica y se lo vuelve a escribir con los acentos para buscar la frase tal cual.
+                $bodies[] = json_encode(json_decode($par[0]->body(), true), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
             }
         }
 

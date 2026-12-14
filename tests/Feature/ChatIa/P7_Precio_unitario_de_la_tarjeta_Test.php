@@ -466,7 +466,9 @@ class P7_Precio_unitario_de_la_tarjeta_Test extends EmpresaTestCase
 
         foreach (Http::recorded() as $par) {
             if (strpos($par[0]->url(), 'api.deepseek.com') !== false) {
-                $bodies[] = $par[0]->body();
+                // Defecto del test, no del comportamiento: el cuerpo viaja con unicode escapado («art\u00edculo»). Se lo
+                // decodifica y se lo vuelve a escribir con los acentos para buscar la frase tal cual.
+                $bodies[] = json_encode(json_decode($par[0]->body(), true), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
             }
         }
 
