@@ -1041,6 +1041,8 @@ class DemoSetupHelper
             'redondear_centenas_en_vender'  => 0,
             'redondear_centenas_para_arriba' => 0,
             'siempre_omitir_en_cuenta_corriente' => 0,
+            // «Vendo en dólares» (misión venta-en-dolares): la demo vende sólo en pesos. 0 explícito (NULL se leería como la extensión).
+            'vende_en_dolares'              => 0,
             'base_de_datos'                 => 'empresa_prueba_1',
             // API key de Google Custom Search: la manda admin-api (RunDemoSetupService, configurable
             // desde admin-spa via AdminSetting); si no llega, se usa la key historica de demo.
