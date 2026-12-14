@@ -39,7 +39,7 @@ use Tests\Feature\Stock\AuditoriaStockTestCase;
  * `AuditoriaStockTestCase` (cliente de cuenta corriente, sucursal principal). Todo adentro de la
  * transacción del test, con artículos propios `zz`. El stock se lee de la base.
  *
- * PHP 7.4 estricto: sin sintaxis de PHP 8.
+ * PHP 7.4: sin match, str_contains, ?->, argumentos nombrados ni union types.
  */
 class Venta_offline_idempotente_Test extends AuditoriaStockTestCase
 {
