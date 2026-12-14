@@ -337,6 +337,16 @@ class Kernel extends ConsoleKernel
                         && \App\Services\Meta\MetaPublicacionService::hay_vencidas((int) $company_owner->id);
                 });
             });
+
+            // Vigilancia de los anuncios de Meta que armó el asistente (misión meta-campanas-agente, 14/12/2026): cada hora, sólo
+            // con el interruptor de anuncios prendido y algún objeto ACTIVE en el registro. Pausa lo rechazado o lo que gasta sin
+            // rendir y avisa cerca del tope; NUNCA activa nada.
+            $schedule->command('meta:vigilar-campanas')->hourly()->withoutOverlapping(30)->runInBackground()->when(function () {
+                return config('services.meta.anuncios_disponibles') && $this->gate_de_datos(function () {
+                    return $this->tabla_existe_para_el_schedule('meta_objetos_publicitarios')
+                        && \App\Services\Meta\MetaVigilanciaService::hay_activos();
+                });
+            });
         }
 
         // sugerencias:generar (05:00) y compras:generar (05:30) YA NO SE AGENDAN (misión
