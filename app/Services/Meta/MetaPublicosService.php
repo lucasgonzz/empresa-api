@@ -4,6 +4,8 @@ namespace App\Services\Meta;
 
 use App\Models\Client;
 use App\Models\MetaObjetoPublicitario;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Los públicos personalizados del agente de anuncios (misión meta-campanas-agente, 14/12/2026, etapa E1): los de
@@ -19,6 +21,16 @@ class MetaPublicosService
 {
     /** Retención máxima de un público de Página o Instagram (días). */
     const MAXIMO_DE_DIAS = 730;
+
+    /** Retención máxima de un público del sitio web (días): Meta no deja más de 180. */
+    const MAXIMO_DE_DIAS_WEB = 180;
+
+    /** Los tipos de público del sitio web y el evento del píxel que miran (visitas = PageView o ViewContent). */
+    const EVENTOS_DEL_SITIO = [
+        'visitas' => ['PageView', 'ViewContent'],
+        'carrito' => ['AddToCart'],
+        'compras' => ['Purchase'],
+    ];
 
     /** Filas por lote al subir clientes (el tope de Meta es 10.000). */
     const FILAS_POR_LOTE = 10000;
@@ -38,7 +50,7 @@ class MetaPublicosService
      * Crea un público de interacción o de video (o devuelve el que ya existe con ese nombre en el registro).
      *
      * @param  int  $owner_id
-     * @param  array  $input  `tipo` (interaccion o video), `dias` (1 a 730).
+     * @param  array  $input  `tipo` (interaccion, video, visitas, carrito o compras), `dias` (1 a 730; 1 a 180 los del sitio).
      * @param  int|null  $ai_message_id
      * @param  bool  $reutilizar  true = si ya hay uno del registro con ese nombre, no crea otro.
      * @return array  `['publico_id', 'nombre', 'texto']` o `['error' => texto]`.
@@ -48,14 +60,31 @@ class MetaPublicosService
         $tipo = isset($input['tipo']) ? strtolower(trim((string) $input['tipo'])) : '';
         $dias = isset($input['dias']) && is_numeric($input['dias']) ? (int) $input['dias'] : 30;
 
-        if (!in_array($tipo, ['interaccion', 'video'], true)) {
+        $es_del_sitio = isset(self::EVENTOS_DEL_SITIO[$tipo]);
 
-            return ['error' => 'Por ahora sólo armo públicos de interacción (gente que interactuó con la Página o con Instagram) y de video (gente que miró el 50 % de tus videos). Los del sitio web llegan más adelante.'];
+        if (!in_array($tipo, ['interaccion', 'video'], true) && !$es_del_sitio) {
+
+            return ['error' => 'Armo públicos de interacción (gente que interactuó con la Página o con Instagram), de video (gente que miró el 50 % de tus videos) y, si la tienda tiene el píxel de Meta prendido, del sitio: visitas (vieron la tienda o un producto), carrito (agregaron algo al carrito) y compras.'];
         }
 
-        if ($dias < 1 || $dias > self::MAXIMO_DE_DIAS) {
+        $maximo = $es_del_sitio ? self::MAXIMO_DE_DIAS_WEB : self::MAXIMO_DE_DIAS;
 
-            return ['error' => 'Los días de retención van de 1 a ' . self::MAXIMO_DE_DIAS . '.'];
+        if ($dias < 1 || $dias > $maximo) {
+
+            return ['error' => 'Los días de retención van de 1 a ' . $maximo . '.'];
+        }
+
+        // Los del sitio salen del píxel de la tienda: sin él (o apagado, o sin tienda) no hay de dónde sacarlos.
+        $pixel = null;
+
+        if ($es_del_sitio) {
+
+            $pixel = self::pixel_de_la_tienda($owner_id);
+
+            if (is_null($pixel)) {
+
+                return ['error' => 'Para armar públicos del sitio hace falta la tienda con el píxel de Meta cargado y prendido: el dueño lo carga en Configuración de la tienda, grupo «Píxel de Meta» (id del píxel y «Mandar eventos a Meta»).'];
+            }
         }
 
         $contexto = $this->base->contexto($owner_id);
@@ -67,9 +96,7 @@ class MetaPublicosService
 
         $comercio = $this->base->nombre_del_comercio($contexto);
 
-        $nombre = $tipo === 'interaccion'
-            ? $comercio . ' | Interacción ' . $dias . ' d'
-            : $comercio . ' | Video 50 % ' . $dias . ' d';
+        $nombre = $this->nombre_de_publico($comercio, $tipo, $dias);
 
         if ($reutilizar) {
 
@@ -84,7 +111,11 @@ class MetaPublicosService
             }
         }
 
-        if ($tipo === 'interaccion') {
+        if ($es_del_sitio) {
+
+            $cuerpo = $this->cuerpo_del_sitio($pixel, $nombre, $tipo, $dias);
+
+        } elseif ($tipo === 'interaccion') {
 
             $cuerpo = $this->cuerpo_de_interaccion($contexto, $nombre, $dias);
 
@@ -219,6 +250,119 @@ class MetaPublicosService
             'prefill'        => 1,
             'retention_days' => $dias,
         ];
+    }
+
+    /**
+     * El nombre de un público de la receta: «<comercio> | Interacción 30 d», «… | Video 50 % 30 d», «… | Visitas tienda 30 d»,
+     * «… | Carrito 14 d» o «… | Compras 180 d».
+     *
+     * @param  string  $comercio
+     * @param  string  $tipo  interaccion, video, visitas, carrito o compras.
+     * @param  int  $dias
+     * @return string
+     */
+    public function nombre_de_publico($comercio, $tipo, $dias)
+    {
+        if ($tipo === 'interaccion') {
+
+            return $comercio . ' | Interacción ' . $dias . ' d';
+        }
+
+        if ($tipo === 'video') {
+
+            return $comercio . ' | Video 50 % ' . $dias . ' d';
+        }
+
+        if ($tipo === 'visitas') {
+
+            return $comercio . ' | Visitas tienda ' . $dias . ' d';
+        }
+
+        return $comercio . ' | ' . ($tipo === 'carrito' ? 'Carrito' : 'Compras') . ' ' . $dias . ' d';
+    }
+
+    /**
+     * El id del píxel de Meta de la tienda del comercio, SÓLO si hay tienda online (`users.online`), el píxel está cargado y
+     * el dueño prendió «Mandar eventos a Meta» (`meta_eventos_activos`). Con cualquier otra cosa devuelve null y el agente
+     * arma la receta de mensajes a WhatsApp, como en E1. Con la base sin migrar (sin las columnas) también null.
+     *
+     * @param  int  $owner_id
+     * @return string|null
+     */
+    public static function pixel_de_la_tienda($owner_id)
+    {
+        if (!Schema::hasColumn('online_configurations', 'meta_pixel_id') || !Schema::hasColumn('online_configurations', 'meta_eventos_activos')) {
+
+            return null;
+        }
+
+        $tienda = DB::table('users')->where('id', (int) $owner_id)->value('online');
+
+        if (is_null($tienda) || trim((string) $tienda) === '') {
+
+            return null;
+        }
+
+        $configuracion = DB::table('online_configurations')->where('user_id', (int) $owner_id)->orderBy('id')->first();
+
+        if (!$configuracion || empty($configuracion->meta_eventos_activos)) {
+
+            return null;
+        }
+
+        $pixel = trim((string) $configuracion->meta_pixel_id);
+
+        return preg_match('/^[0-9]{8,20}$/', $pixel) === 1 ? $pixel : null;
+    }
+
+    /**
+     * El cuerpo de un público del sitio web: una regla de píxel por evento, con la retención en segundos. Sin `subtype`
+     * (así lo documenta Meta para los públicos de píxel con `rule`).
+     *
+     * @param  string  $pixel  El id del píxel.
+     * @param  string  $nombre
+     * @param  string  $tipo  visitas, carrito o compras.
+     * @param  int  $dias
+     * @return array
+     */
+    protected function cuerpo_del_sitio($pixel, $nombre, $tipo, $dias)
+    {
+        $reglas = [];
+
+        foreach (self::EVENTOS_DEL_SITIO[$tipo] as $evento) {
+
+            $reglas[] = [
+                'event_sources'     => [['id' => $pixel, 'type' => 'pixel']],
+                'retention_seconds' => $dias * 86400,
+                'filter'            => ['operator' => 'and', 'filters' => [['field' => 'event', 'operator' => 'eq', 'value' => $evento]]],
+            ];
+        }
+
+        return [
+            'name' => $nombre,
+            'rule' => ['inclusions' => ['operator' => 'or', 'rules' => $reglas]],
+        ];
+    }
+
+    /**
+     * Lee el píxel en Meta (`GET <pixel>?fields=name,last_fired_time`) para saber si alguna vez recibió un evento.
+     *
+     * @param  array  $contexto
+     * @param  string  $pixel
+     * @return array  `['disparo' => bool]`; con una lectura que falla, `['disparo' => false, 'error' => texto]`.
+     */
+    public function leer_pixel(array $contexto, $pixel)
+    {
+        try {
+
+            $lectura = $contexto['cliente']->get((string) $pixel, ['fields' => 'name,last_fired_time']);
+
+        } catch (MetaGraphException $e) {
+
+            return ['disparo' => false, 'error' => $this->mensaje_de_falla($contexto, $e)];
+        }
+
+        return ['disparo' => !empty($lectura['last_fired_time'])];
     }
 
     /**

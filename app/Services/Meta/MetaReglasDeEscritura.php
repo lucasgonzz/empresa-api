@@ -51,8 +51,11 @@ class MetaReglasDeEscritura
     /** Esquemas de datos de clientes permitidos (siempre cifrados con SHA-256). */
     const ESQUEMAS_DE_CLIENTES = ['EMAIL', 'PHONE'];
 
-    /** Subtipos de público permitidos al crear. */
+    /** Subtipos de público permitidos al crear (WEBSITE, sólo con una regla de píxel bien formada: ver motivo_de_publico_web()). */
     const SUBTIPOS_DE_PUBLICO = ['CUSTOM', 'ENGAGEMENT'];
+
+    /** Retención máxima de un público del sitio web (segundos): 180 días. */
+    const RETENCION_MAXIMA_DE_PUBLICO_WEB = 15552000;
 
     /**
      * Decide si un POST puede salir.
@@ -130,9 +133,62 @@ class MetaReglasDeEscritura
         }
 
         // customaudiences.
+        if (array_key_exists('subtype', $datos) && $datos['subtype'] === 'WEBSITE') {
+
+            return self::motivo_de_publico_web($datos);
+        }
+
         if (array_key_exists('subtype', $datos) && !in_array($datos['subtype'], self::SUBTIPOS_DE_PUBLICO, true)) {
 
             return 'ese tipo de público no está permitido';
+        }
+
+        return null;
+    }
+
+    /**
+     * Reglas de un público del sitio web (`subtype=WEBSITE`, misión meta-campanas-agente E2): un público de píxel no gasta
+     * plata, pero la regla tiene que ser PRECISA: al menos una parte, cada una con fuentes de tipo `pixel` de id numérico
+     * y una retención de 1 a 180 días. Sin comodines: una regla vacía o de otra fuente se corta antes de salir. La regla
+     * puede venir como arreglo o como texto JSON.
+     *
+     * @param  array  $datos  Cuerpo del pedido.
+     * @return string|null
+     */
+    protected static function motivo_de_publico_web(array $datos)
+    {
+        $regla = isset($datos['rule']) ? $datos['rule'] : null;
+
+        if (is_string($regla)) {
+            $regla = json_decode($regla, true);
+        }
+
+        if (!is_array($regla) || !isset($regla['inclusions']['rules']) || !is_array($regla['inclusions']['rules']) || !count($regla['inclusions']['rules'])) {
+
+            return 'un público del sitio necesita una regla de píxel';
+        }
+
+        foreach ($regla['inclusions']['rules'] as $parte) {
+
+            if (!is_array($parte) || empty($parte['event_sources']) || !is_array($parte['event_sources'])) {
+                return 'la regla del público del sitio necesita el píxel como fuente';
+            }
+
+            foreach ($parte['event_sources'] as $fuente) {
+
+                if (!is_array($fuente) || !isset($fuente['type']) || $fuente['type'] !== 'pixel'
+                    || !isset($fuente['id']) || preg_match('/^[0-9]{8,20}$/', (string) $fuente['id']) !== 1) {
+
+                    return 'un público del sitio sólo puede usar un píxel (id numérico) como fuente';
+                }
+            }
+
+            $retencion = isset($parte['retention_seconds']) ? $parte['retention_seconds'] : null;
+
+            if (!is_int($retencion) || $retencion < 1 || $retencion > self::RETENCION_MAXIMA_DE_PUBLICO_WEB) {
+
+                return 'la retención de un público del sitio va de 1 a 180 días';
+            }
         }
 
         return null;
