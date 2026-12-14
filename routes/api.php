@@ -155,6 +155,9 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
         Route::get('user/asistente-config', 'AsistenteConfigController@show');
         Route::put('user/asistente-config', 'AsistenteConfigController@update');
         Route::get('mi-consumo-ia', 'AsistenteConfigController@mi_consumo');
+        // Detalle en dólares del consumo del plan (misión config-asistente-consumo-plan): saldo, rubros y listas. Sólo
+        // lectura y sin tarifas; `mi-consumo-ia/detalle` tiene dos segmentos propios, no choca con `mi-consumo-ia`.
+        Route::get('mi-consumo-ia/detalle', 'AsistenteConfigController@mi_consumo_detalle');
     });
 
     // Acceso a datos para tableros externos (mision api-datos-tableros, f2): la ADMINISTRACION de las claves, desde la
