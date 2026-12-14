@@ -69,7 +69,15 @@ class McpOauthController extends Controller
 
         $resultado = McpOauthHelper::atender_token(is_array($entrada) ? $entrada : []);
 
-        return response()->json($resultado['body'], $resultado['status'], ['Cache-Control' => 'no-store', 'Pragma' => 'no-cache']);
+        $cabeceras = ['Cache-Control' => 'no-store', 'Pragma' => 'no-cache'];
+
+        // 503 temporarily_unavailable: el cliente reintenta más tarde (ver McpOauthHelper::renovar).
+        if ($resultado['status'] === 503) {
+
+            $cabeceras['Retry-After'] = '60';
+        }
+
+        return response()->json($resultado['body'], $resultado['status'], $cabeceras);
     }
 
     /**

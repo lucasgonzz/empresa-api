@@ -533,8 +533,20 @@ class McpOauthHelper
 
         $persona = User::find($fila->user_id);
 
-        if (is_null($persona) || McpOauthInstalacionHelper::owner_id_de($persona) !== (int) $fila->owner_id
-            || !is_null(McpOauthInstalacionHelper::motivo_de_rechazo($persona))) {
+        $rechazo = is_null($persona) ? null : McpOauthInstalacionHelper::rechazo_clasificado($persona);
+
+        // Motivo TRANSITORIO (actualización en curso, sistema bloqueado, prueba vencida): no se consume el refresh ni se revoca la
+        // familia. Se responde 503 `temporarily_unavailable` con Retry-After (no `invalid_grant`, que un cliente OAuth toma como
+        // «la autorización murió» y obliga al comerciante a reconectar). Sólo el 503 no es un código del RFC 6749 §5.2, pero es la
+        // forma estándar de pedir un reintento en el endpoint de token y los clientes lo reintentan.
+        if (!is_null($rechazo) && $rechazo['transitorio']
+            && McpOauthInstalacionHelper::owner_id_de($persona) === (int) $fila->owner_id) {
+
+            return ['status' => 503, 'body' => ['error' => 'temporarily_unavailable', 'error_description' => $rechazo['motivo']]];
+        }
+
+        // Motivo PERMANENTE (persona borrada o de otro dueño, ya no es dueña ni administradora, sin la extensión): se corta la familia.
+        if (is_null($persona) || McpOauthInstalacionHelper::owner_id_de($persona) !== (int) $fila->owner_id || !is_null($rechazo)) {
 
             self::revocar_familia($fila->family);
 

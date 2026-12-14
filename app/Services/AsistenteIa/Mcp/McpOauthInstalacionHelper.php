@@ -257,33 +257,49 @@ class McpOauthInstalacionHelper
      */
     public static function motivo_de_rechazo(User $persona)
     {
+        $rechazo = self::rechazo_clasificado($persona);
+
+        return is_null($rechazo) ? null : $rechazo['motivo'];
+    }
+
+    /**
+     * Lo mismo que {@see motivo_de_rechazo()} pero diciendo si el motivo es TRANSITORIO (se levanta solo o lo levanta
+     * administración: prueba vencida, sistema bloqueado, actualización en curso) o PERMANENTE (la persona ya no es de la
+     * instalación, ya no es dueña ni administradora, o el sistema no tiene la extensión). Con un motivo transitorio el refresh
+     * token no se consume ni se revoca la familia: ChatGPT puede reintentar más tarde sin que el comerciante reconecte.
+     *
+     * @param  \App\Models\User  $persona
+     * @return array{motivo: string, transitorio: bool}|null
+     */
+    public static function rechazo_clasificado(User $persona)
+    {
         $en_uso = self::motivo_de_rechazo_en_uso($persona);
 
         if (!is_null($en_uso)) {
 
-            return $en_uso;
+            return ['motivo' => $en_uso, 'transitorio' => false];
         }
 
         $dueno = User::find(self::owner_id_de($persona));
 
         if (is_null($dueno) || !collect($dueno->extencions)->contains('slug', self::EXTENSION)) {
 
-            return 'Tu sistema no tiene el asistente de IA activo.';
+            return ['motivo' => 'Tu sistema no tiene el asistente de IA activo.', 'transitorio' => false];
         }
 
         if (PruebaHelper::vencida_para($persona)) {
 
-            return 'La prueba gratuita de tu sistema venció.';
+            return ['motivo' => 'La prueba gratuita de tu sistema venció.', 'transitorio' => true];
         }
 
         if (SistemaBloqueadoHelper::bloquea_el_ingreso($persona)) {
 
-            return SistemaBloqueadoHelper::MENSAJE;
+            return ['motivo' => SistemaBloqueadoHelper::MENSAJE, 'transitorio' => true];
         }
 
         if (ActualizacionDelSistemaHelper::bloquea_el_ingreso($persona)) {
 
-            return ActualizacionDelSistemaHelper::MENSAJE_ACTUALIZANDO;
+            return ['motivo' => ActualizacionDelSistemaHelper::MENSAJE_ACTUALIZANDO, 'transitorio' => true];
         }
 
         return null;
