@@ -133,17 +133,55 @@ class MetaReglasDeEscritura
         }
 
         // customaudiences.
-        if (array_key_exists('subtype', $datos) && $datos['subtype'] === 'WEBSITE') {
-
-            return self::motivo_de_publico_web($datos);
-        }
-
-        if (array_key_exists('subtype', $datos) && !in_array($datos['subtype'], self::SUBTIPOS_DE_PUBLICO, true)) {
+        if (array_key_exists('subtype', $datos) && $datos['subtype'] !== 'WEBSITE' && !in_array($datos['subtype'], self::SUBTIPOS_DE_PUBLICO, true)) {
 
             return 'ese tipo de público no está permitido';
         }
 
+        // Un público del sitio se reconoce por la FORMA de su regla (una fuente de tipo píxel), con o sin `subtype`: así no se
+        // lo puede colar sin subtype para esquivar la validación.
+        if ((array_key_exists('subtype', $datos) && $datos['subtype'] === 'WEBSITE') || self::regla_usa_pixel($datos)) {
+
+            return self::motivo_de_publico_web($datos);
+        }
+
         return null;
+    }
+
+    /**
+     * true si la regla del pedido (arreglo o texto JSON) tiene alguna fuente de eventos de tipo `pixel`.
+     *
+     * @param  array  $datos
+     * @return bool
+     */
+    protected static function regla_usa_pixel(array $datos)
+    {
+        $regla = isset($datos['rule']) ? $datos['rule'] : null;
+
+        if (is_string($regla)) {
+            $regla = json_decode($regla, true);
+        }
+
+        if (!is_array($regla) || !isset($regla['inclusions']['rules']) || !is_array($regla['inclusions']['rules'])) {
+
+            return false;
+        }
+
+        foreach ($regla['inclusions']['rules'] as $parte) {
+
+            if (!is_array($parte) || empty($parte['event_sources']) || !is_array($parte['event_sources'])) {
+                continue;
+            }
+
+            foreach ($parte['event_sources'] as $fuente) {
+
+                if (is_array($fuente) && isset($fuente['type']) && $fuente['type'] === 'pixel') {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
