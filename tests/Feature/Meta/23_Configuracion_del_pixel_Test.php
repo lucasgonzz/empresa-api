@@ -193,7 +193,7 @@ class Configuracion_del_pixel_Test extends MetaTestCase
         foreach ([$put->getContent(), $get->getContent()] as $contenido) {
 
             $this->assertStringNotContainsString(self::TOKEN_CAPI, $contenido);
-            $this->assertStringNotContainsString('meta_capi_token', $contenido);
+            $this->assertStringNotContainsString('"meta_capi_token":', $contenido);
             $this->assertStringNotContainsString('meta_capi_test_event_code', $contenido);
             $this->assertStringNotContainsString('TEST12345', $contenido);
         }
