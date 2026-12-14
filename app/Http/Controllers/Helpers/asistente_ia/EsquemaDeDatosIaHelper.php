@@ -241,6 +241,7 @@ class EsquemaDeDatosIaHelper
         'oauth_states'                       => 'estados de OAuth',
         'zippin_oauth_states'                => 'estados de OAuth de Zippin',
         'platform_connectors'                => 'credenciales de plataformas conectadas',
+        'meta_conversiones_credenciales'     => 'token y codigo de pruebas de la API de conversiones de Meta (secretos)',
         'version_session_transfers'          => 'tokens de traspaso de sesion entre versiones',
         'centro_recursos_pases'              => 'pases de un solo uso al centro de recursos',
         'data_api_keys'                      => 'claves de acceso a datos para tableros externos (hash y prefijo): nunca se consulta desde el chat',
