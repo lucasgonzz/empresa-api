@@ -41,6 +41,7 @@ class UserProfileChangeDescriptionHelper
         'auto_afip_information_by_payment_method',
         'current_acount_sale_pdf_name_with_client_and_num',
         'provider_order_total_from_afip_tickets_default',
+        'global_search_auto_enabled',
         'equivalences_share_vehicles',
         'cuenta_corriente_como_medio_de_pago',
         'custom_price_payment_discount_article_id',
@@ -118,6 +119,7 @@ class UserProfileChangeDescriptionHelper
         'auto_afip_information_by_payment_method' => 'Elegir el punto de venta según el medio de pago',
         'current_acount_sale_pdf_name_with_client_and_num' => 'Incluir cliente y número de venta en el nombre del PDF de cuenta corriente',
         'provider_order_total_from_afip_tickets_default' => 'Compras nuevas con "Total de las facturas" activado',
+        'global_search_auto_enabled' => 'Buscar automáticamente',
         'equivalences_share_vehicles' => 'Las equivalencias comparten los vehículos compatibles',
         'cuenta_corriente_como_medio_de_pago' => 'Elegir la cuenta corriente como un medio de pago',
         'custom_price_payment_discount_article_id' => 'Artículo cuyo precio personalizado recibe el descuento del medio de pago',
@@ -375,6 +377,7 @@ class UserProfileChangeDescriptionHelper
             'auto_afip_information_by_payment_method',
             'current_acount_sale_pdf_name_with_client_and_num',
             'provider_order_total_from_afip_tickets_default',
+            'global_search_auto_enabled',
             'equivalences_share_vehicles',
             'cuenta_corriente_como_medio_de_pago',
             // Tarea 4: siguen siendo boolish (por si se muestran sueltas en otro contexto), y se
