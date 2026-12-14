@@ -449,6 +449,17 @@ class UserController extends Controller
         }
 
         /**
+         * Opción del negocio: incluir el cliente y el número de venta en el nombre sugerido del PDF
+         * de cuenta corriente. Es del dueño y sólo la cambia el dueño, con el mismo guard (y el mismo
+         * motivo) que la opción de arriba: un empleado no se la apaga al guardar su formulario y un
+         * request sin la clave no la cambia.
+         */
+        if ($owner_user && is_null($model->owner_id) && $request->has('current_acount_sale_pdf_name_with_client_and_num')) {
+            $owner_user->current_acount_sale_pdf_name_with_client_and_num = $request->boolean('current_acount_sale_pdf_name_with_client_and_num');
+            $owner_user->save();
+        }
+
+        /**
          * Preferencia del negocio: con qué valor arranca «Total de las facturas» en una compra
          * nueva. La aplica la SPA al abrir el formulario; acá sólo se guarda.
          *
