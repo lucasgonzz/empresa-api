@@ -14,7 +14,7 @@ use Tests\TestCase;
  * Sin red: la constancia se reemplaza por una subclase de prueba que sobreescribe
  * `get_constancia_inscripcion()` (el método que pega contra ARCA).
  *
- * PHP 7.4: sin match, str_contains, ?->, argumentos nombrados ni union types.
+ * PHP 7.4 estricto: sin sintaxis de PHP 8.
  */
 class Consulta_arca_por_dni_trae_condicion_iva_Test extends TestCase
 {
