@@ -4,13 +4,20 @@ namespace App\Services\AsistenteIa;
 
 use App\Http\Controllers\Helpers\AgentesIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ContextoDeCargaIa;
+use App\Http\Controllers\Helpers\asistente_ia\PropuestaGastoMetaIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\PropuestaListaDeClientesMetaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaPublicacionMetaIaHelper;
 use App\Models\AiConversation;
 use App\Models\AiMessage;
 use App\Models\User;
+use App\Services\Meta\MetaAnunciosService;
 use App\Services\Meta\MetaConexionService;
+use App\Services\Meta\MetaEmbudoService;
+use App\Services\Meta\MetaMetricasService;
 use App\Services\Meta\MetaPublicacionService;
+use App\Services\Meta\MetaPublicosService;
 use App\Services\Meta\MetaRendimientoService;
+use App\Services\Meta\MetaSegmentacionService;
 
 /**
  * Las cuatro herramientas con las que el asistente trabaja con la cuenta de Meta del dueño (misión
@@ -31,9 +38,18 @@ use App\Services\Meta\MetaRendimientoService;
  * 🔴 EN UN TURNO DESATENDIDO (lo despertó una tarea programada) sólo se ofrecen las dos lecturas; proponer y
  * cancelar se rechazan en AsistenteIaService (`escribe()`), igual que cargar o confirmar.
  *
- * 🔴 NADA DE ESTO GASTA PLATA: no hay herramienta para crear, activar, pausar ni tocar presupuestos de campañas, y
+ * 🔴 NADA DE ESTO GASTA PLATA: no hay herramienta para activar ni tocar presupuestos de campañas, y
  * `MetaGraphClient` corta mecánicamente cualquier escritura fuera de su lista blanca. La descripción del
  * rendimiento lo dice y deriva al Administrador de anuncios.
+ *
+ * MISIÓN meta-campanas-agente (14/12/2026, etapa E1): con el interruptor `services.meta.anuncios_disponibles`
+ * (`META_ANUNCIOS_DISPONIBLE`, apagado por defecto) se suman, a continuación y en este orden, 14 herramientas más:
+ * seis LECTURAS (buscar_intereses_en_meta, buscar_ubicaciones_en_meta, estimar_publico_en_meta,
+ * consultar_campanas_en_meta, consultar_publicos_en_meta, consultar_metricas_de_anuncios), seis ESCRITURAS LIBRES que
+ * dejan todo EN PAUSA (armar_embudo_en_meta, crear_publico_en_meta, editar_conjunto_en_meta, subir_video_a_meta,
+ * crear_anuncio_en_meta, pausar_en_meta) y dos TARJETAS (proponer_gasto_en_meta, proponer_lista_de_clientes_en_meta).
+ * Ninguna activa ni toca plata: eso es sólo de la tarjeta `gasto_meta`, que el dueño confirma. Apagado el interruptor,
+ * todo es igual que antes (las cuatro de arriba).
  *
  * Van AL FINAL de build_tools() (después del soporte de la prueba) para no mover el prefijo del caché. El MCP no
  * las tiene (McpHerramientasHelper no cambia).
@@ -49,6 +65,47 @@ class HerramientasDeMeta
     const CANCELAR = 'cancelar_publicacion_programada';
 
     const RENDIMIENTO = 'consultar_rendimiento_de_anuncios';
+
+    // Misión meta-campanas-agente (14/12/2026): las 14 herramientas de anuncios, en el orden en que se ofrecen.
+    const BUSCAR_INTERESES = 'buscar_intereses_en_meta';
+
+    const BUSCAR_UBICACIONES = 'buscar_ubicaciones_en_meta';
+
+    const ESTIMAR_PUBLICO = 'estimar_publico_en_meta';
+
+    const CONSULTAR_CAMPANAS = 'consultar_campanas_en_meta';
+
+    const CONSULTAR_PUBLICOS = 'consultar_publicos_en_meta';
+
+    const METRICAS = 'consultar_metricas_de_anuncios';
+
+    const ARMAR_EMBUDO = 'armar_embudo_en_meta';
+
+    const CREAR_PUBLICO = 'crear_publico_en_meta';
+
+    const EDITAR_CONJUNTO = 'editar_conjunto_en_meta';
+
+    const SUBIR_VIDEO = 'subir_video_a_meta';
+
+    const CREAR_ANUNCIO = 'crear_anuncio_en_meta';
+
+    const PAUSAR = 'pausar_en_meta';
+
+    const PROPONER_GASTO = 'proponer_gasto_en_meta';
+
+    const PROPONER_LISTA = 'proponer_lista_de_clientes_en_meta';
+
+    /** Las lecturas de anuncios (sirven también en un turno desatendido). */
+    const LECTURAS_DE_ANUNCIOS = [
+        self::BUSCAR_INTERESES, self::BUSCAR_UBICACIONES, self::ESTIMAR_PUBLICO,
+        self::CONSULTAR_CAMPANAS, self::CONSULTAR_PUBLICOS, self::METRICAS,
+    ];
+
+    /** Las escrituras libres de anuncios (todo en pausa) y las dos que dejan tarjeta: se rechazan en un turno desatendido. */
+    const ESCRITURAS_DE_ANUNCIOS = [
+        self::ARMAR_EMBUDO, self::CREAR_PUBLICO, self::EDITAR_CONJUNTO, self::SUBIR_VIDEO, self::CREAR_ANUNCIO, self::PAUSAR,
+        self::PROPONER_GASTO, self::PROPONER_LISTA,
+    ];
 
     /**
      * Las definiciones para la API (forma de Anthropic: name / description / input_schema), en el orden en que se
@@ -102,6 +159,15 @@ class HerramientasDeMeta
             ],
         ];
 
+        // Con el interruptor de anuncios prendido: la descripción del rendimiento ya no deriva al Administrador de anuncios
+        // y se suman las 14 herramientas nuevas, al final.
+        if (self::anuncios_prendidos()) {
+
+            $todas[3]['description'] = 'Lee cómo vienen los anuncios de Meta del negocio, por campaña: gasto, alcance, impresiones, clics y resultados (por ejemplo conversaciones iniciadas), más los totales, de la cuenta publicitaria que el dueño eligió. Pasá `desde` y `hasta` (AAAA-MM-DD, hasta 90 días); sin fechas son los últimos 7 días. SÓLO LEE. Para ver el detalle por conjunto o por anuncio, día por día y con recomendaciones, usá consultar_metricas_de_anuncios. Mostrá los números tal cual, con la moneda de la cuenta.';
+
+            $todas = array_merge($todas, self::definiciones_de_anuncios());
+        }
+
         if (!$solo_lecturas) {
 
             return $todas;
@@ -127,7 +193,24 @@ class HerramientasDeMeta
      */
     public static function nombres()
     {
-        return [self::PROPONER, self::PUBLICACIONES, self::CANCELAR, self::RENDIMIENTO];
+        $nombres = [self::PROPONER, self::PUBLICACIONES, self::CANCELAR, self::RENDIMIENTO];
+
+        if (self::anuncios_prendidos()) {
+
+            $nombres = array_merge($nombres, self::LECTURAS_DE_ANUNCIOS, self::ESCRITURAS_DE_ANUNCIOS);
+        }
+
+        return $nombres;
+    }
+
+    /**
+     * true si el interruptor de anuncios (`META_ANUNCIOS_DISPONIBLE`) está prendido en esta instalación.
+     *
+     * @return bool
+     */
+    public static function anuncios_prendidos()
+    {
+        return (bool) config('services.meta.anuncios_disponibles');
     }
 
     /**
@@ -150,7 +233,7 @@ class HerramientasDeMeta
      */
     public static function escribe($tool_name)
     {
-        return in_array((string) $tool_name, [self::PROPONER, self::CANCELAR], true);
+        return in_array((string) $tool_name, array_merge([self::PROPONER, self::CANCELAR], self::ESCRITURAS_DE_ANUNCIOS), true);
     }
 
     /**
@@ -229,6 +312,17 @@ class HerramientasDeMeta
             return self::resultado(['error' => 'El dueño todavía no conectó su cuenta de Meta: tiene que conectarla desde Integraciones → Facebook e Instagram.']);
         }
 
+        // Las 14 herramientas de anuncios (misión meta-campanas-agente): sólo con el interruptor prendido.
+        if (in_array((string) $tool_name, array_merge(self::LECTURAS_DE_ANUNCIOS, self::ESCRITURAS_DE_ANUNCIOS), true)) {
+
+            if (!self::anuncios_prendidos()) {
+
+                return self::resultado(['error' => 'Los anuncios de Meta todavía no están disponibles en este sistema.']);
+            }
+
+            return self::ejecutar_de_anuncios((string) $tool_name, $input, $owner, $conversation, $assistant_message);
+        }
+
         switch ((string) $tool_name) {
 
             case self::PROPONER:
@@ -265,6 +359,220 @@ class HerramientasDeMeta
     }
 
     /**
+     * Ejecuta una de las 14 herramientas de anuncios.
+     *
+     * @param  string  $tool_name
+     * @param  array  $input
+     * @param  \App\Models\User  $owner  El dueño.
+     * @param  \App\Models\AiConversation  $conversation
+     * @param  \App\Models\AiMessage|null  $assistant_message  El mensaje donde se dejan las tarjetas.
+     * @return array{content: string, is_error: bool}
+     */
+    protected static function ejecutar_de_anuncios($tool_name, array $input, User $owner, AiConversation $conversation, $assistant_message = null)
+    {
+        $mensaje_id = $assistant_message instanceof AiMessage ? (int) $assistant_message->id : null;
+
+        switch ($tool_name) {
+
+            case self::BUSCAR_INTERESES:
+
+                return self::resultado((new MetaSegmentacionService())->buscar_intereses($owner->id, $input));
+
+            case self::BUSCAR_UBICACIONES:
+
+                return self::resultado((new MetaSegmentacionService())->buscar_ubicaciones($owner->id, $input));
+
+            case self::ESTIMAR_PUBLICO:
+
+                return self::resultado((new MetaSegmentacionService())->estimar($owner->id, $input));
+
+            case self::CONSULTAR_CAMPANAS:
+
+                return self::resultado((new MetaAnunciosService())->consultar_campanas($owner->id));
+
+            case self::CONSULTAR_PUBLICOS:
+
+                return self::resultado((new MetaPublicosService())->consultar_publicos($owner->id));
+
+            case self::METRICAS:
+
+                return self::resultado((new MetaMetricasService())->metricas($owner->id, $input));
+
+            case self::ARMAR_EMBUDO:
+
+                return self::resultado((new MetaEmbudoService())->armar($owner->id, $input, $mensaje_id));
+
+            case self::CREAR_PUBLICO:
+
+                return self::resultado((new MetaPublicosService())->crear_publico($owner->id, $input, $mensaje_id));
+
+            case self::EDITAR_CONJUNTO:
+
+                return self::resultado((new MetaAnunciosService())->editar_conjunto($owner->id, $input));
+
+            case self::SUBIR_VIDEO:
+
+                return self::resultado((new MetaAnunciosService())->subir_video($owner->id, $input));
+
+            case self::CREAR_ANUNCIO:
+
+                return self::resultado((new MetaAnunciosService())->crear_anuncio($owner->id, $input, $mensaje_id));
+
+            case self::PAUSAR:
+
+                return self::resultado((new MetaAnunciosService())->pausar($owner->id, $input));
+        }
+
+        // Las dos tarjetas: necesitan un mensaje donde dejarlas.
+        if (!($assistant_message instanceof AiMessage) || !$assistant_message->acciones_habilitadas) {
+
+            return self::resultado(['error' => 'Desde acá no puedo armar tarjetas de confirmación: pedile al dueño que lo haga desde el chat del sistema.']);
+        }
+
+        $contexto = ContextoDeCargaIa::de_la_conversacion($conversation);
+
+        if ($tool_name === self::PROPONER_GASTO) {
+
+            return self::resultado(PropuestaGastoMetaIaHelper::proponer($contexto, $assistant_message, $input));
+        }
+
+        return self::resultado(PropuestaListaDeClientesMetaIaHelper::proponer($contexto, $assistant_message, $input));
+    }
+
+    /**
+     * Las definiciones de las 14 herramientas de anuncios, en el orden de LECTURAS_DE_ANUNCIOS + ESCRITURAS_DE_ANUNCIOS.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    protected static function definiciones_de_anuncios()
+    {
+        $vacio = new \stdClass();
+
+        return [
+            [
+                'name'         => self::BUSCAR_INTERESES,
+                'description'  => 'Busca intereses de Meta (por ejemplo "ferretería", "bricolaje") para segmentar un anuncio y devuelve `[{id, nombre, tamano}]`. Pasá el `texto` a buscar. Los ids que devuelve son los que se pasan después a armar_embudo_en_meta. SÓLO LEE.',
+                'input_schema' => ['type' => 'object', 'properties' => ['texto' => ['type' => 'string', 'description' => 'Qué buscar, por ejemplo "ferretería".']], 'required' => ['texto']],
+            ],
+            [
+                'name'         => self::BUSCAR_UBICACIONES,
+                'description'  => 'Busca lugares de Argentina (país, provincia o ciudad) para segmentar un anuncio y devuelve `[{key, nombre, tipo}]`. La `key` es la que se pasa en `ubicacion` de armar_embudo_en_meta. Pasá el `texto` y, si querés, `tipos` (pais, provincia, ciudad; por defecto los tres). SÓLO LEE.',
+                'input_schema' => ['type' => 'object', 'properties' => [
+                    'texto' => ['type' => 'string', 'description' => 'El lugar a buscar, por ejemplo "Rafaela".'],
+                    'tipos' => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => ['pais', 'provincia', 'ciudad']], 'description' => 'Qué tipos de lugar buscar (opcional).'],
+                ], 'required' => ['texto']],
+            ],
+            [
+                'name'         => self::ESTIMAR_PUBLICO,
+                'description'  => 'Estima cuánta gente alcanza una segmentación (mínimo y máximo por mes) ANTES de gastar. Pasá `segmentacion` (la especificación de Meta: geo_locations, age_min, flexible_spec…) y, si querés, `objetivo` (por defecto CONVERSATIONS). SÓLO LEE.',
+                'input_schema' => ['type' => 'object', 'properties' => [
+                    'segmentacion' => ['type' => 'object', 'description' => 'La segmentación en el formato de Meta (targeting spec).'],
+                    'objetivo'     => ['type' => 'string', 'description' => 'Objetivo de optimización (CONVERSATIONS, REACH, LINK_CLICKS…).'],
+                ], 'required' => ['segmentacion']],
+            ],
+            [
+                'name'         => self::CONSULTAR_CAMPANAS,
+                'description'  => 'Lee la estructura de la cuenta publicitaria: campañas, conjuntos y anuncios con sus ids, estados, presupuestos y tope. Usala para conseguir los ids antes de pausar, editar o pedir una tarjeta de gasto. SÓLO LEE.',
+                'input_schema' => ['type' => 'object', 'properties' => $vacio],
+            ],
+            [
+                'name'         => self::CONSULTAR_PUBLICOS,
+                'description'  => 'Lista los públicos personalizados de la cuenta publicitaria con su tamaño aproximado. SÓLO LEE.',
+                'input_schema' => ['type' => 'object', 'properties' => $vacio],
+            ],
+            [
+                'name'         => self::METRICAS,
+                'description'  => 'Métricas de los anuncios POR CONJUNTO o POR ANUNCIO (gasto, impresiones, alcance, clics, CTR, frecuencia y resultados), opcionalmente día por día, con RECOMENDACIONES (cambiar el creativo, renovarlo, escalar o pausar). Pasá `nivel` (conjunto o anuncio), `campana_id` si es de una campaña, `desde` y `hasta` (AAAA-MM-DD, hasta 90 días) y `por_dia`. Las recomendaciones sólo recomiendan: pausar lo hacés con pausar_en_meta y subir plata es una tarjeta. SÓLO LEE.',
+                'input_schema' => ['type' => 'object', 'properties' => [
+                    'campana_id' => ['type' => 'string', 'description' => 'Id de la campaña (opcional).'],
+                    'nivel'      => ['type' => 'string', 'enum' => ['conjunto', 'anuncio'], 'description' => 'Por conjunto o por anuncio.'],
+                    'desde'      => ['type' => 'string', 'description' => 'AAAA-MM-DD (opcional).'],
+                    'hasta'      => ['type' => 'string', 'description' => 'AAAA-MM-DD (opcional).'],
+                    'por_dia'    => ['type' => 'boolean', 'description' => 'true = una fila por objeto y por día.'],
+                ]],
+            ],
+            [
+                'name'         => self::ARMAR_EMBUDO,
+                'description'  => 'Arma EN PAUSA el embudo de anuncios que llevan a WhatsApp: una campaña, los públicos de interacción y de video, y dos conjuntos (80 % frío con intereses y 20 % remarketing; si un público tiene menos de 1.000 personas arma sólo el frío). NO ACTIVA NADA ni gasta: queda todo pausado. Antes de llamarla necesitás del dueño: `presupuesto_diario_total` (pesos por día), `tope_total` (pesos: lo máximo que puede gastar en total, OBLIGATORIO), la `ubicacion` ({tipo: pais|provincia|ciudad|sucursal, key de buscar_ubicaciones_en_meta, radio_km: 17 a 80 en una ciudad}), edad, géneros e `intereses` ([{id, nombre}] de buscar_intereses_en_meta). `fecha_fin` (AAAA-MM-DD) queda anotada para la tarjeta de activación. Después hacen falta los anuncios (crear_anuncio_en_meta) y, para activar, proponer_gasto_en_meta.',
+                'input_schema' => ['type' => 'object', 'properties' => [
+                    'presupuesto_diario_total' => ['type' => 'number', 'description' => 'Pesos por día entre todos los conjuntos.'],
+                    'tope_total'               => ['type' => 'number', 'description' => 'Pesos: tope total de gasto de la campaña. Obligatorio.'],
+                    'fecha_fin'                => ['type' => 'string', 'description' => 'AAAA-MM-DD, si la campaña tiene que terminar un día (opcional).'],
+                    'ubicacion'                => ['type' => 'object', 'description' => '{tipo: pais|provincia|ciudad|sucursal, key, radio_km, nombre}.'],
+                    'edad_min'                 => ['type' => 'integer', 'description' => 'Edad mínima (opcional).'],
+                    'edad_max'                 => ['type' => 'integer', 'description' => 'Edad máxima (opcional).'],
+                    'generos'                  => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => ['hombres', 'mujeres']], 'description' => 'Sólo si se quiere uno solo (opcional).'],
+                    'intereses'                => ['type' => 'array', 'items' => ['type' => 'object'], 'description' => '[{id, nombre}] de buscar_intereses_en_meta.'],
+                    'publico_ampliado'         => ['type' => 'boolean', 'description' => 'true (por defecto) deja que Meta amplíe el público frío.'],
+                ], 'required' => ['presupuesto_diario_total', 'tope_total', 'ubicacion']],
+            ],
+            [
+                'name'         => self::CREAR_PUBLICO,
+                'description'  => 'Crea un público personalizado (no gasta plata): `tipo` interaccion (gente que interactuó con la Página o Instagram) o video (gente que miró el 50 % de los videos de la Página) y `dias` de retención (1 a 730).',
+                'input_schema' => ['type' => 'object', 'properties' => [
+                    'tipo' => ['type' => 'string', 'enum' => ['interaccion', 'video']],
+                    'dias' => ['type' => 'integer', 'description' => 'Días de retención, de 1 a 730.'],
+                ], 'required' => ['tipo', 'dias']],
+            ],
+            [
+                'name'         => self::EDITAR_CONJUNTO,
+                'description'  => 'Cambia el NOMBRE o la SEGMENTACIÓN de un conjunto que armó el asistente (`conjunto_id`, `nombre`, `segmentacion` en el formato de Meta). No toca el estado ni la plata: el presupuesto se cambia con proponer_gasto_en_meta.',
+                'input_schema' => ['type' => 'object', 'properties' => [
+                    'conjunto_id'  => ['type' => 'string'],
+                    'nombre'       => ['type' => 'string'],
+                    'segmentacion' => ['type' => 'object'],
+                ], 'required' => ['conjunto_id']],
+            ],
+            [
+                'name'         => self::SUBIR_VIDEO,
+                'description'  => 'Sube un video a la cuenta publicitaria desde una dirección pública https:// (`video_url`) con un `nombre`, y espera a que Meta lo procese. Devuelve el `video_id` para crear_anuncio_en_meta. Si tarda, devuelve el id y no hay que volver a subirlo.',
+                'input_schema' => ['type' => 'object', 'properties' => [
+                    'video_url' => ['type' => 'string', 'description' => 'URL pública https:// del video.'],
+                    'nombre'    => ['type' => 'string'],
+                ], 'required' => ['video_url', 'nombre']],
+            ],
+            [
+                'name'         => self::CREAR_ANUNCIO,
+                'description'  => 'Crea un anuncio EN PAUSA dentro de un conjunto que armó el asistente (`conjunto_id`), con `nombre`, `texto`, `titulo` opcional y UN material: `video_id` (de subir_video_a_meta; con `imagen_url` de portada opcional), `imagen_url` (https://) o `publicacion_id` (un posteo ya publicado). El botón lleva a WhatsApp. No gasta hasta que se active con proponer_gasto_en_meta.',
+                'input_schema' => ['type' => 'object', 'properties' => [
+                    'conjunto_id'    => ['type' => 'string'],
+                    'nombre'         => ['type' => 'string'],
+                    'texto'          => ['type' => 'string'],
+                    'titulo'         => ['type' => 'string'],
+                    'video_id'       => ['type' => 'string'],
+                    'imagen_url'     => ['type' => 'string'],
+                    'publicacion_id' => ['type' => 'string'],
+                ], 'required' => ['conjunto_id', 'nombre', 'texto']],
+            ],
+            [
+                'name'         => self::PAUSAR,
+                'description'  => 'Pausa una campaña, un conjunto o un anuncio (`objeto_id`) y anota el `motivo`. Pausar nunca gasta: se hace directo, sin tarjeta, y sirve para frenar lo que sea de la cuenta.',
+                'input_schema' => ['type' => 'object', 'properties' => [
+                    'objeto_id' => ['type' => 'string'],
+                    'motivo'    => ['type' => 'string'],
+                ], 'required' => ['objeto_id']],
+            ],
+            [
+                'name'         => self::PROPONER_GASTO,
+                'description'  => 'Arma la TARJETA para ACTIVAR anuncios o cambiar su presupuesto diario o su tope de gasto: es la ÚNICA forma de gastar plata, y no sale nada a Meta hasta que el dueño confirma (siempre, también en modo directo; por WhatsApp sólo con un sí claro después de leer el bloque). `operacion`: activar, presupuesto o tope. `objeto_ids`: los ids de la campaña, conjuntos y anuncios que armó el asistente (en un presupuesto, los conjuntos; en un tope, la campaña). Con `presupuesto` pasá `presupuesto_diario` y con `tope`, `tope_total` (pesos). En activar podés pasar `fecha_fin` (AAAA-MM-DD). Después de armarla pegá en tu mensaje el bloque que devuelve, tal cual, y pedile el sí.',
+                'input_schema' => ['type' => 'object', 'properties' => [
+                    'operacion'          => ['type' => 'string', 'enum' => ['activar', 'presupuesto', 'tope']],
+                    'objeto_ids'         => ['type' => 'array', 'items' => ['type' => 'string']],
+                    'presupuesto_diario' => ['type' => 'number', 'description' => 'Pesos por día (operacion presupuesto).'],
+                    'tope_total'         => ['type' => 'number', 'description' => 'Pesos (operacion tope).'],
+                    'fecha_fin'          => ['type' => 'string', 'description' => 'AAAA-MM-DD (operacion activar, opcional).'],
+                    'reemplaza_a'        => ['type' => 'integer', 'description' => 'Id de una tarjeta anterior que ésta corrige (opcional).'],
+                ], 'required' => ['operacion', 'objeto_ids']],
+            ],
+            [
+                'name'         => self::PROPONER_LISTA,
+                'description'  => 'Arma la TARJETA para subir la lista de clientes del sistema (email y teléfono, cifrados con SHA-256) a Meta como público personalizado. Requiere que el dueño haya aceptado las condiciones de públicos personalizados de Meta: si no, devuelve el enlace para aceptarlas. No sale nada hasta que el dueño confirma.',
+                'input_schema' => ['type' => 'object', 'properties' => ['reemplaza_a' => ['type' => 'integer', 'description' => 'Id de una tarjeta anterior que ésta corrige (opcional).']]],
+            ],
+        ];
+    }
+
+    /**
      * El tool_result: JSON con el mismo fallback que el resto del asistente. Es error si trae un `error` con texto.
      *
      * @param  array  $datos
@@ -273,7 +581,7 @@ class HerramientasDeMeta
     protected static function resultado(array $datos)
     {
         return [
-            'content'  => json_encode($datos, JSON_UNESCAPED_UNICODE) ?: '[]',
+            'content'  => json_encode($datos, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '[]',
             'is_error' => !empty($datos['error']),
         ];
     }
