@@ -9,6 +9,9 @@ class OnlineConfiguration extends Model
 {
     protected $guarded = [];
 
+    /** @var array Lecturas ya hechas de esta instancia (no se serializa ni se guarda). */
+    protected $metaCache = [];
+
     /**
      * mail_password nunca debe viajar en una respuesta JSON de la API: se guarda encriptada
      * (cast 'encrypted', prompt 358) y ademas se oculta de toda serializacion. La UI se entera
@@ -18,6 +21,11 @@ class OnlineConfiguration extends Model
      * se guardan cifrados (cast 'encrypted') y se ocultan de toda serializacion. El frontend solo
      * se entera del estado de conexion a traves de los atributos calculados mp_connected /
      * zippin_connected, nunca del token crudo.
+     *
+     * Misión meta-campanas-agente (E2, enmienda 17): el token de la API de conversiones de Meta y el código de pruebas NO
+     * están en esta tabla sino en `meta_conversiones_credenciales` (la tienda ya publicada serializa esta tabla entera
+     * salvo su `$hidden`). La pantalla sólo sabe si hay token o código por `has_meta_capi_token` y
+     * `has_meta_capi_test_event_code`.
      */
     protected $hidden = ['mail_password', 'mp_access_token', 'mp_refresh_token', 'zippin_access_token', 'zippin_refresh_token'];
 
@@ -40,7 +48,7 @@ class OnlineConfiguration extends Model
      * mp_connected / zippin_connected (prompt 597): estado de conexion derivado, para que la UI
      * sepa si el comercio ya conecto su cuenta de Mercado Pago / Zippin sin exponer el token.
      */
-    protected $appends = ['has_mail_password', 'mp_connected', 'zippin_connected'];
+    protected $appends = ['has_mail_password', 'mp_connected', 'zippin_connected', 'has_meta_capi_token', 'has_meta_capi_test_event_code'];
 
     protected $casts = [
         'auto_scroll_home' => 'integer',
@@ -99,6 +107,8 @@ class OnlineConfiguration extends Model
         'zippin_access_token' => 'encrypted',
         'zippin_refresh_token' => 'encrypted',
         'zippin_token_expires_at' => 'datetime',
+        // Misión meta-campanas-agente (E2): el píxel de Meta de la tienda. Apagado por defecto (la columna es NOT NULL default 0).
+        'meta_eventos_activos' => 'boolean',
     ];
 
     function scopeWithAll($q) {
@@ -114,6 +124,45 @@ class OnlineConfiguration extends Model
      */
     function getHasMailPasswordAttribute() {
         return !empty($this->attributes['mail_password']);
+    }
+
+    /**
+     * Indica si ya hay un token de la API de conversiones de Meta guardado, sin descifrarlo ni exponerlo (misión
+     * meta-campanas-agente, E2). Lo usa la pantalla para avisar «ya hay uno guardado» en el campo de contraseña.
+     *
+     * @return bool
+     */
+    function getHasMetaCapiTokenAttribute() {
+        $credencial = $this->credencial_meta();
+        return $credencial ? !empty($credencial->getRawOriginal('capi_token')) : false;
+    }
+
+    /**
+     * Indica si ya hay un código de eventos de prueba de Meta cargado, sin exponerlo.
+     *
+     * @return bool
+     */
+    function getHasMetaCapiTestEventCodeAttribute() {
+        $credencial = $this->credencial_meta();
+        return $credencial ? !empty($credencial->test_event_code) : false;
+    }
+
+    /**
+     * La fila de credenciales de la API de conversiones de esta configuración (null si no hay o si la tabla no existe
+     * todavía). Se lee una sola vez por instancia.
+     *
+     * @return \App\Models\MetaConversionesCredencial|null
+     */
+    protected function credencial_meta() {
+        if (!$this->exists || empty($this->attributes['id'])) {
+            return null;
+        }
+        if (!array_key_exists('credencial_meta_leida', $this->metaCache)) {
+            $this->metaCache['credencial_meta_leida'] = \Illuminate\Support\Facades\Schema::hasTable('meta_conversiones_credenciales')
+                ? MetaConversionesCredencial::where('online_configuration_id', $this->attributes['id'])->first()
+                : null;
+        }
+        return $this->metaCache['credencial_meta_leida'];
     }
 
     /**

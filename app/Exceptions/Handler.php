@@ -51,6 +51,19 @@ class Handler extends ExceptionHandler
             Log::error('Error: ', ['error' => $e]);
             (new \App\Services\GitHubErrorReporterService())->report($e);
         });
+
+        // Misión mcp-chatgpt-oauth: si la pantalla de consentimiento estuvo abierta mucho tiempo, el token CSRF de la sesión ya
+        // no coincide. En vez del «Page Expired» de Laravel, un aviso en castellano que dice qué hacer. Laravel convierte la
+        // TokenMismatchException en un HttpException(419) antes de llegar acá, con la original como `previous`.
+        $this->renderable(function (\Symfony\Component\HttpKernel\Exception\HttpException $e, $request) {
+            if ($e->getStatusCode() === 419 && $e->getPrevious() instanceof \Illuminate\Session\TokenMismatchException
+                && $request->is('mcp/oauth/authorize')) {
+                return response()->view('mcp.oauth.aviso', [
+                    'mensaje' => 'La página estuvo abierta mucho tiempo. Volvé a ChatGPT y tocá Conectar otra vez.',
+                    'detalle' => '',
+                ], 419, ['Cache-Control' => 'no-store', 'X-Frame-Options' => 'DENY']);
+            }
+        });
     }
 
     /**
@@ -69,11 +82,43 @@ class Handler extends ExceptionHandler
      */
     protected function unauthenticated($request, \Illuminate\Auth\AuthenticationException $exception)
     {
+        // Misión mcp-chatgpt-oauth: el 401 de `api/mcp` sin credencial guía al cliente (ChatGPT) a los metadatos OAuth.
+        $cabeceras_del_mcp = $this->cabeceras_del_401_del_mcp($request);
+
+        if (count($cabeceras_del_mcp) > 0) {
+            return response()->json(['message' => $exception->getMessage()], 401, $cabeceras_del_mcp);
+        }
+
         if ($request->is('api/*')) {
             return response()->json(['message' => $exception->getMessage()], 401);
         }
 
         return parent::unauthenticated($request, $exception);
+    }
+
+    /**
+     * Las cabeceras extra del 401 de `api/mcp` sin credencial (misión mcp-chatgpt-oauth): `WWW-Authenticate` con la dirección de
+     * los metadatos del recurso (RFC 9728), que es por donde un cliente OAuth como ChatGPT arranca el descubrimiento.
+     *
+     * 🔴 Sólo con el OAuth prendido y SÓLO si no vino ningún Bearer: un cliente con una clave vieja de Claude (que ya trae su
+     * `Authorization`) recibe su 401 de siempre sin header, para que no intente un OAuth que se le va a rechazar. El cuerpo del
+     * 401 no cambia.
+     *
+     * @param  \Illuminate\Http\Request  $request
+     * @return array<string, string>
+     */
+    protected function cabeceras_del_401_del_mcp($request)
+    {
+        $bearer = $request->bearerToken();
+
+        $sin_credencial = is_null($bearer) || trim((string) $bearer) === '';
+
+        if ($request->is('api/mcp') && $sin_credencial && \App\Services\AsistenteIa\Mcp\McpOauthInstalacionHelper::habilitado()) {
+
+            return ['WWW-Authenticate' => \App\Services\AsistenteIa\Mcp\McpOauthInstalacionHelper::www_authenticate()];
+        }
+
+        return [];
     }
 
     /**

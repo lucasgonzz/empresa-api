@@ -160,6 +160,9 @@ class CatalogoDeTablasDelResetHelper
         'business_units',
         // Centros de costo: los centros son configuracion del dueño (las imputaciones se vacian, ver TABLAS_A_VACIAR).
         'cost_centers',
+        // Meta (campañas del agente): el registro de lo que el asistente armó en la cuenta publicitaria del dueño y las credenciales
+        // de su API de conversiones son integración (como platform_connectors): se conservan.
+        'meta_objetos_publicitarios', 'meta_conversiones_credenciales',
         'acceso_soporte_tokens', 'address_caja', 'addresses', 'afip_information', 'afip_selected_payment_methods', 'afip_tipo_comprobantes',
         'agente_contexto_archivos', 'agente_contexto_revisiones', 'ai_conocimiento_del_negocio', 'article_pdf_observations', 'article_pdfs',
         'article_price_type_groups', 'article_property_types', 'article_property_values', 'article_ticket_designs',
