@@ -383,7 +383,7 @@ class ArticleImageAssignmentEngine
         } elseif ($consulta_nombre === '') {
             $contexto['diagnostico'][self::CRITERIO_NOMBRE] = $this->criterio_no_usado(self::CRITERIO_NOMBRE, '', 'El artículo no tiene nombre.');
         } elseif ($contexto['cupo_agotado']) {
-            $contexto['diagnostico'][self::CRITERIO_NOMBRE] = $this->criterio_no_usado(self::CRITERIO_NOMBRE, $consulta_nombre, $contexto['tope_demo'] ? TopeSerperDemo::CRITERIO_NO_BUSCADO : 'No se buscó: se agotó el cupo diario de búsquedas.');
+            $contexto['diagnostico'][self::CRITERIO_NOMBRE] = $this->criterio_no_usado(self::CRITERIO_NOMBRE, $consulta_nombre, $contexto['tope_demo'] ? TopeSerperDemo::criterio_no_buscado($this->user_id) : 'No se buscó: se agotó el cupo diario de búsquedas.');
         } elseif (!is_null($ganadora) && $this->validaciones_de_la_corrida >= $this->techo_de_ia) {
             /*
              * Techo de IA alcanzado (sexta pasada, B6) y por código ya hay una para revisar: lo que
@@ -411,7 +411,7 @@ class ArticleImageAssignmentEngine
                 return $this->cerrar($item, $contexto, [
                     'status'         => ImageAssignmentItem::STATUS_SIN_PROCESAR,
                     'motivo'         => 'sin_cupo',
-                    'motivo_detalle' => $contexto['tope_demo'] ? TopeSerperDemo::DETALLE_SIN_BUSCAR : 'No se llegó a buscar: se agotó el cupo diario de búsquedas.',
+                    'motivo_detalle' => $contexto['tope_demo'] ? TopeSerperDemo::detalle_sin_buscar($this->user_id) : 'No se llegó a buscar: se agotó el cupo diario de búsquedas.',
                 ], false);
             }
 
@@ -419,7 +419,7 @@ class ArticleImageAssignmentEngine
                 'status'         => ImageAssignmentItem::STATUS_NO_ASIGNADA,
                 'motivo'         => 'sin_cupo',
                 'motivo_detalle' => $this->detalle_de_no_asignada($contexto).($contexto['tope_demo']
-                    ? ' Se llegó al límite de búsquedas de la demo ('.TopeSerperDemo::TOPE.') antes de terminar.'
+                    ? (TopeSerperDemo::saldo_agotado($this->user_id) ? ' Se usó todo el saldo de IA de este mes antes de terminar.' : ' Se llegó al límite de búsquedas de la demo ('.TopeSerperDemo::TOPE.') antes de terminar.')
                     : ' Se agotó el cupo diario de búsquedas antes de terminar.'),
             ]);
         }
@@ -1687,7 +1687,7 @@ class ArticleImageAssignmentEngine
     {
         $contexto['cupo_agotado'] = true;
         $contexto['tope_demo']    = true;
-        $contexto['diagnostico'][$criterio] = $this->criterio_no_usado($criterio, $consulta, TopeSerperDemo::CRITERIO_NO_BUSCADO);
+        $contexto['diagnostico'][$criterio] = $this->criterio_no_usado($criterio, $consulta, TopeSerperDemo::criterio_no_buscado($this->user_id));
     }
 
     /**
