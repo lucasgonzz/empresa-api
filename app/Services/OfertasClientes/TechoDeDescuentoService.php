@@ -326,7 +326,7 @@ class TechoDeDescuentoService
      *                                 dólar del proveedor o por el global, pero eso ya no cambia el
      *                                 diagnóstico: cambió de moneda).
      *   2. cotizar() se LLAMA    <=>  !( UserHelper::uses_listas_de_precio($user)
-     *                                    && UserHelper::hasExtencion('ventas_en_dolares', $user) )
+     *                                    && UserHelper::motor_precios_por_moneda($user) )
      *                                 Los dos llamadores usan la misma condición: el else de
      *                                 calcular_base_antes_de_listas() (:162-171) y el if de la rama
      *                                 price_from_cost_mas_iva (:365-372), que es la misma escrita con
@@ -352,7 +352,7 @@ class TechoDeDescuentoService
 
         return !(
             UserHelper::uses_listas_de_precio($user)
-            && UserHelper::hasExtencion('ventas_en_dolares', $user)
+            && UserHelper::motor_precios_por_moneda($user)
             && !PriceTypeHelper::tiene_lista_precio_final($user)
         );
     }

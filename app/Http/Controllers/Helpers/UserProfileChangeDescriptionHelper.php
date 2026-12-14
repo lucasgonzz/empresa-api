@@ -39,6 +39,7 @@ class UserProfileChangeDescriptionHelper
         'recargos_en_precios_personalizados',
         'sale_ticket_show_payment_discount',
         'auto_afip_information_by_payment_method',
+        'current_acount_sale_pdf_name_with_client_and_num',
         'provider_order_total_from_afip_tickets_default',
         'equivalences_share_vehicles',
         'cuenta_corriente_como_medio_de_pago',
@@ -90,6 +91,8 @@ class UserProfileChangeDescriptionHelper
         'usa_provider_codes_repetidos',
         'condicion_iva_precios',
         'usar_condicion_fiscal_en_costeo',
+        // «Vendo en dólares» (misión venta-en-dolares): el dueño lo prende o apaga desde Configuración.
+        'vende_en_dolares',
     ];
 
     /**
@@ -113,6 +116,7 @@ class UserProfileChangeDescriptionHelper
         'recargos_en_precios_personalizados' => 'Aplicar recargos y descuentos de la venta también a los precios personalizados',
         'sale_ticket_show_payment_discount' => 'Mostrar en el ticket el descuento por medio de pago',
         'auto_afip_information_by_payment_method' => 'Elegir el punto de venta según el medio de pago',
+        'current_acount_sale_pdf_name_with_client_and_num' => 'Incluir cliente y número de venta en el nombre del PDF de cuenta corriente',
         'provider_order_total_from_afip_tickets_default' => 'Compras nuevas con "Total de las facturas" activado',
         'equivalences_share_vehicles' => 'Las equivalencias comparten los vehículos compatibles',
         'cuenta_corriente_como_medio_de_pago' => 'Elegir la cuenta corriente como un medio de pago',
@@ -159,6 +163,7 @@ class UserProfileChangeDescriptionHelper
         'usa_provider_codes_repetidos' => 'Permitir códigos de proveedor repetidos',
         'condicion_iva_precios' => 'Condición de IVA para precios',
         'usar_condicion_fiscal_en_costeo' => 'Calcular costos según la condición de IVA',
+        'vende_en_dolares' => 'Vendo en dólares',
     ];
 
     /**
@@ -368,6 +373,7 @@ class UserProfileChangeDescriptionHelper
             'recargos_en_precios_personalizados',
             'sale_ticket_show_payment_discount',
             'auto_afip_information_by_payment_method',
+            'current_acount_sale_pdf_name_with_client_and_num',
             'provider_order_total_from_afip_tickets_default',
             'equivalences_share_vehicles',
             'cuenta_corriente_como_medio_de_pago',
@@ -400,6 +406,7 @@ class UserProfileChangeDescriptionHelper
             // true. Ese campo ya se muestra correctamente como texto plano vía la rama default de
             // format_value_for_display.
             'usar_condicion_fiscal_en_costeo',
+            'vende_en_dolares',
         ];
 
         return in_array($field_key, $bool_keys, true);

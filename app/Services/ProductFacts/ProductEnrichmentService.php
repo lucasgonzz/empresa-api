@@ -53,7 +53,7 @@ class ProductEnrichmentService
                 // intento diario de la ficha; el catch libera la reserva central como cualquier fallo.
                 // Un cache hit (arriba) sigue andando: no llama a Serper.
                 if (TopeSerperDemo::agotado($owner)) {
-                    throw new TopeSerperDemoAgotado(TopeSerperDemo::MENSAJE);
+                    throw new TopeSerperDemoAgotado(TopeSerperDemo::mensaje($owner));
                 }
                 $this->reserveQuota($task, $owner);
                 if ($task->fresh()->status !== 'searching') {

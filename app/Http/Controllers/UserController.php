@@ -9,6 +9,7 @@ use App\Http\Controllers\Helpers\ArticleHelper;
 use App\Http\Controllers\Helpers\BalanzaHelper;
 use App\Http\Controllers\Helpers\UserHelper;
 use App\Http\Controllers\Helpers\UserProfileChangeDescriptionHelper;
+use App\Http\Controllers\Helpers\VentaEnDolaresHelper;
 use App\Jobs\ProcessSetFinalPrices;
 use App\Models\DolarCotizacionRegistro;
 use App\Models\OnlineConfiguration;
@@ -449,6 +450,17 @@ class UserController extends Controller
         }
 
         /**
+         * Opción del negocio: incluir el cliente y el número de venta en el nombre sugerido del PDF
+         * de cuenta corriente. Es del dueño y sólo la cambia el dueño, con el mismo guard (y el mismo
+         * motivo) que la opción de arriba: un empleado no se la apaga al guardar su formulario y un
+         * request sin la clave no la cambia.
+         */
+        if ($owner_user && is_null($model->owner_id) && $request->has('current_acount_sale_pdf_name_with_client_and_num')) {
+            $owner_user->current_acount_sale_pdf_name_with_client_and_num = $request->boolean('current_acount_sale_pdf_name_with_client_and_num');
+            $owner_user->save();
+        }
+
+        /**
          * Preferencia del negocio: con qué valor arranca «Total de las facturas» en una compra
          * nueva. La aplica la SPA al abrir el formulario; acá sólo se guarda.
          *
@@ -582,6 +594,38 @@ class UserController extends Controller
             && in_array($request->tickets_de_balanza, BalanzaHelper::MODOS, true)) {
             $owner_user->tickets_de_balanza = $request->tickets_de_balanza;
             $owner_user->save();
+        }
+
+        /**
+         * «Vendo en dólares» (misión venta-en-dolares, 14/12/2026): si el negocio opera en dólares. Prende la
+         * cuenta corriente en dólares, la moneda en Ventas y en Vender y el precio en dólares por lista.
+         * Ver UserHelper::vende_en_dolares().
+         *
+         * 🔴 Los tres guards de `aplicar_descuentos_proveedor_al_asignar`, por los mismos motivos:
+         *
+         * 1. Va en `$owner_user`: es preferencia del comercio y la lectura siempre resuelve al dueño.
+         * 2. `has()` + descarte del null: `ModelForm` postea el modelo entero, y un request viejo sin esta
+         *    clave (o con la columna en null porque todavía no se migró) no puede cambiarle la elección.
+         * 3. SOLO SI QUIEN GUARDA ES EL DUEÑO: el modelo que la SPA tiene para un empleado trae la columna
+         *    PROPIA del empleado (NULL, nadie la escribe) y `ModelForm` la postearía.
+         *
+         * Pasar de apagado a prendido siembra las filas por moneda de las listas (sin recalcular un solo
+         * precio en pesos). Apagar sólo cambia el flag: no borra ninguna fila, así al volver a prender se
+         * recupera lo que ya estaba cargado.
+         */
+        if ($owner_user && is_null($model->owner_id)
+            && $request->has('vende_en_dolares')
+            && !is_null($request->vende_en_dolares)) {
+
+            // Valor anterior leído de la base (la foto en memoria puede ser anterior a la columna).
+            $vendia_en_dolares_antes = UserHelper::vende_en_dolares(User::find($owner_user->id));
+
+            $owner_user->vende_en_dolares = $request->boolean('vende_en_dolares') ? 1 : 0;
+            $owner_user->save();
+
+            if ((int) $owner_user->vende_en_dolares === 1 && !$vendia_en_dolares_antes) {
+                VentaEnDolaresHelper::activar($owner_user);
+            }
         }
 
 

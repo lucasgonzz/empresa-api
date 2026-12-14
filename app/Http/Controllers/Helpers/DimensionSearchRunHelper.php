@@ -290,7 +290,7 @@ class DimensionSearchRunHelper
     {
         // Una demo sin búsquedas no lanza nada.
         if (TopeSerperDemo::agotado($owner)) {
-            return ['status' => 422, 'message' => TopeSerperDemo::MENSAJE, 'run' => null];
+            return ['status' => 422, 'message' => TopeSerperDemo::mensaje($owner), 'run' => null];
         }
 
         $problema = self::problema_para_lanzar($owner);
@@ -1602,7 +1602,7 @@ class DimensionSearchRunHelper
         // En una demo sin búsquedas, reanudar solo volvería a cortarse. Una corrida de fichas del fabricante no usa
         // Serper: el tope de la demo no la frena.
         if ((string) $run->proveedor !== DimensionSearchRun::PROVEEDOR_FICHAS && TopeSerperDemo::agotado((int) $run->user_id)) {
-            return ['status' => 422, 'message' => TopeSerperDemo::MENSAJE];
+            return ['status' => 422, 'message' => TopeSerperDemo::mensaje((int) $run->user_id)];
         }
 
         return DB::transaction(function () use ($run) {

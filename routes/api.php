@@ -503,6 +503,9 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
     // Esta ruta se usa en VENDER - LISTADO - CONSULTORA DE PRECIOS
     Route::get('/vender/buscar-articulo-por-codido/{code}', 'VenderController@search_bar_code');
     Route::post('/vender/buscar-articulo-por-nombre/{from_provider_order?}', 'VenderController@search_nombre')->middleware('throttle:300,1');
+    // Misión soporte-t205-m62: artículos vigentes de los renglones de un presupuesto reabierto (sólo lectura),
+    // para la acción «Recalcular precios». No pasa por ProtegerRecursosDeArticulos: ese candado sólo mira article/{article}.
+    Route::post('/vender/articulos-para-recalcular-precios', 'VenderController@articles_for_repricing');
 
     // Demanda no satisfecha de Vender: el freno por falta de stock queda registrado (y se puede cancelar
     // si fue un error). Sin extensión propia: la SPA sólo lo llama cuando existe el freno de stock.
@@ -1444,6 +1447,8 @@ Route::middleware(['auth:sanctum', 'check_extencion_empresa:agentes_ia'])->group
     Route::put('whatsapp-chats/{id}/ai-mode', 'WhatsappChatController@set_ai_mode');
     Route::put('whatsapp-chats/{id}/link-client', 'WhatsappChatController@link_client');
     Route::put('whatsapp-chats/{id}/read', 'WhatsappChatController@mark_read');
+    // Marcar como no leído (clic derecho en la lista de chats): unread_count 0 -> 1.
+    Route::put('whatsapp-chats/{id}/unread', 'WhatsappChatController@mark_unread');
     // Misión senal-pedidos-y-consultas-del-agente: «Ya lo atendí», apaga el pedido o la consulta que el agente dejó marcados.
     Route::put('whatsapp-chats/{id}/resolve-follow-up', 'WhatsappChatController@resolve_follow_up');
 

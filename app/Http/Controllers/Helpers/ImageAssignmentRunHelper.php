@@ -1846,7 +1846,7 @@ class ImageAssignmentRunHelper
     {
         // La prueba puede reanudar un ítem que ya descontó su búsqueda antes de un fallo técnico.
         if (TopeSerperDemo::agotado((int) $run->user_id, true)) {
-            return ['status' => 422, 'message' => TopeSerperDemo::MENSAJE];
+            return ['status' => 422, 'message' => TopeSerperDemo::mensaje((int) $run->user_id)];
         }
 
         return DB::transaction(function () use ($run) {
@@ -2061,7 +2061,7 @@ class ImageAssignmentRunHelper
             $etapa = $run->motivo_estado;
         } elseif ($cupo_agotado && TopeSerperDemo::agotado((int) $run->user_id, true)) {
             // Misión tope-serper-demos: el cupo que se agotó es el de la demo, no el diario.
-            $etapa = 'Llegaste al límite de búsquedas de la demo';
+            $etapa = TopeSerperDemo::saldo_agotado((int) $run->user_id) ? 'Se usó todo el saldo de IA de este mes' : 'Llegaste al límite de búsquedas de la demo';
         } elseif ($cupo_agotado) {
             $etapa = 'Se agotó el cupo diario de búsquedas';
         } else {
