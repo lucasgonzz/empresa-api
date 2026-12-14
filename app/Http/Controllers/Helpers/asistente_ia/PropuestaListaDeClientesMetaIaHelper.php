@@ -100,7 +100,7 @@ class PropuestaListaDeClientesMetaIaHelper
             EntradaDeCargaIa::valor($input, 'reemplaza_a')
         );
 
-        return AccionesIaHelper::respuesta_de_propuesta($creada, 'Subir ' . $cantidad . ' cliente' . ($cantidad === 1 ? '' : 's') . ' cifrados a Meta.', ['clientes' => $cantidad, 'bloque' => $datos['bloque']]);
+        return AccionesIaHelper::respuesta_de_propuesta($creada, 'Subir ' . $cantidad . ' cliente' . ($cantidad === 1 ? '' : 's') . ' cifrados a Meta.', ['clientes' => $cantidad, 'bloque' => $datos['bloque'], 'nota_del_bloque' => PropuestaGastoMetaIaHelper::NOTA_DEL_BLOQUE]);
     }
 
     /**

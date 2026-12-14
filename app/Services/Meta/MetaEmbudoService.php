@@ -138,12 +138,104 @@ class MetaEmbudoService
             return $intereses;
         }
 
-        // 4. La campaña.
-        $comercio = $this->base->nombre_del_comercio($contexto);
-        $nombre_de_campana = $comercio . ' | Embudo';
+        // 4. Los públicos (los que ya existen en el registro se reutilizan).
+        $avisos = [];
+        $publicos_ids = [];
 
-        // 🔴 Idempotente: si un intento anterior ya dejó esta campaña en el registro, se reutiliza (no se crea otra).
-        $registrada = $this->base->objeto_del_registro_por_nombre($owner_id, MetaObjetoPublicitario::NIVEL_CAMPANA, $nombre_de_campana);
+        foreach (['interaccion', 'video'] as $tipo_de_publico) {
+
+            $publico = $this->publicos->crear_publico($owner_id, ['tipo' => $tipo_de_publico, 'dias' => self::DIAS_DE_RETENCION], $ai_message_id, true);
+
+            if (isset($publico['error'])) {
+
+                $avisos[] = 'No pude armar el público de ' . $tipo_de_publico . ': ' . $publico['error'];
+
+                continue;
+            }
+
+            $publicos_ids[] = $publico['publico_id'];
+        }
+
+        // 5. Los tamaños: el remarketing sólo vale con todos los públicos grandes.
+        $tamanos = $this->publicos->tamanos_por_id($contexto);
+
+        $con_remarketing = count($publicos_ids) === 2;
+
+        foreach ($publicos_ids as $publico_id) {
+
+            $tamano = is_array($tamanos) && isset($tamanos[$publico_id]) ? (int) $tamanos[$publico_id] : 0;
+
+            if ($tamano < self::MINIMO_PARA_REMARKETING) {
+
+                $con_remarketing = false;
+            }
+        }
+
+        // 6. La campaña. 🔴 Sólo se reutiliza lo que está EN PAUSA y es lo mismo que se pide ahora (la huella de los parámetros);
+        // si ya hay un embudo que no está en pausa no se arma otro, y si está en pausa con otros parámetros se arma uno nuevo con otro nombre.
+        $comercio = $this->base->nombre_del_comercio($contexto);
+        $nombre_base = $comercio . ' | Embudo';
+
+        $ids_de_intereses = [];
+
+        foreach ($intereses['validos'] as $interes) {
+
+            $ids_de_intereses[] = (string) (isset($interes['id']) ? $interes['id'] : '');
+        }
+
+        sort($ids_de_intereses);
+
+        $huella = md5(json_encode([
+            'tope'        => $tope_menores,
+            'frio'        => $con_remarketing ? $frio_menores : $diario_menores,
+            'remarketing' => $con_remarketing ? $remarketing_menores : 0,
+            'ubicacion'   => $geo,
+            'intereses'   => $ids_de_intereses,
+        ]));
+
+        $existentes = $this->base->embudos_del_registro($owner_id, $nombre_base);
+
+        foreach ($existentes as $existente) {
+
+            if ((string) $existente->estado_meta !== 'PAUSED') {
+
+                return ['error' => $this->texto_de_embudo_vigente($owner_id, $existente, $contexto)];
+            }
+        }
+
+        $registrada = null;
+
+        foreach ($existentes as $existente) {
+
+            $datos_existentes = is_array($existente->datos) ? $existente->datos : [];
+
+            if (isset($datos_existentes['huella']) && $datos_existentes['huella'] === $huella) {
+
+                $registrada = $existente;
+
+                break;
+            }
+        }
+
+        $nombre_de_campana = $registrada ? (string) $registrada->nombre : $nombre_base;
+
+        if (!$registrada && count($existentes)) {
+
+            // Hay un embudo en pausa con otros parámetros: el nuevo lleva la fecha (y la hora si hiciera falta) para no chocar.
+            $usados = [];
+
+            foreach ($existentes as $existente) {
+
+                $usados[] = (string) $existente->nombre;
+            }
+
+            $nombre_de_campana = $nombre_base . ' ' . \Carbon\Carbon::now()->format('d/m/Y');
+
+            if (in_array($nombre_de_campana, $usados, true)) {
+
+                $nombre_de_campana = $nombre_base . ' ' . \Carbon\Carbon::now()->format('d/m/Y H:i');
+            }
+        }
 
         $campana = $registrada ? ['id' => (string) $registrada->meta_id] : $this->base->crear_objeto($contexto, 'campaigns', [
             'name'                            => $nombre_de_campana,
@@ -168,41 +260,11 @@ class MetaEmbudoService
                 'estado_meta'   => 'PAUSED',
                 'spend_cap'     => $tope_menores,
                 'ai_message_id' => $ai_message_id,
-                'datos'         => ['fecha_fin' => isset($input['fecha_fin']) && trim((string) $input['fecha_fin']) !== '' ? trim((string) $input['fecha_fin']) : null],
+                'datos'         => [
+                    'fecha_fin' => isset($input['fecha_fin']) && trim((string) $input['fecha_fin']) !== '' ? trim((string) $input['fecha_fin']) : null,
+                    'huella'    => $huella,
+                ],
             ]);
-        }
-
-        // 5. Los públicos (los que ya existen en el registro se reutilizan).
-        $avisos = [];
-        $publicos_ids = [];
-
-        foreach (['interaccion', 'video'] as $tipo_de_publico) {
-
-            $publico = $this->publicos->crear_publico($owner_id, ['tipo' => $tipo_de_publico, 'dias' => self::DIAS_DE_RETENCION], $ai_message_id, true);
-
-            if (isset($publico['error'])) {
-
-                $avisos[] = 'No pude armar el público de ' . $tipo_de_publico . ': ' . $publico['error'];
-
-                continue;
-            }
-
-            $publicos_ids[] = $publico['publico_id'];
-        }
-
-        // 6. Los tamaños: el remarketing sólo vale con todos los públicos grandes.
-        $tamanos = $this->publicos->tamanos_por_id($contexto);
-
-        $con_remarketing = count($publicos_ids) === 2;
-
-        foreach ($publicos_ids as $publico_id) {
-
-            $tamano = is_array($tamanos) && isset($tamanos[$publico_id]) ? (int) $tamanos[$publico_id] : 0;
-
-            if ($tamano < self::MINIMO_PARA_REMARKETING) {
-
-                $con_remarketing = false;
-            }
         }
 
         // 7. Los conjuntos.
@@ -220,7 +282,7 @@ class MetaEmbudoService
             return ['error' => $frio['error'] . ' Ya quedó creada la campaña ' . $campana_id . ' (en pausa).', 'campana_id' => $campana_id];
         }
 
-        $creados[] = ['id' => $frio['id'], 'nombre' => $nombre_de_campana . ' | 1 Frío', 'presupuesto_diario' => $this->base->a_pesos($con_remarketing ? $frio_menores : $diario_menores, $contexto)];
+        $creados[] = ['id' => $frio['id'], 'nombre' => $nombre_de_campana . ' | 1 Frío', 'presupuesto_diario' => $this->base->a_pesos(isset($frio['presupuesto']) ? $frio['presupuesto'] : ($con_remarketing ? $frio_menores : $diario_menores), $contexto)];
 
         if ($con_remarketing) {
 
@@ -236,7 +298,7 @@ class MetaEmbudoService
                 return ['error' => $remarketing['error'] . ' Ya quedaron creados la campaña ' . $campana_id . ' y el conjunto ' . $frio['id'] . ' (en pausa).', 'campana_id' => $campana_id];
             }
 
-            $creados[] = ['id' => $remarketing['id'], 'nombre' => $nombre_de_campana . ' | 2 Remarketing', 'presupuesto_diario' => $this->base->a_pesos($remarketing_menores, $contexto)];
+            $creados[] = ['id' => $remarketing['id'], 'nombre' => $nombre_de_campana . ' | 2 Remarketing', 'presupuesto_diario' => $this->base->a_pesos(isset($remarketing['presupuesto']) ? $remarketing['presupuesto'] : $remarketing_menores, $contexto)];
 
         } else {
 
@@ -255,15 +317,55 @@ class MetaEmbudoService
             $ids[] = $creado['id'];
         }
 
+        // Lo que quedó en Meta (si se retomó un embudo en pausa, sus valores del registro y no los de este pedido).
+        $tope_en_meta = $registrada && !is_null($registrada->spend_cap) ? $this->base->a_pesos((int) $registrada->spend_cap, $contexto) : $tope;
+        $suma_diaria = 0;
+
+        foreach ($creados as $creado) {
+
+            $suma_diaria += $creado['presupuesto_diario'];
+        }
+
+        $encabezado = $registrada ? 'Retomé el embudo que ya estaba armado EN PAUSA (' . $nombre_de_campana . ')' : 'Armé el embudo EN PAUSA (' . $nombre_de_campana . ')';
+
         return [
             'ok'          => true,
             'campana_id'  => $campana_id,
             'conjuntos'   => $creados,
             'publicos'    => $publicos_ids,
-            'tope_total'  => $this->base->a_pesos($tope_menores, $contexto),
+            'tope_total'  => $tope_en_meta,
             'avisos'      => $avisos,
-            'texto'       => 'Armé el embudo EN PAUSA: campaña ' . $campana_id . ' (tope de gasto ' . $this->pesos($tope) . '), ' . count($creados) . ' conjunto' . (count($creados) === 1 ? '' : 's') . ' (ids ' . implode(', ', array_slice($ids, 1)) . ') y los públicos. Nada gasta todavía. Faltan los anuncios (crear_anuncio_en_meta) y, para activarlo, la tarjeta de gasto: proponer_gasto_en_meta con operacion activar y los ids ' . implode(', ', $ids) . '. ' . implode(' ', $avisos),
+            'texto'       => $encabezado . ': campaña ' . $campana_id . ' (tope de gasto ' . $this->pesos($tope_en_meta) . ', presupuesto diario total ' . $this->pesos($suma_diaria) . '), ' . count($creados) . ' conjunto' . (count($creados) === 1 ? '' : 's') . ' (ids ' . implode(', ', array_slice($ids, 1)) . ') y los públicos. Nada gasta todavía. Faltan los anuncios (crear_anuncio_en_meta) y, para activarlo, la tarjeta de gasto: proponer_gasto_en_meta con operacion activar y los ids ' . implode(', ', $ids) . '. ' . implode(' ', $avisos),
         ];
+    }
+
+    /**
+     * El aviso de que ya hay un embudo que no está en pausa, con sus valores REALES del registro.
+     *
+     * @param  int  $owner_id
+     * @param  \App\Models\MetaObjetoPublicitario  $campana
+     * @param  array  $contexto
+     * @return string
+     */
+    protected function texto_de_embudo_vigente($owner_id, MetaObjetoPublicitario $campana, array $contexto)
+    {
+        $conjuntos = MetaObjetoPublicitario::where('owner_id', (int) $owner_id)
+            ->where('nivel', MetaObjetoPublicitario::NIVEL_CONJUNTO)
+            ->where('padre_meta_id', (string) $campana->meta_id)
+            ->orderBy('id')
+            ->get();
+
+        $lineas = [];
+
+        foreach ($conjuntos as $conjunto) {
+
+            $lineas[] = $conjunto->nombre . ' (' . $conjunto->estado_meta . ', ' . $this->pesos($this->base->a_pesos((int) $conjunto->presupuesto_diario, $contexto)) . ' por día)';
+        }
+
+        return 'Ya existe un embudo activo: «' . $campana->nombre . '» (campaña ' . $campana->meta_id . ', estado ' . $campana->estado_meta
+            . ', tope de gasto ' . $this->pesos($this->base->a_pesos((int) $campana->spend_cap, $contexto)) . ')'
+            . (count($lineas) ? ', con los conjuntos ' . implode('; ', $lineas) : '')
+            . '. No armé otro ni toqué nada. Si querés cambiarlo, usá proponer_gasto_en_meta (presupuesto o tope) o pausalo con pausar_en_meta.';
     }
 
     /**
@@ -293,7 +395,13 @@ class MetaEmbudoService
 
         if ($registrado) {
 
-            return ['id' => (string) $registrado->meta_id];
+            if ((string) $registrado->estado_meta !== 'PAUSED') {
+
+                return ['error' => 'El conjunto «' . $registrado->nombre . '» (' . $registrado->meta_id . ') ya existe y está en estado ' . $registrado->estado_meta . ': no lo toco ni armo otro.'];
+            }
+
+            // Se devuelve lo que quedó en Meta (el presupuesto del registro), no lo que se pidió ahora.
+            return ['id' => (string) $registrado->meta_id, 'presupuesto' => (int) $registrado->presupuesto_diario, 'reutilizado' => true];
         }
 
         $conjunto = $this->base->crear_objeto($contexto, 'adsets', [

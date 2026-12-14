@@ -206,6 +206,28 @@ class MetaAnunciosService
     }
 
     /**
+     * Las campañas del registro del dueño que son «ese embudo» (el nombre base o el nombre base con un sufijo), no borradas
+     * ni archivadas y de los últimos 7 días. Sirve para no volver a armar lo que un intento anterior ya dejó.
+     *
+     * @param  int  $owner_id
+     * @param  string  $nombre_base
+     * @return \Illuminate\Support\Collection  De `MetaObjetoPublicitario`, la más nueva primero.
+     */
+    public function embudos_del_registro($owner_id, $nombre_base)
+    {
+        return MetaObjetoPublicitario::where('owner_id', (int) $owner_id)
+            ->where('nivel', MetaObjetoPublicitario::NIVEL_CAMPANA)
+            ->whereNotIn('estado_meta', ['DELETED', 'ARCHIVED'])
+            ->where('created_at', '>=', \Carbon\Carbon::now()->subDays(7))
+            ->orderBy('id', 'DESC')
+            ->get()
+            ->filter(function ($campana) use ($nombre_base) {
+                return (string) $campana->nombre === $nombre_base || strpos((string) $campana->nombre, $nombre_base . ' ') === 0;
+            })
+            ->values();
+    }
+
+    /**
      * El objeto del registro del dueño con ese nivel y ese nombre (y, si se pasa, esa campaña o conjunto padre).
      * Sirve para no volver a crear lo que un intento anterior ya dejó armado: sólo cuenta lo no borrado ni archivado de los últimos 7 días.
      *

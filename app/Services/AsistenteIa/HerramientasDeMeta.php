@@ -566,7 +566,7 @@ class HerramientasDeMeta
             ],
             [
                 'name'         => self::PROPONER_LISTA,
-                'description'  => 'Arma la TARJETA para subir la lista de clientes del sistema (email y teléfono, cifrados con SHA-256) a Meta como público personalizado. Requiere que el dueño haya aceptado las condiciones de públicos personalizados de Meta: si no, devuelve el enlace para aceptarlas. No sale nada hasta que el dueño confirma.',
+                'description'  => 'Arma la TARJETA para subir la lista de clientes del sistema (email y teléfono, cifrados con SHA-256) a Meta como público personalizado. Requiere que el dueño haya aceptado las condiciones de públicos personalizados de Meta: si no, devuelve el enlace para aceptarlas. No sale nada hasta que el dueño confirma (siempre, también en modo directo; por WhatsApp sólo con un sí claro después de leer el bloque). Después de armarla pegá en tu mensaje el bloque que devuelve, tal cual, y pedile el sí.',
                 'input_schema' => ['type' => 'object', 'properties' => ['reemplaza_a' => ['type' => 'integer', 'description' => 'Id de una tarjeta anterior que ésta corrige (opcional).']]],
             ],
         ];

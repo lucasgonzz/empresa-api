@@ -425,4 +425,116 @@ class Ronda2_correcciones_Test extends MetaTestCase
         $this->assertFalse($resultado['rechazada'], $resultado['texto']);
         $this->assertCount(1, $this->cuerpos_de('POST', 'act_301/campaigns'), 'Se creó una campaña nueva.');
     }
+
+    /**
+     * 🔴 Ronda 3, punto 1. Con el mismo pedido y el embudo en pausa se retoma lo que ya hay: no se crea nada y el texto
+     * habla de lo que quedó en Meta.
+     *
+     * @group meta
+     * @test
+     */
+    public function reutiliza_con_el_mismo_pedido_en_pausa()
+    {
+        $this->conector_con_anuncios();
+        $this->fake_meta($this->stubs_de_anuncios());
+
+        $turno = $this->turno_del_agente();
+
+        $this->assertFalse($this->herramienta('armar_embudo_en_meta', $this->pedido_de_embudo(), $turno)['rechazada']);
+        $segundo = $this->herramienta('armar_embudo_en_meta', $this->pedido_de_embudo(), $turno);
+
+        $this->assertFalse($segundo['rechazada'], $segundo['texto']);
+        $this->assertStringContainsString('Retomé', $segundo['texto']);
+        $this->assertCount(1, $this->cuerpos_de('POST', 'act_301/campaigns'));
+        $this->assertCount(2, $this->cuerpos_de('POST', 'act_301/adsets'));
+    }
+
+    /**
+     * 🔴 Ronda 3, punto 1. Si el embudo ya está ACTIVE no se crea nada ni se reutiliza: avisa que está activo y muestra
+     * los valores reales del registro (no los del pedido nuevo).
+     *
+     * @group meta
+     * @test
+     */
+    public function con_la_campana_activa_no_crea_y_avisa()
+    {
+        $this->conector_con_anuncios();
+        $this->fake_meta($this->stubs_de_anuncios());
+
+        $turno = $this->turno_del_agente();
+
+        $this->assertFalse($this->herramienta('armar_embudo_en_meta', $this->pedido_de_embudo(), $turno)['rechazada']);
+
+        DB::table('meta_objetos_publicitarios')->where('nivel', 'campaign')->update(['estado_meta' => 'ACTIVE']);
+
+        $segundo = $this->herramienta('armar_embudo_en_meta', $this->pedido_de_embudo(['tope_total' => 900000]), $turno);
+
+        $this->assertTrue($segundo['rechazada'], $segundo['texto']);
+        $this->assertStringContainsString('Ya existe un embudo activo', $segundo['texto']);
+        $this->assertStringContainsString('300.000', $segundo['texto'], 'Muestra el tope real del registro.');
+        $this->assertStringNotContainsString('900.000', $segundo['texto']);
+        $this->assertCount(1, $this->cuerpos_de('POST', 'act_301/campaigns'));
+    }
+
+    /**
+     * 🔴 Ronda 3, punto 1. En pausa pero con otros parámetros: se arma un embudo nuevo con otro nombre (lleva la fecha) y
+     * el viejo no se toca.
+     *
+     * @group meta
+     * @test
+     */
+    public function con_otros_parametros_arma_uno_nuevo_con_otro_nombre()
+    {
+        $this->conector_con_anuncios();
+        $this->fake_meta($this->stubs_de_anuncios());
+
+        $turno = $this->turno_del_agente();
+
+        $this->assertFalse($this->herramienta('armar_embudo_en_meta', $this->pedido_de_embudo(), $turno)['rechazada']);
+        $segundo = $this->herramienta('armar_embudo_en_meta', $this->pedido_de_embudo(['tope_total' => 400000]), $turno);
+
+        $this->assertFalse($segundo['rechazada'], $segundo['texto']);
+
+        $campanas = $this->cuerpos_de('POST', 'act_301/campaigns');
+
+        $this->assertCount(2, $campanas);
+        $this->assertSame(self::COMERCIO . ' | Embudo', $campanas[0]['name']);
+        $this->assertStringContainsString('17/12/2026', $campanas[1]['name']);
+        $this->assertSame(40000000, (int) $campanas[1]['spend_cap']);
+        $this->assertCount(2, $this->registro_publicitario('campaign'));
+        $this->assertStringContainsString('400.000', $segundo['texto']);
+    }
+
+    /**
+     * 🔴 Ronda 3, punto 2. La herramienta de la lista de clientes le pide al modelo que pegue el bloque tal cual, y su
+     * respuesta devuelve el bloque con la misma nota que la de gasto.
+     *
+     * @group meta
+     * @test
+     */
+    public function la_lista_de_clientes_pide_pegar_el_bloque()
+    {
+        $this->conector_con_anuncios();
+        DB::table('clients')->where('user_id', $this->dueno->id)->update(['email' => null, 'phone' => null]);
+        Client::create(['name' => 'Juan Pérez', 'user_id' => $this->dueno->id, 'email' => 'juan@mail.com', 'phone' => '03444 15-123456']);
+        $this->registrar_embudo('PAUSED');
+        $this->fake_meta($this->stubs_de_anuncios($this->stubs_del_embudo_en_meta()));
+
+        foreach (\App\Services\AsistenteIa\HerramientasDeMeta::definiciones(false) as $definicion) {
+
+            if ($definicion['name'] === 'proponer_lista_de_clientes_en_meta') {
+
+                $this->assertStringContainsString('pegá en tu mensaje el bloque que devuelve, tal cual', $definicion['description']);
+            }
+        }
+
+        $lista = $this->herramienta('proponer_lista_de_clientes_en_meta', []);
+        $gasto = $this->proponer_gasto(['operacion' => 'activar', 'objeto_ids' => [self::CAMPANA_ID]]);
+
+        $this->assertNotEmpty($lista['datos']['bloque'], $lista['texto']);
+        $this->assertNotEmpty($gasto['datos']['bloque'], $gasto['texto']);
+        $this->assertNotEmpty($lista['datos']['nota_del_bloque']);
+        $this->assertSame($gasto['datos']['nota_del_bloque'], $lista['datos']['nota_del_bloque'], 'La misma nota que gasto_meta.');
+        $this->assertSame($lista['datos']['nota'], $gasto['datos']['nota']);
+    }
 }

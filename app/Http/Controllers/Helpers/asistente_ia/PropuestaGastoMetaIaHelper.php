@@ -38,6 +38,9 @@ class PropuestaGastoMetaIaHelper
 
     const TITULO_TOPE = 'Cambiar el tope de gasto en Meta';
 
+    /** La instrucción que acompaña al bloque en la respuesta de la herramienta (la usan las dos tarjetas de Meta). */
+    const NOTA_DEL_BLOQUE = 'Pegá el bloque en tu mensaje al dueño, tal cual y completo, y pedile el sí: por WhatsApp sólo se confirma si él lo vio.';
+
     const AVISO = 'Desde que confirmes, Meta empieza a cobrar a la tarjeta de tu cuenta publicitaria hasta el tope.';
 
     const SIN_FECHA_DE_FIN = 'Sin fecha de fin: corre hasta llegar al tope';
@@ -155,7 +158,7 @@ class PropuestaGastoMetaIaHelper
         return AccionesIaHelper::respuesta_de_propuesta(
             $creada,
             $presentacion['titulo'] . ' (' . count($objetos) . ' objeto' . (count($objetos) === 1 ? '' : 's') . ').',
-            ['operacion' => $operacion, 'bloque' => $datos['bloque']]
+            ['operacion' => $operacion, 'bloque' => $datos['bloque'], 'nota_del_bloque' => self::NOTA_DEL_BLOQUE]
         );
     }
 
