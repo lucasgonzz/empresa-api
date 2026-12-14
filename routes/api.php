@@ -503,6 +503,9 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
     // Esta ruta se usa en VENDER - LISTADO - CONSULTORA DE PRECIOS
     Route::get('/vender/buscar-articulo-por-codido/{code}', 'VenderController@search_bar_code');
     Route::post('/vender/buscar-articulo-por-nombre/{from_provider_order?}', 'VenderController@search_nombre')->middleware('throttle:300,1');
+    // Misión soporte-t205-m62: artículos vigentes de los renglones de un presupuesto reabierto (sólo lectura),
+    // para la acción «Recalcular precios». No pasa por ProtegerRecursosDeArticulos: ese candado sólo mira article/{article}.
+    Route::post('/vender/articulos-para-recalcular-precios', 'VenderController@articles_for_repricing');
 
     // Demanda no satisfecha de Vender: el freno por falta de stock queda registrado (y se puede cancelar
     // si fue un error). Sin extensión propia: la SPA sólo lo llama cuando existe el freno de stock.
