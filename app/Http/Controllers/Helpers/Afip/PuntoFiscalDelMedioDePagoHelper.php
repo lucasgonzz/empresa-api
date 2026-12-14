@@ -149,6 +149,44 @@ class PuntoFiscalDelMedioDePagoHelper
     }
 
     /**
+     * Indica si el mapa recibido equivale al guardado (mismos pares sucursal => punto, sin importar el orden de las
+     * claves ni si los ids vienen como entero o texto numérico). null, [] y {} equivalen a "sin mapa".
+     *
+     * @param  mixed       $valor     Lo que mandó el cliente.
+     * @param  array|null  $guardado  Mapa que el medio ya tiene.
+     * @return bool
+     */
+    public static function mapeo_equivalente($valor, $guardado)
+    {
+        if (is_null($valor) || $valor === '' || $valor === []) {
+            $recibido = [];
+        } elseif (!is_array($valor)) {
+            return false;
+        } else {
+            $recibido = [];
+
+            foreach ($valor as $sucursal_id => $punto_id) {
+                if (!self::es_id_entero($sucursal_id) || !self::es_id_entero($punto_id)) {
+                    return false;
+                }
+
+                $recibido[(int) $sucursal_id] = (int) $punto_id;
+            }
+        }
+
+        $actual = [];
+
+        foreach ((array) $guardado as $sucursal_id => $punto_id) {
+            $actual[(int) $sucursal_id] = (int) $punto_id;
+        }
+
+        ksort($recibido);
+        ksort($actual);
+
+        return $recibido === $actual;
+    }
+
+    /**
      * Indica si el valor es un id entero positivo (entero o texto numérico entero).
      *
      * @param  mixed  $valor

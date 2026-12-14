@@ -405,4 +405,54 @@ class Puntos_por_sucursal_del_medio_Test extends PuntoFiscalPorMedioDePagoTestCa
 
         $this->assertSame([$this->sucursal_b->id => $this->punto_de_b->id], $this->mapeo_del_medio($medio->id));
     }
+
+    /**
+     * El ABM reenvía el modelo entero: un empleado sin administrador que manda el mismo mapa guardado (incluido
+     * null, [] y claves en otro orden o como texto) no recibe 403; agregar, quitar o reemplazar sigue dando 403.
+     *
+     * @test
+     */
+    public function test_el_empleado_puede_reenviar_el_mismo_mapeo_pero_no_modificarlo()
+    {
+        $medio = CurrentAcountPaymentMethod::find(self::METODO_CREDITO);
+        $a     = $this->sucursal_a->id;
+        $b     = $this->sucursal_b->id;
+
+        $empleado = User::create([
+            'name'         => 'zz Empleado reenvia',
+            'email'        => 'zz-empleado-reenvia-t221@example.test',
+            'password'     => bcrypt('secreto-de-prueba'),
+            'owner_id'     => $this->comercio()->id,
+            'admin_access' => 0,
+        ]);
+
+        $this->actingAs($empleado, 'web');
+        $url = 'api/current-acount-payment-method/'.$medio->id;
+
+        // Sin mapa guardado (null): reenviar null o [] es no-op; asignar algo es 403.
+        $this->putJson($url, $this->cuerpo($medio, ['branch_afip_information_ids' => null]))->assertStatus(200);
+        $this->putJson($url, $this->cuerpo($medio, ['branch_afip_information_ids' => []]))->assertStatus(200);
+        $this->assertNull($this->mapeo_del_medio($medio->id));
+        $this->putJson($url, $this->cuerpo($medio, ['branch_afip_information_ids' => [$a => $this->punto_de_a->id]]))->assertStatus(403);
+        $this->assertNull($this->mapeo_del_medio($medio->id));
+
+        // Con mapa guardado: el mismo mapa (orden distinto, texto numérico) es no-op.
+        $this->guardar_mapeo($medio->id, [$a => $this->punto_de_a->id, $b => $this->punto_de_b->id]);
+        $mismo = [$b => (string) $this->punto_de_b->id, (string) $a => $this->punto_de_a->id];
+        $this->putJson($url, $this->cuerpo($medio, ['branch_afip_information_ids' => $mismo]))->assertStatus(200);
+        $this->assertSame([$a => $this->punto_de_a->id, $b => $this->punto_de_b->id], $this->mapeo_del_medio($medio->id));
+
+        // Quitar, reemplazar, agregar o borrar todo: 403 y nada cambia.
+        foreach ([
+            [$a => $this->punto_de_a->id],
+            [$a => $this->punto_de_a->id, $b => $this->punto_global->id],
+            [$a => $this->punto_de_a->id, $b => $this->punto_de_b->id, 999999 => $this->punto_global->id],
+            null,
+            [],
+        ] as $distinto) {
+            $this->putJson($url, $this->cuerpo($medio, ['branch_afip_information_ids' => $distinto]))->assertStatus(403);
+        }
+
+        $this->assertSame([$a => $this->punto_de_a->id, $b => $this->punto_de_b->id], $this->mapeo_del_medio($medio->id));
+    }
 }

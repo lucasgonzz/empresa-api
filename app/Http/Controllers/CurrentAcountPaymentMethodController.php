@@ -93,7 +93,8 @@ class CurrentAcountPaymentMethodController extends Controller
 
     /**
      * Valida el mapa `branch_afip_information_ids` del request. Escribirlo exige dueño o administrador (la regla
-     * vigente de la configuración, MostradorHelper::puede_ver): un empleado recibe 403 y no se guarda nada.
+     * vigente de la configuración, MostradorHelper::puede_ver): un empleado recibe 403 y no se guarda nada, salvo que
+     * reenvíe el mismo mapa que ya está guardado (no-op).
      *
      * @param  \Illuminate\Http\Request  $request
      * @param  array|null                 $guardado  Mapa que el medio ya tiene (null al crear).
@@ -102,6 +103,11 @@ class CurrentAcountPaymentMethodController extends Controller
     protected function mapeo_por_sucursal(Request $request, $guardado)
     {
         if (!MostradorHelper::puede_ver()) {
+            // Reenviar el mismo mapa que ya está guardado (el ABM manda el modelo entero) no cambia nada: no es una escritura.
+            if (PuntoFiscalDelMedioDePagoHelper::mapeo_equivalente($request->branch_afip_information_ids, $guardado)) {
+                return ['respuesta' => null, 'valor' => $guardado];
+            }
+
             return [
                 'respuesta' => response()->json(['message' => 'Solo el dueño o un administrador puede asignar puntos de venta por sucursal.'], 403),
                 'valor'     => null,
