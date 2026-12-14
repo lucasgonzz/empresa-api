@@ -1554,6 +1554,15 @@ Route::middleware(['auth:sanctum', 'check_extencion_empresa:agentes_ia'])->group
     Route::post('stock-suggestion/{id}/resumen', 'StockSuggestionController@regenerar_resumen');
 });
 
+/*
+ * OAuth del MCP para ChatGPT (misión mcp-chatgpt-oauth, 14/12/2026): registro dinámico del cliente y canje del código o del
+ * refresh token. FUERA de `auth:sanctum` a propósito: ChatGPT es un cliente público y todavía no tiene ninguna credencial
+ * (sin Bearer, DelimitarAccesoPorToken los deja pasar). La seguridad es PKCE, el `redirect_uri` registrado y el límite de
+ * pedidos de cada punto (limitadores con clave propia en RouteServiceProvider). Con `mcp_oauth.enabled = false` dan 404.
+ */
+Route::post('mcp/oauth/register', 'McpOauthController@registrar')->middleware('throttle:mcp-oauth-registro');
+Route::post('mcp/oauth/token', 'McpOauthController@token')->middleware('throttle:mcp-oauth-token');
+
 // Chat con el asistente de IA del negocio (misión chat-ia-y-modulo-ia), gateado por auth
 // Sanctum + la extensión 'agentes_ia' (ver ExtencionAgentesIaSeeder). La tenencia adentro
 // del controller es por PERSONA (auth_user_id + user_id): el gate corta a quien no tiene la
@@ -1668,6 +1677,10 @@ Route::middleware(['auth:sanctum', 'check_extencion_empresa:agentes_ia'])->group
             Route::delete('mcp/conexion', 'McpConexionController@revocar');
             // Misión mcp-listas-excel: el permiso «Puede importar Excel» de la clave (sólo desde el sistema).
             Route::put('mcp/conexion/permisos', 'McpConexionController@permisos');
+            // Misión mcp-chatgpt-oauth: la conexión de ChatGPT por OAuth, administrada desde el sistema (404 con el OAuth apagado).
+            Route::get('mcp/conexion/chatgpt', 'McpConexionController@estado_chatgpt');
+            Route::put('mcp/conexion/chatgpt/permisos', 'McpConexionController@permisos_chatgpt');
+            Route::delete('mcp/conexion/chatgpt', 'McpConexionController@desconectar_chatgpt');
         });
 
         /*
