@@ -519,6 +519,53 @@ class Q1_Pedido_de_reposicion_por_proveedor_Test extends EmpresaTestCase
         $this->assertSame('Sin proveedor', end($nombres), '«Sin proveedor» es el último de la última página.');
     }
 
+    /**
+     * 🔴 Ronda 2 (revisión 1): dos proveedores DISTINTOS con el mismo nombre salen en dos Excel distintos (se agrupa por el id del
+     * proveedor de la ficha, no por su nombre): cada archivo trae sólo los artículos de su proveedor.
+     *
+     * @test
+     */
+    public function dos_proveedores_con_el_mismo_nombre_salen_en_excel_distintos()
+    {
+        $gemelo_a = Provider::create(['name' => 'Gemelo ZZR', 'user_id' => $this->dueno->id]);
+        $gemelo_b = Provider::create(['name' => 'Gemelo ZZR', 'user_id' => $this->dueno->id]);
+
+        $articulo_a = $this->articulo_zzr('zz-r ARTICULO DEL GEMELO A', '7793001', null, 5, null, $gemelo_a->id);
+        $articulo_b = $this->articulo_zzr('zz-r ARTICULO DEL GEMELO B', '7793002', null, 5, null, $gemelo_b->id);
+
+        $this->venta_zzr($articulo_a, 1, '2026-11-10 10:00:00');
+        $this->venta_zzr($articulo_b, 1, '2026-11-11 10:00:00');
+
+        $r = $this->exportar(['desde' => self::DESDE, 'hasta' => self::HASTA]);
+
+        $this->assertTrue($r['ok'], json_encode($r, JSON_UNESCAPED_UNICODE));
+
+        $gemelos = [];
+
+        foreach ($r['proveedores'] as $fila) {
+            if (strpos($fila['proveedor'], 'Gemelo ZZR') === 0) {
+                $gemelos[] = $fila;
+            }
+        }
+
+        $this->assertCount(2, $gemelos, 'Dos proveedores, dos elementos: ' . json_encode(array_column($r['proveedores'], 'proveedor'), JSON_UNESCAPED_UNICODE));
+        $this->assertNotSame($gemelos[0]['link'], $gemelos[1]['link']);
+        $this->assertNotSame($gemelos[0]['nombre_archivo'], $gemelos[1]['nombre_archivo'], 'Archivos con nombres distintos.');
+        $this->assertSame(1, (int) $gemelos[0]['articulos']);
+        $this->assertSame(1, (int) $gemelos[1]['articulos']);
+        $this->assertEquals(5, $r['totales']['proveedores_en_total'], 'Taranto, Expoyer, los dos Gemelo y Sin proveedor.');
+
+        $nombres_de_articulo = [];
+
+        foreach ($gemelos as $gemelo) {
+            $nombres_de_articulo[] = $this->hoja_del_link($gemelo['link'])->getCell('A2')->getValue();
+        }
+
+        sort($nombres_de_articulo);
+
+        $this->assertSame(['zz-r ARTICULO DEL GEMELO A', 'zz-r ARTICULO DEL GEMELO B'], $nombres_de_articulo, 'Cada archivo con su artículo.');
+    }
+
     // ---------------------------------------------------------------------
     // CA7: registro y permisos
     // ---------------------------------------------------------------------
