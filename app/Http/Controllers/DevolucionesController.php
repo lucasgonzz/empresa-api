@@ -13,7 +13,9 @@ use App\Http\Controllers\Helpers\Devoluciones\DevolucionExcedidaException;
 use App\Http\Controllers\Helpers\Devoluciones\NotaCreditoProveedorHelper;
 use App\Http\Controllers\Helpers\Devoluciones\NotasExistentesDeLaVentaHelper;
 use App\Http\Controllers\Helpers\Devoluciones\ValidarDevolucionHelper;
+use App\Http\Controllers\Helpers\sale\DevolucionesDeLaVentaHelper;
 use App\Models\AfipTicket;
+use App\Models\Client;
 use App\Models\CreditAccount;
 use App\Models\CurrentAcount;
 use App\Models\ProviderOrder;
@@ -211,6 +213,23 @@ class DevolucionesController extends Controller
                 $request->items,
                 $request->descriptions,
             );
+
+            /*
+                Vínculo informativo para el historial de devoluciones del cliente (misión
+                historial-devoluciones-cliente): sólo si la nota nació sin venta y sin cliente contable, y el
+                cliente elegido es del comercio (si no, se omite y el POST responde igual). No mueve la cuenta
+                corriente. Con guarda de esquema por la ventana de migración.
+            */
+            if (
+                is_null($request->sale_id)
+                && is_null($nota_credito->client_id)
+                && !is_null($request->client_id)
+                && DevolucionesDeLaVentaHelper::hay_columna_de_cliente_informativo()
+                && Client::where('user_id', $this->userId())->where('id', $request->client_id)->exists()
+            ) {
+                $nota_credito->devolucion_client_id = $request->client_id;
+                $nota_credito->save();
+            }
 
             $discounts = $this->set_pivot_percentage($request, 'discounts');
             $surchages = $this->set_pivot_percentage($request, 'surchages');
