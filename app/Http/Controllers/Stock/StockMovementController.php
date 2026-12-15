@@ -8,6 +8,7 @@ use App\Http\Controllers\Helpers\ArticleHelper;
 use App\Http\Controllers\Helpers\CartArticleAmountInsificienteHelper;
 use App\Http\Controllers\Helpers\GlobalHelper;
 use App\Http\Controllers\Helpers\InventoryLinkageHelper;
+use App\Http\Controllers\Helpers\StockMovementSearchHelper;
 use App\Http\Controllers\Helpers\UserHelper;
 use App\Http\Controllers\Helpers\address\SucursalVigenteHelper;
 use App\Http\Controllers\Helpers\lotes\ActivarLotesHelper;
@@ -36,17 +37,20 @@ class StockMovementController extends Controller
     }
 
     
-    function index($article_id, $ultimos_movimientos, $concepto_id) {
-        $models = StockMovement::where('article_id', $article_id)
-                                ->orderBy('id', 'DESC')
-                                ->with('article_variant')
-                                ->with('sale')
-                                ->take($ultimos_movimientos);
-        if ($concepto_id != 0) {
-            $models = $models->where('concepto_stock_movement_id', $concepto_id);
-        }
-        $models = $models->get();
-                                
+    /**
+     * Historial de movimientos de stock de un artículo, con búsqueda avanzada opcional por query string
+     * (address_id, fecha_desde, fecha_hasta, cantidad_min/max, stock_resultante_min/max y
+     * stock_resultante_en). La lógica vive en StockMovementSearchHelper.
+     *
+     * @param \Illuminate\Http\Request $request  Aporta el query string con los filtros.
+     * @param int $article_id
+     * @param int $ultimos_movimientos  Límite, aplicado después de filtrar.
+     * @param int $concepto_id  0 = todos los conceptos.
+     * @return \Illuminate\Http\JsonResponse  {models: [...]}
+     */
+    function index(Request $request, $article_id, $ultimos_movimientos, $concepto_id) {
+        $models = StockMovementSearchHelper::search($article_id, $ultimos_movimientos, $concepto_id, $request->query());
+
         return response()->json(['models' => $models], 200);
     }
 
