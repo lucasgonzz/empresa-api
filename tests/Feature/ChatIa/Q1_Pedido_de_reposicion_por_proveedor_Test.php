@@ -582,8 +582,9 @@ class Q1_Pedido_de_reposicion_por_proveedor_Test extends EmpresaTestCase
 
         $nombres = $servicio->nombres_de_lectura();
 
-        $this->assertSame(self::HERRAMIENTA, end($nombres), 'Va al final del registro de lectura (el prefijo del caché no se mueve).');
-        $this->assertSame('consultar_actualizacion_masiva', $nombres[count($nombres) - 2]);
+        // (asistente-diario-20261215, U1: exportar_compras_excel pasó a ser la última; ésta es la anteúltima y consultar_actualizacion_masiva la antepenúltima.)
+        $this->assertSame(self::HERRAMIENTA, $nombres[count($nombres) - 2], 'Va al final del registro de lectura (el prefijo del caché no se mueve).');
+        $this->assertSame('consultar_actualizacion_masiva', $nombres[count($nombres) - 3]);
 
         $this->assertContains(self::HERRAMIENTA, array_column($servicio->build_tools(true, true, $this->dueno), 'name'), 'WhatsApp.');
         $this->assertContains(self::HERRAMIENTA, array_column($servicio->build_tools(true, false, $this->dueno, true), 'name'), 'La app.');

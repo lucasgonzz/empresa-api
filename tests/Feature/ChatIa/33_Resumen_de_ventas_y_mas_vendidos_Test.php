@@ -346,12 +346,12 @@ class Resumen_de_ventas_y_mas_vendidos_Test extends TestCase
 
         $this->assertEquals(
             ['resumir_datos', 'consultar_resumen_de_ventas', 'consultar_reporte_contable', 'mostrar_imagenes_de_articulos'],
-            array_slice($nombres, -23, 4) // (asistente-diario-20261214-b, CA7: exportar_pedido_de_reposicion al final del registro: -22 → -23)
+            array_slice($nombres, -24, 4) // (asistente-diario-20261214-b, CA7: exportar_pedido_de_reposicion al final del registro: -22 → -23) (asistente-diario-20261215, U1: exportar_compras_excel al final del registro: -23 → -24)
         );
 
         $this->assertEquals(
             ['consultar_ventas_sin_cobrar', 'consultar_link_de_pdf', 'buscar_producto_por_codigo_de_barras'],
-            array_slice($nombres, -19, 3) // (asistente-diario-20261214-b, CA7: exportar_pedido_de_reposicion al final del registro: -18 → -19)
+            array_slice($nombres, -20, 3) // (asistente-diario-20261214-b, CA7: exportar_pedido_de_reposicion al final del registro: -18 → -19) (asistente-diario-20261215, U1: exportar_compras_excel al final del registro: -19 → -20)
         );
 
         // Y el handler deja la imagen en adjuntos(), sin cruzarla contra ningún texto.
