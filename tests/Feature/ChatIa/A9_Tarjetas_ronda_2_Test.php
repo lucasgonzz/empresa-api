@@ -84,6 +84,9 @@ class A9_Tarjetas_ronda_2_Test extends EmpresaTestCase
 
     protected function modelo(array $respuestas)
     {
+        // Un test que cambia de guion a mitad de camino parte de un cliente HTTP limpio (el primer Http::fake que matchea gana).
+        Http::swap(new \Tests\Fakes\HttpFactorySinSalida(app('events')));
+
         $s = Http::sequence()->whenEmpty(Http::response(['error' => ['type' => 'api_error', 'message' => 'se agotó (A9)']], 500));
 
         foreach ($respuestas as $r) {
@@ -218,7 +221,7 @@ class A9_Tarjetas_ronda_2_Test extends EmpresaTestCase
 
         AiMessageAction::where('id', $vieja->id)->update(['estado' => 'confirmada']);
 
-        $x = 'Quedó registrado: corregí la tarjeta antes de que la confirmaras. Confirmala de nuevo si querés otra.';
+        $x = 'Corregí la tarjeta ayer y ya la confirmaste vos con el botón. Confirmala de nuevo si querés otra.';
 
         $this->modelo([$this->end_turn($x)]);
 
