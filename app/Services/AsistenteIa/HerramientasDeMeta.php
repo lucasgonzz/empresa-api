@@ -153,13 +153,15 @@ class HerramientasDeMeta
         $todas = [
             [
                 'name'         => self::PROPONER,
-                'description'  => 'Arma la tarjeta para PUBLICAR un posteo en la Página de Facebook y/o en la cuenta de Instagram del negocio, ahora o a una fecha y hora, para que el dueño la confirme: NO sale nada a Meta hasta que confirma (siempre, también si el dueño te dio confianza para actuar directo: es contenido público con la marca del negocio). Usala cuando pidan "publicá en Facebook", "subí esto a Instagram", "programá un posteo para el viernes". Pasá `destinos` (facebook, instagram o los dos), el `texto` (hasta 2200 caracteres) y, si hay foto, `imagen_url`: una URL PÚBLICA https:// (Meta la descarga; sin imagen sólo se puede publicar en Facebook, Instagram siempre necesita una). Para programarla pasá `programar_para` (AAAA-MM-DD HH:MM, hora de Argentina; entre 10 minutos y 90 días desde ahora); sin eso se publica al confirmar. Si el resultado trae un error, contáselo al dueño tal cual y corregilo con él (falta la imagen, la URL no es https, la fecha ya pasó…). Después de armar la tarjeta decile que la revise y la confirme: todavía NO está publicado. Esto es lo único que publica: no crea ni activa anuncios ni campañas.',
+                'description'  => 'Arma la tarjeta para PUBLICAR un posteo en la Página de Facebook y/o en la cuenta de Instagram del negocio, ahora o a una fecha y hora, para que el dueño la confirme: NO sale nada a Meta hasta que confirma (siempre, también si el dueño te dio confianza para actuar directo: es contenido público con la marca del negocio). Usala cuando pidan "publicá en Facebook", "subí esto a Instagram", "programá un posteo para el viernes". Pasá `destinos` (facebook, instagram o los dos), el `texto` (hasta 2200 caracteres) y, si hay foto, o `imagen_url` (una URL PÚBLICA https://: Meta la descarga) o la foto que el dueño te mandó por el chat o por WhatsApp (`con_foto: true` toma la más nueva que mandó y todavía no se usó; si mandó varias o quiere una ya usada, pasá su `imagen_id`, el de la línea «[imagen_id N]» del historial). Usá la foto del chat sólo si el dueño pidió publicar ESA foto, y nunca juntes `imagen_url` con la foto del chat. Si la foto no sirve (no es de esta conversación, es de una factura, pasó más de un día) la respuesta trae un error: contáselo y pedile que la mande de nuevo; NUNCA la reemplaces por otra foto. Al confirmar el sistema prepara la foto para Meta (JPEG, con fondo blanco si la proporción no entra en Instagram) y la tarjeta muestra cuál es. Sin imagen sólo se puede publicar en Facebook, Instagram siempre necesita una). Para programarla pasá `programar_para` (AAAA-MM-DD HH:MM, hora de Argentina; entre 10 minutos y 90 días desde ahora); sin eso se publica al confirmar. Si el resultado trae un error, contáselo al dueño tal cual y corregilo con él (falta la imagen, la URL no es https, la fecha ya pasó…). Después de armar la tarjeta decile que la revise y la confirme: todavía NO está publicado. Esto es lo único que publica: no crea ni activa anuncios ni campañas.',
                 'input_schema' => [
                     'type'       => 'object',
                     'properties' => [
                         'destinos'       => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => ['facebook', 'instagram']], 'description' => 'Dónde publicar: ["facebook"], ["instagram"] o ["facebook","instagram"].'],
                         'texto'          => ['type' => 'string', 'description' => 'El texto del posteo (hasta 2200 caracteres). En Facebook es el mensaje; en Instagram, la leyenda.'],
-                        'imagen_url'     => ['type' => 'string', 'description' => 'URL pública https:// de la foto. Obligatoria para Instagram; opcional para Facebook (sin ella va sólo texto).'],
+                        'imagen_url'     => ['type' => 'string', 'description' => 'URL pública https:// de la foto. Obligatoria para Instagram salvo que uses la foto del chat; opcional para Facebook (sin ella va sólo texto). No se combina con con_foto ni imagen_id.'],
+                        'con_foto'       => ['type' => 'boolean', 'description' => 'true para publicar la foto más nueva que el dueño mandó por el chat o por WhatsApp y todavía no se usó. Sólo si el dueño pidió publicar esa foto.'],
+                        'imagen_id'      => ['type' => 'integer', 'description' => 'El imagen_id de una foto que el dueño mandó en ESTA conversación (línea «[imagen_id N]» del historial), para elegir una puntual o repetir una ya usada. Si no sirve, la respuesta es un error: no se usa otra foto.'],
                         'programar_para' => ['type' => 'string', 'description' => 'AAAA-MM-DD HH:MM en hora de Argentina, si hay que dejarla programada. Omitila para publicar al confirmar.'],
                         'reemplaza_a'    => ['type' => 'integer', 'description' => 'Id de una tarjeta anterior de publicación que ésta corrige (opcional).'],
                     ],
@@ -450,7 +452,7 @@ class HerramientasDeMeta
 
             case self::CREAR_ANUNCIO:
 
-                return self::resultado((new MetaAnunciosService())->crear_anuncio($owner->id, $input, $mensaje_id));
+                return self::resultado((new MetaAnunciosService())->crear_anuncio($owner->id, $input, $mensaje_id, $conversation));
 
             case self::PAUSAR:
 
@@ -589,7 +591,7 @@ class HerramientasDeMeta
             ],
             [
                 'name'         => self::CREAR_ANUNCIO,
-                'description'  => 'Crea un anuncio EN PAUSA dentro de un conjunto que armó el asistente (`conjunto_id`), con `nombre`, `texto`, `titulo` opcional y UN material: `video_id` (de subir_video_a_meta; con `imagen_url` de portada opcional), `imagen_url` (https://) o `publicacion_id` (un posteo ya publicado). El botón lleva a WhatsApp. No gasta hasta que se active con proponer_gasto_en_meta.',
+                'description'  => 'Crea un anuncio EN PAUSA dentro de un conjunto que armó el asistente (`conjunto_id`), con `nombre`, `texto`, `titulo` opcional y UN material: `video_id` (de subir_video_a_meta; con `imagen_url` de portada opcional), `imagen_url` (https://), la foto que el dueño mandó por el chat o por WhatsApp (`con_foto: true` toma la más nueva sin usar; `imagen_id` elige una puntual, la de la línea «[imagen_id N]» del historial) o `publicacion_id` (un posteo ya publicado). Usá `con_foto` / `imagen_id` sólo si el dueño pidió el anuncio con ESA foto; si la foto no sirve la respuesta es un error y NUNCA se usa otra en su lugar. El botón lleva a WhatsApp. No gasta hasta que se active con proponer_gasto_en_meta.',
                 'input_schema' => ['type' => 'object', 'properties' => [
                     'conjunto_id'    => ['type' => 'string'],
                     'nombre'         => ['type' => 'string'],
@@ -597,6 +599,8 @@ class HerramientasDeMeta
                     'titulo'         => ['type' => 'string'],
                     'video_id'       => ['type' => 'string'],
                     'imagen_url'     => ['type' => 'string'],
+                    'con_foto'       => ['type' => 'boolean', 'description' => 'true para usar la foto más nueva que el dueño mandó por el chat y todavía no se usó. Sólo si pidió el anuncio con esa foto.'],
+                    'imagen_id'      => ['type' => 'integer', 'description' => 'El imagen_id de una foto que el dueño mandó en ESTA conversación (línea «[imagen_id N]» del historial). Sólo si pidió el anuncio con esa foto.'],
                     'publicacion_id' => ['type' => 'string'],
                 ], 'required' => ['conjunto_id', 'nombre', 'texto']],
             ],
