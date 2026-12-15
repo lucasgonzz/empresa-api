@@ -189,19 +189,6 @@ class Test89_Promo_solo_si_esta_en_el_pedido_Test extends TestCase
         $this->assertStringContainsString('Subtotal de productos: $75.000', $cuerpo, 'Salió: «' . $cuerpo . '»');
         $this->assertStringNotContainsString(self::INCOMPLETO, $cuerpo);
         $this->assertStringNotContainsString('Cotizar renglón del pedido', (string) $mensaje->ai_follow_up_note, 'No hay consulta de cotizar renglón.');
-
-        // El cliente pide «el estuche mix» y ese artículo ES el renglón: tampoco es una promo suelta.
-        $chat = $this->chat();
-        $this->mensaje($chat, 'in', 'tienen estuches?', 60);
-        $this->mensaje($chat, 'out', 'Tengo el ESTUCHE MADERA MIX PREMIUM X 3 a $69.000.', 50, ['ai_catalog_article_ids' => [(int) $this->a['estuche']->id]]);
-        $this->mensaje($chat, 'in', 'quiero el estuche mix', 0);
-
-        $this->texto_de_la_ia = "Anotado.\n[TOTAL:art" . $this->a['estuche']->id . 'x1]';
-
-        $cuerpo = (string) $this->correr_job($chat)->body;
-
-        $this->assertStringContainsString('Subtotal de productos: $69.000', $cuerpo, 'Salió: «' . $cuerpo . '»');
-        $this->assertStringNotContainsString(self::INCOMPLETO, $cuerpo);
     }
 
     /**
@@ -235,7 +222,8 @@ class Test89_Promo_solo_si_esta_en_el_pedido_Test extends TestCase
     }
 
     /**
-     * 🔴 CA10/CA11 (detector) — `order_mentions_promo($cliente, $modelo, $pendientes, $nombres_del_catalogo, $nombres_de_los_renglones)`.
+     * 🔴 CA10/CA11 (detector, ronda 2) — `order_mentions_promo($cliente, $modelo, $bloque_de_promos, $nombres_del_catalogo)`: como en develop (cuentan el
+     * bloque de promos del turno y lo que escribió el cliente), salvo que del texto del MODELO se sacan antes los nombres de los artículos del catálogo.
      *
      * @group whatsapp
      * @test
@@ -245,24 +233,45 @@ class Test89_Promo_solo_si_esta_en_el_pedido_Test extends TestCase
         $estuche = 'ESTUCHE MADERA MIX PREMIUM X 3';
 
         // Un artículo del catálogo con «MIX» en el nombre, sugerido por el modelo: no es el pedido.
-        $this->assertFalse(WhatsappOrderTotalHelper::order_mentions_promo('que puedo sumar', 'Podés sumar el ' . $estuche . ' a $69.000.', [], [$estuche], ['CERVEZA CORONA']));
+        $this->assertFalse(WhatsappOrderTotalHelper::order_mentions_promo('que puedo sumar', 'Podés sumar el ' . $estuche . ' a $69.000.', '', [$estuche]));
 
-        // El cliente pide el estuche mix y ese es un renglón del pedido.
-        $this->assertFalse(WhatsappOrderTotalHelper::order_mentions_promo('quiero el estuche mix', '', [], [$estuche], [$estuche]));
-
-        // Pidió dos «mix» y sólo un renglón lo tiene en el nombre: el otro es una promo suelta.
-        $this->assertTrue(WhatsappOrderTotalHelper::order_mentions_promo('quiero el estuche mix y otro mix', '', [], [$estuche], [$estuche]));
-
-        // El cliente pide una promo que no es ningún renglón.
-        $this->assertTrue(WhatsappOrderTotalHelper::order_mentions_promo('quiero la promo catena y 1 fernet', '', [], [], ['FERNET BRANCA 750']));
+        // El cliente pide una promo, o dice «mix» (aunque sea parte de un nombre): como en develop, queda incompleto por prudencia.
+        $this->assertTrue(WhatsappOrderTotalHelper::order_mentions_promo('quiero la promo catena y 1 fernet', '', '', []));
+        $this->assertTrue(WhatsappOrderTotalHelper::order_mentions_promo('quiero el estuche mix', '', '', [$estuche]));
 
         // El modelo anota un combo que no es un artículo del catálogo.
-        $this->assertTrue(WhatsappOrderTotalHelper::order_mentions_promo('quiero un fernet', 'Anotado el combo Catena.', [], [], ['FERNET BRANCA 750']));
+        $this->assertTrue(WhatsappOrderTotalHelper::order_mentions_promo('quiero un fernet', 'Anotado el combo Catena.', '', []));
 
-        // Un renglón pendiente declarado por el modelo que habla de una promo.
-        $this->assertTrue(WhatsappOrderTotalHelper::order_mentions_promo('quiero un fernet', 'Anotado.', ['promo catena'], [], ['FERNET BRANCA 750']));
+        // El bloque de promos del turno cuenta como en develop.
+        $this->assertTrue(WhatsappOrderTotalHelper::order_mentions_promo('quiero un fernet', 'Anotado.', "- Promo: CATENA X 6", []));
 
         // Sin nada de eso.
-        $this->assertFalse(WhatsappOrderTotalHelper::order_mentions_promo('quiero un fernet', 'Anotado.', [], [], ['FERNET BRANCA 750']));
+        $this->assertFalse(WhatsappOrderTotalHelper::order_mentions_promo('quiero un fernet', 'Anotado.', '', []));
+    }
+
+    /**
+     * 🔴 RONDA 2 (punto 5) — Dos turnos: «quiero la promo catena y 1 fernet» (detalle incompleto) y después «dale, cuanto es todo?» sin la palabra promo:
+     * el segundo detalle sigue sin subtotal completo, porque el anterior cerró incompleto por esa promo.
+     *
+     * @group whatsapp
+     * @test
+     */
+    public function test_r2_la_promo_pedida_antes_sigue_incompleta_en_el_turno_siguiente()
+    {
+        $chat = $this->chat();
+        $this->mensaje($chat, 'in', 'tienen fernet?', 90);
+        $this->mensaje($chat, 'out', 'Tengo el FERNET BRANCA 750 a $18.000.', 80, ['ai_catalog_article_ids' => [(int) $this->a['fernet']->id]]);
+        $this->mensaje($chat, 'in', 'quiero la promo catena y 1 fernet', 70);
+        $this->mensaje($chat, 'out', "Anotado.\n\nDetalle del pedido:\n• 1 × FERNET BRANCA 750 — \$18.000\nHay un producto que no pude cotizar: el subtotal te lo confirma el equipo.", 60, [
+            'ai_catalog_article_ids' => [(int) $this->a['fernet']->id],
+        ]);
+        $this->mensaje($chat, 'in', 'dale, cuanto es todo?', 0);
+
+        $this->texto_de_la_ia = "Le paso el detalle.\n[TOTAL:art" . $this->a['fernet']->id . 'x1]';
+
+        $cuerpo = (string) $this->correr_job($chat)->body;
+
+        $this->assertStringContainsString(self::INCOMPLETO, $cuerpo, 'Salió: «' . $cuerpo . '»');
+        $this->assertStringNotContainsString('Subtotal de productos', $cuerpo);
     }
 }

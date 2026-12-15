@@ -347,18 +347,18 @@ class Test88_Envio_sin_cargo_lo_calcula_el_sistema_Test extends TestCase
         $this->assertSame(self::RENGLON_DEL_MONTO, $real['line']);
 
         // Inclusive.
-        $desde = WhatsappFreeShippingHelper::threshold('Envío sin cargo desde $80.000.');
+        $desde = WhatsappFreeShippingHelper::threshold('Envío sin cargo en pedidos desde $80.000.');
         $this->assertNotNull($desde);
         $this->assertEquals(80000, $desde['amount']);
         $this->assertFalse($desde['strict'], '«desde» incluye el monto.');
-        $this->assertSame('Envío sin cargo desde $80.000.', $desde['line']);
+        $this->assertSame('Envío sin cargo en pedidos desde $80.000.', $desde['line']);
 
         $dos_renglones_iguales = WhatsappFreeShippingHelper::threshold("Envío sin cargo para pedidos que superen los \$80.000 en la ciudad.\nEnvío gratis en compras de más de \$80.000 en Villa Allende.");
         $this->assertNotNull($dos_renglones_iguales, 'Dos renglones con el mismo monto no son una duda.');
 
         $dudosas = [
             'dos importes y sin palabra de gratuidad en el mismo renglón' => 'Costo $7.000 hasta $80.000, después gratis.',
-            'monto no legible'                                            => 'Envío sin cargo desde 80 mil.',
+            'monto no legible'                                            => 'Envío sin cargo en pedidos desde 80 mil.',
             'comparador hacia abajo'                                      => 'Envío sin cargo: pedidos de hasta $80.000.',
             'dos montos gratis distintos'                                 => "Envío sin cargo para pedidos que superen los \$80.000.\nEnvío gratis en la zona norte para pedidos que superen los \$100.000.",
             'sin monto'                                                   => 'Envío sin cargo en toda la ciudad.',
@@ -371,16 +371,16 @@ class Test88_Envio_sin_cargo_lo_calcula_el_sistema_Test extends TestCase
         }
 
         // Con el mínimo inclusive el job dice «faltan $5.000» y el de $5.000 justos entra a la lista.
-        WhatsappBotConfig::where('id', $this->config->id)->update(['shipping_rule' => 'Envío sin cargo desde $80.000.']);
+        WhatsappBotConfig::where('id', $this->config->id)->update(['shipping_rule' => 'Envío sin cargo en pedidos desde $80.000.']);
 
         $cuerpo = (string) $this->correr_job($this->chat_con_pedido(self::PREGUNTAS_REALES[0]))->body;
 
-        $this->assertStringContainsString("El pedido suma \$75.000: para el envío sin cargo faltan \$5.000 en productos.\nLa regla del comercio: «Envío sin cargo desde \$80.000.»\nLo más económico con stock que lo cubre:\n- SACACORCHO COMUN DE ACERO — \$5.000\n- PORTAVASOS DE CORCHO X 4 — \$5.500\n- LLAVERO DESTAPADOR — \$6.000\n- CORTADOR DE CAPSULAS — \$7.000", $cuerpo, 'Salió: «' . $cuerpo . '»');
+        $this->assertStringContainsString("El pedido suma \$75.000: para el envío sin cargo faltan \$5.000 en productos.\nLa regla del comercio: «Envío sin cargo en pedidos desde \$80.000.»\nLo más económico con stock que lo cubre:\n- SACACORCHO COMUN DE ACERO — \$5.000\n- PORTAVASOS DE CORCHO X 4 — \$5.500\n- LLAVERO DESTAPADOR — \$6.000\n- CORTADOR DE CAPSULAS — \$7.000", $cuerpo, 'Salió: «' . $cuerpo . '»');
         $this->assertStringNotContainsString('ABRELATAS', $cuerpo);
         $this->assertStringNotContainsString('DECANTADOR', $cuerpo, 'Son 4 como mucho.');
 
         // Con una regla dudosa el turno queda como hoy: sin bloque y sin la nota al modelo.
-        foreach (['Costo $7.000 hasta $80.000, después gratis.', 'Envío sin cargo desde 80 mil.', ''] as $regla) {
+        foreach (['Costo $7.000 hasta $80.000, después gratis.', 'Envío sin cargo en pedidos desde 80 mil.', ''] as $regla) {
             WhatsappBotConfig::where('id', $this->config->id)->update(['shipping_rule' => $regla]);
 
             $cuerpo = (string) $this->correr_job($this->chat_con_pedido(self::PREGUNTAS_REALES[0]))->body;
@@ -486,5 +486,99 @@ class Test88_Envio_sin_cargo_lo_calcula_el_sistema_Test extends TestCase
         $this->assertSame((int) $this->a['corona']->id, (int) $leido['lines'][0]['id']);
         $this->assertSame(1, (int) $leido['lines'][0]['cantidad']);
         $this->assertSame([], $leido['pending']);
+    }
+
+    /**
+     * 🔴 RONDA 2 (punto 1) — Lista blanca estricta de `threshold()`: un segmento vale sólo si dice ENVÍO gratuito, nombra pedido/compra/monto, el
+     * comparador va pegado al importe con «$» y no hay otro número. Con retiro, costo, hasta, menos o millón/mil → null. La regla real de Truvari sigue
+     * dando $80.000 estricto.
+     *
+     * @group whatsapp
+     * @test
+     */
+    public function test_r2_umbral_con_lista_blanca_estricta()
+    {
+        $real = WhatsappFreeShippingHelper::threshold(self::REGLA_TRUVARI);
+        $this->assertNotNull($real);
+        $this->assertEquals(80000, $real['amount']);
+        $this->assertTrue($real['strict']);
+
+        $citadas = [
+            'Retiro en el local sin cargo, envíos a domicilio desde $3.500.',
+            'Envío $5.000, sin cargo a partir de 80.000.',
+            'gratis dentro de Córdoba, al interior desde $6.000',
+            'gratis desde $1 millón',
+        ];
+
+        foreach ($citadas as $regla) {
+            $this->assertNull(WhatsappFreeShippingHelper::threshold($regla), 'Tiene que dar null: ' . $regla);
+        }
+
+        // Dos números en el segmento (aunque uno lleve «$» y el otro no) o un «mil» en letras: null.
+        $this->assertNull(WhatsappFreeShippingHelper::threshold('Envío sin cargo en pedidos desde $80.000 en 24 horas.'));
+        $this->assertNull(WhatsappFreeShippingHelper::threshold('Envío sin cargo en pedidos desde $80 mil.'));
+
+        // Un renglón de gratuidad que NO pasa la lista blanca invalida la lectura aunque otro renglón sí pase.
+        $this->assertNull(WhatsappFreeShippingHelper::threshold("Envío sin cargo en pedidos que superen los \$80.000.\nAl interior sin cargo desde \$150.000."));
+    }
+
+    /**
+     * 🔴 RONDA 2 (punto 6) — No se calcula si el último detalle cerró incompleto, ni (sin marca en este turno) si el mensaje pendiente trae un número o
+     * un pedido concreto de sumar algo («agregame», «sumame», «poneme», «quiero», «mandame»). Con marca en el turno se usan sus renglones.
+     *
+     * @group whatsapp
+     * @test
+     */
+    public function test_r2_no_calcula_con_detalle_incompleto_o_pedido_concreto()
+    {
+        $incompleto = "Perfecto.\n\nDetalle del pedido:\n• 1 × CERVEZA CORONA PORRON PACK X 24 330ML — \$75.000\nHay un producto que no pude cotizar: el subtotal te lo confirma el equipo.";
+        $cuerpo = (string) $this->correr_job($this->chat_con_pedido(self::PREGUNTAS_REALES[0], null, $incompleto))->body;
+        $this->assertStringNotContainsString('La regla del comercio', $cuerpo, 'Detalle incompleto: no se calcula.');
+
+        $concretas = [
+            'que puedo sumar para el envio gratis? agregame 2 fernet',
+            'sumame algo para el envio sin costo',
+            'poneme lo que falta para el envio gratis',
+            'quiero sumar algo para el envio gratis',
+            'mandame algo para llegar al monto minimo de envio',
+            'que puedo sumar para el envio gratis, tengo 20 cajas',
+        ];
+
+        foreach ($concretas as $pregunta) {
+            $cuerpo = (string) $this->correr_job($this->chat_con_pedido($pregunta))->body;
+            $this->assertStringNotContainsString('La regla del comercio', $cuerpo, '«' . $pregunta . '»: pedido concreto, no se calcula.');
+            $this->assertStringNotContainsString('no nombres productos, precios ni montos', $this->texto_del_payload());
+        }
+
+        // Con la marca en el turno se usan sus renglones aunque el mensaje traiga un número.
+        $this->texto_de_la_ia = "Con gusto.\n[TOTAL:art" . $this->a['corona']->id . 'x1]';
+        $cuerpo = (string) $this->correr_job($this->chat_con_pedido('que puedo sumar para el envio gratis, tengo 20 cajas'))->body;
+        $this->assertStringContainsString('faltan más de $5.000 en productos', $cuerpo, 'Salió: «' . $cuerpo . '»');
+    }
+
+    /**
+     * 🔴 RONDA 2 (punto 7) — `strip_prices_and_links()` corre sólo sobre el texto del modelo, ANTES de los bloques del sistema: el bloque de la regla de
+     * venta sale literal (con su «$»), y si ya va el bloque nuevo con la regla de envío no se repite «Nuestra regla de envío:».
+     *
+     * @group whatsapp
+     * @test
+     */
+    public function test_r2_los_bloques_del_sistema_salen_literales()
+    {
+        WhatsappBotConfig::where('id', $this->config->id)->update(['sales_rule' => "Compra mínima de \$5.000 por pedido."]);
+
+        $this->texto_de_la_ia = "Con gusto.\n[CONSULTA:regla de venta]";
+        $cuerpo = (string) $this->correr_job($this->chat_con_pedido(self::PREGUNTAS_REALES[0]))->body;
+
+        $this->assertStringContainsString("Nuestra regla de venta:\nCompra mínima de \$5.000 por pedido.", $cuerpo, 'Salió: «' . $cuerpo . '»');
+        $this->assertStringContainsString('La regla del comercio', $cuerpo);
+
+        WhatsappBotConfig::where('id', $this->config->id)->update(['sales_rule' => null]);
+
+        $this->texto_de_la_ia = "Con gusto.\n[CONSULTA:cotizar envío y total]";
+        $cuerpo = (string) $this->correr_job($this->chat_con_pedido(self::PREGUNTAS_REALES[0]))->body;
+
+        $this->assertStringContainsString('La regla del comercio', $cuerpo);
+        $this->assertSame(0, substr_count($cuerpo, 'Nuestra regla de envío:'), 'La regla ya va en el bloque nuevo: no se repite. Salió: «' . $cuerpo . '»');
     }
 }

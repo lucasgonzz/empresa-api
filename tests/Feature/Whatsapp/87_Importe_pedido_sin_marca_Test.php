@@ -207,7 +207,7 @@ class Test87_Importe_pedido_sin_marca_Test extends TestCase
     {
         $this->respuestas = [
             'Perfecto, el pedido queda así.',
-            "Perfecto, el pedido queda así.\n[TOTAL:art" . $this->bulon_3->id . 'x10, art' . $this->bulon_3_y_medio->id . 'x10, art' . $this->tuerca->id . 'x20]',
+            "Texto del reintento que no tiene que salir.\n[CONSULTA:algo que tampoco]\n[TOTAL:art" . $this->bulon_3->id . 'x10, art' . $this->bulon_3_y_medio->id . 'x10, art' . $this->tuerca->id . 'x20]',
         ];
 
         $mensaje = $this->correr_job($this->chat_que_pidio_el_importe());
@@ -216,6 +216,10 @@ class Test87_Importe_pedido_sin_marca_Test extends TestCase
         $this->assertStringContainsString('Subtotal de productos: $4.399,20', (string) $mensaje->body, 'Salió: «' . $mensaje->body . '»');
         $this->assertStringContainsString('• 10 × BULON CABEZA REDONDA 1/4 X 3 1/2 — $199,27 c/u = $1.992,70', (string) $mensaje->body);
         $this->assertStringNotContainsString('[TOTAL', (string) $mensaje->body, 'La marca es interna: no le llega al cliente.');
+        // Ronda 2 (punto 8): del reintento se toma ÚNICAMENTE la marca; el texto y las demás marcas son los de la respuesta original.
+        $this->assertStringStartsWith('Perfecto, el pedido queda así.', (string) $mensaje->body);
+        $this->assertStringNotContainsString('Texto del reintento', (string) $mensaje->body);
+        $this->assertNotSame(WhatsappChat::FOLLOW_UP_CONSULTA, (string) $mensaje->ai_follow_up, 'La marca [CONSULTA] del reintento no se toma.');
 
         $ultimo = json_encode($this->payloads[1]['messages'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         $this->assertStringContainsString('El cliente pidió el importe del pedido', $ultimo, 'El reintento le explica por qué se lo vuelve a pedir.');
@@ -232,13 +236,15 @@ class Test87_Importe_pedido_sin_marca_Test extends TestCase
     {
         $this->respuestas = [
             'Perfecto, el pedido queda así.',
-            "Perfecto, el pedido queda así.\n[TOTAL:art" . $this->bulon_3->id . 'x10, art' . $this->tuerca->id . 'x20, ?bulón 1/4 x 3 1/2]',
+            "Texto del reintento que no tiene que salir.\n[TOTAL:art" . $this->bulon_3->id . 'x10, art' . $this->tuerca->id . 'x20, ?bulón 1/4 x 3 1/2]',
         ];
 
         $mensaje = $this->correr_job($this->chat_que_pidio_el_importe());
 
         $this->assertCount(2, $this->payloads);
         $this->assertStringContainsString("Falta confirmar:\n• bulón 1/4 x 3 1/2", (string) $mensaje->body, 'Salió: «' . $mensaje->body . '»');
+        $this->assertStringStartsWith('Perfecto, el pedido queda así.', (string) $mensaje->body, 'El texto es el de la respuesta original.');
+        $this->assertStringNotContainsString('Texto del reintento', (string) $mensaje->body);
         $this->assertStringContainsString('Subtotal parcial, sin lo que falta confirmar: $2.406,50', (string) $mensaje->body);
     }
 
@@ -385,5 +391,26 @@ class Test87_Importe_pedido_sin_marca_Test extends TestCase
         return collect(array_map(function ($par) {
             return new WhatsappChatMessage(['direction' => $par[0], 'source' => $par[0] === 'in' ? 'cliente' : 'ia', 'body' => $par[1]]);
         }, $pares));
+    }
+
+    /**
+     * 🔴 RONDA 2 (punto 8) — Al reintento se le manda el texto original COMPLETO (no 300 caracteres) y de la respuesta se toma sólo la marca.
+     *
+     * @group whatsapp
+     * @test
+     */
+    public function test_r2_el_reintento_recibe_el_texto_original_completo()
+    {
+        $largo = 'Perfecto, el pedido queda así. ' . str_repeat('Tomo nota de todo lo que pidió. ', 20) . 'FIN-DEL-TEXTO.';
+
+        $this->respuestas = [$largo, "Otro texto.\n[TOTAL:art" . $this->tuerca->id . 'x20]'];
+
+        $mensaje = $this->correr_job($this->chat_que_pidio_el_importe());
+
+        $this->assertCount(2, $this->payloads);
+        $this->assertStringContainsString('FIN-DEL-TEXTO.', json_encode($this->payloads[1]['messages'], JSON_UNESCAPED_UNICODE), 'El reintento ve el texto original entero.');
+        $this->assertStringStartsWith('Perfecto, el pedido queda así.', (string) $mensaje->body);
+        $this->assertStringContainsString('FIN-DEL-TEXTO.', (string) $mensaje->body);
+        $this->assertStringNotContainsString('Otro texto.', (string) $mensaje->body);
     }
 }

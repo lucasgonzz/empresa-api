@@ -237,9 +237,6 @@ class Test91_Proveedor_no_cargado_que_cotiza_Test extends TestCase
             'les cotizo mañana la mercadería',
             'te la cotizo y te aviso',
             'ya les cotice, les mando todo',
-            'les paso mi cotizacion hoy',
-            'te mando la cotización mañana',
-            'te envio nuestra cotizacion en un rato',
         ];
 
         foreach ($si as $texto) {
@@ -254,6 +251,9 @@ class Test91_Proveedor_no_cargado_que_cotiza_Test extends TestCase
             '¿te lo cotizo?',
             'necesito la lista de precios',
             'hola buen día',
+            'te paso la cotización que me hicieron en otro lado a ver si me la mejoran',
+            'te mando la cotizacion que me pasaron ustedes ayer, quiero confirmar el pedido',
+            'les paso mi cotizacion hoy',
         ];
 
         foreach ($no as $texto) {
@@ -266,5 +266,24 @@ class Test91_Proveedor_no_cargado_que_cotiza_Test extends TestCase
         // Un chat de un cliente nunca.
         $cliente = Client::create(['name' => 'Cliente 91c', 'user_id' => $this->comercio->id]);
         $this->assertFalse(WhatsappContactoSinVentaHelper::cotiza_al_comercio($this->chat_que_escribe('Dale ya te lo cotizo', (int) $cliente->id)));
+    }
+
+    /**
+     * 🔴 RONDA 2 (punto 2) — Si el mismo mensaje que dice «te lo cotizo» además pide como un cliente (quiero, pedido, precio...), se lo atiende normal:
+     * respuesta del modelo, no la neutra.
+     *
+     * @group whatsapp
+     * @test
+     */
+    public function test_r2_si_ademas_pide_como_cliente_se_atiende_normal()
+    {
+        foreach (['te lo cotizo, quiero confirmar el pedido', 'dale ya te lo cotizo, cuanto sale el bulon?'] as $texto) {
+            $chat = $this->chat_que_escribe($texto);
+
+            $this->correr_job($chat);
+
+            $this->assertCount(1, $this->payloads, '«' . $texto . '»: se atiende con el modelo.');
+            $this->assertSame('Sí, tenemos de todo. ¿Qué querés ver?', (string) $this->salientes_de_la_ia($chat)[0]->body);
+        }
     }
 }

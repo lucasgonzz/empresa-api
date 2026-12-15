@@ -381,4 +381,75 @@ class Test86_Stock_confirmado_por_una_persona_Test extends TestCase
         $this->assertStringContainsString('Una persona del comercio contestó «tenemos»', $payload, 'La cita de lo que dijo la persona.');
         $this->assertStringContainsString('respondiendo a «El 1/4 x 3 1/2 figura a $199,27', $payload, 'Y la frase de la IA a la que contestaba.');
     }
+
+    /**
+     * 🔴 RONDA 2 (punto 3) — Confirma sólo el mensaje ENTERO de una lista cerrada. «tenemos de 3 nomás», «tenemos de otra marca», «tenemos todo menos
+     * ese», «hay 0», «hay stock recien el jueves» y «quedan 2» no confirman. Un entrante que es una pregunta o un pedido de otra cosa entre la
+     * respuesta de la IA y el «tenemos» lo invalida («Tenes arandelas de 1/4?»). Un entrante que no pregunta ni pide («10 UNIDADES con sus tuercas.»)
+     * no lo invalida: es la secuencia real.
+     *
+     * @group whatsapp
+     * @test
+     */
+    public function test_r2_la_confirmacion_es_el_mensaje_entero()
+    {
+        foreach (['tenemos de 3 nomás', 'tenemos de otra marca', 'tenemos todo menos ese', 'hay 0', 'hay stock recien el jueves', 'quedan 2'] as $frase) {
+            $chat = $this->chat_con_oferta($this->texto_de_la_oferta_real(), [$this->bulon_3_y_medio, $this->bulon_3]);
+            $this->persona($chat, $frase, 280);
+            $this->ultimo_del_cliente($chat);
+
+            $this->correr_job($chat);
+            $this->verificar_que_sigue_agotado('«' . $frase . '»');
+        }
+
+        // Una pregunta de otra cosa entre la oferta y el «tenemos»: el «tenemos» contesta a eso.
+        foreach (['Tenes arandelas de 1/4?', 'necesito arandelas', 'tienen tuercas'] as $pregunta) {
+            $chat = $this->chat_con_oferta($this->texto_de_la_oferta_real(), [$this->bulon_3_y_medio, $this->bulon_3]);
+            $this->mensaje($chat, 'in', $pregunta, 285);
+            $this->persona($chat, 'tenemos', 280);
+            $this->ultimo_del_cliente($chat);
+
+            $this->correr_job($chat);
+            $this->verificar_que_sigue_agotado('«' . $pregunta . '» y después «tenemos»');
+        }
+
+        // La secuencia real: oferta, «10 UNIDADES con sus tuercas.» del cliente y «tenemos» de la persona.
+        $chat = $this->chat_con_oferta($this->texto_de_la_oferta_real(), [$this->bulon_3_y_medio, $this->bulon_3]);
+        $this->mensaje($chat, 'in', '10 UNIDADES con sus tuercas.', 285);
+        $this->persona($chat, 'tenemos', 280);
+        $this->ultimo_del_cliente($chat);
+
+        $this->correr_job($chat);
+        $this->assertStringContainsString(self::ETIQUETA_CONFIRMADO, $this->texto_del_payload());
+    }
+
+    /**
+     * 🔴 RONDA 2 (punto 4) — «no hay problema», «no tenemos drama», «no hay apuro» o «no hay inconveniente» NO anulan lo confirmado; «no hay más», «no
+     * tenemos ese» y «sin stock» sí.
+     *
+     * @group whatsapp
+     * @test
+     */
+    public function test_r2_la_negacion_con_problema_no_anula()
+    {
+        foreach (['no hay problema', 'no tenemos drama', 'no hay apuro', 'no hay ningún inconveniente'] as $frase) {
+            $chat = $this->chat_con_oferta($this->texto_de_la_oferta_real(), [$this->bulon_3_y_medio, $this->bulon_3]);
+            $this->persona($chat, 'tenemos', 280);
+            $this->persona($chat, $frase . ', te lo mando', 270);
+            $this->ultimo_del_cliente($chat);
+
+            $this->correr_job($chat);
+            $this->assertStringContainsString(self::ETIQUETA_CONFIRMADO, $this->texto_del_payload(), '«' . $frase . '» no anula.');
+        }
+
+        foreach (['no hay más', 'no tenemos ese', 'sin stock'] as $frase) {
+            $chat = $this->chat_con_oferta($this->texto_de_la_oferta_real(), [$this->bulon_3_y_medio, $this->bulon_3]);
+            $this->persona($chat, 'tenemos', 280);
+            $this->persona($chat, $frase, 270);
+            $this->ultimo_del_cliente($chat);
+
+            $this->correr_job($chat);
+            $this->verificar_que_sigue_agotado('«' . $frase . '» anula');
+        }
+    }
 }
