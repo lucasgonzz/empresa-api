@@ -350,4 +350,81 @@ class ArticleEquivalenceTest extends AutopartesTestCase
         $this->assertSame([], $this->normalized_codes($b->id));
         $this->assertSame([], $this->equivalent_ids($a->id));
     }
+
+    /**
+     * CA1 (misión equivalencias-columnas-ver) — cada equivalente trae la clave `article` con el modelo completo
+     * (el mismo que devuelve `withAll`: id, nombre, precios, marca) y conserva intactas las claves viejas.
+     *
+     * @return void
+     */
+    public function test_cada_equivalente_trae_el_articulo_completo_y_conserva_las_claves_viejas(): void
+    {
+        $monroe = $this->make_article_brand('Monroe');
+        $corven = $this->make_article_brand('Corven');
+        $a = $this->make_article('Amortiguador Monroe', ['brand_id' => $monroe, 'provider_code' => 'MON-1']);
+        $b = $this->make_article('Amortiguador Corven', ['brand_id' => $corven, 'provider_code' => 'COR-9', 'final_price' => 150.5, 'stock' => 7]);
+        $c = $this->make_article('Amortiguador Gabriel', ['provider_code' => 'GAB-3', 'final_price' => 90, 'stock' => 2]);
+        $this->add_code($a->id, '5U0 413 031');
+        $this->add_code($b->id, '5U0413031');
+        $this->add_code($c->id, '5u0-413-031');
+
+        $equivalents = $this->equivalences($a->id)['equivalents'];
+
+        $this->assertCount(2, $equivalents);
+        // Orden actual (por nombre): Corven antes que Gabriel.
+        $this->assertSame([$b->id, $c->id], array_map('intval', array_column($equivalents, 'article_id')));
+
+        foreach ($equivalents as $equivalent) {
+            // Claves viejas intactas.
+            foreach (['article_id', 'name', 'brand', 'provider_code', 'final_price', 'stock', 'shared_codes'] as $old_key) {
+                $this->assertArrayHasKey($old_key, $equivalent);
+            }
+            // Clave nueva con el modelo completo.
+            $this->assertArrayHasKey('article', $equivalent);
+            $this->assertIsArray($equivalent['article']);
+            $this->assertSame((int) $equivalent['article_id'], (int) $equivalent['article']['id']);
+            $this->assertSame($equivalent['name'], $equivalent['article']['name']);
+            $this->assertSame($equivalent['provider_code'], $equivalent['article']['provider_code']);
+            $this->assertEquals($equivalent['final_price'], $equivalent['article']['final_price']);
+            // Relaciones del withAll: la marca viene como objeto y el modelo trae user_id del dueño.
+            $this->assertArrayHasKey('brand', $equivalent['article']);
+            $this->assertSame($this->owner_id(), (int) $equivalent['article']['user_id']);
+        }
+
+        $this->assertSame('Corven', $equivalents[0]['article']['brand']['name']);
+        $this->assertNull($equivalents[1]['article']['brand']);
+    }
+
+    /**
+     * CA2 (misión equivalencias-columnas-ver) — `article` nunca trae artículos de otro dueño ni borrados: el
+     * detalle sólo lista al equivalente válido, con su modelo, y nada de lo ajeno se filtra en la respuesta.
+     *
+     * @return void
+     */
+    public function test_el_articulo_embebido_no_incluye_otro_dueno_ni_borrados(): void
+    {
+        $a = $this->make_article('Filtro de aceite A');
+        $valid = $this->make_article('Filtro de aceite válido');
+        $deleted = $this->make_article('Filtro de aceite BORRADO');
+        $other_owner = $this->make_other_owner();
+        $foreign = $this->make_article('Filtro de aceite AJENO', ['user_id' => $other_owner->id]);
+        $this->add_code($a->id, 'FIL-100');
+        $this->add_code($valid->id, 'fil 100');
+        $this->add_code($deleted->id, 'FIL-100');
+        $this->add_code($foreign->id, 'FIL-100', 'manual', $other_owner->id);
+        $deleted->delete();
+
+        $response = $this->getJson("/api/article/{$a->id}/equivalences")->assertOk();
+        $equivalents = $response->json('equivalents');
+
+        $this->assertCount(1, $equivalents);
+        $this->assertSame($valid->id, (int) $equivalents[0]['article_id']);
+        $this->assertArrayHasKey('article', $equivalents[0]);
+        $this->assertSame($valid->id, (int) $equivalents[0]['article']['id']);
+        $this->assertSame($this->owner_id(), (int) $equivalents[0]['article']['user_id']);
+
+        $body = $response->getContent();
+        $this->assertStringNotContainsString('BORRADO', $body);
+        $this->assertStringNotContainsString('AJENO', $body);
+    }
 }
