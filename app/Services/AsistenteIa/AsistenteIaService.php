@@ -3194,6 +3194,7 @@ REGLA;
   que lo volviste a armar ni que es otro.
 - 🔴 Un listado de ventas de más de 30 va DIRECTO en Excel con exportar_ventas_excel, sin preguntar formato; si la persona ya eligió formato en la charla, no lo vuelvas a preguntar. Si exportar_ventas_excel contesta que la persona no puede exportar, no insistas ni preguntes formato: seguí con la alternativa y pasale el listado por tandas con consultar_datos (respeta sus permisos).
 - 🔴 «Armame el pedido para los proveedores con lo vendido», «qué le pido a cada proveedor», «reponer lo vendido»: exportar_pedido_de_reposicion con el período. Sin proveedor arma un Excel por cada proveedor, con la cantidad a pedir igual a la vendida: no pidas el proveedor antes, no listes los artículos en el texto y no los mandes a exportar_excel. exportar_articulos_excel con proveedor trae TODO el catálogo de ese proveedor, no lo vendido.
+- 🔴 «Pasame las compras en Excel», «las compras con bonificación artículo por artículo», «el detalle de lo que compré»: exportar_compras_excel con desde y hasta (una fila por renglón de compra, con bonificación de la compra y del renglón). Nunca lo armes con exportar_excel ni lo escribas en el texto: si una respuesta se cortó por largo, no pidas «seguí»: armá el archivo con la herramienta.
 - 🔴 «X para Y» («riel para ménsula SC», «tapa para inodoro»): el artículo pedido es X; Y dice para qué es. Buscá X con las otras palabras que no son de Y (la línea, la medida, la marca: «riel SC») y contestá con X. Si lo que encontraste son los Y («MENSULA P/RIEL SC»), no los des como respuesta: buscá X otra vez sin Y y, si de verdad no hay, decilo y ofrecé los Y aparte.
 REGLA;
     }
@@ -8410,6 +8411,36 @@ CONFIRMACION;
                     );
                 },
             ],
+            /*
+             * Misión asistente-diario-20261215 (U1, R1), AL FINAL del registro por el prefijo del caché. Ferre Total (14/12): Pablo pidió el Excel de las
+             * compras con bonificación de una semana «con los artículos uno por uno» y no había ninguna herramienta que armara un Excel de renglones de
+             * compra: el modelo intentó escribir las 208 filas (tope de salida de 1500 tokens), se cortó por largo y pidió «seguí» nueve veces.
+             * ComprasEnExcelIaHelper arma las filas y el archivo en el servidor.
+             */
+            [
+                'name' => 'exportar_compras_excel',
+                'description' => 'EXCEL DE COMPRAS A PROVEEDORES, UNA FILA POR RENGLÓN DE COMPRA (artículo por artículo): arma un .xlsx con las compras del período y devuelve un LINK. Las filas las arma el SISTEMA (nunca las escribas vos ni uses exportar_excel para esto). Columnas: Compra N°, Fecha, Proveedor, Artículo, Código de barras, Código de proveedor, Cantidad (lo recibido; si no hay, lo pedido), Moneda del costo, Costo unitario, Bonificación del renglón %, Bonificación de la compra («10% y 5%»), Importe y Moneda de la compra. Con solo_con_bonificacion entran las compras con bonificación general o con algún renglón bonificado, con TODOS sus renglones. Usala para "pasame las compras de la semana en Excel", "las compras con bonificación artículo por artículo", "el detalle de lo que le compré a tal proveedor". desde y hasta son obligatorios (AAAA-MM-DD, hasta 400 días y 10.000 renglones; si es más, la respuesta pide acotar). Quien no puede ver costos recibe el archivo sin costos, bonificaciones ni importes. Pasá el link TAL CUAL y contá en una oración qué tiene: el importe NO incluye la bonificación general de la compra, el IVA ni los costos extra, así que no lo presentes como el total pagado. Si trae "error", contá ese motivo tal cual.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'desde' => ['type' => 'string', 'description' => 'Primer día del período, AAAA-MM-DD.'],
+                        'hasta' => ['type' => 'string', 'description' => 'Último día (inclusive), AAAA-MM-DD.'],
+                        'proveedor' => ['type' => 'string', 'description' => 'Opcional: UN solo proveedor, por su nombre.'],
+                        'deposito' => ['type' => 'string', 'description' => 'Opcional: el depósito o sucursal por su nombre.'],
+                        'solo_con_bonificacion' => ['type' => 'boolean', 'description' => 'true para traer sólo las compras con bonificación (general o en algún renglón). Sin esto, todas las compras del período.'],
+                        'nombre_archivo' => ['type' => 'string', 'description' => 'Opcional: el nombre del archivo, sin la extensión.'],
+                    ],
+                    'required' => ['desde', 'hasta'],
+                ],
+                'handler' => function (array $input, $owner_id, $conversation = null, $assistant_message = null) {
+                    return \App\Http\Controllers\Helpers\asistente_ia\ComprasEnExcelIaHelper::exportar(
+                        (int) $owner_id,
+                        ($conversation instanceof AiConversation) ? $conversation : null,
+                        ($assistant_message instanceof AiMessage) ? $assistant_message : null,
+                        $input
+                    );
+                },
+            ],
         ];
     }
 
@@ -8456,7 +8487,7 @@ CONFIRMACION;
     protected function es_lectura_sin_efectos(string $herramienta): bool
     {
         // Aunque se ofrecen con las consultas, estas herramientas guardan archivos, tokens o contexto.
-        if (in_array($herramienta, ['exportar_excel', 'consultar_link_de_pdf', 'buscar_producto_por_codigo_de_barras', 'exportar_articulos_excel', 'exportar_ventas_excel', 'exportar_pedido_de_reposicion'], true)) {
+        if (in_array($herramienta, ['exportar_excel', 'consultar_link_de_pdf', 'buscar_producto_por_codigo_de_barras', 'exportar_articulos_excel', 'exportar_ventas_excel', 'exportar_pedido_de_reposicion', 'exportar_compras_excel'], true)) {
             return false;
         }
         if ($herramienta === 'buscar_ficha_de_articulo') {

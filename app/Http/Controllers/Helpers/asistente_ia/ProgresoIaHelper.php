@@ -44,6 +44,7 @@ class ProgresoIaHelper
         'consultar_actualizacion_masiva'            => 'Revisando cómo quedó la actualización masiva…',
         'exportar_ventas_excel'                     => 'Armando el Excel de ventas…',
         'exportar_pedido_de_reposicion'             => 'Armando los pedidos por proveedor…',
+        'exportar_compras_excel'                    => 'Armando el Excel de compras…',
         'consultar_permisos_de_empleados'           => 'Revisando los permisos de los empleados…',
         'proponer_cambios_en_presupuesto'           => 'Armando los cambios del presupuesto…',
         'consultar_clientes'                        => 'Buscando los clientes…',
