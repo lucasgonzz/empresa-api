@@ -192,7 +192,7 @@ class RenglonesResueltosIaHelper
         return [
             'renglon'  => $texto,
             'cantidad' => isset($renglon['cantidad']) && is_numeric($renglon['cantidad']) ? round((float) $renglon['cantidad'], 2) : 1,
-            'estado'   => isset($renglon['estado']) && in_array($renglon['estado'], ['dudoso', 'no_encontrado'], true) ? $renglon['estado'] : 'no_encontrado',
+            'estado'   => isset($renglon['estado']) && in_array($renglon['estado'], ['dudoso', 'no_encontrado', 'con_problema'], true) ? $renglon['estado'] : 'no_encontrado',
         ];
     }
 

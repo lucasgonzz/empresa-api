@@ -3195,7 +3195,8 @@ class HerramientasDeCarga
 
             // P7 y K9 (asistente-diario-20261214): en el acto el modelo lee el resultado, no la propuesta: los importes de cada renglón
             // y lo que K9 dice del precio (margen, precio que queda, exacto, IVA y su nota) también.
-            foreach (['renglones', 'nota_de_importes', 'precio_que_queda', 'margen_calculado', 'exacto', 'lleva_iva', 'nota_del_precio'] as $clave_de_importes) {
+            // Revisión 1 (ronda 2): también lo que quedó afuera de un presupuesto (sin_incluir) y el aviso del presupuesto anterior sobreviven a la auto-confirmación.
+            foreach (['renglones', 'nota_de_importes', 'precio_que_queda', 'margen_calculado', 'exacto', 'lleva_iva', 'nota_del_precio', 'sin_incluir', 'nota_sin_incluir', 'presupuesto_anterior'] as $clave_de_importes) {
 
                 if (is_array($confirmada) && !empty($confirmada['ok']) && array_key_exists($clave_de_importes, $respuesta)) {
 

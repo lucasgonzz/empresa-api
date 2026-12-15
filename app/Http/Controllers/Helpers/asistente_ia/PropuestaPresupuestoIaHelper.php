@@ -262,6 +262,14 @@ class PropuestaPresupuestoIaHelper
             return self::con_lo_ya_resuelto(RespuestaDeCargaIa::faltan($faltan, $opciones), $contexto, $items, $lista);
         }
 
+        // Revisión 1 (ronda 2): no se arma un segundo presupuesto con los mismos renglones de uno ya creado con solo_lo_seguro (salvo reemplaza_a explícito).
+        $duplicado = self::aviso_si_repite_uno_de_lo_seguro($contexto, $cliente, $renglones, EntradaDeCargaIa::valor($input, 'reemplaza_a'), $origen);
+
+        if (!is_null($duplicado)) {
+
+            return $duplicado;
+        }
+
         $totales = PropuestaVentaIaHelper::totales($renglones, $descuento);
 
         $payload = self::payload($renglones, $cliente, $lista, $descuento, $sucursal, $observaciones, $totales);
@@ -271,6 +279,19 @@ class PropuestaPresupuestoIaHelper
         $anterior = self::presupuesto_anterior($contexto, $cliente);
 
         $extra = [];
+
+        // Revisión 1 (ronda 2): el detalle de la tarjeta dice, en TODOS los modos, qué renglones quedaron afuera y por qué.
+        if (count($sin_incluir)) {
+
+            $afuera = [];
+
+            foreach ($sin_incluir as $fuera) {
+
+                $afuera[] = $fuera['pedido'] . ' (' . $fuera['motivo'] . ')';
+            }
+
+            $presentacion['aviso'] = trim((string) $presentacion['aviso'] . ' Quedaron afuera ' . count($sin_incluir) . ' renglones que no estaban seguros: ' . implode('; ', $afuera) . '.');
+        }
 
         // K8: la tarjeta dice de dónde salieron los renglones (y que los precios son los de hoy).
         if (!is_null($origen)) {
@@ -304,7 +325,7 @@ class PropuestaPresupuestoIaHelper
             $mensaje,
             AiMessageAction::TIPO_PRESUPUESTO,
             self::clave($renglones, $cliente),
-            ['payload' => $payload],
+            ['payload' => $payload] + (count($sin_incluir) ? ['por_solo_lo_seguro' => true] : []),
             $presentacion,
             EntradaDeCargaIa::valor($input, 'reemplaza_a')
         );
@@ -318,7 +339,8 @@ class PropuestaPresupuestoIaHelper
         if (count($sin_incluir)) {
 
             $extra['sin_incluir'] = $sin_incluir;
-            $extra['nota_sin_incluir'] = 'La tarjeta lleva sólo los renglones seguros. Contale a la persona cuáles quedaron afuera (sin_incluir) y por qué (dudoso o no encontrado), con sus candidatos, y preguntale por ésos.';
+            $extra['nota_sin_incluir'] = 'La tarjeta lleva sólo los renglones seguros. Contale a la persona cuáles quedaron afuera (sin_incluir) y por qué (cada uno trae su motivo), con sus candidatos, y preguntale por ésos. '
+                . 'Lo que aclare se SUMA al mismo presupuesto con proponer_cambios_en_presupuesto (por su N°, agregando esos renglones): no armes otro presupuesto con proponer_presupuesto.';
         }
 
         $extra['renglones'] = PropuestaVentaIaHelper::renglones_para_la_ia($renglones);
@@ -580,7 +602,10 @@ class PropuestaPresupuestoIaHelper
 
             $texto = EntradaDeCargaIa::texto($item, 'articulo');
             $cantidad = EntradaDeCargaIa::valor($item, 'cantidad');
-            $cantidad = (!EntradaDeCargaIa::vacio($cantidad) && is_numeric($cantidad)) ? round((float) $cantidad, 2) : 1;
+
+            // Revisión 1 (ronda 2): una cantidad vacía o ilegible NO es un 1 callado: el renglón queda dudoso (la lista dice «sin cantidad»).
+            $sin_cantidad = EntradaDeCargaIa::vacio($cantidad) || !is_numeric($cantidad) || (float) $cantidad <= 0;
+            $cantidad = $sin_cantidad ? null : round((float) $cantidad, 2);
 
             $tiene_id = !EntradaDeCargaIa::vacio(EntradaDeCargaIa::valor($item, 'articulo_id')) && (int) EntradaDeCargaIa::valor($item, 'articulo_id') > 0;
 
@@ -611,8 +636,14 @@ class PropuestaPresupuestoIaHelper
                 // La marca no se pudo respetar: lo que sin ella encaja solo se confirma, nunca se da por seguro.
                 if ($marca !== '' && !$tiene_id && $resuelto['estado'] === 'seguro') {
 
-                    $resuelto = ['estado' => 'dudoso', 'candidatos' => [['articulo_id' => $resuelto['articulo_id'], 'nombre' => $resuelto['articulo'], 'precio' => null]]];
+                    $resuelto = ['estado' => 'dudoso', 'motivo' => 'la marca ' . $marca . ' no se pudo aplicar a este renglón: confirmá si es este artículo', 'candidatos' => [['articulo_id' => $resuelto['articulo_id'], 'nombre' => $resuelto['articulo'], 'precio' => null]]];
                 }
+            }
+
+            // Sin cantidad legible: lo que se encontró queda como candidato, nunca como seguro.
+            if ($sin_cantidad && $resuelto['estado'] === 'seguro') {
+
+                $resuelto = ['estado' => 'dudoso', 'motivo' => 'falta la cantidad (vacía o ilegible)', 'candidatos' => [['articulo_id' => $resuelto['articulo_id'], 'nombre' => $resuelto['articulo'], 'precio' => null]]];
             }
 
             $renglon['estado'] = $resuelto['estado'];
@@ -631,6 +662,7 @@ class PropuestaPresupuestoIaHelper
             } else {
 
                 $renglon['candidatos'] = array_slice($resuelto['candidatos'], 0, self::CANDIDATOS_POR_RENGLON);
+                $renglon['motivo'] = isset($resuelto['motivo']) ? (string) $resuelto['motivo'] : 'hay varios artículos que encajan';
 
                 // Ninguno encaja: los más parecidos (otro nombre, mal escrito o dictado), sólo en los primeros renglones.
                 if ($resuelto['estado'] === 'no_encontrado' && $texto !== '' && $con_parecidos < self::MAX_RENGLONES_CON_PARECIDOS) {
@@ -646,7 +678,7 @@ class PropuestaPresupuestoIaHelper
                     }
                 }
 
-                $sin_incluir[] = ['n' => $renglon['n'], 'pedido' => $renglon['pedido'], 'cantidad' => $cantidad, 'estado' => $renglon['estado'], 'candidatos' => $renglon['candidatos']];
+                $sin_incluir[] = ['n' => $renglon['n'], 'pedido' => $renglon['pedido'], 'cantidad' => $cantidad, 'estado' => $renglon['estado'], 'motivo' => $renglon['motivo'], 'candidatos' => $renglon['candidatos']];
             }
 
             $lectura[] = $renglon;
@@ -671,17 +703,14 @@ class PropuestaPresupuestoIaHelper
      */
     protected static function ids_de_la_marca(ContextoDeCargaIa $contexto, $marca): array
     {
-        $marca_normalizada = ConsultasSistemaIaHelper::normalize_text($marca);
-
         $marcas = DB::table('brands')->where('user_id', (int) $contexto->owner_id)->get(['id', 'name']);
 
         $ids_de_marcas = [];
 
         foreach ($marcas as $fila) {
 
-            $nombre = ConsultasSistemaIaHelper::normalize_text((string) $fila->name);
-
-            if ($nombre === $marca_normalizada || ($marca_normalizada !== '' && mb_strpos($nombre, $marca_normalizada) !== false)) {
+            // Revisión 1 (ronda 2): palabra completa, nunca subcadena (IPS no es PHILIPS; Ace no es Palace).
+            if (self::tiene_las_palabras((string) $fila->name, $marca)) {
 
                 $ids_de_marcas[] = (int) $fila->id;
             }
@@ -721,6 +750,20 @@ class PropuestaPresupuestoIaHelper
         $con_la_marca['articulo'] = $texto . ' ' . $marca;
 
         $primero = self::resolver_un_renglon($contexto, $con_la_marca, $lista);
+
+        if ($primero['estado'] === 'seguro') {
+
+            // El camino de siempre busca por subcadena («IPS» está en «PHILIPS»): sólo vale si la marca está COMO PALABRA en el nombre o en la marca del artículo.
+            $encontrado = Article::find((int) $primero['articulo_id']);
+            $marca_del_articulo = is_null($encontrado) || is_null($encontrado->brand_id) ? '' : (string) DB::table('brands')->where('id', (int) $encontrado->brand_id)->value('name');
+
+            if (self::tiene_las_palabras((string) $primero['articulo'], $marca) || self::tiene_las_palabras($marca_del_articulo, $marca)) {
+
+                return $primero;
+            }
+
+            return ['estado' => 'dudoso', 'motivo' => 'la marca ' . $marca . ' no figura en este artículo: confirmá si es éste', 'candidatos' => [['articulo_id' => (int) $primero['articulo_id'], 'nombre' => (string) $primero['articulo'], 'precio' => null]]];
+        }
 
         if ($primero['estado'] !== 'no_encontrado') {
 
@@ -787,10 +830,10 @@ class PropuestaPresupuestoIaHelper
 
         $resuelto = PropuestaVentaIaHelper::resolver_renglones($contexto, [$item], $lista, null, $faltan, $opciones);
 
-        // Ningún artículo encaja (o el renglón no se puede poner): no encontrado.
+        // El renglón no se pudo poner: cada motivo es el suyo (no encontrado, sin precio, cantidad, variante…); «no lo encontré» sólo cuando es eso.
         if (RespuestaDeCargaIa::es_negativa($resuelto)) {
 
-            return ['estado' => 'no_encontrado', 'candidatos' => []];
+            return self::problema_del_renglon((string) $resuelto['error']);
         }
 
         // Varios encajan: dudoso, con las opciones (la primera es la mejor coincidencia).
@@ -803,15 +846,129 @@ class PropuestaPresupuestoIaHelper
                 $candidatos[] = ['articulo_id' => (int) $opcion['articulo_id'], 'nombre' => (string) $opcion['nombre'], 'precio' => null];
             }
 
-            return ['estado' => 'dudoso', 'candidatos' => $candidatos];
+            return ['estado' => 'dudoso', 'motivo' => 'hay varios artículos que encajan', 'candidatos' => $candidatos];
         }
 
         if (count($resuelto) !== 1) {
 
-            return ['estado' => 'no_encontrado', 'candidatos' => []];
+            return ['estado' => 'no_encontrado', 'motivo' => 'no lo encontré entre los artículos activos', 'candidatos' => []];
         }
 
         return ['estado' => 'seguro', 'articulo_id' => (int) $resuelto[0]['article']->id, 'articulo' => (string) $resuelto[0]['article']->name];
+    }
+
+    /**
+     * El estado y el motivo REAL de un renglón que no se pudo poner, según el error de la resolución (revisión 1, ronda 2).
+     *
+     * @param  string  $error
+     * @return array{estado: string, motivo: string, candidatos: array}
+     */
+    protected static function problema_del_renglon(string $error): array
+    {
+        if (preg_match('/No encontré ningún artículo/u', $error)) {
+
+            return ['estado' => 'no_encontrado', 'motivo' => 'no lo encontré entre los artículos activos', 'candidatos' => []];
+        }
+
+        if (preg_match('/no tiene precio de venta/u', $error)) {
+
+            return ['estado' => 'con_problema', 'motivo' => 'el artículo no tiene precio de venta cargado', 'candidatos' => []];
+        }
+
+        if (preg_match('/cantidad/u', $error)) {
+
+            return ['estado' => 'con_problema', 'motivo' => 'la cantidad no es válida (tiene que ser un número mayor a 0)', 'candidatos' => []];
+        }
+
+        if (preg_match('/variante/u', $error)) {
+
+            return ['estado' => 'con_problema', 'motivo' => 'se vende por variante (talle, color): hay que elegir la variante desde Vender', 'candidatos' => []];
+        }
+
+        return ['estado' => 'con_problema', 'motivo' => mb_substr($error, 0, 200), 'candidatos' => []];
+    }
+
+    /**
+     * true si todas las palabras de `$buscadas` están, COMO PALABRAS COMPLETAS y normalizadas, en `$texto` (nunca por subcadena).
+     *
+     * @param  string  $texto
+     * @param  string  $buscadas
+     * @return bool
+     */
+    protected static function tiene_las_palabras($texto, $buscadas): bool
+    {
+        $de_la_busqueda = preg_split('/[^a-z0-9]+/', ConsultasSistemaIaHelper::normalize_text((string) $buscadas), -1, PREG_SPLIT_NO_EMPTY);
+
+        if (!is_array($de_la_busqueda) || !count($de_la_busqueda)) {
+
+            return false;
+        }
+
+        $del_texto = preg_split('/[^a-z0-9]+/', ConsultasSistemaIaHelper::normalize_text((string) $texto), -1, PREG_SPLIT_NO_EMPTY);
+
+        return is_array($del_texto) && count(array_diff($de_la_busqueda, $del_texto)) === 0;
+    }
+
+    /**
+     * El aviso (en vez de una tarjeta nueva) si la conversación ya tiene un presupuesto creado con `solo_lo_seguro` para el mismo cliente y los renglones
+     * que se piden son esos mismos (revisión 1, ronda 2). Con `reemplaza_a`, `presupuesto_origen` o un cliente o renglones distintos, null.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  \App\Models\Client  $cliente
+     * @param  array  $renglones  Los renglones resueltos de PropuestaVentaIaHelper::resolver_renglones().
+     * @param  mixed  $reemplaza_a
+     * @param  array|null  $origen
+     * @return array|null
+     */
+    protected static function aviso_si_repite_uno_de_lo_seguro(ContextoDeCargaIa $contexto, $cliente, array $renglones, $reemplaza_a, $origen)
+    {
+        if (!EntradaDeCargaIa::vacio($reemplaza_a) || !is_null($origen)) {
+
+            return null;
+        }
+
+        $ids_pedidos = [];
+
+        foreach ($renglones as $renglon) {
+
+            $ids_pedidos[] = (int) $renglon['article']->id;
+        }
+
+        $previas = AiMessageAction::where('ai_conversation_id', $contexto->conversation->id)
+            ->where('tipo', AiMessageAction::TIPO_PRESUPUESTO)
+            ->whereIn('estado', [AiMessageAction::ESTADO_PROPUESTA, AiMessageAction::ESTADO_CONFIRMADA])
+            ->orderBy('id', 'DESC')
+            ->get();
+
+        foreach ($previas as $previa) {
+
+            $datos = is_array($previa->datos) ? $previa->datos : [];
+
+            if (empty($datos['por_solo_lo_seguro']) || !isset($datos['payload']['client_id']) || (int) $datos['payload']['client_id'] !== (int) $cliente->id) {
+
+                continue;
+            }
+
+            $ids_de_la_previa = [];
+
+            foreach ((array) $datos['payload']['articles'] as $articulo) {
+
+                $ids_de_la_previa[] = (int) $articulo['id'];
+            }
+
+            if (count($ids_pedidos) && count(array_diff($ids_pedidos, $ids_de_la_previa)) === 0) {
+
+                $numero = is_object($previa->resultado) && isset($previa->resultado->numero) ? ' (N° ' . (int) $previa->resultado->numero . ')' : '';
+
+                return RespuestaDeCargaIa::error(
+                    'No armé otro presupuesto: en esta conversación ya hay uno' . $numero . ' para ' . $cliente->name . ' con esos mismos renglones (el que se armó con lo seguro). '
+                    . 'Lo que la persona aclaró se SUMA a ése con proponer_cambios_en_presupuesto (agregando los renglones nuevos). Si de verdad pidió OTRO presupuesto distinto, '
+                    . 'volvé a llamar con reemplaza_a (la tarjeta anterior) o contale que sigue existiendo el primero.'
+                );
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -844,16 +1001,21 @@ class PropuestaPresupuestoIaHelper
 
             if ($renglon['estado'] === 'dudoso') {
 
-                $faltan[] = 'cuál de estos artículos es "' . $renglon['pedido'] . '"';
+                $faltan[] = 'cuál de estos artículos es "' . $renglon['pedido'] . '" (' . $renglon['motivo'] . ')';
 
                 foreach ($renglon['candidatos'] as $candidato) {
 
                     $opciones_de_articulos[] = $candidato;
                 }
 
-            } else {
+            } elseif ($renglon['estado'] === 'no_encontrado') {
 
                 $faltan[] = 'qué artículo es "' . $renglon['pedido'] . '" (no lo encontré)';
+
+            } else {
+
+                // Revisión 1 (ronda 2): el motivo real (sin precio, cantidad, variante…), no un «no lo encontré».
+                $faltan[] = 'qué hacer con "' . $renglon['pedido'] . '": ' . $renglon['motivo'];
             }
         }
 
@@ -862,7 +1024,7 @@ class PropuestaPresupuestoIaHelper
         $respuesta['lectura'] = $leida['lectura'];
         $respuesta['nota_de_lectura'] = 'Mostrale a la persona lo que se leyó, renglón por renglón (el pedido, la cantidad y el artículo o los candidatos de cada uno), y preguntá SÓLO por los dudosos y los no encontrados: '
             . 'los seguros ya están resueltos y no se vuelven a preguntar. Si pide armarlo con lo que hay seguro, llamá de nuevo con solo_lo_seguro en true; si da una marca para todos, mandala en marca. '
-            . 'Mandá los renglones seguros con su articulo_id.';
+            . 'Mandá los renglones seguros con su articulo_id. Una vez armado el presupuesto, lo que la persona aclare después se SUMA al mismo con proponer_cambios_en_presupuesto (por su N°): no armes uno nuevo.';
 
         if (count($ya_resueltos)) {
 
