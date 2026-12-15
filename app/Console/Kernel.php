@@ -317,6 +317,15 @@ class Kernel extends ConsoleKernel
                 ->runInBackground()
                 ->withoutOverlapping(65);
 
+            // Retención de los errores de WhatsApp (misión errores-whatsapp-resumen, 15/12/2026): una vez por día a las 04:50
+            // borra los ya resueltos hace más de 60 días. Sólo si la tabla existe (el código puede llegar antes que la migración).
+            $schedule->command('whatsapp:purgar-errores')
+                ->dailyAt('04:50')
+                ->withoutOverlapping(30)
+                ->when(function () {
+                    return $this->tabla_existe_para_el_schedule('whatsapp_error_events');
+                });
+
             // Tareas propias del asistente (misión agente-tareas-programadas): cada minuto, sólo si hay una
             // tarea vencida (con 2 min de anticipo) o un turno por cerrar. Barrido corto: despacha el job y sale.
             $schedule->command('asistente:despertar-tareas')->everyMinute()->withoutOverlapping(5)->runInBackground()->when(function () use ($company_owner) {

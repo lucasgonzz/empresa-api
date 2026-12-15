@@ -1024,8 +1024,12 @@ class WhatsappChatHelper
 
         $chat_ids = WhatsappChat::where('user_id', $owner_id)->realContacts()->pluck('id')->all();
 
+        // Errores de WhatsApp (misión errores-whatsapp-resumen): se suman también cuando no hay chats, porque un
+        // problema de conexión del webhook es justo lo que deja a un comercio sin chats.
+        $errores = WhatsappErrorEventHelper::resumen($owner_id);
+
         if ($chat_ids === []) {
-            return $resumen;
+            return array_merge($resumen, $errores);
         }
 
         $resumen['mensajes_por_aprobar'] = WhatsappChatMessage::whereIn('whatsapp_chat_id', $chat_ids)
@@ -1048,7 +1052,7 @@ class WhatsappChatHelper
             $resumen['chats_con_seguimiento'] = $resumen['pedidos_para_confirmar'] + $resumen['consultas_pendientes'];
         }
 
-        return $resumen;
+        return array_merge($resumen, $errores);
     }
 
     /**
