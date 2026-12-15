@@ -810,6 +810,9 @@ RULE;
             $turn_block   = $fecha_note === '' ? $turn_block : ($turn_block === '' ? $fecha_note : $turn_block . "\n\n" . $fecha_note);
             // R4a: lo que confirmó una persona del comercio viaja como nota del turno (sin confirmaciones, el payload es el de siempre).
             $turn_block   = $human_note === '' ? $turn_block : ($turn_block === '' ? $human_note : $turn_block . "\n\n" . $human_note);
+            // R12: quien le dijo al comercio que le cotiza y después pide algo como un cliente: se le contesta lo que pide, sin ofrecerle productos por las suyas.
+            $cotiza_note  = $chat->exists && WhatsappContactoSinVentaHelper::cotiza_al_comercio($chat) ? WhatsappContactoSinVentaHelper::NOTA_DEL_TURNO_DE_QUIEN_COTIZA : '';
+            $turn_block   = $cotiza_note === '' ? $turn_block : ($turn_block === '' ? $cotiza_note : $turn_block . "\n\n" . $cotiza_note);
             $messages = $this->build_messages_payload($history, $articles, $owner_user, $config, $carried_articles, $photo_urls, $turn_block, $strict_mode, $agreed_articles, $sold_out_articles);
 
             /*

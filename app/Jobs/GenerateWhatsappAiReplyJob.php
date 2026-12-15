@@ -159,9 +159,17 @@ class GenerateWhatsappAiReplyJob implements ShouldQueue
             // Una vez: si ya se le contestó (o el chat ya está en consulta) el agente se calla.
             $proveedor = WhatsappContactoSinVentaHelper::proveedor_del_chat($chat);
 
-            if (! is_null($proveedor)) {
+            // R12 (asistente-diario-20261215-b): quien le dice al comercio «ya te lo cotizo» es un proveedor aunque no esté cargado como tal (Ferre Total,
+            // chat 126). Se lo trata igual que a uno de L6, con otra nota para que el comercio sepa que falta cargarlo.
+            $cotiza_sin_estar_cargado = is_null($proveedor) && WhatsappContactoSinVentaHelper::cotiza_al_comercio($chat);
+
+            if (! is_null($proveedor) || $cotiza_sin_estar_cargado) {
                 if (! WhatsappContactoSinVentaHelper::ya_se_le_contesto_al_proveedor($chat)) {
-                    $this->responder_sin_modelo($config, WhatsappContactoSinVentaHelper::RESPUESTA_A_PROVEEDOR, WhatsappContactoSinVentaHelper::nota_del_proveedor($proveedor));
+                    $this->responder_sin_modelo(
+                        $config,
+                        WhatsappContactoSinVentaHelper::RESPUESTA_A_PROVEEDOR,
+                        is_null($proveedor) ? WhatsappContactoSinVentaHelper::NOTA_DE_PROVEEDOR_NO_CARGADO : WhatsappContactoSinVentaHelper::nota_del_proveedor($proveedor)
+                    );
 
                     return;
                 }

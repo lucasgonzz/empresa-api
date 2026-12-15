@@ -63,6 +63,22 @@ class WhatsappContactoSinVentaHelper
     /** Las palabras con las que un proveedor ya atendido pide algo como si fuera un cliente (precio, producto, stock, comprar…). */
     const PEDIDO_DE_CLIENTE = '/\b(?:precios?|cuanto|cuesta|sale|salen|tenes|tienen|hay|stock|quiero|necesito|necesitamos|comprar|pedido|pedir|presupuesto|llevar|envio|envios)\b/u';
 
+    /** R12: cómo empieza la nota del seguimiento cuando quien escribe dice que le cotiza al comercio y NO está cargado como proveedor. */
+    const NOTA_DE_PROVEEDOR_NO_CARGADO = 'Mensaje de proveedor (no está cargado)';
+
+    /** R12: nota interna del turno del modelo cuando quien escribe le cotiza al comercio y después pide algo como un cliente. */
+    const NOTA_DEL_TURNO_DE_QUIEN_COTIZA = '[Nota interna del sistema, el cliente no la ve] Quien escribe le cotiza al comercio (es un proveedor, no un cliente): no le ofrezcas productos ni precios por tu cuenta; contestá sólo a lo que pide ahora como cliente.';
+
+    /** R12: cuántos días hacia atrás se buscan los mensajes en los que el contacto dice que le cotiza al comercio. */
+    const DIAS_DE_QUIEN_COTIZA = 30;
+
+    /**
+     * R12: frases en primera persona de quien le cotiza al comercio, sobre el texto normalizado: «te lo cotizo», «les cotizamos», «ya les coticé»,
+     * «te paso la cotización», «les mando mi cotización». Con el pronombre delante (te / les) queda sólo el proveedor: «¿cómo cotizo el envío?» (un
+     * cliente) y «te paso la lista» (lo dice también un cliente) no entran.
+     */
+    const COTIZA_AL_COMERCIO = '/\b(?:te|les)\s+(?:(?:lo|la|los|las)\s+)?(?:cotizo|cotizamos|cotice|cotizaremos)\b|\b(?:te|les)\s+(?:paso|mando|envio)\s+(?:la|mi|nuestra)\s+cotizacion\b/';
+
     /**
      * El proveedor del dueño del chat cuyo teléfono coincide con el del chat (últimos 10 dígitos), o null.
      *
@@ -110,6 +126,67 @@ class WhatsappContactoSinVentaHelper
         }
 
         return null;
+    }
+
+    /**
+     * R12 de asistente-diario-20261215-b. ¿Alguien que NO está cargado como proveedor le dijo al comercio que le cotiza?
+     *
+     * 🔴 EL CASO REAL (Ferre Total, chat 126, mensajes 741 y 797–802): un proveedor escribió «Dale ya te lo cotizo» y el agente le contestó como si fuera un
+     * cliente que pide cotización: L6 sólo cubre al contacto cuyo teléfono está en `providers`. Se mira lo que el contacto escribió en los últimos
+     * DIAS_DE_QUIEN_COTIZA días: algún entrante, sin «?», que diga en primera persona que le cotiza al comercio (COTIZA_AL_COMERCIO). No aplica si el chat
+     * es de un cliente (vinculado o con el teléfono de un Client del dueño).
+     *
+     * 🔴 Ante la duda NO dispara: se midió que «cotizo/cotizamos» dicho por un contacto aparece también en «¿cómo cotizo el envío?» (un cliente), y que «necesito la
+     * lista» o «te paso la lista» los dice también un cliente; por eso sólo valen las frases con el pronombre delante y sin pregunta. Tres guardas de texto
+     * se retiraron de corridas anteriores por falsos positivos: no sumes frases a este patrón sin un caso negativo real.
+     *
+     * @param  \App\Models\WhatsappChat  $chat
+     * @return bool
+     */
+    public static function cotiza_al_comercio(WhatsappChat $chat)
+    {
+        try {
+
+            if (! $chat->exists) {
+
+                return false;
+            }
+
+            $entrantes = WhatsappChatMessage::where('whatsapp_chat_id', (int) $chat->id)
+                                            ->where('direction', 'in')
+                                            ->where('created_at', '>=', now()->subDays(self::DIAS_DE_QUIEN_COTIZA))
+                                            ->orderBy('id', 'DESC')
+                                            ->limit(100)
+                                            ->pluck('body');
+
+            $lo_dijo = false;
+
+            foreach ($entrantes as $cuerpo) {
+
+                if (strpos((string) $cuerpo, '?') !== false || strpos((string) $cuerpo, '¿') !== false) {
+
+                    continue;
+                }
+
+                if (preg_match(self::COTIZA_AL_COMERCIO, self::normalizar($cuerpo)) === 1) {
+
+                    $lo_dijo = true;
+                    break;
+                }
+            }
+
+            // Un chat de un cliente nunca es un proveedor, diga lo que diga (sólo se mira si hubo una frase, para no leer los clientes en cada turno).
+            return $lo_dijo && ! self::es_tambien_un_cliente($chat);
+
+        } catch (\Throwable $e) {
+
+            Log::channel('daily')->warning('WhatsappContactoSinVentaHelper: no se pudo mirar si el contacto le cotiza al comercio; el agente contesta como siempre.', [
+                'chat_id' => (int) $chat->id,
+                'error'   => $e->getMessage(),
+            ]);
+        }
+
+        return false;
     }
 
     /**
