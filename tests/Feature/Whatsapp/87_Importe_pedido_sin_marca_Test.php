@@ -413,4 +413,32 @@ class Test87_Importe_pedido_sin_marca_Test extends TestCase
         $this->assertStringContainsString('FIN-DEL-TEXTO.', (string) $mensaje->body);
         $this->assertStringNotContainsString('Otro texto.', (string) $mensaje->body);
     }
+
+    /**
+     * 🔴 RONDA 3 — Si la marca del reintento trae algún renglón ilegible (`tuerca 1/4 x 10` sin `art<Ref>`), se descarta el reintento y sale la respuesta
+     * original: nunca un subtotal completo al que le falta algo.
+     *
+     * @group whatsapp
+     * @test
+     */
+    public function test_r3_un_renglon_ilegible_en_el_reintento_lo_descarta()
+    {
+        $chat = $this->chat();
+        $this->mensaje($chat, 'in', 'quiero bulones y tuercas', 300);
+        $this->mensaje($chat, 'out', 'Tengo el bulón 1/4 x 3 a $175,85 y la tuerca 1/4 a $32,40.', 290, [
+            'ai_catalog_article_ids' => [(int) $this->bulon_3->id, (int) $this->tuerca->id],
+        ]);
+        $this->mensaje($chat, 'in', 'dale, 10 de cada uno. me pasas el importe?', 0);
+
+        $this->respuestas = [
+            'Perfecto, el pedido queda así.',
+            "Perfecto.\n[TOTAL:art" . $this->bulon_3->id . 'x10, tuerca 1/4 x 10]',
+        ];
+
+        $mensaje = $this->correr_job($chat);
+
+        $this->assertCount(2, $this->payloads, 'Hubo el reintento.');
+        $this->assertStringNotContainsString('Subtotal de productos', (string) $mensaje->body, 'Salió: «' . $mensaje->body . '»');
+        $this->assertSame('Perfecto, el pedido queda así.', (string) $mensaje->body, 'Sale la respuesta original.');
+    }
 }
