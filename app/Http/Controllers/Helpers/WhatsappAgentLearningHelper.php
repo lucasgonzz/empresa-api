@@ -706,7 +706,14 @@ class WhatsappAgentLearningHelper
             ->get();
 
         $unprocessed = WhatsappAgentCorrection::where('user_id', $user_id)
-            ->whereIn('status', ['error', 'pendiente'])
+            ->where(function ($query) {
+                // Error, pendiente, o trabada en `destilando` más de STALE_DISTILLING_MINUTES (se puede reintentar).
+                $query->whereIn('status', ['error', 'pendiente'])
+                    ->orWhere(function ($stale) {
+                        $stale->where('status', 'destilando')
+                            ->where('updated_at', '<', Carbon::now()->subMinutes(self::STALE_DISTILLING_MINUTES));
+                    });
+            })
             ->withAll()
             ->orderBy('id', 'desc')
             ->get();

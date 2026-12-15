@@ -30,6 +30,11 @@ class WhatsappAgentLearningController extends Controller
             return $this->only_owner_response();
         }
 
+        // API nueva sin migrar: 404 como el resto de lo que no existe (la SPA lo muestra como «no disponible»).
+        if (! WhatsappAgentLearningHelper::learning_available()) {
+            return $this->not_available_response();
+        }
+
         return response()->json(WhatsappAgentLearningHelper::overview($this->owner_id()), 200);
     }
 
@@ -44,6 +49,11 @@ class WhatsappAgentLearningController extends Controller
     {
         if (! $this->acting_user_is_owner()) {
             return $this->only_owner_response();
+        }
+
+        // API nueva sin migrar: 404 como el resto de lo que no existe (la SPA lo muestra como «no disponible»).
+        if (! WhatsappAgentLearningHelper::learning_available()) {
+            return $this->not_available_response();
         }
 
         $result = WhatsappAgentLearningHelper::update_rule_text($this->owner_id(), $id, $request->input('text'), $this->acting_user_id());
@@ -64,6 +74,11 @@ class WhatsappAgentLearningController extends Controller
             return $this->only_owner_response();
         }
 
+        // API nueva sin migrar: 404 como el resto de lo que no existe (la SPA lo muestra como «no disponible»).
+        if (! WhatsappAgentLearningHelper::learning_available()) {
+            return $this->not_available_response();
+        }
+
         $result = WhatsappAgentLearningHelper::set_rule_status($this->owner_id(), $id, $request->input('status'), $this->acting_user_id());
 
         return $this->rule_response($result);
@@ -81,6 +96,11 @@ class WhatsappAgentLearningController extends Controller
             return $this->only_owner_response();
         }
 
+        // API nueva sin migrar: 404 como el resto de lo que no existe (la SPA lo muestra como «no disponible»).
+        if (! WhatsappAgentLearningHelper::learning_available()) {
+            return $this->not_available_response();
+        }
+
         $result = WhatsappAgentLearningHelper::retry_correction($this->owner_id(), $id);
 
         return $this->correction_response($result, 202);
@@ -96,6 +116,11 @@ class WhatsappAgentLearningController extends Controller
     {
         if (! $this->acting_user_is_owner()) {
             return $this->only_owner_response();
+        }
+
+        // API nueva sin migrar: 404 como el resto de lo que no existe (la SPA lo muestra como «no disponible»).
+        if (! WhatsappAgentLearningHelper::learning_available()) {
+            return $this->not_available_response();
         }
 
         $result = WhatsappAgentLearningHelper::resolve_notice($this->owner_id(), $id);
@@ -156,6 +181,16 @@ class WhatsappAgentLearningController extends Controller
         $user = $this->acting_user();
 
         return ! is_null($user) && empty($user->owner_id);
+    }
+
+    /**
+     * Respuesta 404 cuando las tablas de esta función todavía no existen.
+     *
+     * @return JsonResponse
+     */
+    private function not_available_response(): JsonResponse
+    {
+        return response()->json(['code' => 'no_disponible', 'message' => 'Esta función todavía no está disponible.'], 404);
     }
 
     /**
