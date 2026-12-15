@@ -726,7 +726,7 @@ class Fotos_del_chat_Test extends MetaTestCase
             'conjunto_id' => self::CONJUNTO_FRIO_ID,
             'nombre'      => 'Velas de soja',
             'texto'       => 'Hechas a mano',
-            'con_foto'    => true,
+            'imagen_id'   => (int) $turno['foto']->id,
         ], $turno);
 
         $this->assertFalse($resultado['rechazada'], $resultado['texto']);
@@ -760,7 +760,7 @@ class Fotos_del_chat_Test extends MetaTestCase
             'conjunto_id' => '999999',
             'nombre'      => 'Velas de soja',
             'texto'       => 'Hechas a mano',
-            'con_foto'    => true,
+            'imagen_id'   => (int) $turno['foto']->id,
         ], $turno);
 
         $this->assertRechazada($conjunto_ajeno, 'Un conjunto que no armó el asistente se rechaza');
@@ -802,15 +802,293 @@ class Fotos_del_chat_Test extends MetaTestCase
             $this->assertArrayHasKey($nombre, $por_nombre);
 
             $propiedades = $por_nombre[$nombre]['input_schema']['properties'];
-            $this->assertArrayHasKey('con_foto', $propiedades, $nombre . ' acepta con_foto.');
             $this->assertArrayHasKey('imagen_id', $propiedades, $nombre . ' acepta imagen_id.');
-            $this->assertSame('boolean', $propiedades['con_foto']['type']);
             $this->assertSame('integer', $propiedades['imagen_id']['type']);
         }
 
+        // La publicación acepta con_foto; el anuncio NO (sin tarjeta, «la más nueva» podría ser una factura): sólo imagen_id.
+        $this->assertSame('boolean', $por_nombre['proponer_publicacion_en_redes']['input_schema']['properties']['con_foto']['type']);
+        $this->assertArrayNotHasKey('con_foto', $por_nombre['crear_anuncio_en_meta']['input_schema']['properties'], 'El anuncio no ofrece con_foto.');
+
         $descripcion = $por_nombre['crear_anuncio_en_meta']['description'];
-        $this->assertStringContainsString('con_foto', $descripcion);
+        $this->assertStringContainsString('imagen_id', $descripcion);
+        $this->assertStringContainsString('[imagen_id N]', $descripcion, 'Dice de dónde sale el imagen_id.');
         $this->assertStringContainsString('pidió', $descripcion, 'Tiene que pedir que se use sólo si el dueño pidió el anuncio con esa foto.');
+    }
+
+    /* ─────────────────────────────── ronda 2 ─────────────────────────────── */
+
+    /**
+     * Deja una tarjeta de compra con factura (con la foto entre sus páginas) en el estado pedido.
+     *
+     * @param  array  $turno
+     * @param  \App\Models\AiMessageImagen  $foto
+     * @param  string  $estado  propuesta | en_curso | confirmada…
+     * @return \App\Models\AiMessageAction
+     */
+    protected function compra_con_factura(array $turno, AiMessageImagen $foto, $estado)
+    {
+        return AiMessageAction::create([
+            'ai_conversation_id' => $turno['conversacion']->id,
+            'ai_message_id'      => $turno['assistant']->id,
+            'user_id'            => $this->dueno->id,
+            'auth_user_id'       => $this->dueno->id,
+            'tipo'               => AiMessageAction::TIPO_COMPRA_CON_FACTURA,
+            'clave'              => 'compra_con_factura:' . $estado . $foto->id,
+            'estado'             => $estado,
+            'datos'              => ['imagen_ids' => [(int) $foto->id]],
+            'presentacion'       => ['titulo' => 'Compra', 'renglones' => []],
+        ]);
+    }
+
+    /**
+     * Un mensaje `assistant` nuevo en una conversación (el turno siguiente).
+     *
+     * @param  \App\Models\AiConversation  $conversacion
+     * @return \App\Models\AiMessage
+     */
+    protected function turno_siguiente(AiConversation $conversacion)
+    {
+        return AiMessage::create([
+            'ai_conversation_id'   => $conversacion->id,
+            'rol'                  => 'assistant',
+            'estado'               => 'listo',
+            'contenido'            => 'Listo.',
+            'acciones_habilitadas' => true,
+        ]);
+    }
+
+    /**
+     * 🔴 Ronda 2, punto 1. La secuencia real: se publica la vela (queda sellada), llega una factura y el dueño pide un anuncio.
+     * El anuncio NO tiene tarjeta, así que no toma «la más nueva»: `con_foto` se rechaza pidiendo el imagen_id, no se crea ninguna
+     * copia y la factura nunca se hace pública. Con el imagen_id de la vela, en cambio, sale, y la respuesta dice qué foto usó.
+     *
+     * @group meta
+     * @test
+     */
+    public function la_factura_que_llega_despues_no_se_cuela_en_el_anuncio()
+    {
+        $this->conector_con_anuncios();
+        $this->objeto_publicitario('adset', self::CONJUNTO_FRIO_ID, [
+            'nombre' => self::COMERCIO . ' | Embudo | 1 Frío', 'etapa' => 'frio', 'padre_meta_id' => self::CAMPANA_ID, 'presupuesto_diario' => 800000,
+        ]);
+        $this->fake_meta($this->stubs_de_anuncios() + $this->stubs_de_publicacion());
+
+        // 1. Se publica la vela: queda sellada.
+        $turno = $this->turno_con_foto();
+        $this->proponer_y_confirmar(['destinos' => ['instagram'], 'texto' => self::TEXTO, 'con_foto' => true], $turno)['respuesta']->assertStatus(200);
+        $this->assertNotNull(AiMessageImagen::find($turno['foto']->id)->gestionada_at);
+        $copias_antes = $this->copias_publicas();
+
+        // 2. Llega una factura (sin sellar) en la misma conversación y el modelo arma el turno siguiente.
+        $factura = $this->foto_en($turno['conversacion'], 'user', 500, 700);
+        $siguiente = ['conversacion' => $turno['conversacion'], 'assistant' => $this->turno_siguiente($turno['conversacion'])];
+
+        // 3. «Hacé un anuncio»: con_foto se rechaza (pide el imagen_id) y no se crea nada.
+        $con_foto = $this->herramienta('crear_anuncio_en_meta', [
+            'conjunto_id' => self::CONJUNTO_FRIO_ID, 'nombre' => 'Velas', 'texto' => 'Hechas a mano', 'con_foto' => true,
+        ], $siguiente);
+
+        $this->assertRechazada($con_foto, 'El anuncio con con_foto se rechaza');
+        $this->assertStringContainsString('imagen_id', $con_foto['texto'], 'El error pide el imagen_id.');
+        $this->assertSame($copias_antes, $this->copias_publicas(), 'No se hizo pública ninguna foto (la factura menos).');
+        $this->assertSame([], $this->cuerpos_de('POST', 'act_301/adcreatives'));
+
+        // 4. Con el imagen_id de la vela (la que el dueño señaló) sí sale, y la respuesta identifica la foto usada.
+        $con_id = $this->herramienta('crear_anuncio_en_meta', [
+            'conjunto_id' => self::CONJUNTO_FRIO_ID, 'nombre' => 'Velas', 'texto' => 'Hechas a mano', 'imagen_id' => (int) $turno['foto']->id,
+        ], $siguiente);
+
+        $this->assertFalse($con_id['rechazada'], $con_id['texto']);
+        $this->assertSame((int) $turno['foto']->id, (int) $con_id['datos']['foto_usada']['imagen_id'], 'La respuesta dice qué foto usó.');
+        $this->assertNotEmpty($con_id['datos']['foto_usada']['llego'], 'Y cuándo llegó.');
+        $this->assertNull(AiMessageImagen::find($factura->id)->gestionada_at);
+        $this->assertCount(count($copias_antes) + 1, $this->copias_publicas(), 'Una sola copia nueva: la de la vela.');
+    }
+
+    /**
+     * 🔴 Ronda 2, punto 1. Una foto que está en una tarjeta de compra con factura EN PROPUESTA o EN CURSO (no sólo confirmada)
+     * no se publica ni se usa en un anuncio. Con `con_foto`, si la más nueva es una de ésas el error es claro y NO se salta a otra.
+     *
+     * @group meta
+     * @test
+     */
+    public function una_factura_en_propuesta_o_en_curso_no_se_usa()
+    {
+        $this->conector_con_anuncios();
+        $this->objeto_publicitario('adset', self::CONJUNTO_FRIO_ID, [
+            'nombre' => self::COMERCIO . ' | Embudo | 1 Frío', 'etapa' => 'frio', 'padre_meta_id' => self::CAMPANA_ID, 'presupuesto_diario' => 800000,
+        ]);
+        $this->fake_meta($this->stubs_de_anuncios() + $this->stubs_de_publicacion());
+
+        $turno = $this->turno_con_foto();                       // una foto de producto, sin usar
+        $factura = $this->foto_en($turno['conversacion'], 'user', 500, 700);   // la más nueva, es una factura
+        $this->compra_con_factura($turno, $factura, AiMessageAction::ESTADO_PROPUESTA);
+
+        $publicacion = $this->proponer_publicacion(['destinos' => ['facebook'], 'texto' => self::TEXTO, 'con_foto' => true], $turno);
+        $this->assertRechazada($publicacion, 'La más nueva es una factura en propuesta: error claro, no se salta a la foto de producto');
+        $this->assertNull($publicacion['tarjeta'], 'No deja tarjeta con otra foto en silencio.');
+        $this->assertStringContainsString('factura', mb_strtolower($publicacion['texto']));
+
+        $otra = $this->foto_en($turno['conversacion'], 'user', 500, 700);
+        $this->compra_con_factura($turno, $otra, AiMessageAction::ESTADO_EN_CURSO);
+
+        $anuncio = $this->herramienta('crear_anuncio_en_meta', [
+            'conjunto_id' => self::CONJUNTO_FRIO_ID, 'nombre' => 'Velas', 'texto' => 'Hechas a mano', 'imagen_id' => (int) $otra->id,
+        ], $turno);
+        $this->assertRechazada($anuncio, 'Una factura en curso no va a un anuncio');
+        $this->assertStringContainsString('factura', mb_strtolower($anuncio['texto']));
+
+        $this->assertSame([], $this->copias_publicas());
+        $this->assertSame([], $this->cuerpos_de('POST', 'act_301/adcreatives'));
+    }
+
+    /**
+     * Un PNG de unos pocos bytes cuya cabecera DECLARA un tamaño enorme: sirve para probar que se mide antes de decodificar.
+     *
+     * @param  int  $ancho
+     * @param  int  $alto
+     * @return string
+     */
+    protected function png_que_declara($ancho, $alto)
+    {
+        $cabecera = pack('NN', $ancho, $alto) . "\x08\x02\x00\x00\x00";
+
+        return "\x89PNG\r\n\x1a\n" . pack('N', 13) . 'IHDR' . $cabecera . pack('N', crc32('IHDR' . $cabecera));
+    }
+
+    /**
+     * 🔴 Ronda 2, punto 2. Una imagen propia (o foto del chat) que declara dimensiones enormes se rechaza ANTES de decodificarla,
+     * con un error de negocio (422): sin fatal por memoria y con la tarjeta confirmable (no queda trabada en `en_curso`).
+     *
+     * @group meta
+     * @test
+     */
+    public function una_imagen_enorme_se_rechaza_sin_decodificarla()
+    {
+        $this->conector_meta_conectado();
+        $this->fake_meta($this->stubs_de_publicacion());
+
+        $limite = ini_get('memory_limit');
+        ini_set('memory_limit', '256M');
+
+        try {
+
+            // Imagen propia que declara 30000 x 30000.
+            Storage::disk('public')->put('enorme.png', $this->png_que_declara(30000, 30000));
+
+            $propia = $this->proponer_publicacion([
+                'destinos' => ['facebook'], 'texto' => self::TEXTO, 'imagen_url' => ApiUrlHelper::storage('enorme.png'),
+            ], $this->turno_sin_foto());
+            $this->assertFalse($propia['rechazada'], $propia['texto']);
+
+            $this->confirmar_tarjeta($propia['tarjeta'], $propia['turno'])->assertStatus(422);
+            $this->assertSame(AiMessageAction::ESTADO_PROPUESTA, $propia['tarjeta']->fresh()->estado, 'La tarjeta no queda trabada en en_curso.');
+
+            // Foto del chat con la misma cabecera.
+            $turno = $this->turno_con_foto();
+            Storage::disk('local')->put($turno['foto']->path, $this->png_que_declara(30000, 30000));
+
+            $del_chat = $this->proponer_publicacion(['destinos' => ['facebook'], 'texto' => self::TEXTO . ' 2', 'con_foto' => true], $turno);
+            $this->assertFalse($del_chat['rechazada'], $del_chat['texto']);
+            $this->confirmar_tarjeta($del_chat['tarjeta'], $turno)->assertStatus(422);
+            $this->assertSame(AiMessageAction::ESTADO_PROPUESTA, $del_chat['tarjeta']->fresh()->estado);
+
+        } finally {
+
+            ini_set('memory_limit', $limite);
+        }
+
+        $this->assertSame([], $this->copias_publicas());
+        $this->assertSame([], $this->escrituras_a_graph(), 'No sale nada a Meta.');
+    }
+
+    /**
+     * 🔴 Ronda 2, punto 3. Una imagen que YA está dentro de 4:5–1.91:1 (1080x1350, 1200x628) sale con su tamaño y sin franjas
+     * blancas: sólo se completa lo que está afuera.
+     *
+     * @group meta
+     * @test
+     */
+    public function lo_que_ya_esta_dentro_de_la_proporcion_no_lleva_franjas()
+    {
+        $this->conector_meta_conectado();
+        $this->fake_meta($this->stubs_de_publicacion());
+
+        foreach ([[1080, 1350], [1200, 628]] as $i => $medidas) {
+
+            Storage::disk('public')->deleteDirectory('meta');
+
+            $turno = $this->turno_con_foto($medidas[0], $medidas[1]);
+
+            $this->proponer_y_confirmar(['destinos' => ['instagram'], 'texto' => self::TEXTO . ' ' . $i, 'con_foto' => true], $turno)['respuesta']->assertStatus(200);
+
+            $binario = $this->binario_de_la_copia();
+            list($ancho, $alto) = $this->dimensiones($binario);
+
+            $this->assertSame($medidas[0], $ancho, 'El ancho no cambia: ' . $ancho . 'x' . $alto);
+            $this->assertSame($medidas[1], $alto, 'El alto no cambia: ' . $ancho . 'x' . $alto);
+            $this->assertRojo($this->color_en($binario, 1, 1), $medidas[0] . 'x' . $medidas[1] . ' esquina superior (sin franjas)');
+            $this->assertRojo($this->color_en($binario, $ancho - 2, $alto - 2), $medidas[0] . 'x' . $medidas[1] . ' esquina inferior (sin franjas)');
+        }
+    }
+
+    /**
+     * 🔴 Ronda 2, punto 4a. Si el anuncio falla en Meta después de crear la copia, esa copia se borra (y sólo ésa).
+     *
+     * @group meta
+     * @test
+     */
+    public function si_el_anuncio_falla_en_meta_se_borra_la_copia_de_ese_intento()
+    {
+        $this->conector_con_anuncios();
+        $this->objeto_publicitario('adset', self::CONJUNTO_FRIO_ID, [
+            'nombre' => self::COMERCIO . ' | Embudo | 1 Frío', 'etapa' => 'frio', 'padre_meta_id' => self::CAMPANA_ID, 'presupuesto_diario' => 800000,
+        ]);
+
+        // Una copia de otra publicación, que tiene que seguir ahí.
+        Storage::disk('public')->put('meta/' . str_repeat('a', 40) . '.jpg', 'x');
+
+        $this->fake_meta($this->stubs_de_anuncios([
+            $this->patron_graph('act_301/adcreatives') => Http::response($this->error_de_graph(100, 'Imagen no válida'), 400),
+        ]));
+
+        $turno = $this->turno_con_foto();
+
+        $resultado = $this->herramienta('crear_anuncio_en_meta', [
+            'conjunto_id' => self::CONJUNTO_FRIO_ID, 'nombre' => 'Velas', 'texto' => 'Hechas a mano', 'imagen_id' => (int) $turno['foto']->id,
+        ], $turno);
+
+        $this->assertRechazada($resultado, 'Meta rechazó el creativo');
+        $this->assertSame(['meta/' . str_repeat('a', 40) . '.jpg'], $this->copias_publicas(), 'Se borró la copia de este intento y sólo ésa.');
+    }
+
+    /**
+     * 🔴 Ronda 2, punto 4b. Una copia `meta/` que se reusa por URL se RENUEVA con una copia nueva: la vieja podría estar a punto
+     * de caer en la limpieza diaria antes de que salga una programada.
+     *
+     * @group meta
+     * @test
+     */
+    public function una_copia_reusada_por_url_se_renueva()
+    {
+        $this->conector_meta_conectado();
+        $this->fake_meta($this->stubs_de_publicacion());
+
+        $vieja = 'meta/' . str_repeat('b', 40) . '.jpg';
+        Storage::disk('public')->put($vieja, $this->binario(900, 900, 'jpg'));
+        touch(Storage::disk('public')->path($vieja), Carbon::now()->subDays(95)->timestamp);
+
+        $this->proponer_y_confirmar([
+            'destinos' => ['instagram'], 'texto' => self::TEXTO, 'imagen_url' => ApiUrlHelper::storage($vieja),
+        ], $this->turno_sin_foto())['respuesta']->assertStatus(200);
+
+        $urls = $this->image_urls_a_instagram();
+        $this->assertCount(1, $urls);
+        $this->assertNotSame(ApiUrlHelper::storage($vieja), $urls[0], 'Sale con una copia nueva, no con la vieja.');
+
+        $nueva = $this->assertUrlDeCopia($urls[0]);
+        $this->assertGreaterThan(Carbon::now()->subDays(1)->timestamp, Storage::disk('public')->lastModified($nueva), 'La nueva es de hoy: la limpieza no la toca.');
     }
 
     /* ─────────────────────────────── CA10 ─────────────────────────────── */
