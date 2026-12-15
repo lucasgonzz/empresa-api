@@ -494,6 +494,34 @@ class AccionesIaHelper {
     }
 
     /**
+     * Un resumen de lo que dice una tarjeta («Gasto: Subcategoría: Aguinaldo; Monto: $ 2.800.000; Fecha: …»), armado desde la base (revisión 1, ronda 2).
+     *
+     * @param  \App\Models\AiMessageAction  $accion
+     * @return string
+     */
+    static function resumen_de_la_accion(AiMessageAction $accion) {
+
+        $presentacion = is_array($accion->presentacion) ? $accion->presentacion : [];
+
+        $renglones = [];
+
+        if (isset($presentacion['renglones']) && is_array($presentacion['renglones'])) {
+
+            foreach ($presentacion['renglones'] as $renglon) {
+
+                if (is_array($renglon) && isset($renglon['etiqueta'])) {
+
+                    $renglones[] = $renglon['etiqueta'].': '.(isset($renglon['valor']) ? $renglon['valor'] : '');
+                }
+            }
+        }
+
+        $titulo = isset($presentacion['titulo']) ? (string) $presentacion['titulo'] : (string) $accion->tipo;
+
+        return mb_substr($titulo.(count($renglones) ? ' · '.implode('; ', $renglones) : ''), 0, 400);
+    }
+
+    /**
      * « · quedó registrado con fecha lunes 14/12/2026 y monto $ 2.800.000» para una tarjeta de GASTO confirmada; '' para cualquier otra.
      *
      * @param  \App\Models\AiMessageAction  $accion

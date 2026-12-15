@@ -119,12 +119,6 @@ class TarjetaPrometidaIaHelper
      */
     const TEXTO_HONESTO = 'No pude armar la tarjeta para esto. ¿Lo intento de nuevo?';
 
-    /**
-     * Lo que ve la persona cuando el texto decía «corregí la tarjeta» y el turno no armó ninguna corregida, ni siquiera después del reintento
-     * (misión asistente-diario-20261215, U8, R17). Distinto del anterior a propósito: acá SÍ hay una tarjeta a la vista (la vieja) y confirmarla es lo
-     * que hay que evitar (Ferre Total, 14/12/2026: se confirmó la vieja creyendo que era la corregida).
-     */
-    const TEXTO_HONESTO_DE_LA_CORRECCION = 'No pude armar la tarjeta corregida. La tarjeta que está a la vista sigue con los datos anteriores: no la confirmes todavía. ¿Lo intento de nuevo?';
 
     /**
      * Lo que ve la persona en la MENTIRA SEGURA (correcciones de la tercera vuelta, 10/10/2026): el
@@ -705,7 +699,8 @@ class TarjetaPrometidaIaHelper
      */
     public static function dice_que_lo_dejo_armado($texto)
     {
-        $normalizado = self::normalizar($texto);
+        // Revisión 1: «confirmalo con el proveedor / el cliente» confirma con un tercero, no es la tarjeta del asistente.
+        $normalizado = (string) preg_replace('/\bconfirm\w*\s+con\s+(?:el|la|los|las|tu|su|mi)\s+(?:proveedor|cliente|vendedor|banco|contador|jefe|socio|encargado)\b/u', ' ', self::normalizar($texto));
 
         if (!preg_match('/\b(?:al confirmar(?:l[oa]s?)|cuando (?:l[oa]s?) confirm(?:es|e)|confirmal[oa]s?)\b/u', $normalizado)) {
 
@@ -779,16 +774,67 @@ class TarjetaPrometidaIaHelper
     }
 
     /**
-     * La nota del reintento cuando el texto dijo que corrigió la tarjeta y no armó ninguna (U8, R17). Pide armar la corregida con `reemplaza_a`.
+     * Revisión 1 (ronda 2): el texto dice que corrigió la tarjeta Y pide confirmarla. Más estricta que afirma_una_tarjeta_corregida(): el verbo (corregí,
+     * actualicé, cambié, rehíce, modifiqué) toca DIRECTO la tarjeta del asistente («la / esa / esta / tu tarjeta»; los medios de pago —tarjeta de crédito,
+     * de débito, de memoria…— no cuentan, ver sin_tarjetas_de_pago()) y el texto pide confirmarla («confirmá», «confirmala», «para confirmar»).
      *
+     * @param  string  $texto  El texto final, saneado.
+     * @return bool
+     */
+    public static function corrige_la_tarjeta_y_pide_confirmarla($texto)
+    {
+        if (!self::afirma_una_tarjeta_corregida($texto)) {
+
+            return false;
+        }
+
+        $toca_la_tarjeta = false;
+
+        foreach (self::oraciones($texto) as $oracion) {
+
+            if (self::es_pregunta($oracion)) {
+
+                continue;
+            }
+
+            $normalizada = self::sin_tarjetas_de_pago(self::normalizar($oracion));
+
+            if (!preg_match(self::DESARMA_LA_CORRECCION, ' ' . $normalizada)
+                && preg_match('/\b(?:corregi|actualice|cambie|rehice|modifique)\s+(?:la|esa|esta|tu)\s+tarjeta\b/u', $normalizada)) {
+
+                $toca_la_tarjeta = true;
+            }
+        }
+
+        return $toca_la_tarjeta && preg_match('/\b(?:confirma(?:la|lo|r)?|para confirmar)\b/u', self::normalizar($texto)) === 1;
+    }
+
+    /**
+     * La nota del reintento cuando el texto dijo que corrigió la tarjeta y no armó ninguna (U8, R17): dice qué tarjeta hay pendiente, con sus datos, y que si no
+     * coinciden con lo pedido la rearme con `reemplaza_a`.
+     *
+     * @param  string  $resumen  El resumen de la tarjeta pendiente (AccionesIaHelper::resumen_de_la_accion()).
+     * @param  int  $tarjeta_id  El id de esa tarjeta.
      * @return string
      */
-    public static function nota_para_reintentar_la_correccion()
+    public static function nota_para_reintentar_la_correccion($resumen = '', $tarjeta_id = 0)
     {
-        return '[El sistema revisó tu respuesta: dice que corregiste la tarjeta (o que hay una tarjeta nueva para confirmar), pero en este turno NO se creó ninguna: la tarjeta que está a la vista sigue con los datos anteriores '
-            . 'y, si la persona la confirma, se registra con ESOS datos. Llamá AHORA a la herramienta proponer_ que corresponde con los datos corregidos y mandá reemplaza_a con el tarjeta_id de la tarjeta que esa reemplaza '
-            . '(lo ves en la línea [Tarjeta #N …]); si te contesta que faltan datos, pedíselos a la persona. Si no podés armarla, decile que la que está a la vista tiene los datos anteriores y que no la confirme. '
+        return '[El sistema revisó tu respuesta: dice que corregiste la tarjeta, pero en este turno NO se creó ninguna tarjeta nueva. La que está pendiente es la #' . (int) $tarjeta_id
+            . ' y dice: ' . $resumen . '. Si esos datos no coinciden con lo que pidió la persona, rearmala con la herramienta proponer_ que corresponde y mandá reemplaza_a ' . (int) $tarjeta_id
+            . ' (la que esté a la vista sigue con los datos anteriores hasta entonces); si coinciden, decíselo así sin decir que la corregiste. '
             . 'No le menciones este aviso a la persona.]';
+    }
+
+    /**
+     * La línea objetiva que se agrega al final del texto cuando el modelo insiste en «corregí la tarjeta» sin haberla armado y HAY una tarjeta pendiente de verdad.
+     * Es cierta siempre: sale de la base.
+     *
+     * @param  string  $resumen  AccionesIaHelper::resumen_de_la_accion() de la pendiente.
+     * @return string
+     */
+    public static function linea_de_la_pendiente($resumen)
+    {
+        return 'La tarjeta que está para confirmar dice: ' . $resumen . '.';
     }
 
     /**

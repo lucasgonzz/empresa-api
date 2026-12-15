@@ -1814,7 +1814,7 @@ class AsistenteIaService
                 && is_null($texto_antes_del_reintento)
                 && $iterations < $max_iterations
                 && ($this->ahora() - $inicio_del_loop) <= self::PRESUPUESTO_SEGUNDOS
-                && ($afirma_una_correccion || $this->afirma_una_tarjeta_que_no_existe($final_text, $tools, $assistant_message))) {
+                && ($afirma_una_correccion || $this->afirma_lo_dejo_armado_que_no_existe($final_text, $tools, $assistant_message) || $this->afirma_una_tarjeta_que_no_existe($final_text, $tools, $assistant_message))) {
 
                 Log::warning('AsistenteIaService: el texto afirma una tarjeta que no se creó; se reintenta una vez.', $this->rastro_de_la_tarjeta_prometida(
                     $conversation, $assistant_message, $iterations, $herramientas_pedidas, $stop_reason, $model, $final_text, $tools
@@ -1829,9 +1829,7 @@ class AsistenteIaService
 
                 $messages[] = [
                     'role'    => 'user',
-                    'content' => ($afirma_una_correccion && ! $this->afirma_una_tarjeta_que_no_existe($final_text, $tools, $assistant_message))
-                        ? TarjetaPrometidaIaHelper::nota_para_reintentar_la_correccion()
-                        : TarjetaPrometidaIaHelper::nota_para_reintentar($this->de_carga($herramientas_pedidas)),
+                    'content' => $this->nota_del_reintento_de_la_tarjeta($afirma_una_correccion && ! $this->afirma_una_tarjeta_que_no_existe($final_text, $tools, $assistant_message), $conversation, $herramientas_pedidas),
                 ];
 
                 $toco_una_carga = true;
@@ -2309,18 +2307,26 @@ class AsistenteIaService
          * U8 de asistente-diario-20261215 (R17): el texto sigue diciendo «corregí la tarjeta» y el turno no armó ninguna. Va el texto honesto de la corrección
          * (la tarjeta a la vista sigue con los datos anteriores: no la confirmes), AUNQUE haya una pendiente de antes: es justamente la vieja.
          */
-        if ($guarda_de_tarjeta && $this->afirma_una_correccion_que_no_existe($final_text, $tools, $assistant_message)) {
+        if ($guarda_de_tarjeta
+            && ($this->afirma_una_correccion_que_no_existe($final_text, $tools, $assistant_message) || $this->afirma_lo_dejo_armado_que_no_existe($final_text, $tools, $assistant_message))) {
 
-            Log::warning('AsistenteIaService: el texto dice que se corrigió una tarjeta que no se creó; se reemplaza por el texto honesto de la corrección.', [
+            /*
+             * Revisión 1 (ronda 2): estas dos guardas NUNCA reemplazan el texto del modelo. Si insiste, el texto queda y, si hay una tarjeta pendiente de verdad, se
+             * le agrega una línea objetiva armada desde la base; sin pendiente, no se agrega nada.
+             */
+            $pendiente = $this->tarjeta_pendiente_mas_nueva((int) $conversation->id);
+
+            Log::warning('AsistenteIaService: el texto dice que dejó o corrigió una tarjeta que no se creó; el texto queda' . (is_null($pendiente) ? '.' : ' y se le agrega la línea de la pendiente.'), [
                 'ai_conversation_id' => $conversation->id,
                 'ai_message_id'      => $assistant_message->id,
                 'hubo_reintento'     => ! is_null($texto_antes_del_reintento),
                 'texto'              => mb_substr($final_text, 0, 300),
             ]);
 
-            $final_text = TarjetaPrometidaIaHelper::TEXTO_HONESTO_DE_LA_CORRECCION;
+            if (! is_null($pendiente)) {
 
-            $la_tarjeta_cambio_el_texto = true;
+                $final_text = rtrim($final_text) . "\n\n" . TarjetaPrometidaIaHelper::linea_de_la_pendiente(AccionesIaHelper::resumen_de_la_accion($pendiente));
+            }
 
         } elseif ($guarda_de_tarjeta && $this->afirma_una_tarjeta_que_no_existe($final_text, $tools, $assistant_message)) {
             /* Con el texto CRUDO, el de antes del saneo: si no, `el_saneo_saco_algo` daría siempre false. */
@@ -5239,20 +5245,7 @@ CONFIRMACION;
         $saneado = TextoFinalIaHelper::sanear((string) $texto, $this->nombres_de_herramientas($tools));
 
         if (! TarjetaPrometidaIaHelper::afirma_una_tarjeta($saneado)) {
-
-            /*
-             * U5 de asistente-diario-20261215 (R6; Ferre Total, msgs 1183–1185): «Lo dejé armado para fijar… al confirmarlo» sin la palabra tarjeta.
-             * Cuenta sólo si el mensaje no tiene acciones (abajo) y NO hay una tarjeta pendiente de la respuesta anterior: ahí el texto puede hablar de ésa.
-             */
-            if (! TarjetaPrometidaIaHelper::dice_que_lo_dejo_armado($saneado)) {
-                return false;
-            }
-
-            $conversacion_del_mensaje = AiConversation::find((int) $assistant_message->ai_conversation_id);
-
-            if (! is_null($conversacion_del_mensaje) && $this->hay_tarjetas_pendientes_de_antes($conversacion_del_mensaje, $assistant_message)) {
-                return false;
-            }
+            return false;
         }
 
         return ! AiMessageAction::where('ai_message_id', $assistant_message->id)->exists();
@@ -5272,7 +5265,110 @@ CONFIRMACION;
     {
         $saneado = TextoFinalIaHelper::sanear((string) $texto, $this->nombres_de_herramientas($tools));
 
-        if (! TarjetaPrometidaIaHelper::afirma_una_tarjeta_corregida($saneado)) {
+        // El verbo toca la tarjeta del asistente y el texto pide confirmarla (revisión 1, ronda 2).
+        if (! TarjetaPrometidaIaHelper::corrige_la_tarjeta_y_pide_confirmarla($saneado)) {
+            return false;
+        }
+
+        if (AiMessageAction::where('ai_message_id', $assistant_message->id)->exists()) {
+            return false;
+        }
+
+        // Tiene que haber una tarjeta pendiente de verdad y no ser ella misma un reemplazo ya hecho (si el turno anterior ya la corrigió, el texto es cierto).
+        $pendiente = $this->tarjeta_pendiente_mas_nueva((int) $assistant_message->ai_conversation_id);
+
+        return ! is_null($pendiente) && ! $this->es_un_reemplazo($pendiente);
+    }
+
+    /**
+     * La nota del reintento de la guarda de la tarjeta: la de siempre o, para «corregí la tarjeta», la que dice cuál está pendiente y con qué datos.
+     *
+     * @param  bool  $es_una_correccion
+     * @param  AiConversation  $conversation
+     * @param  array<int, string>  $herramientas_pedidas
+     * @return string
+     */
+    protected function nota_del_reintento_de_la_tarjeta($es_una_correccion, AiConversation $conversation, array $herramientas_pedidas): string
+    {
+        if ($es_una_correccion) {
+
+            $pendiente = $this->tarjeta_pendiente_mas_nueva((int) $conversation->id);
+
+            if (! is_null($pendiente)) {
+
+                return TarjetaPrometidaIaHelper::nota_para_reintentar_la_correccion(AccionesIaHelper::resumen_de_la_accion($pendiente), (int) $pendiente->id);
+            }
+        }
+
+        return TarjetaPrometidaIaHelper::nota_para_reintentar($this->de_carga($herramientas_pedidas));
+    }
+
+    /**
+     * La tarjeta pendiente (propuesta y no vencida) más nueva de la conversación, o null (revisión 1, ronda 2).
+     *
+     * @param  int  $conversation_id
+     * @return AiMessageAction|null
+     */
+    protected function tarjeta_pendiente_mas_nueva($conversation_id)
+    {
+        $propuestas = AiMessageAction::where('ai_conversation_id', $conversation_id)
+                                     ->where('estado', AiMessageAction::ESTADO_PROPUESTA)
+                                     ->orderBy('id', 'DESC')
+                                     ->get();
+
+        foreach ($propuestas as $accion) {
+
+            if (! $accion->vencio()) {
+
+                return $accion;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * true si la tarjeta es ella misma el reemplazo de una anterior (hay una `reemplazada` del mismo tipo, más vieja, en la misma conversación).
+     *
+     * @param  AiMessageAction  $pendiente
+     * @return bool
+     */
+    protected function es_un_reemplazo(AiMessageAction $pendiente): bool
+    {
+        return AiMessageAction::where('ai_conversation_id', $pendiente->ai_conversation_id)
+                              ->where('estado', AiMessageAction::ESTADO_REEMPLAZADA)
+                              ->where('tipo', $pendiente->tipo)
+                              ->where('id', '<', $pendiente->id)
+                              ->exists();
+    }
+
+    /**
+     * true si el texto dice «lo dejé armado… al confirmarlo» y no hay con qué sostenerlo: el mensaje no tiene acciones, no hay tarjeta pendiente de la respuesta
+     * anterior, ninguna herramienta `exportar_*` contestó ok, el texto no trae ningún link y «confirmar» no es con un tercero (U5, R6, revisión 1).
+     *
+     * @param  string  $texto
+     * @param  array<int, array<string, mixed>>  $tools
+     * @param  AiMessage  $assistant_message
+     * @return bool
+     */
+    protected function afirma_lo_dejo_armado_que_no_existe($texto, array $tools, AiMessage $assistant_message): bool
+    {
+        if ($this->exportacion_ok_del_turno || preg_match('~https?://~i', (string) $texto)) {
+
+            return false;
+        }
+
+        $saneado = TextoFinalIaHelper::sanear((string) $texto, $this->nombres_de_herramientas($tools));
+
+        if (! TarjetaPrometidaIaHelper::dice_que_lo_dejo_armado($saneado)) {
+
+            return false;
+        }
+
+        $conversacion_del_mensaje = AiConversation::find((int) $assistant_message->ai_conversation_id);
+
+        if (! is_null($conversacion_del_mensaje) && $this->hay_tarjetas_pendientes_de_antes($conversacion_del_mensaje, $assistant_message)) {
+
             return false;
         }
 
