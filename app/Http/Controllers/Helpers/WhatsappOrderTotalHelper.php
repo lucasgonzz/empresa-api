@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Helpers;
 
 use App\Models\WhatsappChat;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * El subtotal de un presupuesto o pedido del agente de clientes de WhatsApp lo calcula el SISTEMA, no el modelo
@@ -281,6 +282,102 @@ class WhatsappOrderTotalHelper
         }
 
         return ['block' => implode("\n", $out), 'article_ids' => $article_ids, 'incompleto' => $incomplete, 'pendientes' => $pending];
+    }
+
+    /**
+     * Las palabras que marcan una promo o combo en un texto ya normalizado (minúsculas, sin tildes, sin signos).
+     * Es la misma lista que miraba el control de siempre: promo(s), promoción(es), combo(s), mix(es).
+     */
+    const PROMO_WORDS_PATTERN = '/\b(?:promos?|promociones|promocion|combos?|mix|mixes)\b/';
+
+    /**
+     * R10 de asistente-diario-20261215-b. ¿El PEDIDO menciona una promo o combo (que no tiene Ref y dejaría el subtotal sin ella)?
+     *
+     * 🔴 POR QUÉ NO ALCANZA CON BUSCAR LAS PALABRAS EN TODO EL TURNO. El control anterior miraba `promo|combo|mix` en el bloque de promos del turno, en lo
+     * que escribió el cliente y en el TEXTO DEL MODELO. En Truvari (chat 81) el modelo sugirió «ESTUCHE MADERA MIX PREMIUM X 3» y el pedido de un solo
+     * producto ya cotizado ($75.000) salió con «Hay un producto que no pude cotizar»: «MIX» es parte del nombre de un artículo sugerido, no un pedido.
+     * Ahora:
+     *  - el bloque de promos del turno ya no cuenta (es lo que se puede ofrecer, no lo pedido);
+     *  - del texto del modelo se borran antes los nombres de los artículos del catálogo del turno y de los renglones;
+     *  - en lo que escribió el cliente (y en los renglones pendientes que declaró el modelo) una palabra mix/combo/promo no cuenta si está en el nombre
+     *    de un renglón del pedido, hasta tantas veces como renglones la tengan.
+     * Límite aceptado: una promo real SUGERIDA por el modelo con otro nombre («Anotado el combo Catena») sigue marcando incompleto; se prefiere no
+     * dar un subtotal al que le falte algo.
+     *
+     * @param  string  $customer_text  Lo que escribió el cliente (los mensajes sin responder).
+     * @param  string  $model_text  El texto del modelo (ya sin la marca).
+     * @param  array<int,string>  $pending  Textos de los renglones pendientes que declaró el modelo (`?texto`).
+     * @param  array<int,string>  $article_names  Nombres de los artículos del catálogo del turno.
+     * @param  array<int,string>  $line_names  Nombres de los renglones del pedido.
+     * @return bool
+     */
+    public static function order_mentions_promo(string $customer_text, string $model_text, array $pending, array $article_names, array $line_names): bool
+    {
+        // Nombres a borrar del texto del modelo, normalizados y los más largos primero (para que uno corto no se coma a medias a uno largo).
+        $names_to_remove = [];
+        foreach (array_merge($article_names, $line_names) as $name) {
+            $normalized_name = self::normalize_for_promo((string) $name);
+            if ($normalized_name !== '') {
+                $names_to_remove[$normalized_name] = mb_strlen($normalized_name, 'UTF-8');
+            }
+        }
+        arsort($names_to_remove);
+
+        // Texto del modelo: sin los nombres de los artículos (que pueden traer «mix» o «combo» como parte del nombre).
+        $model_normalized = ' ' . self::normalize_for_promo($model_text) . ' ';
+        foreach (array_keys($names_to_remove) as $normalized_name) {
+            $model_normalized = str_replace(' ' . $normalized_name . ' ', '  ', $model_normalized);
+        }
+
+        if (preg_match(self::PROMO_WORDS_PATTERN, $model_normalized)) {
+            return true;
+        }
+
+        // Cada renglón cuyo nombre tiene una palabra de promo absorbe una de las que dijo el cliente.
+        $absorbed = 0;
+        foreach ($line_names as $line_name) {
+            if (preg_match(self::PROMO_WORDS_PATTERN, self::normalize_for_promo((string) $line_name))) {
+                $absorbed++;
+            }
+        }
+
+        // Palabras de promo que dijo el cliente (o que el modelo declaró como pendiente): lo pedido.
+        $said = preg_match_all(self::PROMO_WORDS_PATTERN, self::normalize_for_promo($customer_text . ' ' . implode(' ', $pending)));
+
+        return (int) $said > $absorbed;
+    }
+
+    /**
+     * Los nombres de los artículos de unos renglones (para `order_mentions_promo()`).
+     *
+     * @param  array<int,array{id: int}>  $lines  Renglones del pedido.
+     * @param  int  $owner_id  Dueño del catálogo.
+     * @return array<int,string>
+     */
+    public static function names_of_lines(array $lines, int $owner_id): array
+    {
+        $ids = array_values(array_filter(array_map(function ($line) {
+            return (int) $line['id'];
+        }, $lines)));
+
+        if (empty($ids)) {
+            return [];
+        }
+
+        return DB::table('articles')->where('user_id', $owner_id)->whereIn('id', $ids)->pluck('name')->map(function ($name) {
+            return (string) $name;
+        })->all();
+    }
+
+    /**
+     * Texto en minúsculas, sin tildes, con todo lo que no es letra o número como espacio y los espacios colapsados.
+     *
+     * @param  string  $text
+     * @return string
+     */
+    protected static function normalize_for_promo(string $text): string
+    {
+        return trim((string) preg_replace('/[^a-z0-9]+/', ' ', strtolower(Str::ascii($text))));
     }
 
     /**

@@ -868,7 +868,13 @@ RULE;
 
             // K1: el detalle y el subtotal del pedido, escritos por el sistema DESPUÉS del filtro (no se filtran).
             if ($total_del_pedido['hubo_marca']) {
-                $resultado = $this->agregar_total_del_pedido($resultado, $total_del_pedido, (int) $chat->user_id, $owner_user, (string) $promos_layer['block'] . "\n" . $pending_customer_messages . "\n" . $texto_del_modelo, $history, (int) $chat->id);
+                $resultado = $this->agregar_total_del_pedido($resultado, $total_del_pedido, (int) $chat->user_id, $owner_user, [
+                    'customer'      => (string) $pending_customer_messages,
+                    'model'         => (string) $texto_del_modelo,
+                    'catalog_names' => array_map(function ($article) {
+                        return (string) $this->article_field($article, 'name', '');
+                    }, $catalog_articles),
+                ], $history, (int) $chat->id);
             }
 
             if ($resultado['body'] === '') {
@@ -2040,13 +2046,13 @@ RULE;
      * @param array $marca Lo que devolvió `WhatsappOrderTotalHelper::extract_marker()`.
      * @param int $owner_id Dueño del catálogo.
      * @param \App\Models\User|null $owner_user Dueño del bot (para saber qué artículos se venden por caja).
-     * @param string $context_text Bloque de promos del turno, mensajes del cliente y texto del modelo: de ahí se detecta si el pedido menciona una promo o combo.
+     * @param array{customer: string, model: string, catalog_names: array<int,string>} $promo_context Lo que escribió el cliente, el texto del modelo y los nombres del catálogo del turno: de ahí se detecta si el PEDIDO menciona una promo o combo (R10: el bloque de promos del turno y los artículos sugeridos no cuentan).
      * @param \Illuminate\Support\Collection<int, WhatsappChatMessage>|null $history Historial del turno: de ahí salen el detalle anterior y lo que pidió el cliente (soporte-t190-m64). Sin historial no hay fusión.
      * @param int $chat_id Chat del turno (sólo para el log).
      *
      * @return array El mismo resultado con el bloque agregado.
      */
-    private function agregar_total_del_pedido(array $resultado, array $marca, int $owner_id, $owner_user = null, string $context_text = '', $history = null, int $chat_id = 0): array
+    private function agregar_total_del_pedido(array $resultado, array $marca, int $owner_id, $owner_user = null, array $promo_context = [], $history = null, int $chat_id = 0): array
     {
         // Renglones y pendientes tal cual los marcó el modelo; si la fusión falla, el bloque sale así pero marcado incompleto.
         $renglones = $marca['renglones'];
@@ -2075,7 +2081,14 @@ RULE;
         $boxes     = $this->box_presentations_for_catalog(array_map(function ($line) {
             return ['id' => $line['id']];
         }, $renglones), $owner_user);
-        $has_promo = (bool) preg_match('/\bpromo(?:s|ci[oó]n|ciones)?\b|\bcombos?\b|\bmix(?:es)?\b|^- (?:Promo|Combo):/imu', $context_text);
+        // R10 (asistente-diario-20261215-b): sólo cuenta una promo que está EN EL PEDIDO, no la que aparece en el nombre de un artículo sugerido.
+        $has_promo = WhatsappOrderTotalHelper::order_mentions_promo(
+            (string) (isset($promo_context['customer']) ? $promo_context['customer'] : ''),
+            (string) (isset($promo_context['model']) ? $promo_context['model'] : ''),
+            $pendientes,
+            isset($promo_context['catalog_names']) ? (array) $promo_context['catalog_names'] : [],
+            WhatsappOrderTotalHelper::names_of_lines($renglones, $owner_id)
+        );
 
         // Con la fusión caída el subtotal no es confiable: se fuerza incompleto (sin subtotal) por el mismo camino que una promo.
         $pedido = WhatsappOrderTotalHelper::build_block($renglones, $owner_id, (int) $marca['ilegibles'], $boxes, $has_promo || $fallo_la_fusion, $pendientes);
