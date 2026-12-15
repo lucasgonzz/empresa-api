@@ -1511,6 +1511,18 @@ class HerramientasDeCarga
                             'type'        => 'integer',
                             'description' => 'El número (N°) de un presupuesto que se rehace o renueva (vencido o viejo): sus renglones se copian por id y con los precios de hoy, y el cliente es el suyo si no mandás cliente. En items mandá SOLO lo que se agrega o cambia (un artículo que ya estaba con otra cantidad la reemplaza). Nunca pidas el nombre de un artículo que ya estaba en ese presupuesto.',
                         ],
+                        /*
+                         * U4 de asistente-diario-20261215 (San Cayetano, conv 110): la foto de una lista. AL FINAL por el prefijo del caché. Ver
+                         * PropuestaPresupuestoIaHelper::leer_los_renglones().
+                         */
+                        'solo_lo_seguro'       => [
+                            'type'        => 'boolean',
+                            'description' => 'true SOLO cuando la persona pidió armarlo con lo que está seguro ("armalo con lo que tengas seguro"). Con 2 o más renglones y alguno dudoso o no encontrado, la respuesta trae `lectura` (qué se leyó en cada renglón) y NO arma nada: mostrásela a la persona y preguntá sólo por lo dudoso. Con esto arma la tarjeta con los seguros y devuelve el resto en sin_incluir.',
+                        ],
+                        'marca'                => [
+                            'type'        => 'string',
+                            'description' => 'Una marca que la persona dijo para TODOS los renglones sin articulo_id ("todo de Awaduct"): se busca cada renglón con esa marca. Si ningún artículo tiene esa marca la respuesta trae marca_sin_articulos y los renglones quedan para confirmar.',
+                        ],
                     ],
                     'required'   => ['items', 'cliente'],
                 ],
@@ -2402,9 +2414,19 @@ class HerramientasDeCarga
 
         $datos = json_decode($respuesta['content'], true);
 
-        if (is_array($datos) && !empty($datos['ya_resueltos']) && is_array($datos['ya_resueltos'])) {
+        // U4 de asistente-diario-20261215: también la lectura de una lista (los renglones sin resolver), aunque no se haya resuelto ninguno.
+        $hay_resueltos = is_array($datos) && !empty($datos['ya_resueltos']) && is_array($datos['ya_resueltos']);
+        $hay_lectura = is_array($datos) && !empty($datos['lectura']) && is_array($datos['lectura']);
 
-            RenglonesResueltosIaHelper::guardar((int) $conversation->user_id, $conversation, $assistant_message, $datos['ya_resueltos']);
+        if ($hay_resueltos || $hay_lectura) {
+
+            RenglonesResueltosIaHelper::guardar(
+                (int) $conversation->user_id,
+                $conversation,
+                $assistant_message,
+                $hay_resueltos ? $datos['ya_resueltos'] : [],
+                $hay_lectura ? $datos['lectura'] : []
+            );
         }
     }
 

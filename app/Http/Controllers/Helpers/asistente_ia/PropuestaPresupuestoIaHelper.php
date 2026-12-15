@@ -202,6 +202,37 @@ class PropuestaPresupuestoIaHelper
             $items = $interpretacion['items'];
         }
 
+        /*
+         * 🔴 Misión asistente-diario-20261215 (U4, R3; San Cayetano, conv 110): con DOS o más renglones, uno sin resolver deja de cortar todo en el
+         * primero. Se lee la lista entera y la respuesta dice, renglón por renglón, qué se entendió (`lectura`): seguro, dudoso (varios candidatos) o
+         * no encontrado. Con `solo_lo_seguro` se arma la tarjeta con lo seguro y el resto queda afuera, listado; con `marca` los renglones sin id se
+         * resuelven dentro de esa marca. Con un solo renglón, con `con_lo_que_encuentres` o rehaciendo un presupuesto, nada cambia.
+         */
+        $sin_incluir = [];
+
+        if (is_null($interpretacion) && is_null($origen) && is_array($items) && count($items) >= 2) {
+
+            $leida = self::leer_los_renglones($contexto, $items, $lista, EntradaDeCargaIa::texto($input, 'marca'));
+
+            $solo_lo_seguro = self::pide_solo_lo_seguro($input);
+
+            if ($leida['hay_sin_resolver'] && (!$solo_lo_seguro || !count($leida['items_seguros']))) {
+
+                return self::respuesta_de_la_lectura($leida);
+            }
+
+            if ($leida['hay_sin_resolver']) {
+
+                $sin_incluir = $leida['sin_incluir'];
+                $items = $leida['items_seguros'];
+
+            } elseif ($leida['uso_marca']) {
+
+                // Todo se resolvió con la marca: se sigue por id (el nombre solo habría dado otro artículo).
+                $items = $leida['items_seguros'];
+            }
+        }
+
         /* Sin cobro no hay descuento de método de pago: el tercer argumento va en null a propósito. */
         $renglones = PropuestaVentaIaHelper::resolver_renglones($contexto, $items, $lista, null, $faltan, $opciones);
 
@@ -283,6 +314,13 @@ class PropuestaPresupuestoIaHelper
             . ' · ' . FormatoIaHelper::monto($totales['total']);
 
         // P7 (asistente-diario-20261214): el precio unitario y el subtotal de cada renglón, ya formateados, para que el modelo los copie.
+        // U4 de asistente-diario-20261215: lo que la persona pidió y NO entró a la tarjeta (con `solo_lo_seguro`), para que lo cuente.
+        if (count($sin_incluir)) {
+
+            $extra['sin_incluir'] = $sin_incluir;
+            $extra['nota_sin_incluir'] = 'La tarjeta lleva sólo los renglones seguros. Contale a la persona cuáles quedaron afuera (sin_incluir) y por qué (dudoso o no encontrado), con sus candidatos, y preguntale por ésos.';
+        }
+
         $extra['renglones'] = PropuestaVentaIaHelper::renglones_para_la_ia($renglones);
         $extra['nota_de_importes'] = PropuestaVentaIaHelper::NOTA_DE_IMPORTES;
 
@@ -477,6 +515,367 @@ class PropuestaPresupuestoIaHelper
             ['para qué cliente es el presupuesto («' . trim((string) $texto_del_cliente) . '» es tu sucursal ' . $calle . ': la tomo como sucursal; volvé a llamar con sucursal "' . $calle . '" y el cliente, o "Consumidor Final" si es para un consumidor final)'],
             ['sucursal' => $calle]
         );
+    }
+
+    // -------------------------------------------------------------------------------------------
+    // La lectura de una lista (misión asistente-diario-20261215, U4, R3)
+    // -------------------------------------------------------------------------------------------
+
+    /** Cuántos candidatos se cuentan por renglón dudoso o no encontrado. */
+    const CANDIDATOS_POR_RENGLON = 3;
+
+    /** Hasta cuántos renglones no encontrados se buscan «parecidos» en una misma llamada (cada búsqueda es una consulta). */
+    const MAX_RENGLONES_CON_PARECIDOS = 15;
+
+    /**
+     * true si el modelo pidió armar la tarjeta sólo con los renglones seguros (`solo_lo_seguro`).
+     *
+     * @param  array  $input
+     * @return bool
+     */
+    protected static function pide_solo_lo_seguro(array $input): bool
+    {
+        $valor = EntradaDeCargaIa::valor($input, 'solo_lo_seguro');
+
+        return $valor === true || $valor === 1 || $valor === '1' || (is_string($valor) && in_array(mb_strtolower(trim($valor)), ['true', 'si', 'sí'], true));
+    }
+
+    /**
+     * Lee la lista entera, un renglón por vez, SIN cortar en el primero que falla.
+     *
+     * 🔴 EL CASO REAL (San Cayetano, conv 110, msgs 287–300): la herramienta cortaba con «No encontré ningún artículo…» en el primer renglón
+     * inexistente y no decía nada de los demás: Ernesto nunca supo qué se había leído de su foto. Cada renglón sale con su estado:
+     *  - `seguro`: un único artículo (por id, por nombre exacto o por palabras sin dudas);
+     *  - `dudoso`: varios artículos encajan (hasta 3 candidatos), o la marca pedida no se pudo aplicar y el renglón sólo encaja sin ella;
+     *  - `no_encontrado`: ninguno encaja (hasta 3 «parecidos», sólo en los primeros 15 para no multiplicar consultas).
+     *
+     * Con `marca` (string), los renglones SIN `articulo_id` se resuelven: 1) buscando `texto + marca`; 2) si no, el texto entre los artículos de esa
+     * marca; 3) si no, sin la marca, y entonces el renglón queda `dudoso` y NUNCA `seguro` (la persona dijo una marca y no se pudo respetar). Si
+     * ningún artículo activo tiene esa marca, se avisa con `marca_sin_articulos` y se sigue con el paso 3. El renglón que ya trae `articulo_id` no cambia.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  array  $items  Los renglones como los mandó el modelo.
+     * @param  \App\Models\PriceType|null  $lista
+     * @param  string  $marca  '' si no se pidió ninguna.
+     * @return array{lectura: array, hay_sin_resolver: bool, items_seguros: array, sin_incluir: array, uso_marca: bool, marca_sin_articulos: bool}
+     */
+    protected static function leer_los_renglones(ContextoDeCargaIa $contexto, array $items, $lista, $marca): array
+    {
+        $marca = trim((string) $marca);
+
+        // ¿Algún artículo activo del dueño tiene esa marca? Si no, ningún renglón se puede resolver «dentro» de ella.
+        $ids_de_la_marca = $marca === '' ? [] : self::ids_de_la_marca($contexto, $marca);
+
+        $marca_sin_articulos = $marca !== '' && !count($ids_de_la_marca);
+
+        $lectura = [];
+        $items_seguros = [];
+        $sin_incluir = [];
+        $uso_marca = false;
+        $con_parecidos = 0;
+
+        foreach (array_values($items) as $indice => $item) {
+
+            $item = is_array($item) ? $item : [];
+
+            $texto = EntradaDeCargaIa::texto($item, 'articulo');
+            $cantidad = EntradaDeCargaIa::valor($item, 'cantidad');
+            $cantidad = (!EntradaDeCargaIa::vacio($cantidad) && is_numeric($cantidad)) ? round((float) $cantidad, 2) : 1;
+
+            $tiene_id = !EntradaDeCargaIa::vacio(EntradaDeCargaIa::valor($item, 'articulo_id')) && (int) EntradaDeCargaIa::valor($item, 'articulo_id') > 0;
+
+            $renglon = [
+                'n'         => $indice + 1,
+                'pedido'    => $texto !== '' ? $texto : 'renglón ' . ($indice + 1),
+                'cantidad'  => $cantidad,
+                'estado'    => 'no_encontrado',
+                'candidatos' => [],
+            ];
+
+            $resuelto = null;
+
+            if ($marca !== '' && !$tiene_id && $texto !== '') {
+
+                $resuelto = self::resolver_con_la_marca($contexto, $item, $texto, $marca, $ids_de_la_marca, $marca_sin_articulos, $lista);
+
+                if (!is_null($resuelto) && $resuelto['estado'] === 'seguro') {
+
+                    $uso_marca = true;
+                }
+            }
+
+            if (is_null($resuelto)) {
+
+                $resuelto = self::resolver_un_renglon($contexto, $item, $lista);
+
+                // La marca no se pudo respetar: lo que sin ella encaja solo se confirma, nunca se da por seguro.
+                if ($marca !== '' && !$tiene_id && $resuelto['estado'] === 'seguro') {
+
+                    $resuelto = ['estado' => 'dudoso', 'candidatos' => [['articulo_id' => $resuelto['articulo_id'], 'nombre' => $resuelto['articulo'], 'precio' => null]]];
+                }
+            }
+
+            $renglon['estado'] = $resuelto['estado'];
+
+            if ($resuelto['estado'] === 'seguro') {
+
+                $renglon['articulo_id'] = (int) $resuelto['articulo_id'];
+                $renglon['articulo'] = (string) $resuelto['articulo'];
+
+                $con_id = $item;
+                $con_id['articulo_id'] = (int) $resuelto['articulo_id'];
+                unset($con_id['articulo']);
+
+                $items_seguros[] = $con_id;
+
+            } else {
+
+                $renglon['candidatos'] = array_slice($resuelto['candidatos'], 0, self::CANDIDATOS_POR_RENGLON);
+
+                // Ninguno encaja: los más parecidos (otro nombre, mal escrito o dictado), sólo en los primeros renglones.
+                if ($resuelto['estado'] === 'no_encontrado' && $texto !== '' && $con_parecidos < self::MAX_RENGLONES_CON_PARECIDOS) {
+
+                    $con_parecidos++;
+
+                    foreach (BusquedaPorPalabrasIaHelper::parecidos_de_articulos((int) $contexto->owner_id, $texto, self::CANDIDATOS_POR_RENGLON) as $parecido) {
+
+                        if (isset($parecido['tipo']) && $parecido['tipo'] === 'articulo') {
+
+                            $renglon['candidatos'][] = ['articulo_id' => (int) $parecido['id'], 'nombre' => (string) $parecido['nombre'], 'precio' => null];
+                        }
+                    }
+                }
+
+                $sin_incluir[] = ['n' => $renglon['n'], 'pedido' => $renglon['pedido'], 'cantidad' => $cantidad, 'estado' => $renglon['estado'], 'candidatos' => $renglon['candidatos']];
+            }
+
+            $lectura[] = $renglon;
+        }
+
+        return [
+            'lectura'             => $lectura,
+            'hay_sin_resolver'    => count($sin_incluir) > 0,
+            'items_seguros'       => $items_seguros,
+            'sin_incluir'         => $sin_incluir,
+            'uso_marca'           => $uso_marca,
+            'marca_sin_articulos' => $marca_sin_articulos,
+        ];
+    }
+
+    /**
+     * Los ids de los artículos activos del dueño cuya marca se llama (o contiene) el texto.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  string  $marca
+     * @return array<int, int>
+     */
+    protected static function ids_de_la_marca(ContextoDeCargaIa $contexto, $marca): array
+    {
+        $marca_normalizada = ConsultasSistemaIaHelper::normalize_text($marca);
+
+        $marcas = DB::table('brands')->where('user_id', (int) $contexto->owner_id)->get(['id', 'name']);
+
+        $ids_de_marcas = [];
+
+        foreach ($marcas as $fila) {
+
+            $nombre = ConsultasSistemaIaHelper::normalize_text((string) $fila->name);
+
+            if ($nombre === $marca_normalizada || ($marca_normalizada !== '' && mb_strpos($nombre, $marca_normalizada) !== false)) {
+
+                $ids_de_marcas[] = (int) $fila->id;
+            }
+        }
+
+        if (!count($ids_de_marcas)) {
+
+            return [];
+        }
+
+        return Article::where('user_id', (int) $contexto->owner_id)->where('status', 'active')->whereIn('brand_id', $ids_de_marcas)->pluck('id')->map(function ($id) {
+            return (int) $id;
+        })->all();
+    }
+
+    /**
+     * Un renglón sin id con la marca pedida: 1) `texto + marca` por el camino de siempre; 2) el texto entre los artículos de esa marca.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  array  $item
+     * @param  string  $texto
+     * @param  string  $marca
+     * @param  array<int, int>  $ids_de_la_marca  Los artículos activos de esa marca.
+     * @param  bool  $marca_sin_articulos
+     * @param  \App\Models\PriceType|null  $lista
+     * @return array|null  El resultado ({estado, ...}) o null si con la marca no se resolvió (sigue el paso sin marca).
+     */
+    protected static function resolver_con_la_marca(ContextoDeCargaIa $contexto, array $item, $texto, $marca, array $ids_de_la_marca, $marca_sin_articulos, $lista)
+    {
+        if ($marca_sin_articulos) {
+
+            return null;
+        }
+
+        // 1) El texto con la marca pegada: si la marca está en el nombre o en el código, el camino de siempre la encuentra.
+        $con_la_marca = $item;
+        $con_la_marca['articulo'] = $texto . ' ' . $marca;
+
+        $primero = self::resolver_un_renglon($contexto, $con_la_marca, $lista);
+
+        if ($primero['estado'] !== 'no_encontrado') {
+
+            return $primero;
+        }
+
+        // 2) El texto entre los artículos de esa marca.
+        $columnas = ['id', 'name', 'bar_code', 'provider_code'];
+
+        $candidatos = Article::query()
+            ->where('user_id', (int) $contexto->owner_id)
+            ->where('status', 'active')
+            ->whereIn('id', $ids_de_la_marca)
+            ->where(function ($sub) use ($texto, $columnas) {
+                BusquedaPorPalabrasIaHelper::filtrar($sub, $texto, $columnas);
+            });
+
+        $candidatos = BusquedaPorPalabrasIaHelper::ordenar_por_frase($candidatos, $texto, $columnas)->orderBy('name')->limit(self::CANDIDATOS_POR_RENGLON + 1)->get($columnas);
+
+        if (!count($candidatos)) {
+
+            return null;
+        }
+
+        $con_la_frase = BusquedaPorPalabrasIaHelper::por_frase($candidatos, $texto, $columnas);
+
+        if (count($candidatos) === 1 && (count($con_la_frase) || BusquedaPorPalabrasIaHelper::es_seguro((string) $candidatos[0]->name, $texto))) {
+
+            // Por id, para que salga el precio y el resto de las reglas del renglón.
+            $por_id = $item;
+            $por_id['articulo_id'] = (int) $candidatos[0]->id;
+            unset($por_id['articulo']);
+
+            $unico = self::resolver_un_renglon($contexto, $por_id, $lista);
+
+            if ($unico['estado'] === 'seguro') {
+
+                return $unico;
+            }
+        }
+
+        $lista_de_candidatos = [];
+
+        foreach ($candidatos as $candidato) {
+
+            $lista_de_candidatos[] = ['articulo_id' => (int) $candidato->id, 'nombre' => (string) $candidato->name, 'precio' => null];
+        }
+
+        return ['estado' => 'dudoso', 'candidatos' => $lista_de_candidatos];
+    }
+
+    /**
+     * Resuelve UN renglón por el camino de siempre (PropuestaVentaIaHelper::resolver_renglones) y dice en qué estado quedó.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  array  $item
+     * @param  \App\Models\PriceType|null  $lista
+     * @return array{estado: string, articulo_id?: int, articulo?: string, candidatos?: array}
+     */
+    protected static function resolver_un_renglon(ContextoDeCargaIa $contexto, array $item, $lista): array
+    {
+        $faltan = [];
+        $opciones = [];
+
+        $resuelto = PropuestaVentaIaHelper::resolver_renglones($contexto, [$item], $lista, null, $faltan, $opciones);
+
+        // Ningún artículo encaja (o el renglón no se puede poner): no encontrado.
+        if (RespuestaDeCargaIa::es_negativa($resuelto)) {
+
+            return ['estado' => 'no_encontrado', 'candidatos' => []];
+        }
+
+        // Varios encajan: dudoso, con las opciones (la primera es la mejor coincidencia).
+        if (count($faltan)) {
+
+            $candidatos = [];
+
+            foreach (self::articulos_de_las_opciones($opciones) as $opcion) {
+
+                $candidatos[] = ['articulo_id' => (int) $opcion['articulo_id'], 'nombre' => (string) $opcion['nombre'], 'precio' => null];
+            }
+
+            return ['estado' => 'dudoso', 'candidatos' => $candidatos];
+        }
+
+        if (count($resuelto) !== 1) {
+
+            return ['estado' => 'no_encontrado', 'candidatos' => []];
+        }
+
+        return ['estado' => 'seguro', 'articulo_id' => (int) $resuelto[0]['article']->id, 'articulo' => (string) $resuelto[0]['article']->name];
+    }
+
+    /**
+     * La respuesta `faltan` de una lista con renglones sin resolver: la lectura completa, lo ya resuelto y las opciones de los dudosos.
+     *
+     * Conserva lo de siempre (`ya_resueltos`, `opciones`) y suma `lectura`, `nota_de_lectura` y, si corresponde, `marca_sin_articulos`.
+     *
+     * @param  array  $leida  Lo que devuelve leer_los_renglones().
+     * @return array
+     */
+    protected static function respuesta_de_la_lectura(array $leida): array
+    {
+        $faltan = [];
+        $opciones_de_articulos = [];
+        $ya_resueltos = [];
+
+        foreach ($leida['lectura'] as $renglon) {
+
+            if ($renglon['estado'] === 'seguro') {
+
+                $ya_resueltos[] = [
+                    'renglon'     => $renglon['pedido'],
+                    'articulo_id' => $renglon['articulo_id'],
+                    'articulo'    => $renglon['articulo'],
+                    'cantidad'    => $renglon['cantidad'],
+                ];
+
+                continue;
+            }
+
+            if ($renglon['estado'] === 'dudoso') {
+
+                $faltan[] = 'cuál de estos artículos es "' . $renglon['pedido'] . '"';
+
+                foreach ($renglon['candidatos'] as $candidato) {
+
+                    $opciones_de_articulos[] = $candidato;
+                }
+
+            } else {
+
+                $faltan[] = 'qué artículo es "' . $renglon['pedido'] . '" (no lo encontré)';
+            }
+        }
+
+        $respuesta = RespuestaDeCargaIa::faltan($faltan, count($opciones_de_articulos) ? ['articulos' => $opciones_de_articulos] : []);
+
+        $respuesta['lectura'] = $leida['lectura'];
+        $respuesta['nota_de_lectura'] = 'Mostrale a la persona lo que se leyó, renglón por renglón (el pedido, la cantidad y el artículo o los candidatos de cada uno), y preguntá SÓLO por los dudosos y los no encontrados: '
+            . 'los seguros ya están resueltos y no se vuelven a preguntar. Si pide armarlo con lo que hay seguro, llamá de nuevo con solo_lo_seguro en true; si da una marca para todos, mandala en marca. '
+            . 'Mandá los renglones seguros con su articulo_id.';
+
+        if (count($ya_resueltos)) {
+
+            $respuesta['ya_resueltos'] = $ya_resueltos;
+            $respuesta['nota_ya_resueltos'] = 'Estos renglones ya están resueltos: en la próxima llamada mandá estos renglones con su articulo_id tal cual y no le vuelvas a preguntar por ellos.';
+        }
+
+        if ($leida['marca_sin_articulos']) {
+
+            $respuesta['marca_sin_articulos'] = true;
+        }
+
+        return $respuesta;
     }
 
     /**
