@@ -482,6 +482,56 @@ class AccionesIaHelper {
             $del_registro = ' · '.$accion->resultado->entidad.'_id: '.(int) $accion->resultado->id;
         }
 
-        return '[Tarjeta #'.$accion->id.' · '.$titulo.' · '.$detalle.$de_la_tarea.$del_registro.' · estado: '.$estado.']';
+        /*
+         * 🔴 Misión asistente-diario-20261215 (U8, R17; Ferre Total, conv 179). El gasto confirmado dice con qué FECHA y MONTO quedó registrado (lo que
+         * ejecutó el sistema: la fecha de la ruta del resultado y, si no está, la de la tarjeta). El asistente afirmó «quedó registrado con fecha sábado
+         * 12/12» y el gasto quedó con la del lunes, porque se había confirmado la tarjeta vieja: leyendo esto, si la persona pidió otra fecha, puede
+         * notar la diferencia. Es sólo lo que ve el modelo: el texto del resultado que lee la persona no cambia.
+         */
+        $de_lo_registrado = self::de_lo_registrado_de_un_gasto($accion);
+
+        return '[Tarjeta #'.$accion->id.' · '.$titulo.' · '.$detalle.$de_la_tarea.$del_registro.' · estado: '.$estado.$de_lo_registrado.']';
+    }
+
+    /**
+     * « · quedó registrado con fecha lunes 14/12/2026 y monto $ 2.800.000» para una tarjeta de GASTO confirmada; '' para cualquier otra.
+     *
+     * @param  \App\Models\AiMessageAction  $accion
+     * @return string
+     */
+    protected static function de_lo_registrado_de_un_gasto(AiMessageAction $accion): string
+    {
+        if ((string) $accion->tipo !== AiMessageAction::TIPO_GASTO || (string) $accion->estado !== AiMessageAction::ESTADO_CONFIRMADA) {
+
+            return '';
+        }
+
+        $datos = is_array($accion->datos) ? $accion->datos : [];
+
+        $dia = '';
+
+        if (is_object($accion->resultado) && isset($accion->resultado->ruta) && is_object($accion->resultado->ruta) && isset($accion->resultado->ruta->fecha)) {
+
+            $dia = (string) $accion->resultado->ruta->fecha;
+        }
+
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $dia) && isset($datos['fecha'])) {
+
+            $dia = (string) $datos['fecha'];
+        }
+
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $dia)) {
+
+            return '';
+        }
+
+        $texto = ' · quedó registrado con fecha '.FormatoIaHelper::fecha_con_dia(\Carbon\Carbon::createFromFormat('Y-m-d', $dia)->startOfDay());
+
+        if (isset($datos['amount']) && is_numeric($datos['amount'])) {
+
+            $texto .= ' y monto '.FormatoIaHelper::monto((float) $datos['amount'], isset($datos['moneda_id']) ? $datos['moneda_id'] : null);
+        }
+
+        return $texto;
     }
 }

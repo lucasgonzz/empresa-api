@@ -1803,12 +1803,18 @@ class AsistenteIaService
              * El turno del asistente va como TEXTO y no con sus bloques: si trajera un `tool_use`
              * cortado por `max_tokens`, la API exigiría su `tool_result`.
              */
+            /* U8 de asistente-diario-20261215 (R17): «corregí la tarjeta» sin ninguna tarjeta nueva en el turno (una pendiente de antes NO lo disculpa). */
+            $afirma_una_correccion = $guarda_de_tarjeta
+                && ! $cerrando
+                && is_null($texto_antes_del_reintento)
+                && $this->afirma_una_correccion_que_no_existe($final_text, $tools, $assistant_message);
+
             if ($guarda_de_tarjeta
                 && ! $cerrando
                 && is_null($texto_antes_del_reintento)
                 && $iterations < $max_iterations
                 && ($this->ahora() - $inicio_del_loop) <= self::PRESUPUESTO_SEGUNDOS
-                && $this->afirma_una_tarjeta_que_no_existe($final_text, $tools, $assistant_message)) {
+                && ($afirma_una_correccion || $this->afirma_una_tarjeta_que_no_existe($final_text, $tools, $assistant_message))) {
 
                 Log::warning('AsistenteIaService: el texto afirma una tarjeta que no se creó; se reintenta una vez.', $this->rastro_de_la_tarjeta_prometida(
                     $conversation, $assistant_message, $iterations, $herramientas_pedidas, $stop_reason, $model, $final_text, $tools
@@ -1823,7 +1829,9 @@ class AsistenteIaService
 
                 $messages[] = [
                     'role'    => 'user',
-                    'content' => TarjetaPrometidaIaHelper::nota_para_reintentar($this->de_carga($herramientas_pedidas)),
+                    'content' => ($afirma_una_correccion && ! $this->afirma_una_tarjeta_que_no_existe($final_text, $tools, $assistant_message))
+                        ? TarjetaPrometidaIaHelper::nota_para_reintentar_la_correccion()
+                        : TarjetaPrometidaIaHelper::nota_para_reintentar($this->de_carga($herramientas_pedidas)),
                 ];
 
                 $toco_una_carga = true;
@@ -2297,7 +2305,24 @@ class AsistenteIaService
          * hablando de ésa, y el reintento ya le pidió al modelo que no diga "nueva" si no la armó. Sin
          * ninguna, va el texto honesto.
          */
-        if ($guarda_de_tarjeta && $this->afirma_una_tarjeta_que_no_existe($final_text, $tools, $assistant_message)) {
+        /*
+         * U8 de asistente-diario-20261215 (R17): el texto sigue diciendo «corregí la tarjeta» y el turno no armó ninguna. Va el texto honesto de la corrección
+         * (la tarjeta a la vista sigue con los datos anteriores: no la confirmes), AUNQUE haya una pendiente de antes: es justamente la vieja.
+         */
+        if ($guarda_de_tarjeta && $this->afirma_una_correccion_que_no_existe($final_text, $tools, $assistant_message)) {
+
+            Log::warning('AsistenteIaService: el texto dice que se corrigió una tarjeta que no se creó; se reemplaza por el texto honesto de la corrección.', [
+                'ai_conversation_id' => $conversation->id,
+                'ai_message_id'      => $assistant_message->id,
+                'hubo_reintento'     => ! is_null($texto_antes_del_reintento),
+                'texto'              => mb_substr($final_text, 0, 300),
+            ]);
+
+            $final_text = TarjetaPrometidaIaHelper::TEXTO_HONESTO_DE_LA_CORRECCION;
+
+            $la_tarjeta_cambio_el_texto = true;
+
+        } elseif ($guarda_de_tarjeta && $this->afirma_una_tarjeta_que_no_existe($final_text, $tools, $assistant_message)) {
             /* Con el texto CRUDO, el de antes del saneo: si no, `el_saneo_saco_algo` daría siempre false. */
             $rastro = $this->rastro_de_la_tarjeta_prometida(
                 $conversation, $assistant_message, $iterations, $herramientas_pedidas, $stop_reason, $model, $crudo, $tools
@@ -5228,6 +5253,27 @@ CONFIRMACION;
             if (! is_null($conversacion_del_mensaje) && $this->hay_tarjetas_pendientes_de_antes($conversacion_del_mensaje, $assistant_message)) {
                 return false;
             }
+        }
+
+        return ! AiMessageAction::where('ai_message_id', $assistant_message->id)->exists();
+    }
+
+    /**
+     * true si el texto —saneado, como lo leería la persona— dice que CORRIGIÓ o rehízo una tarjeta (o pide confirmar «esa tarjeta nueva») y el mensaje que se
+     * está generando no tiene NINGUNA tarjeta colgada (U8 de asistente-diario-20261215, R17). Una tarjeta creada o reemplazada en este turno cuelga del mensaje y
+     * lo desarma. Y una tarjeta pendiente de la respuesta anterior NO lo desarma: es la vieja, con los datos anteriores.
+     *
+     * @param  string  $texto
+     * @param  array<int, array<string, mixed>>  $tools
+     * @param  AiMessage  $assistant_message
+     * @return bool
+     */
+    protected function afirma_una_correccion_que_no_existe($texto, array $tools, AiMessage $assistant_message): bool
+    {
+        $saneado = TextoFinalIaHelper::sanear((string) $texto, $this->nombres_de_herramientas($tools));
+
+        if (! TarjetaPrometidaIaHelper::afirma_una_tarjeta_corregida($saneado)) {
+            return false;
         }
 
         return ! AiMessageAction::where('ai_message_id', $assistant_message->id)->exists();

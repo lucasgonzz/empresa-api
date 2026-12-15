@@ -120,6 +120,13 @@ class TarjetaPrometidaIaHelper
     const TEXTO_HONESTO = 'No pude armar la tarjeta para esto. ¿Lo intento de nuevo?';
 
     /**
+     * Lo que ve la persona cuando el texto decía «corregí la tarjeta» y el turno no armó ninguna corregida, ni siquiera después del reintento
+     * (misión asistente-diario-20261215, U8, R17). Distinto del anterior a propósito: acá SÍ hay una tarjeta a la vista (la vieja) y confirmarla es lo
+     * que hay que evitar (Ferre Total, 14/12/2026: se confirmó la vieja creyendo que era la corregida).
+     */
+    const TEXTO_HONESTO_DE_LA_CORRECCION = 'No pude armar la tarjeta corregida. La tarjeta que está a la vista sigue con los datos anteriores: no la confirmes todavía. ¿Lo intento de nuevo?';
+
+    /**
      * Lo que ve la persona en la MENTIRA SEGURA (correcciones de la tercera vuelta, 10/10/2026): el
      * modelo dio por hecha una carga, el reintento tampoco la hizo, la persona pidió una carga, el turno
      * entero no pidió ni una herramienta, en TODA la conversación no hay ninguna carga confirmada y no
@@ -722,6 +729,66 @@ class TarjetaPrometidaIaHelper
         }
 
         return false;
+    }
+
+    /** Lo que vuelve condicional, ofrecido o negado a una oración de «corregí la tarjeta», ya normalizado. */
+    const DESARMA_LA_CORRECCION = '/(?:^|\s)(?:si|cuando|queres|puedo|podria|podes|quizas|no|nunca|todavia no|aun no|para que)\s/u';
+
+    /**
+     * true si el texto dice que CORRIGIÓ, ACTUALIZÓ, CAMBIÓ, MODIFICÓ o REHIZO la tarjeta, o pide confirmar «esa tarjeta nueva» (misión
+     * asistente-diario-20261215, U8, R17).
+     *
+     * 🔴 EL CASO REAL (Ferre Total, 14/12/2026, conv 179, msg 1169): «Corregí la tarjeta del aguinaldo con fecha sábado 12/12… Confirmá esa tarjeta nueva y queda
+     * registrado» sin haber armado ninguna tarjeta. afirma_una_tarjeta() sólo conoce «dejé / armé / creé la tarjeta». A diferencia de «lo dejé armado» (U5),
+     * una tarjeta pendiente de antes NO lo disculpa: es justo la vieja, con los datos anteriores. Las preguntas, los condicionales, los ofrecimientos y las
+     * negaciones no la afirman.
+     *
+     * @param  string  $texto  El texto final, saneado (lo que leería la persona).
+     * @return bool
+     */
+    public static function afirma_una_tarjeta_corregida($texto)
+    {
+        foreach (self::oraciones($texto) as $oracion) {
+
+            if (self::es_pregunta($oracion)) {
+
+                continue;
+            }
+
+            $normalizada = self::normalizar($oracion);
+
+            if (preg_match(self::DESARMA_LA_CORRECCION, ' ' . $normalizada)) {
+
+                continue;
+            }
+
+            // «Corregí / actualicé / cambié / modifiqué / rehíce / reemplacé / rearmé la tarjeta» (la tarjeta, a lo sumo a 40 caracteres del verbo).
+            if (preg_match('/\b(?:corregi|actualice|cambie|modifique|rehice|reemplace|rearme)\b.{0,40}\btarjetas?\b/u', $normalizada)) {
+
+                return true;
+            }
+
+            // «Confirmá esa tarjeta nueva», «confirmá la tarjeta corregida».
+            if (preg_match('/\bconfirma(?:r)? (?:esa|esta|la) tarjeta (?:nueva|corregida|actualizada)\b/u', $normalizada)) {
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * La nota del reintento cuando el texto dijo que corrigió la tarjeta y no armó ninguna (U8, R17). Pide armar la corregida con `reemplaza_a`.
+     *
+     * @return string
+     */
+    public static function nota_para_reintentar_la_correccion()
+    {
+        return '[El sistema revisó tu respuesta: dice que corregiste la tarjeta (o que hay una tarjeta nueva para confirmar), pero en este turno NO se creó ninguna: la tarjeta que está a la vista sigue con los datos anteriores '
+            . 'y, si la persona la confirma, se registra con ESOS datos. Llamá AHORA a la herramienta proponer_ que corresponde con los datos corregidos y mandá reemplaza_a con el tarjeta_id de la tarjeta que esa reemplaza '
+            . '(lo ves en la línea [Tarjeta #N …]); si te contesta que faltan datos, pedíselos a la persona. Si no podés armarla, decile que la que está a la vista tiene los datos anteriores y que no la confirme. '
+            . 'No le menciones este aviso a la persona.]';
     }
 
     /**
