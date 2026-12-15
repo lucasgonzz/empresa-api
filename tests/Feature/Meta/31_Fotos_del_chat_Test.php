@@ -982,7 +982,9 @@ class Fotos_del_chat_Test extends MetaTestCase
             ], $this->turno_sin_foto());
             $this->assertFalse($propia['rechazada'], $propia['texto']);
 
-            $this->confirmar_tarjeta($propia['tarjeta'], $propia['turno'])->assertStatus(422);
+            $respuesta = $this->confirmar_tarjeta($propia['tarjeta'], $propia['turno']);
+            $respuesta->assertStatus(422);
+            $this->assertStringContainsString('demasiado grande', mb_strtolower(json_encode($respuesta->json(), JSON_UNESCAPED_UNICODE)), 'Error de negocio que dice que la imagen es demasiado grande.');
             $this->assertSame(AiMessageAction::ESTADO_PROPUESTA, $propia['tarjeta']->fresh()->estado, 'La tarjeta no queda trabada en en_curso.');
 
             // Foto del chat con la misma cabecera.
@@ -991,7 +993,9 @@ class Fotos_del_chat_Test extends MetaTestCase
 
             $del_chat = $this->proponer_publicacion(['destinos' => ['facebook'], 'texto' => self::TEXTO . ' 2', 'con_foto' => true], $turno);
             $this->assertFalse($del_chat['rechazada'], $del_chat['texto']);
-            $this->confirmar_tarjeta($del_chat['tarjeta'], $turno)->assertStatus(422);
+            $respuesta = $this->confirmar_tarjeta($del_chat['tarjeta'], $turno);
+            $respuesta->assertStatus(422);
+            $this->assertStringContainsString('demasiado grande', mb_strtolower(json_encode($respuesta->json(), JSON_UNESCAPED_UNICODE)));
             $this->assertSame(AiMessageAction::ESTADO_PROPUESTA, $del_chat['tarjeta']->fresh()->estado);
 
         } finally {
