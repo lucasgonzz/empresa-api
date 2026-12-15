@@ -1515,10 +1515,6 @@ class HerramientasDeCarga
                          * U4 de asistente-diario-20261215 (San Cayetano, conv 110): la foto de una lista. AL FINAL por el prefijo del caché. Ver
                          * PropuestaPresupuestoIaHelper::leer_los_renglones().
                          */
-                        'solo_lo_seguro'       => [
-                            'type'        => 'boolean',
-                            'description' => 'true SOLO cuando la persona pidió armarlo con lo que está seguro ("armalo con lo que tengas seguro"). Con 2 o más renglones y alguno dudoso o no encontrado, la respuesta trae `lectura` (qué se leyó en cada renglón) y NO arma nada: mostrásela a la persona y preguntá sólo por lo dudoso. Con esto arma la tarjeta con los seguros y devuelve el resto en sin_incluir.',
-                        ],
                         'marca'                => [
                             'type'        => 'string',
                             'description' => 'Una marca que la persona dijo para TODOS los renglones sin articulo_id ("todo de Awaduct"): se busca cada renglón con esa marca. Si ningún artículo tiene esa marca la respuesta trae marca_sin_articulos y los renglones quedan para confirmar.',
@@ -3195,8 +3191,8 @@ class HerramientasDeCarga
 
             // P7 y K9 (asistente-diario-20261214): en el acto el modelo lee el resultado, no la propuesta: los importes de cada renglón
             // y lo que K9 dice del precio (margen, precio que queda, exacto, IVA y su nota) también.
-            // Revisión 1 (ronda 2): también lo que quedó afuera de un presupuesto (sin_incluir) y el aviso del presupuesto anterior sobreviven a la auto-confirmación.
-            foreach (['renglones', 'nota_de_importes', 'precio_que_queda', 'margen_calculado', 'exacto', 'lleva_iva', 'nota_del_precio', 'sin_incluir', 'nota_sin_incluir', 'presupuesto_anterior'] as $clave_de_importes) {
+            // Revisión 1 (ronda 2): el aviso del presupuesto anterior también sobrevive a la auto-confirmación.
+            foreach (['renglones', 'nota_de_importes', 'precio_que_queda', 'margen_calculado', 'exacto', 'lleva_iva', 'nota_del_precio', 'presupuesto_anterior'] as $clave_de_importes) {
 
                 if (is_array($confirmada) && !empty($confirmada['ok']) && array_key_exists($clave_de_importes, $respuesta)) {
 

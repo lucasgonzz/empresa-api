@@ -20,7 +20,7 @@ use Tests\EmpresaTestCase;
  * Misión asistente-diario-20261215, REVISIÓN 1 (ronda 2) — U4, el presupuesto desde una lista.
  *
  *  5. `marca`: palabra completa normalizada, nunca subcadena (IPS no es PHILIPS; Ace no es ACERO ni Palace). Lo que no cumple queda `dudoso`.
- *  6. Modo directo: `sin_incluir` y `nota_sin_incluir` sobreviven a la auto-confirmación y el detalle de la tarjeta dice, en todos los modos, qué quedó afuera.
+ *  6. (retirado en la revisión 2 de U4: el modo directo y lo que queda afuera)
  *  7. La nota manda sumar lo aclarado al MISMO presupuesto (`proponer_cambios_en_presupuesto`); y volver a armar el mismo presupuesto para el mismo cliente con
  *     los mismos renglones devuelve un aviso en vez de crear otro (salvo `reemplaza_a`).
  *  8. Cada renglón dice su motivo real (sin precio, cantidad, no encontrado…); una cantidad vacía es `dudoso`, nunca un 1 callado.
@@ -145,74 +145,7 @@ class A9_Presupuesto_ronda_2_Test extends EmpresaTestCase
 
     // ------------------------------------------------------------------ 6. modo directo
 
-    /** 🔴 6: en modo directo la tarjeta se confirma sola y la respuesta conserva `sin_incluir` y `nota_sin_incluir`; la tarjeta dice qué quedó afuera en todos los modos. */
-    public function test_el_modo_directo_conserva_lo_que_quedo_afuera()
-    {
-        list($c, $m) = $this->conv('armalo con lo seguro');
-
-        $r = $this->pres($c, $m, ['solo_lo_seguro' => true, 'items' => $this->listas()]);
-
-        $accion = AiMessageAction::where('ai_conversation_id', $c->id)->first();
-
-        $this->assertStringContainsString('afuera', mb_strtolower((string) $accion->presentacion['aviso']), 'El detalle de la tarjeta lo dice (modo cauteloso).');
-        $this->assertCount(2, $r['sin_incluir']);
-
-        User::where('id', $this->dueno->id)->update(['agente_confianza' => 'directo']);
-        $this->dueno = User::find($this->dueno->id);
-
-        list($c2, $m2) = $this->conv('armalo con lo seguro', null);
-
-        $d = $this->pres($c2, $m2, ['solo_lo_seguro' => true, 'items' => $this->listas()]);
-
-        $this->assertSame('confirmada', AiMessageAction::where('ai_conversation_id', $c2->id)->first()->estado, 'Se confirmó en el acto.');
-        $this->assertCount(2, $d['sin_incluir'], json_encode($d, JSON_UNESCAPED_UNICODE));
-        $this->assertNotEmpty($d['nota_sin_incluir']);
-        $this->assertStringContainsString('afuera', mb_strtolower((string) AiMessageAction::where('ai_conversation_id', $c2->id)->first()->presentacion['aviso']));
-    }
-
     // ------------------------------------------------------------------ 7. se suma al mismo presupuesto
-
-    /** 🔴 7: las notas mandan sumar lo aclarado al MISMO presupuesto con proponer_cambios_en_presupuesto. */
-    public function test_las_notas_mandan_a_proponer_cambios_en_presupuesto()
-    {
-        list($c, $m) = $this->conv('presupuesto de la lista');
-
-        $r = $this->pres($c, $m, ['items' => $this->listas()]);
-
-        $this->assertStringContainsString('proponer_cambios_en_presupuesto', $r['nota_de_lectura']);
-
-        list($c2, $m2) = $this->conv('armalo con lo seguro');
-
-        $d = $this->pres($c2, $m2, ['solo_lo_seguro' => true, 'items' => $this->listas()]);
-
-        $this->assertStringContainsString('proponer_cambios_en_presupuesto', $d['nota_sin_incluir']);
-    }
-
-    /** 🔴 7: volver a armar el mismo presupuesto (mismo cliente, mismos renglones) después de uno creado con solo_lo_seguro devuelve un aviso y no crea otro; con reemplaza_a sí. */
-    public function test_no_se_crea_un_segundo_presupuesto_con_los_mismos_renglones()
-    {
-        list($c, $m) = $this->conv('armalo con lo seguro');
-
-        $this->pres($c, $m, ['solo_lo_seguro' => true, 'items' => $this->listas()]);
-
-        $m->contenido = 'Te dejé el presupuesto con lo seguro.';
-        $m->estado = 'listo';
-        $m->save();
-
-        list($c, $m2) = $this->conv('dale, armalo', $c);
-
-        $r = $this->pres($c, $m2, ['items' => [['articulo' => 'caño pvc 40 x 4m', 'cantidad' => 3]]]);
-
-        $this->assertFalse($r['ok'], json_encode($r, JSON_UNESCAPED_UNICODE));
-        $this->assertStringContainsString('proponer_cambios_en_presupuesto', (string) $r['error']);
-        $this->assertSame(1, AiMessageAction::where('ai_conversation_id', $c->id)->count(), 'No se creó otra.');
-
-        $vieja = AiMessageAction::where('ai_conversation_id', $c->id)->first();
-
-        $explicito = $this->pres($c, $m2, ['reemplaza_a' => (int) $vieja->id, 'items' => [['articulo' => 'caño pvc 40 x 4m', 'cantidad' => 3]]]);
-
-        $this->assertTrue(!empty($explicito['ok']), json_encode($explicito, JSON_UNESCAPED_UNICODE));
-    }
 
     // ------------------------------------------------------------------ 8. el motivo real de cada renglón
 
@@ -241,19 +174,30 @@ class A9_Presupuesto_ronda_2_Test extends EmpresaTestCase
         $this->assertStringContainsString('precio', $faltan);
     }
 
-    /** 🔴 8: una cantidad vacía (ilegible en la foto) es `dudoso`, no un 1 callado: el renglón no entra a lo seguro. */
+    /** 🔴 7 (queda): la nota de la lectura manda sumar lo aclarado al MISMO presupuesto con proponer_cambios_en_presupuesto. */
+    public function test_la_nota_de_la_lectura_manda_a_proponer_cambios_en_presupuesto()
+    {
+        list($c, $m) = $this->conv('presupuesto de la lista');
+
+        $r = $this->pres($c, $m, ['items' => $this->listas()]);
+
+        $this->assertStringContainsString('proponer_cambios_en_presupuesto', $r['nota_de_lectura']);
+    }
+
+    /** 🔴 8: una cantidad vacía (ilegible en la foto) es `dudoso` con su motivo, no un 1 callado: la lectura no la da por segura. */
     public function test_la_cantidad_vacia_es_dudosa()
     {
         list($c, $m) = $this->conv('lista');
 
-        $r = $this->pres($c, $m, ['solo_lo_seguro' => true, 'items' => [
+        $r = $this->pres($c, $m, ['items' => [
             ['articulo' => 'caño pvc 40 x 4m', 'cantidad' => 3],
             ['articulo' => 'codo pvc 40 90 grados', 'cantidad' => null],
         ]]);
 
-        $this->assertTrue(!empty($r['ok']), json_encode($r, JSON_UNESCAPED_UNICODE));
-        $this->assertCount(1, $r['sin_incluir']);
-        $this->assertSame('dudoso', $r['sin_incluir'][0]['estado']);
-        $this->assertStringContainsString('cantidad', mb_strtolower($r['sin_incluir'][0]['motivo']));
+        $this->assertFalse($r['ok'], json_encode($r, JSON_UNESCAPED_UNICODE));
+        $this->assertSame('seguro', $r['lectura'][0]['estado']);
+        $this->assertSame('dudoso', $r['lectura'][1]['estado']);
+        $this->assertStringContainsString('cantidad', mb_strtolower($r['lectura'][1]['motivo']));
+        $this->assertNull($r['lectura'][1]['cantidad']);
     }
 }

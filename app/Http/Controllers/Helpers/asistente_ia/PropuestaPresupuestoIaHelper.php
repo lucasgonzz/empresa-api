@@ -205,28 +205,18 @@ class PropuestaPresupuestoIaHelper
         /*
          * 🔴 Misión asistente-diario-20261215 (U4, R3; San Cayetano, conv 110): con DOS o más renglones, uno sin resolver deja de cortar todo en el
          * primero. Se lee la lista entera y la respuesta dice, renglón por renglón, qué se entendió (`lectura`): seguro, dudoso (varios candidatos) o
-         * no encontrado. Con `solo_lo_seguro` se arma la tarjeta con lo seguro y el resto queda afuera, listado; con `marca` los renglones sin id se
-         * resuelven dentro de esa marca. Con un solo renglón, con `con_lo_que_encuentres` o rehaciendo un presupuesto, nada cambia.
+         * no encontrado. Con `marca` los renglones sin id se resuelven dentro de esa marca. Con un solo renglón, con `con_lo_que_encuentres` o rehaciendo un presupuesto, nada cambia.
          */
-        $sin_incluir = [];
-
         if (is_null($interpretacion) && is_null($origen) && is_array($items) && count($items) >= 2) {
 
             $leida = self::leer_los_renglones($contexto, $items, $lista, EntradaDeCargaIa::texto($input, 'marca'));
 
-            $solo_lo_seguro = self::pide_solo_lo_seguro($input);
-
-            if ($leida['hay_sin_resolver'] && (!$solo_lo_seguro || !count($leida['items_seguros']))) {
+            if ($leida['hay_sin_resolver']) {
 
                 return self::respuesta_de_la_lectura($leida);
             }
 
-            if ($leida['hay_sin_resolver']) {
-
-                $sin_incluir = $leida['sin_incluir'];
-                $items = $leida['items_seguros'];
-
-            } elseif ($leida['uso_marca']) {
+            if ($leida['uso_marca']) {
 
                 // Todo se resolvió con la marca: se sigue por id (el nombre solo habría dado otro artículo).
                 $items = $leida['items_seguros'];
@@ -262,14 +252,6 @@ class PropuestaPresupuestoIaHelper
             return self::con_lo_ya_resuelto(RespuestaDeCargaIa::faltan($faltan, $opciones), $contexto, $items, $lista);
         }
 
-        // Revisión 1 (ronda 2): no se arma un segundo presupuesto con los mismos renglones de uno ya creado con solo_lo_seguro (salvo reemplaza_a explícito).
-        $duplicado = self::aviso_si_repite_uno_de_lo_seguro($contexto, $cliente, $renglones, EntradaDeCargaIa::valor($input, 'reemplaza_a'), $origen);
-
-        if (!is_null($duplicado)) {
-
-            return $duplicado;
-        }
-
         $totales = PropuestaVentaIaHelper::totales($renglones, $descuento);
 
         $payload = self::payload($renglones, $cliente, $lista, $descuento, $sucursal, $observaciones, $totales);
@@ -279,19 +261,6 @@ class PropuestaPresupuestoIaHelper
         $anterior = self::presupuesto_anterior($contexto, $cliente);
 
         $extra = [];
-
-        // Revisión 1 (ronda 2): el detalle de la tarjeta dice, en TODOS los modos, qué renglones quedaron afuera y por qué.
-        if (count($sin_incluir)) {
-
-            $afuera = [];
-
-            foreach ($sin_incluir as $fuera) {
-
-                $afuera[] = $fuera['pedido'] . ' (' . $fuera['motivo'] . ')';
-            }
-
-            $presentacion['aviso'] = trim((string) $presentacion['aviso'] . ' Quedaron afuera ' . count($sin_incluir) . ' renglones que no estaban seguros: ' . implode('; ', $afuera) . '.');
-        }
 
         // K8: la tarjeta dice de dónde salieron los renglones (y que los precios son los de hoy).
         if (!is_null($origen)) {
@@ -325,7 +294,7 @@ class PropuestaPresupuestoIaHelper
             $mensaje,
             AiMessageAction::TIPO_PRESUPUESTO,
             self::clave($renglones, $cliente),
-            ['payload' => $payload] + (count($sin_incluir) ? ['por_solo_lo_seguro' => true] : []),
+            ['payload' => $payload],
             $presentacion,
             EntradaDeCargaIa::valor($input, 'reemplaza_a')
         );
@@ -335,14 +304,6 @@ class PropuestaPresupuestoIaHelper
             . ' · ' . FormatoIaHelper::monto($totales['total']);
 
         // P7 (asistente-diario-20261214): el precio unitario y el subtotal de cada renglón, ya formateados, para que el modelo los copie.
-        // U4 de asistente-diario-20261215: lo que la persona pidió y NO entró a la tarjeta (con `solo_lo_seguro`), para que lo cuente.
-        if (count($sin_incluir)) {
-
-            $extra['sin_incluir'] = $sin_incluir;
-            $extra['nota_sin_incluir'] = 'La tarjeta lleva sólo los renglones seguros. Contale a la persona cuáles quedaron afuera (sin_incluir) y por qué (cada uno trae su motivo), con sus candidatos, y preguntale por ésos. '
-                . 'Lo que aclare se SUMA al mismo presupuesto con proponer_cambios_en_presupuesto (por su N°, agregando esos renglones): no armes otro presupuesto con proponer_presupuesto.';
-        }
-
         $extra['renglones'] = PropuestaVentaIaHelper::renglones_para_la_ia($renglones);
         $extra['nota_de_importes'] = PropuestaVentaIaHelper::NOTA_DE_IMPORTES;
 
@@ -550,19 +511,6 @@ class PropuestaPresupuestoIaHelper
     const MAX_RENGLONES_CON_PARECIDOS = 15;
 
     /**
-     * true si el modelo pidió armar la tarjeta sólo con los renglones seguros (`solo_lo_seguro`).
-     *
-     * @param  array  $input
-     * @return bool
-     */
-    protected static function pide_solo_lo_seguro(array $input): bool
-    {
-        $valor = EntradaDeCargaIa::valor($input, 'solo_lo_seguro');
-
-        return $valor === true || $valor === 1 || $valor === '1' || (is_string($valor) && in_array(mb_strtolower(trim($valor)), ['true', 'si', 'sí'], true));
-    }
-
-    /**
      * Lee la lista entera, un renglón por vez, SIN cortar en el primero que falla.
      *
      * 🔴 EL CASO REAL (San Cayetano, conv 110, msgs 287–300): la herramienta cortaba con «No encontré ningún artículo…» en el primer renglón
@@ -579,7 +527,7 @@ class PropuestaPresupuestoIaHelper
      * @param  array  $items  Los renglones como los mandó el modelo.
      * @param  \App\Models\PriceType|null  $lista
      * @param  string  $marca  '' si no se pidió ninguna.
-     * @return array{lectura: array, hay_sin_resolver: bool, items_seguros: array, sin_incluir: array, uso_marca: bool, marca_sin_articulos: bool}
+     * @return array{lectura: array, hay_sin_resolver: bool, items_seguros: array, uso_marca: bool, marca_sin_articulos: bool}
      */
     protected static function leer_los_renglones(ContextoDeCargaIa $contexto, array $items, $lista, $marca): array
     {
@@ -592,7 +540,7 @@ class PropuestaPresupuestoIaHelper
 
         $lectura = [];
         $items_seguros = [];
-        $sin_incluir = [];
+        $hay_sin_resolver = false;
         $uso_marca = false;
         $con_parecidos = 0;
 
@@ -678,7 +626,7 @@ class PropuestaPresupuestoIaHelper
                     }
                 }
 
-                $sin_incluir[] = ['n' => $renglon['n'], 'pedido' => $renglon['pedido'], 'cantidad' => $cantidad, 'estado' => $renglon['estado'], 'motivo' => $renglon['motivo'], 'candidatos' => $renglon['candidatos']];
+                $hay_sin_resolver = true;
             }
 
             $lectura[] = $renglon;
@@ -686,9 +634,8 @@ class PropuestaPresupuestoIaHelper
 
         return [
             'lectura'             => $lectura,
-            'hay_sin_resolver'    => count($sin_incluir) > 0,
+            'hay_sin_resolver'    => $hay_sin_resolver,
             'items_seguros'       => $items_seguros,
-            'sin_incluir'         => $sin_incluir,
             'uso_marca'           => $uso_marca,
             'marca_sin_articulos' => $marca_sin_articulos,
         ];
@@ -910,68 +857,6 @@ class PropuestaPresupuestoIaHelper
     }
 
     /**
-     * El aviso (en vez de una tarjeta nueva) si la conversación ya tiene un presupuesto creado con `solo_lo_seguro` para el mismo cliente y los renglones
-     * que se piden son esos mismos (revisión 1, ronda 2). Con `reemplaza_a`, `presupuesto_origen` o un cliente o renglones distintos, null.
-     *
-     * @param  ContextoDeCargaIa  $contexto
-     * @param  \App\Models\Client  $cliente
-     * @param  array  $renglones  Los renglones resueltos de PropuestaVentaIaHelper::resolver_renglones().
-     * @param  mixed  $reemplaza_a
-     * @param  array|null  $origen
-     * @return array|null
-     */
-    protected static function aviso_si_repite_uno_de_lo_seguro(ContextoDeCargaIa $contexto, $cliente, array $renglones, $reemplaza_a, $origen)
-    {
-        if (!EntradaDeCargaIa::vacio($reemplaza_a) || !is_null($origen)) {
-
-            return null;
-        }
-
-        $ids_pedidos = [];
-
-        foreach ($renglones as $renglon) {
-
-            $ids_pedidos[] = (int) $renglon['article']->id;
-        }
-
-        $previas = AiMessageAction::where('ai_conversation_id', $contexto->conversation->id)
-            ->where('tipo', AiMessageAction::TIPO_PRESUPUESTO)
-            ->whereIn('estado', [AiMessageAction::ESTADO_PROPUESTA, AiMessageAction::ESTADO_CONFIRMADA])
-            ->orderBy('id', 'DESC')
-            ->get();
-
-        foreach ($previas as $previa) {
-
-            $datos = is_array($previa->datos) ? $previa->datos : [];
-
-            if (empty($datos['por_solo_lo_seguro']) || !isset($datos['payload']['client_id']) || (int) $datos['payload']['client_id'] !== (int) $cliente->id) {
-
-                continue;
-            }
-
-            $ids_de_la_previa = [];
-
-            foreach ((array) $datos['payload']['articles'] as $articulo) {
-
-                $ids_de_la_previa[] = (int) $articulo['id'];
-            }
-
-            if (count($ids_pedidos) && count(array_diff($ids_pedidos, $ids_de_la_previa)) === 0) {
-
-                $numero = is_object($previa->resultado) && isset($previa->resultado->numero) ? ' (N° ' . (int) $previa->resultado->numero . ')' : '';
-
-                return RespuestaDeCargaIa::error(
-                    'No armé otro presupuesto: en esta conversación ya hay uno' . $numero . ' para ' . $cliente->name . ' con esos mismos renglones (el que se armó con lo seguro). '
-                    . 'Lo que la persona aclaró se SUMA a ése con proponer_cambios_en_presupuesto (agregando los renglones nuevos). Si de verdad pidió OTRO presupuesto distinto, '
-                    . 'volvé a llamar con reemplaza_a (la tarjeta anterior) o contale que sigue existiendo el primero.'
-                );
-            }
-        }
-
-        return null;
-    }
-
-    /**
      * La respuesta `faltan` de una lista con renglones sin resolver: la lectura completa, lo ya resuelto y las opciones de los dudosos.
      *
      * Conserva lo de siempre (`ya_resueltos`, `opciones`) y suma `lectura`, `nota_de_lectura` y, si corresponde, `marca_sin_articulos`.
@@ -1023,7 +908,7 @@ class PropuestaPresupuestoIaHelper
 
         $respuesta['lectura'] = $leida['lectura'];
         $respuesta['nota_de_lectura'] = 'Mostrale a la persona lo que se leyó, renglón por renglón (el pedido, la cantidad y el artículo o los candidatos de cada uno), y preguntá SÓLO por los dudosos y los no encontrados: '
-            . 'los seguros ya están resueltos y no se vuelven a preguntar. Si pide armarlo con lo que hay seguro, llamá de nuevo con solo_lo_seguro en true; si da una marca para todos, mandala en marca. '
+            . 'los seguros ya están resueltos y no se vuelven a preguntar. Si da una marca para todos, mandala en marca. '
             . 'Mandá los renglones seguros con su articulo_id. Una vez armado el presupuesto, lo que la persona aclare después se SUMA al mismo con proponer_cambios_en_presupuesto (por su N°): no armes uno nuevo.';
 
         if (count($ya_resueltos)) {

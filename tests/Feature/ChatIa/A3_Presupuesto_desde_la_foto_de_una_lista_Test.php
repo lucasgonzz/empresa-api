@@ -30,7 +30,7 @@ use Tests\EmpresaTestCase;
  * Lo que fija este archivo (CA15–CA19 del PLAN):
  *  - CA15  una lista de 4 renglones (1 seguro, 2 ambiguos, 1 inexistente) devuelve `faltan` con `lectura` de los 4, en orden, con su estado y
  *          sus candidatos, y ninguna tarjeta;
- *  - CA16  la misma lista con `solo_lo_seguro` arma la tarjeta con el seguro y lista los otros 3 afuera;
+ *  - CA16  (retirado en la revisión 2 de U4)
  *  - CA17  `marca` se aplica a los renglones sin id (el que ya tenía `articulo_id` no cambia); una marca que ningún artículo tiene no vuelve
  *          «seguro» a nadie;
  *  - CA18  cinco mensajes después de la foto, el historial que viaja al modelo todavía trae los renglones leídos con su cantidad;
@@ -284,46 +284,6 @@ class A3_Presupuesto_desde_la_foto_de_una_lista_Test extends EmpresaTestCase
         $this->assertStringContainsString('No encontré ningún artículo activo', (string) $r['error']);
     }
 
-    /**
-     * 🔴 CA16: la misma lista con `solo_lo_seguro` arma la tarjeta con el renglón seguro y lista los otros tres afuera (con su estado).
-     *
-     * @test
-     */
-    public function ca16_solo_lo_seguro_arma_la_tarjeta_y_lista_el_resto_afuera()
-    {
-        list($conversation, $assistant) = $this->conversacion('Armalo con lo que tengas seguro');
-
-        $r = $this->herramienta($conversation, $assistant, 'proponer_presupuesto', array_merge($this->lista_de_cuatro_renglones(), ['solo_lo_seguro' => true]));
-
-        $this->assertTrue(!empty($r['ok']), json_encode($r, JSON_UNESCAPED_UNICODE));
-        $this->assertSame([(int) $this->articulos['cano']->id], $this->ids_de_la_tarjeta($r['tarjeta_id']), 'Sólo el renglón seguro.');
-
-        $this->assertCount(3, $r['sin_incluir']);
-        $this->assertSame(['dudoso', 'dudoso', 'no_encontrado'], array_column($r['sin_incluir'], 'estado'));
-        $this->assertSame(['rejilla 10x10', 'codo 40', 'tanque de fibrocemento 500 litros'], array_column($r['sin_incluir'], 'pedido'));
-        $this->assertSame(1, AiMessageAction::where('ai_conversation_id', $conversation->id)->count());
-    }
-
-    /**
-     * CA16 (el borde): con `solo_lo_seguro` y NINGÚN renglón seguro no hay tarjeta; contesta `faltan` con la lectura.
-     *
-     * @test
-     */
-    public function ca16_sin_ningun_renglon_seguro_no_arma_nada()
-    {
-        list($conversation, $assistant) = $this->conversacion('Armalo con lo que tengas seguro');
-
-        $r = $this->herramienta($conversation, $assistant, 'proponer_presupuesto', [
-            'cliente'        => 'consumidor final a3',
-            'solo_lo_seguro' => true,
-            'items'          => [['articulo' => 'rejilla 10x10', 'cantidad' => 2], ['articulo' => 'tanque de fibrocemento 500 litros', 'cantidad' => 1]],
-        ]);
-
-        $this->assertFalse($r['ok']);
-        $this->assertCount(2, $r['lectura']);
-        $this->assertSame(0, AiMessageAction::where('ai_conversation_id', $conversation->id)->count());
-    }
-
     // ---------------------------------------------------------------------
     // CA17: la marca
     // ---------------------------------------------------------------------
@@ -490,8 +450,7 @@ class A3_Presupuesto_desde_la_foto_de_una_lista_Test extends EmpresaTestCase
 
         $claves = array_keys($definicion['input_schema']['properties']);
 
-        $this->assertSame(['solo_lo_seguro', 'marca'], array_slice($claves, -2), 'Al final, por el prefijo del caché.');
-        $this->assertSame('boolean', $definicion['input_schema']['properties']['solo_lo_seguro']['type']);
+        $this->assertSame('marca', end($claves), 'Al final, por el prefijo del caché.');
         $this->assertSame('string', $definicion['input_schema']['properties']['marca']['type']);
     }
 }
