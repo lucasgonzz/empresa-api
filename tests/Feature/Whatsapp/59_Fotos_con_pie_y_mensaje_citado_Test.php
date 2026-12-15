@@ -577,6 +577,6 @@ class Fotos_con_pie_y_mensaje_citado_Test extends TestCase
 
         $this->assertCount(1, $columna);
         $this->assertSame('YES', $columna[0]->Null, 'Nullable: los mensajes de antes no tienen cita.');
-        $this->assertSame('varchar(128)', strtolower($columna[0]->Type));
+        $this->assertSame('varchar(191)', strtolower($columna[0]->Type), 'Ensanchada a 191 por la misión wamid-largo-chat-whatsapp.');
     }
 }
