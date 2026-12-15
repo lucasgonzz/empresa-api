@@ -485,6 +485,16 @@ SUMMARY;
     private const NOT_A_CUSTOMER_RULE = 'Si quien escribe no es un cliente sino alguien que le ofrece algo al comercio (una visita, mercadería, servicios, un viajante o distribuidor), no le ofrezcas productos ni precios: agradecé en una frase y terminá con [CONSULTA:mensaje de proveedor o vendedor]. Si el cliente sólo agradece o se despide y vos ya te despediste, contestá con una sola palabra amable o nada más que un emoji; no vuelvas a despedirte ni preguntes nada.';
 
     /**
+     * R4a de asistente-diario-20261215-b (D1 mínimo): salvedad que se suma a la cabecera de la sección SIN STOCK cuando en el historial del turno escribió
+     * una persona del comercio. Ferre Total (chat 139): una persona contestó «tenemos cuantos necesitas» y el agente siguió diciendo «sin stock»; la
+     * cabecera «están SIN STOCK: no los ofrezcas ni los sumes a un pedido» contradecía a HUMAN_REPLIES_RULE y ganaba.
+     *
+     * 🔴 ES SÓLO CONSIGNA, A PROPÓSITO: no se detecta qué artículo confirmó la persona ni se busca «tenemos» en el texto (los detectores de esa frase se
+     * retiraron por falsos positivos). La decide el modelo, que ve la charla. Sin persona en el historial la cabecera es la de siempre, byte por byte.
+     */
+    private const SOLD_OUT_HUMAN_CLAUSE = 'salvo que una persona del comercio haya dicho en este chat que ESE producto hay: ahí vale lo que dijo la persona, tomalo como disponible y cotizalo';
+
+    /**
      * R13 de asistente-diario-20261215-b: el agente no dice que un producto sirve si su medida no es la que pidió el cliente. Ferre Total (chat 147,
      * mensaje 794): el cliente pidió una barra de 20 mm y el agente contestó «el rulemán que te sirve es el 6201, que tiene 12 mm… no 20».
      *
@@ -2655,7 +2665,7 @@ RULE;
         // la nota de promos y combos. Se unen sólo los que no están vacíos.
         $catalog_block = '';
         if (! ($strict && empty($articles) && empty($carried_articles) && empty($agreed_articles) && empty($sold_out_articles))) {
-            $catalog_block = $this->build_catalog_block($articles, $owner_user, $carried_articles, $photo_urls, $agreed_articles, $sold_out_articles);
+            $catalog_block = $this->build_catalog_block($articles, $owner_user, $carried_articles, $photo_urls, $agreed_articles, $sold_out_articles, count(self::human_replies_texts($history_messages)) > 0);
         }
         if ($promos_block !== '') {
             $catalog_block = $catalog_block === '' ? $promos_block : $catalog_block . "\n\n" . $promos_block;
@@ -3004,10 +3014,11 @@ RULE;
      * @param array<int,string>     $photo_urls id => URL de los artículos con foto cargada.
      * @param array                 $agreed_articles Productos ya ofrecidos al cliente con stock (sección propia, antes de los arrastrados).
      * @param array                 $sold_out_articles Productos de la conversación sin stock (sección propia, cada línea marcada AGOTADO).
+     * @param bool                  $hay_persona_del_comercio true si el historial del turno trae algo que escribió una persona del comercio: la cabecera de SIN STOCK suma la salvedad.
      *
      * @return string
      */
-    private function build_catalog_block(array $articles, $owner_user = null, array $carried_articles = [], array $photo_urls = [], array $agreed_articles = [], array $sold_out_articles = []): string
+    private function build_catalog_block(array $articles, $owner_user = null, array $carried_articles = [], array $photo_urls = [], array $agreed_articles = [], array $sold_out_articles = [], bool $hay_persona_del_comercio = false): string
     {
         if (empty($articles) && empty($carried_articles) && empty($agreed_articles) && empty($sold_out_articles)) {
             return self::CATALOG_EMPTY;
@@ -3031,7 +3042,10 @@ RULE;
 
         // Productos de la conversación sin stock: no se ofrecen ni se anotan; cada línea lleva el sufijo AGOTADO.
         if (! empty($sold_out_articles)) {
-            $lines[] = WhatsappTurnCatalogHelper::SOLD_OUT_HEADER;
+            // R4a: con una persona del comercio en el chat, la cabecera no puede contradecir lo que ella dijo.
+            $lines[] = $hay_persona_del_comercio
+                ? rtrim(WhatsappTurnCatalogHelper::SOLD_OUT_HEADER, '.') . '; ' . self::SOLD_OUT_HUMAN_CLAUSE . '.'
+                : WhatsappTurnCatalogHelper::SOLD_OUT_HEADER;
             foreach ($sold_out_articles as $article) {
                 $lines[] = $this->format_article_line($article, $owner_user, $photo_urls, $boxes) . WhatsappTurnCatalogHelper::SOLD_OUT_SUFFIX;
             }
