@@ -243,7 +243,6 @@ class EquivalentesEnListadoTest extends AutopartesTestCase
         $second = $this->make_article('Amortiguador Monroe segundo', ['stock' => 2]);
         $this->add_code($second->id, '5U0 413 031');
         $common = $this->make_equivalent('Repuesto comun', ['stock' => 2]);
-        $this->add_code($common->id, '5U0413031');
 
         $response = $this->search('monroe', ['order_by' => 'name', 'order_direction' => 'ASC']);
         $direct = $this->direct_ids($response);
