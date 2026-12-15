@@ -82,6 +82,8 @@ class BrandingColoresTest extends EmpresaTestCase
         OnlineConfiguration::create([
             'user_id'          => $this->dueno->id,
             'background_color' => '',
+            // La columna es NOT NULL con default 1 (plantilla comerciocity del seed): 0 = sin plantilla.
+            'online_template_id' => 0,
         ]);
 
         $branding = $this->getJson(self::RUTA)->assertStatus(200)->json('branding');
