@@ -51,13 +51,14 @@ class WhatsappAgentRule extends Model
 
     /**
      * Las correcciones asociadas a la regla (los casos «antes / después» que la originaron), las más nuevas
-     * primero y limitadas a las que se muestran en pantalla.
+     * primero. Sin `limit` a propósito: en un eager load el límite se aplicaría al total y no por regla; la
+     * pantalla recorta a los últimos casos en `WhatsappAgentLearningHelper::overview()`.
      *
      * @return \Illuminate\Database\Eloquent\Relations\HasMany
      */
     public function cases()
     {
-        return $this->hasMany(WhatsappAgentCorrection::class, 'whatsapp_agent_rule_id')->orderBy('id', 'desc')->limit(5);
+        return $this->hasMany(WhatsappAgentCorrection::class, 'whatsapp_agent_rule_id')->orderBy('id', 'desc');
     }
 
     /**
