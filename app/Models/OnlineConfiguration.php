@@ -63,6 +63,8 @@ class OnlineConfiguration extends Model
         'repetir_contrasena_al_registrarse' => 'boolean',
         // Leyenda de retiro por depósito en la ficha de producto de la tienda (misión soporte-t190-m66, ticket #190). Apagada por defecto.
         'leyenda_retiro_deposito' => 'boolean',
+        // Foto completa (sin recortar) en las tarjetas de búsqueda y de categoría de la plantilla ComercioCity (misión soporte-t234-m72, ticket #234). Apagada por defecto.
+        'mostrar_foto_completa_en_tarjetas' => 'boolean',
         'mail_port' => 'integer',
         // Cast nativo de Laravel: encripta/desencripta automaticamente con la APP_KEY al leer y
         // escribir el atributo. Verificado soportado en esta version de Laravel (8.75).

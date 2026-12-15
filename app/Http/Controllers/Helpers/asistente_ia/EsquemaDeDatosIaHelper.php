@@ -548,7 +548,8 @@ class EsquemaDeDatosIaHelper
                 . 'Los carritos de la tienda: con `ajustar_carritos_por_stock` prendido (viene prendido), cuando el stock baja por una venta o por un pedido confirmado los carritos abiertos pasan a la cantidad que todavia se puede comprar y el comprador ve un aviso en ese producto; cuando el negocio repone, se le completa la cantidad original si dejo marcada su casilla; con `avisar_ajuste_carrito_por_mail` prendido le llega un mail en cada ajuste, y con `avisar_puede_agotarse` el carrito avisa que un producto esta en carritos de otros clientes y puede agotarse. Si la tienda no controla el stock (`ignorar_stock`, stock vacio o «Consultar» con stock cero) los carritos no se tocan. '
                 . 'Al registrarse, el comprador carga sus datos de siempre y, si `pedir_barrio_al_registrarse` esta prendido, tambien el barrio; si `repetir_contrasena_al_registrarse` esta prendido, tiene que escribir la contraseña dos veces (aparece el campo «Confirmar contraseña») y, si no coinciden, la cuenta no se crea (viene apagado); `register_to_buy` exige registrarse para comprar. Lo que el dueño puede elegir por su cuenta es el barrio y la confirmacion de la contraseña; pedir cualquier otro dato en el registro es un pedido a ComercioCity. '
                 . 'Si `retiro_por_local` esta prendido, la ficha de cada producto dice «Retirá gratis por el local»; con `leyenda_retiro_deposito` prendido (viene apagado) dice «Retirá gratis por nuestro depósito». Solo cambia ese texto de la ficha: el checkout sigue diciendo «Retiro por el local». '
-                . 'Estas opciones no se cambian desde aca: el dueño las prende o apaga en la configuracion de la Tienda Online del sistema (grupos «Catalogo y stock», «Registro de clientes» y «Carrito y pedidos»).',
+                . 'Con la plantilla ComercioCity las tarjetas muestran la foto recortada en un cuadrado; con `mostrar_foto_completa_en_tarjetas` prendido (viene apagado) los resultados de búsqueda y el listado de una categoría o marca muestran la foto entera dentro del mismo cuadrado, con margen si no es cuadrada. La ficha y el resto de la tienda no cambian. Moderno y Clásico ya muestran la foto entera. '
+                . 'Estas opciones no se cambian desde aca: el dueño las prende o apaga en la configuracion de la Tienda Online del sistema (grupos «Catalogo y stock», «Registro de clientes», «Carrito y pedidos» y «Diseño»).',
             'campos'      => [
                 'pausar_tienda_online'          => ['tipo' => 'checkbox', 'etiqueta' => 'la tienda esta pausada'],
                 'mostrar_catalogo'              => ['tipo' => 'checkbox', 'etiqueta' => 'muestra el catalogo'],
@@ -590,6 +591,8 @@ class EsquemaDeDatosIaHelper
                 'repetir_contrasena_al_registrarse' => ['tipo' => 'checkbox', 'etiqueta' => 'pide escribir la contraseña dos veces al registrarse'],
                 // Leyenda de retiro por depósito en la ficha de la tienda (misión soporte-t190-m66, ticket #190), al final.
                 'leyenda_retiro_deposito' => ['tipo' => 'checkbox', 'etiqueta' => 'la ficha dice «Retirá gratis por nuestro depósito» en vez de «por el local»'],
+                // Foto completa en las tarjetas de la tienda (misión soporte-t234-m72, ticket #234), al final.
+                'mostrar_foto_completa_en_tarjetas' => ['tipo' => 'checkbox', 'etiqueta' => 'muestra la foto completa en las tarjetas de búsqueda y de las categorías (plantilla ComercioCity)'],
             ],
             'relaciones'  => [],
         ],
