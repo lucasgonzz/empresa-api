@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\Helpers\PruebaHelper;
+use App\Http\Controllers\Helpers\WhatsappAgentLearningHelper;
 use App\Http\Controllers\Helpers\WhatsappChatHelper;
 use App\Http\Controllers\Helpers\WhatsappPhoneHelper;
 use App\Http\Controllers\Helpers\WhatsappSaldoAgotadoHelper;
@@ -316,6 +317,9 @@ class WhatsappChatController extends Controller
         // dejar efectos (mismo criterio que está escrito en confirm_ai_message()). Y va ANTES
         // del envío, no después, para achicar todo lo posible la ventana en la que el job de
         // auto-envío puede arrancar mientras este request está esperando a Kapso.
+        // Aprendizajes del agente: el borrador pendiente (si hay) se lee ANTES de descartarlo.
+        $draft_replaced = WhatsappAgentLearningHelper::pending_draft_text($chat);
+
         WhatsappChatHelper::discard_pending_ai_messages($chat);
 
         $wa_message_id = $chat->is_test
@@ -325,6 +329,16 @@ class WhatsappChatController extends Controller
         // Empleado autenticado (sin resolver al owner) que efectivamente mandó el mensaje.
         $sent_by_user_id = $this->userId(false);
         $message = WhatsappChatHelper::store_outbound_manual_message($chat, $body, $wa_message_id, $sent_by_user_id);
+
+        // Aprendizajes del agente: sólo si el texto SALIÓ. Con un borrador pendiente es un descarte implícito
+        // (par borrador / respuesta); sin borrador completa, si lo hay, un descarte explícito que esperaba respuesta.
+        if (trim((string) $wa_message_id) !== '') {
+            if (! is_null($draft_replaced)) {
+                WhatsappAgentLearningHelper::capture_manual_reply_over_draft($chat, $draft_replaced, $body, $sent_by_user_id);
+            } else {
+                WhatsappAgentLearningHelper::link_manual_reply($chat, $body);
+            }
+        }
 
         // `enviado` dice si el texto SALIÓ hacia WhatsApp; el 201 dice solamente que la fila del
         // mensaje se creó. Son dos cosas distintas y hasta el 15/8/2026 la respuesta solo
@@ -1068,6 +1082,9 @@ class WhatsappChatController extends Controller
 
         $chat = WhatsappChat::find($message->whatsapp_chat_id);
 
+        // Aprendizajes del agente: lo que escribió el agente se lee ANTES de que el borrado lo haga desaparecer.
+        $discarded_agent_text = WhatsappAgentLearningHelper::draft_agent_text($message);
+
         // El borrado es CONDICIONAL adentro del helper (solo se va si sigue en 'a_confirmar').
         // El chequeo de arriba lee el estado y no lo bloquea: entre esa lectura y el borrado el
         // job de auto-envío puede haber arrancado el POST a Kapso, y borrar ahí dejaría al
@@ -1081,12 +1098,44 @@ class WhatsappChatController extends Controller
             ], 422);
         }
 
+        // Descarte explícito: queda esperando la respuesta que la persona escriba a mano en este chat.
+        WhatsappAgentLearningHelper::capture_discard($chat, $discarded_agent_text, $this->userId(false));
+
         if (! is_null($chat)) {
             // Sin mensaje adjunto: el front no puede actualizar una fila que ya no existe.
             WhatsappChatHelper::broadcast_update((int) $chat->user_id, $chat);
         }
 
         return response()->json(['message' => 'Mensaje descartado.'], 200);
+    }
+
+    /**
+     * Botón «Corregir» de la burbuja de una respuesta del agente que YA salió (misión aprendizajes-agente-wpp).
+     * Guarda cómo le hubiese gustado la respuesta (o qué estuvo mal) y si vale «para siempre» o «sólo este caso».
+     * No toca el mensaje ni le manda nada al cliente. Cualquier usuario del negocio puede corregir; sólo el dueño
+     * aprueba las reglas que salgan de ahí.
+     *
+     * Responde 201 `{ model }` (la corrección) o 404 / 422 con `code`: texto_vacio, texto_largo,
+     * alcance_invalido, no_es_del_agente.
+     *
+     * @param  Request  $request  Espera `text` y `scope` ('siempre' | 'caso').
+     * @param  int  $message_id
+     * @return JsonResponse
+     */
+    public function correct_ai_message(Request $request, $message_id): JsonResponse
+    {
+        $message = $this->find_owned_ai_message($message_id);
+        if (is_null($message)) {
+            return response()->json(['message' => 'Mensaje no encontrado.'], 404);
+        }
+
+        $result = WhatsappAgentLearningHelper::create_correction($message, $request->input('text'), $request->input('scope'), $this->userId(false));
+
+        if (isset($result['error'])) {
+            return response()->json(['code' => $result['error'], 'message' => $result['message']], $result['http']);
+        }
+
+        return response()->json(['model' => $this->fullModel('WhatsappAgentCorrection', $result['model']->id)], 201);
     }
 
     /**

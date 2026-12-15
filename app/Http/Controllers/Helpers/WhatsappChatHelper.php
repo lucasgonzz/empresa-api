@@ -679,6 +679,10 @@ class WhatsappChatHelper
         }
         $message->save();
 
+        // Aprendizajes del agente: si una persona editó el borrador antes de mandarlo, queda la corrección
+        // (nunca lanza ni cambia el resultado del envío).
+        WhatsappAgentLearningHelper::capture_edit($message);
+
         $chat = WhatsappChat::find($message->whatsapp_chat_id);
         if (! is_null($chat)) {
             $chat->last_message_at = now();
@@ -873,6 +877,16 @@ class WhatsappChatHelper
             $columns = ['ai_auto_send_at' => null];
             if (! is_null($body)) {
                 $columns['body'] = $body;
+
+                // Aprendizajes del agente (misión aprendizajes-agente-wpp): la PRIMERA vez que una persona cambia
+                // el texto se guarda el original del agente; sirve para registrar el «antes / después» al enviar.
+                if (WhatsappAgentLearningHelper::learning_available()) {
+                    $actual = WhatsappChatMessage::where('id', $message->id)->first(['body', 'ai_original_body']);
+
+                    if (! is_null($actual) && is_null($actual->ai_original_body) && trim((string) $actual->body) !== trim((string) $body)) {
+                        $columns['ai_original_body'] = $actual->body;
+                    }
+                }
 
                 // Una persona reescribió el texto: se hizo cargo del contenido, y la marca del modelo
                 // («pedido», «consulta») describía el texto VIEJO. Solo pausar (sin `body`) NO la
