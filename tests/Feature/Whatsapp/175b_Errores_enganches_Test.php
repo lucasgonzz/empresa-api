@@ -606,6 +606,8 @@ class Errores_enganches_Test extends TestCase
         config(['services.deepseek.api_key' => 'clave-de-prueba']);
         Http::fake([
             'api.deepseek.com/*' => Http::response(['error' => 'boom'], 500),
+            // Embeddings de OpenAI con un vector válido: la búsqueda de artículos no debe fallar antes de llegar al 500 del proveedor.
+            'api.openai.com/v1/embeddings' => Http::response(['data' => [['embedding' => [0.1, 0.2, 0.3]]], 'usage' => ['prompt_tokens' => 1]], 200),
             '*'                  => Http::response([], 200),
         ]);
 
