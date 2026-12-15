@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Http\Controllers\Helpers\WhatsappErrorEventHelper;
 use App\Models\WhatsappBotConfig;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -236,6 +237,15 @@ class WhatsappInboundMediaService
                     'url'      => $media_url !== '' ? $media_url : null,
                     'media_id' => $media_id !== '' ? $media_id : null,
                 ]);
+                // Errores de WhatsApp (misión errores-whatsapp-resumen): el mensaje se guarda sin su archivo y el dueño se entera.
+                // Sólo registra: no cambia el retorno ni lanza.
+                WhatsappErrorEventHelper::registrar([
+                    'user_id' => $config->user_id,
+                    'chat_id' => $chat_id,
+                    'type'    => WhatsappErrorEventHelper::TIPO_ADJUNTO_NO_DESCARGADO,
+                    'message' => 'No se pudo descargar un adjunto del cliente',
+                    'context' => ['canal' => isset($media['media_type']) ? $media['media_type'] : null],
+                ]);
 
                 return null;
             }
@@ -286,6 +296,15 @@ class WhatsappInboundMediaService
             Log::channel('daily')->error('WhatsappInboundMediaService: excepción al persistir el adjunto.', [
                 'chat_id' => $chat_id,
                 'error'   => $exception->getMessage(),
+            ]);
+            // Errores de WhatsApp (misión errores-whatsapp-resumen): igual que arriba, con la excepción como detalle.
+            WhatsappErrorEventHelper::registrar([
+                'user_id'   => $config->user_id,
+                'chat_id'   => $chat_id,
+                'type'      => WhatsappErrorEventHelper::TIPO_ADJUNTO_NO_DESCARGADO,
+                'message'   => 'No se pudo guardar un adjunto del cliente',
+                'context'   => ['canal' => isset($media['media_type']) ? $media['media_type'] : null],
+                'exception' => $exception,
             ]);
 
             return null;

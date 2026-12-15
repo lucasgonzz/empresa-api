@@ -1443,6 +1443,12 @@ Route::middleware(['auth:sanctum', 'check_extencion_empresa:agentes_ia'])->group
     // justo debajo, y además lleva un `where` numérico por si alguien reordena las rutas).
     Route::get('whatsapp-chats/resumen', 'WhatsappChatController@resumen');
 
+    // Grupo «Errores» del Resumen de WhatsApp (misión errores-whatsapp-resumen): lista por tipo y marcar visto/resuelto.
+    // Mismo gate que el resumen (agentes_ia), sin permiso propio.
+    Route::get('whatsapp-errors', 'WhatsappErrorEventController@index');
+    Route::put('whatsapp-errors/seen', 'WhatsappErrorEventController@mark_seen');
+    Route::put('whatsapp-errors/resolve', 'WhatsappErrorEventController@resolve');
+
     // Un chat suelto, con la misma forma que una fila del índice (misión patch-chat-nuevo-en-vivo): la SPA lo pide
     // cuando el broadcast `WhatsappChatUpdated` trae un chat que todavía no está en su bandeja (un cliente que escribe
     // por primera vez), en vez de recargar el índice entero.
