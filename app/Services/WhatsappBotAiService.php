@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Http\Controllers\Helpers\AiTokenUsageHelper;
 use App\Http\Controllers\Helpers\CotizacionEnvioGuardHelper;
+use App\Http\Controllers\Helpers\WhatsappAgentLearningHelper;
 use App\Http\Controllers\Helpers\WhatsappAgentPromosHelper;
 use App\Http\Controllers\Helpers\WhatsappContactoSinVentaHelper;
 use App\Http\Controllers\Helpers\WhatsappMultiItemSearchHelper;
@@ -1954,6 +1955,13 @@ RULE;
         $regla_de_envio = $this->shipping_rule_text($config);
         if ($regla_de_envio !== '' && CotizacionEnvioGuardHelper::tiene_importes($regla_de_envio)) {
             $blocks[] = self::SHIPPING_RULE_AMOUNTS_LAYER_HEAD . "\n" . $regla_de_envio . "\n\n" . self::SHIPPING_RULE_AMOUNTS_LAYER_RULES;
+        }
+
+        // Aprendizajes del negocio (misión aprendizajes-agente-wpp): reglas que el dueño aprobó, como ÚLTIMA capa. Sin reglas
+        // activas devuelve '' y el prompt queda idéntico byte por byte.
+        $capa_aprendizajes = WhatsappAgentLearningHelper::prompt_layer((int) $config->user_id);
+        if ($capa_aprendizajes !== '') {
+            $blocks[] = $capa_aprendizajes;
         }
 
         return implode("\n\n", $blocks);
