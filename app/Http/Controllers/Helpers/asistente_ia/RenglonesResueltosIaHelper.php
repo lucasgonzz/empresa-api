@@ -132,14 +132,14 @@ class RenglonesResueltosIaHelper
         if (count($renglones)) {
 
             $nota .= "\n[Renglones del presupuesto en armado YA resueltos en este mensaje (datos del sistema): mandalos con su articulo_id y no los vuelvas a preguntar] "
-                . json_encode($renglones, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+                . json_encode(array_map([self::class, 'para_la_nota'], $renglones), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         }
 
         // U4 de asistente-diario-20261215: la lectura de la lista que todavía espera una respuesta de la persona.
         if (count($sin_resolver)) {
 
             $nota .= "\n[Renglones leídos y todavía sin resolver (datos del sistema; son lo que se leyó de la lista de la persona, aunque la foto ya no viaje): "
-                . "cuando conteste, mandalos de nuevo con la aclaración] " . json_encode($sin_resolver, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+                . "cuando conteste, mandalos de nuevo con la aclaración] " . json_encode(array_map([self::class, 'para_la_nota'], $sin_resolver), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         }
 
         return $nota;
@@ -163,7 +163,7 @@ class RenglonesResueltosIaHelper
 
             $leido = self::normalizar_sin_resolver([
                 'renglon'  => isset($renglon['pedido']) ? $renglon['pedido'] : '',
-                'cantidad' => isset($renglon['cantidad']) ? $renglon['cantidad'] : 1,
+                'cantidad' => isset($renglon['cantidad']) ? $renglon['cantidad'] : null,
                 'estado'   => isset($renglon['estado']) ? $renglon['estado'] : 'no_encontrado',
             ]);
 
@@ -191,9 +191,36 @@ class RenglonesResueltosIaHelper
 
         return [
             'renglon'  => $texto,
-            'cantidad' => isset($renglon['cantidad']) && is_numeric($renglon['cantidad']) ? round((float) $renglon['cantidad'], 2) : 1,
+            'cantidad' => self::cantidad_legible(isset($renglon['cantidad']) ? $renglon['cantidad'] : null),
             'estado'   => isset($renglon['estado']) && in_array($renglon['estado'], ['dudoso', 'no_encontrado', 'con_problema'], true) ? $renglon['estado'] : 'no_encontrado',
         ];
+    }
+
+    /**
+     * La cantidad de un renglón leído: el número si es legible y mayor a 0; null si está vacía, es ilegible o es 0 (revisión 2 de U4: nunca un 1 callado).
+     *
+     * @param  mixed  $cantidad
+     * @return float|null
+     */
+    protected static function cantidad_legible($cantidad)
+    {
+        return (is_numeric($cantidad) && (float) $cantidad > 0) ? round((float) $cantidad, 2) : null;
+    }
+
+    /**
+     * El renglón para el JSON de la nota del historial: una cantidad sin leer sale como «sin cantidad».
+     *
+     * @param  array<string, mixed>  $renglon
+     * @return array<string, mixed>
+     */
+    protected static function para_la_nota(array $renglon): array
+    {
+        if (array_key_exists('cantidad', $renglon) && is_null($renglon['cantidad'])) {
+
+            $renglon['cantidad'] = 'sin cantidad';
+        }
+
+        return $renglon;
     }
 
     /**
@@ -214,7 +241,7 @@ class RenglonesResueltosIaHelper
             'renglon'     => isset($renglon['renglon']) && is_scalar($renglon['renglon']) ? mb_substr(trim((string) $renglon['renglon']), 0, 150) : '',
             'articulo_id' => $articulo_id,
             'articulo'    => isset($renglon['articulo']) && is_scalar($renglon['articulo']) ? mb_substr(trim((string) $renglon['articulo']), 0, 150) : '',
-            'cantidad'    => isset($renglon['cantidad']) && is_numeric($renglon['cantidad']) ? round((float) $renglon['cantidad'], 2) : 1,
+            'cantidad'    => self::cantidad_legible(isset($renglon['cantidad']) ? $renglon['cantidad'] : null),
         ];
     }
 }
