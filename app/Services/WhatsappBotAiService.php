@@ -6,6 +6,7 @@ use App\Http\Controllers\Helpers\AiTokenUsageHelper;
 use App\Http\Controllers\Helpers\CotizacionEnvioGuardHelper;
 use App\Http\Controllers\Helpers\WhatsappAgentPromosHelper;
 use App\Http\Controllers\Helpers\WhatsappContactoSinVentaHelper;
+use App\Http\Controllers\Helpers\WhatsappHumanStockHelper;
 use App\Http\Controllers\Helpers\WhatsappMultiItemSearchHelper;
 use App\Http\Controllers\Helpers\WhatsappOrderRetentionHelper;
 use App\Http\Controllers\Helpers\WhatsappOrderTotalHelper;
@@ -617,6 +618,15 @@ RULE;
         return $this->generar_respuesta($chat, $config, 'whatsapp_simulacion_prueba', $owner_id, $historial);
     }
 
+    /**
+     * R4a (asistente-diario-20261215-b): ids de los artículos cuyo stock confirmó una PERSONA del comercio en el chat del turno en curso. Se reinicia al
+     * empezar cada `generar_respuesta()` (el servicio puede atender varios chats) y lo lee `format_article_line()` para escribir
+     * «Stock: confirmado por una persona del comercio» en lugar de «Stock: 0».
+     *
+     * @var array<int,int>
+     */
+    private $human_confirmed_ids = [];
+
     private function generar_respuesta(
         WhatsappChat $chat,
         WhatsappBotConfig $config,
@@ -624,6 +634,9 @@ RULE;
         $auth_user_id,
         ?Collection $historial = null
     ): array {
+        // R4a: lo confirmado por una persona es de CADA turno; no se arrastra de un chat al siguiente.
+        $this->human_confirmed_ids = [];
+
         try {
             /*
              * El modelo del bot lo elige el admin por cliente (misión modelos-ia-por-cliente):
@@ -690,6 +703,8 @@ RULE;
             $agreed_articles   = [];
             $sold_out_articles = [];
             $carried_articles  = [];
+            // R4a: nota interna del turno con lo que confirmó una persona del comercio ('' si nada).
+            $human_note        = '';
             if ($chat->exists) {
                 $agreed_articles = WhatsappTurnCatalogHelper::agreed_articles($history, (int) $chat->user_id);
                 // Modo estricto: igual que los arrastrados, sólo lo que es mix o combo (consistencia con el ticket 190).
@@ -697,6 +712,50 @@ RULE;
                     $agreed_articles = WhatsappAgentPromosHelper::keep_strict_articles($agreed_articles, $promos_layer['free_words']);
                 }
                 list($agreed_articles, $sold_out_articles) = WhatsappTurnCatalogHelper::split_sold_out($agreed_articles);
+
+                // R4a (asistente-diario-20261215-b): lo que una persona del comercio confirmó en este chat («tenemos cuantos necesitas») vale más que el
+                // stock del sistema. El artículo sale de la sección SIN STOCK y entra a los acordados; si el catálogo del turno no lo trae, se suma.
+                // Ante cualquier falla el turno sigue como siempre.
+                try {
+                    $human_stock = WhatsappHumanStockHelper::confirmed_stock($chat);
+
+                    if (! empty($human_stock['article_ids'])) {
+                        $this->human_confirmed_ids = $human_stock['article_ids'];
+
+                        $moved_articles = [];
+                        $still_sold_out = [];
+                        foreach ($sold_out_articles as $sold_out_article) {
+                            if (in_array((int) $this->article_field($sold_out_article, 'id', 0), $this->human_confirmed_ids, true)) {
+                                $moved_articles[] = $sold_out_article;
+                            } else {
+                                $still_sold_out[] = $sold_out_article;
+                            }
+                        }
+                        $sold_out_articles = $still_sold_out;
+
+                        // Confirmados que el catálogo del turno no trae por ninguna vía (su oferta quedó fuera de los últimos mensajes).
+                        // En modo estricto de promos no se suma nada que no estuviera ya.
+                        if (! $strict_mode) {
+                            $present_ids = array_map(function ($article) {
+                                return (int) $this->article_field($article, 'id', 0);
+                            }, array_merge($articles, $agreed_articles, $moved_articles));
+
+                            $missing_ids = array_values(array_diff($this->human_confirmed_ids, $present_ids));
+                            $moved_articles = array_merge($moved_articles, WhatsappTurnCatalogHelper::carried_articles($missing_ids, [], (int) $chat->user_id));
+                        }
+
+                        $agreed_articles = array_merge($moved_articles, $agreed_articles);
+                    }
+
+                    $human_note = WhatsappHumanStockHelper::turn_note(array_values($human_stock['names']), $human_stock['quotes']);
+                } catch (\Throwable $human_exception) {
+                    $this->human_confirmed_ids = [];
+                    $human_note                = '';
+                    Log::channel('daily')->warning('WhatsappBotAiService: no se pudo aplicar el stock confirmado por una persona; el turno sigue como siempre.', [
+                        'chat_id' => $chat->id,
+                        'error'   => $human_exception->getMessage(),
+                    ]);
+                }
 
                 // Ids acordados (con y sin stock): salen de la búsqueda dibujada y de los arrastrados para que cada
                 // producto aparezca una sola vez, en su sección.
@@ -749,6 +808,8 @@ RULE;
             // K4: qué día y qué hora es en el comercio (y el horario de hoy y de mañana si está cargado), para no decir «mañana sábado» un miércoles.
             $fecha_note   = WhatsappContactoSinVentaHelper::nota_de_fecha_y_horario((int) $config->user_id, (string) $pending_customer_messages);
             $turn_block   = $fecha_note === '' ? $turn_block : ($turn_block === '' ? $fecha_note : $turn_block . "\n\n" . $fecha_note);
+            // R4a: lo que confirmó una persona del comercio viaja como nota del turno (sin confirmaciones, el payload es el de siempre).
+            $turn_block   = $human_note === '' ? $turn_block : ($turn_block === '' ? $human_note : $turn_block . "\n\n" . $human_note);
             $messages = $this->build_messages_payload($history, $articles, $owner_user, $config, $carried_articles, $photo_urls, $turn_block, $strict_mode, $agreed_articles, $sold_out_articles);
 
             /*
@@ -2976,7 +3037,10 @@ RULE;
         }
 
         if ($stock !== null && $stock !== '') {
-            $line .= ' | Stock: '.(int) $stock;
+            // R4a: una persona del comercio confirmó en el chat que hay; el cero del sistema no es lo que tiene que leer el modelo.
+            $line .= in_array((int) $this->article_field($article, 'id', 0), $this->human_confirmed_ids, true)
+                ? ' | '.WhatsappHumanStockHelper::CONFIRMED_LABEL
+                : ' | Stock: '.(int) $stock;
         }
 
         $url = $this->article_url($article, $owner_user);
