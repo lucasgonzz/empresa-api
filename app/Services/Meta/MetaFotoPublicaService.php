@@ -5,6 +5,7 @@ namespace App\Services\Meta;
 use App\Http\Controllers\Helpers\ApiUrlHelper;
 use App\Http\Controllers\Helpers\asistente_ia\AsistenteImagenHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ContextoDeCargaIa;
+use App\Http\Controllers\Helpers\asistente_ia\FotoAMedidaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\FotosDeLaConversacionIaHelper;
 use App\Http\Controllers\Helpers\StoragePathHelper;
 use App\Models\AiMessage;
@@ -62,14 +63,24 @@ class MetaFotoPublicaService
     /** Proporción máxima (ancho / alto) que acepta Instagram: 1.91:1. */
     const PROPORCION_MAXIMA = 1.91;
 
-    /** Margen para que el redondeo a píxeles enteros nunca deje la copia pegada al límite. */
-    const MARGEN_DE_PROPORCION = 0.005;
+    /**
+     * Tolerancia con la que se considera que una imagen YA está dentro de 4:5–1.91:1: 1200x628 (el tamaño estándar de 1.91:1) da
+     * 1.9108 y no puede llevar franjas. Sólo se completa lo que está claramente afuera.
+     */
+    const TOLERANCIA_DE_PROPORCION = 0.002;
 
     /** A qué proporción mínima se completa una foto demasiado alta (un poco adentro de 4:5). */
     const PROPORCION_MINIMA_DE_SALIDA = 0.81;
 
     /** A qué proporción máxima se completa una foto demasiado ancha (un poco adentro de 1.91:1). */
     const PROPORCION_MAXIMA_DE_SALIDA = 1.90;
+
+    /** Estados de una tarjeta de compra con factura en los que la foto se considera de una factura. */
+    const ESTADOS_DE_COMPRA_QUE_RETIENEN_LA_FOTO = [
+        AiMessageAction::ESTADO_PROPUESTA,
+        AiMessageAction::ESTADO_EN_CURSO,
+        AiMessageAction::ESTADO_CONFIRMADA,
+    ];
 
     /** Días que vive una copia antes de que la limpieza diaria la borre (una programada puede esperar 90). */
     const DIAS_DE_VIDA = 100;
@@ -185,9 +196,9 @@ class MetaFotoPublicaService
     }
 
     /**
-     * Descarta la foto si entró en una compra con factura CONFIRMADA (miradas o páginas): es una factura, no un producto, y no
-     * se publica. Una tarjeta de compra cancelada, reemplazada o sin confirmar no cuenta (mismo criterio que
-     * `FotosDeLaConversacionIaHelper::es_reutilizable_para_articulo`).
+     * Descarta la foto si entró en una tarjeta de compra con factura EN PROPUESTA, EN CURSO o CONFIRMADA (miradas o páginas): es una
+     * factura, no un producto, y no se publica. Una compra cancelada, reemplazada o descartada no se llevó la foto a ningún lado y no
+     * cuenta. (Ronda 2: «en propuesta» y «en curso» también, porque la factura que acaba de llegar todavía no está confirmada.)
      *
      * @param  \App\Http\Controllers\Helpers\asistente_ia\ContextoDeCargaIa  $contexto
      * @param  \App\Models\AiMessageImagen  $foto
@@ -199,7 +210,7 @@ class MetaFotoPublicaService
 
         $compras = AiMessageAction::whereIn('ai_conversation_id', $hermanas)
                                     ->where('tipo', AiMessageAction::TIPO_COMPRA_CON_FACTURA)
-                                    ->where('estado', AiMessageAction::ESTADO_CONFIRMADA)
+                                    ->whereIn('estado', self::ESTADOS_DE_COMPRA_QUE_RETIENEN_LA_FOTO)
                                     ->get(['id', 'datos']);
 
         foreach ($compras as $compra) {
@@ -213,7 +224,7 @@ class MetaFotoPublicaService
 
             if (in_array((int) $foto->id, array_map('intval', $de_la_compra), true)) {
 
-                return ['error' => 'Esa foto (imagen_id ' . (int) $foto->id . ') es de una factura de compra que ya se cargó: no se publica. No usé ninguna otra; pedile al dueño la foto del producto.'];
+                return ['error' => 'Esa foto (imagen_id ' . (int) $foto->id . ') es de una factura de compra (cargada o por cargar): no se publica. No usé ninguna otra; pedile al dueño la foto del producto.'];
             }
         }
 
@@ -265,6 +276,20 @@ class MetaFotoPublicaService
      */
     public function publicar_copia($binario)
     {
+        // 🔴 Antes de decodificar: pasarse del memory_limit es un fatal que no agarra ningún catch y dejaría la tarjeta trabada en
+        // `en_curso`. Se mide con la cabecera (getimagesizefromstring no decodifica) y con el mismo criterio que la foto a medida.
+        $cabecera = @getimagesizefromstring((string) $binario);
+
+        if ($cabecera === false || empty($cabecera[0]) || empty($cabecera[1])) {
+
+            return ['error' => 'No pude leer la imagen: no es una foto que pueda preparar para Meta. Pedile al dueño que mande otra.'];
+        }
+
+        if (!FotoAMedidaIaHelper::alcanza_la_memoria((string) $binario, min((int) $cabecera[0], self::LADO_MAXIMO), min((int) $cabecera[1], self::LADO_MAXIMO))) {
+
+            return ['error' => 'La imagen es demasiado grande para prepararla (' . (int) $cabecera[0] . 'x' . (int) $cabecera[1] . ' píxeles). Pedile al dueño una más chica o que la mande de nuevo por el chat.'];
+        }
+
         $jpeg = $this->a_jpeg_para_meta((string) $binario);
 
         if (is_null($jpeg)) {
@@ -307,6 +332,13 @@ class MetaFotoPublicaService
      */
     protected function a_jpeg_para_meta($binario)
     {
+        $original = @getimagesizefromstring($binario);
+
+        if ($original === false) {
+
+            return null;
+        }
+
         try {
 
             $manager = new ImageManager();
@@ -331,7 +363,8 @@ class MetaFotoPublicaService
                 });
             }
 
-            $medidas = $this->lienzo($imagen->width(), $imagen->height());
+            // ¿La original ya estaba dentro de lo que acepta Instagram? Entonces sólo se ajusta lo mínimo si el redondeo al achicar la dejó afuera.
+            $medidas = $this->lienzo($imagen->width(), $imagen->height(), $this->esta_dentro((int) $original[0], (int) $original[1]));
 
             // Todo se compone sobre blanco: completa la proporción y de paso resuelve la transparencia.
             $lienzo = $manager->canvas($medidas['ancho'], $medidas['alto'], '#ffffff');
@@ -356,33 +389,53 @@ class MetaFotoPublicaService
     }
 
     /**
-     * El tamaño del lienzo final: el de la imagen si ya está dentro de 4:5–1.91:1 (con un margen para el redondeo) o, si no,
-     * el que la completa hasta una proporción un poco adentro del límite. Nunca agranda el lado mayor.
+     * true si una proporción (ancho / alto) está dentro de 4:5–1.91:1, con la tolerancia del redondeo.
+     *
+     * @param  int  $ancho
+     * @param  int  $alto
+     * @return bool
+     */
+    protected function esta_dentro($ancho, $alto)
+    {
+        $proporcion = max(1, (int) $ancho) / max(1, (int) $alto);
+
+        return $proporcion >= self::PROPORCION_MINIMA - self::TOLERANCIA_DE_PROPORCION
+            && $proporcion <= self::PROPORCION_MAXIMA + self::TOLERANCIA_DE_PROPORCION;
+    }
+
+    /**
+     * El tamaño del lienzo final. Si la imagen está dentro de 4:5–1.91:1 queda igual, sin franjas. Si está afuera se completa con blanco
+     * hasta una proporción un poco adentro del límite (0.81 / 1.90). Si la ORIGINAL estaba dentro y sólo el redondeo al achicar la dejó
+     * afuera, se completa lo mínimo (uno o dos píxeles) hasta el límite exacto. Nunca agranda el lado mayor.
      *
      * @param  int  $ancho  Ancho de la imagen ya achicada.
      * @param  int  $alto  Alto de la imagen ya achicada.
+     * @param  bool  $original_dentro  true si la imagen original ya cumplía la proporción.
      * @return array{ancho: int, alto: int}
      */
-    protected function lienzo($ancho, $alto)
+    protected function lienzo($ancho, $alto, $original_dentro = false)
     {
         $ancho = max(1, (int) $ancho);
         $alto = max(1, (int) $alto);
 
-        $proporcion = $ancho / $alto;
+        if ($this->esta_dentro($ancho, $alto)) {
 
-        if ($proporcion < self::PROPORCION_MINIMA + self::MARGEN_DE_PROPORCION) {
-
-            // Demasiado alta (9:16…): se ensancha con blanco a los costados.
-            return ['ancho' => (int) ceil($alto * self::PROPORCION_MINIMA_DE_SALIDA), 'alto' => $alto];
+            return ['ancho' => $ancho, 'alto' => $alto];
         }
 
-        if ($proporcion > self::PROPORCION_MAXIMA - self::MARGEN_DE_PROPORCION) {
+        $demasiado_alta = ($ancho / $alto) < self::PROPORCION_MINIMA;
 
-            // Demasiado ancha (panorámica): se alarga con blanco arriba y abajo.
-            return ['ancho' => $ancho, 'alto' => (int) ceil($ancho / self::PROPORCION_MAXIMA_DE_SALIDA)];
+        if ($original_dentro) {
+
+            // Aritmética entera: 4:5 → ancho = ceil(4 * alto / 5); 1.91:1 → alto = ceil(100 * ancho / 191).
+            return $demasiado_alta
+                ? ['ancho' => (int) ceil(4 * $alto / 5), 'alto' => $alto]
+                : ['ancho' => $ancho, 'alto' => (int) ceil(100 * $ancho / 191)];
         }
 
-        return ['ancho' => $ancho, 'alto' => $alto];
+        return $demasiado_alta
+            ? ['ancho' => (int) ceil($alto * self::PROPORCION_MINIMA_DE_SALIDA), 'alto' => $alto]
+            : ['ancho' => $ancho, 'alto' => (int) ceil($ancho / self::PROPORCION_MAXIMA_DE_SALIDA)];
     }
 
     /* ─────────────────────────────── imagen_url propias ─────────────────────────────── */
@@ -395,18 +448,13 @@ class MetaFotoPublicaService
      * (realpath, sin `..`, sin symlinks que salgan).
      *
      * @param  string  $url  Una URL https.
-     * @return array  `['url' => la que va a Meta]` o `['error' => texto]` (la URL es de acá pero el archivo no está o no sirve).
+     * @return array  `['url' => la que va a Meta]` (más `'nombre'` si se creó una copia nueva en este intento) o `['error' => texto]`.
      */
     public function adaptar_url_propia($url)
     {
         $nombre = $this->nombre_en_nuestro_storage($url);
 
         if (is_null($nombre)) {
-
-            return ['url' => (string) $url];
-        }
-
-        if ($this->es_copia_nuestra($nombre) && Storage::disk(self::DISCO)->exists($nombre)) {
 
             return ['url' => (string) $url];
         }
@@ -420,7 +468,8 @@ class MetaFotoPublicaService
 
         $copia = $this->publicar_copia($binario);
 
-        return isset($copia['error']) ? $copia : ['url' => $copia['url']];
+        // Incluso una copia `meta/` que se reusa por URL se RENUEVA: la vieja podría caer en la limpieza diaria antes de una programada.
+        return isset($copia['error']) ? $copia : ['url' => $copia['url'], 'nombre' => $copia['nombre']];
     }
 
     /**
@@ -498,6 +547,20 @@ class MetaFotoPublicaService
         }
 
         return ($binario === false || $binario === '') ? null : (string) $binario;
+    }
+
+    /**
+     * Borra una copia `meta/<40>.jpg` (la que se creó en un intento que después falló). Ignora todo lo que no tenga esa forma.
+     *
+     * @param  string|null  $nombre
+     * @return void
+     */
+    public function borrar_copia($nombre)
+    {
+        if (!is_null($nombre) && $this->es_copia_nuestra($nombre)) {
+
+            Storage::disk(self::DISCO)->delete($nombre);
+        }
     }
 
     /* ─────────────────────────────── limpieza ─────────────────────────────── */

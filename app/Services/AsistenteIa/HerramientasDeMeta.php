@@ -591,7 +591,7 @@ class HerramientasDeMeta
             ],
             [
                 'name'         => self::CREAR_ANUNCIO,
-                'description'  => 'Crea un anuncio EN PAUSA dentro de un conjunto que armó el asistente (`conjunto_id`), con `nombre`, `texto`, `titulo` opcional y UN material: `video_id` (de subir_video_a_meta; con `imagen_url` de portada opcional), `imagen_url` (https://), la foto que el dueño mandó por el chat o por WhatsApp (`con_foto: true` toma la más nueva sin usar; `imagen_id` elige una puntual, la de la línea «[imagen_id N]» del historial) o `publicacion_id` (un posteo ya publicado). Usá `con_foto` / `imagen_id` sólo si el dueño pidió el anuncio con ESA foto; si la foto no sirve la respuesta es un error y NUNCA se usa otra en su lugar. El botón lleva a WhatsApp. No gasta hasta que se active con proponer_gasto_en_meta.',
+                'description'  => 'Crea un anuncio EN PAUSA dentro de un conjunto que armó el asistente (`conjunto_id`), con `nombre`, `texto`, `titulo` opcional y UN material: `video_id` (de subir_video_a_meta; con `imagen_url` de portada opcional), `imagen_url` (https://), la foto que el dueño mandó por el chat o por WhatsApp (`imagen_id`: el número de la marca «[imagen_id N]» de ESA foto en el historial, la que el dueño señaló; no existe «la más nueva» para anuncios, porque acá no hay tarjeta que el dueño revise) o `publicacion_id` (un posteo ya publicado). Usá `imagen_id` sólo si el dueño pidió el anuncio con ESA foto; si no estás seguro de cuál es, preguntale antes de crear nada. La respuesta trae `foto_usada` (imagen_id y cuándo llegó): decile siempre al dueño qué foto usaste. Si la foto no sirve la respuesta es un error y NUNCA se usa otra en su lugar. El botón lleva a WhatsApp. No gasta hasta que se active con proponer_gasto_en_meta.',
                 'input_schema' => ['type' => 'object', 'properties' => [
                     'conjunto_id'    => ['type' => 'string'],
                     'nombre'         => ['type' => 'string'],
@@ -599,8 +599,7 @@ class HerramientasDeMeta
                     'titulo'         => ['type' => 'string'],
                     'video_id'       => ['type' => 'string'],
                     'imagen_url'     => ['type' => 'string'],
-                    'con_foto'       => ['type' => 'boolean', 'description' => 'true para usar la foto más nueva que el dueño mandó por el chat y todavía no se usó. Sólo si pidió el anuncio con esa foto.'],
-                    'imagen_id'      => ['type' => 'integer', 'description' => 'El imagen_id de una foto que el dueño mandó en ESTA conversación (línea «[imagen_id N]» del historial). Sólo si pidió el anuncio con esa foto.'],
+                    'imagen_id'      => ['type' => 'integer', 'description' => 'El imagen_id de la foto que el dueño señaló, de la marca «[imagen_id N]» de esa foto en el historial de ESTA conversación. Sólo si pidió el anuncio con esa foto; ante la duda, preguntale cuál.'],
                     'publicacion_id' => ['type' => 'string'],
                 ], 'required' => ['conjunto_id', 'nombre', 'texto']],
             ],
