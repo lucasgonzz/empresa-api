@@ -79,7 +79,12 @@ class DevolucionesDeLaVentaHelper
 
         return CurrentAcount::where('current_acounts.user_id', $user_id)
             ->where('current_acounts.status', 'nota_credito')
-            ->whereRaw('EXISTS (SELECT 1 FROM article_current_acount WHERE article_current_acount.current_acount_id = current_acounts.id)')
+            ->whereNull('current_acounts.provider_id')
+            ->where(function ($renglones) {
+                $renglones->whereRaw('EXISTS (SELECT 1 FROM article_current_acount WHERE article_current_acount.current_acount_id = current_acounts.id)')
+                    ->orWhereRaw('EXISTS (SELECT 1 FROM current_acount_service WHERE current_acount_service.current_acount_id = current_acounts.id)')
+                    ->orWhereRaw('EXISTS (SELECT 1 FROM nota_credito_descriptions WHERE nota_credito_descriptions.current_acount_id = current_acounts.id)');
+            })
             ->where(function ($query) use ($user_id, $client_id, $hay_informativo) {
                 $query->where('current_acounts.client_id', $client_id)
                     ->orWhere(function ($sin_contable) use ($user_id, $client_id, $hay_informativo) {
@@ -165,6 +170,8 @@ class DevolucionesDeLaVentaHelper
             ->where('current_acounts.id', $return_id)
             ->with([
                 'articles',
+                'services',
+                'nota_credito_descriptions',
                 'afip_ticket',
                 'credit_account:id,moneda_id',
                 'sale' => function ($query) use ($user_id) {
@@ -179,6 +186,34 @@ class DevolucionesDeLaVentaHelper
 
         $devolucion = self::armar_devolucion($nota);
         $devolucion['venta'] = self::armar_venta($nota);
+
+        $devolucion['servicios'] = [];
+
+        foreach ($nota->services as $servicio) {
+            $cantidad = (float) $servicio->pivot->amount;
+            $precio = (float) $servicio->pivot->price;
+            $descuento = is_null($servicio->pivot->discount) ? 0 : (float) $servicio->pivot->discount;
+
+            $devolucion['servicios'][] = [
+                'nombre'   => $servicio->name,
+                'cantidad' => $cantidad,
+                'precio'   => $precio,
+                'subtotal' => round($cantidad * $precio * (1 - $descuento / 100), 2),
+            ];
+        }
+
+        $devolucion['conceptos'] = [];
+
+        foreach ($nota->nota_credito_descriptions as $concepto) {
+            $precio = (float) $concepto->price;
+
+            $devolucion['conceptos'][] = [
+                'nombre'   => $concepto->notes,
+                'cantidad' => 1,
+                'precio'   => $precio,
+                'subtotal' => $precio,
+            ];
+        }
 
         return $devolucion;
     }
