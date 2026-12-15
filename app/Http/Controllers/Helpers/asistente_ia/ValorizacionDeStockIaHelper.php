@@ -453,6 +453,29 @@ class ValorizacionDeStockIaHelper
     }
 
     /**
+     * El memory_limit vigente en bytes (-1 = sin límite) después de intentar subir el piso a 512M con el mecanismo que ya usan los jobs de exportación
+     * (`InstrumentaMemoria`: best effort, nunca lo baja). El turno corre en una cola cuyo límite puede ser 128 MB. Con `static::` para poder simularlo en un test.
+     *
+     * @return int
+     */
+    protected static function memoria_disponible()
+    {
+        $medidor = new class {
+            use \App\Jobs\Concerns\InstrumentaMemoria;
+
+            /** Sube el piso (si se puede) y devuelve el límite que quedó vigente. */
+            public function vigente()
+            {
+                $this->asegurar_memoria_minima();
+
+                return $this->memory_limit_bytes();
+            }
+        };
+
+        return $medidor->vigente();
+    }
+
+    /**
      * Guarda UNA parte como Excel. Es el único lugar por donde pasa el guardado de las partes (un test lo reemplaza para provocar una falla).
      *
      * @param  int  $owner_id
@@ -635,6 +658,27 @@ class ValorizacionDeStockIaHelper
                 . 'ofrecele a la persona el Excel completo del sistema (llamá de nuevo con formato "sistema": es el del botón Exportar del Listado, se arma en segundo plano) '
                 . 'o preguntale por qué filtrar (rubro, proveedor, con stock).'
             );
+        }
+
+        /*
+         * La memoria: se sube el piso y, si el límite que queda no alcanza con margen, se corta ANTES de armar nada. Lo medido (PHP 7.4): unos 80 MB de base, unos
+         * 9 KB por fila de la parte más grande (10.000 filas = 91 MB) y 0,5 KB por artículo de la lista completa; con el 85 % del límite como techo.
+         */
+        $limite_de_memoria = static::memoria_disponible();
+
+        if ($limite_de_memoria > 0) {
+
+            $filas_de_la_parte_mas_grande = (int) ceil($total / max(2, (int) ceil($total / max(1, static::filas_por_parte()))));
+            $necesaria = 80 * 1048576 + $filas_de_la_parte_mas_grande * 9216 + $total * 512;
+
+            if ($necesaria > (int) ($limite_de_memoria * 0.85)) {
+
+                return RespuestaDeCargaIa::error(
+                    'Son ' . $total . ' artículos y este servidor no tiene la memoria para armar el Excel en partes (' . (int) round($limite_de_memoria / 1048576) . ' MB; hacen falta unos '
+                    . (int) round($necesaria / 0.85 / 1048576) . ' MB). No armé nada: ofrecele a la persona el Excel completo del sistema (llamá de nuevo con formato "sistema": es el del botón Exportar del Listado y se arma '
+                    . 'en segundo plano) o preguntale por qué filtrar (rubro, proveedor, con stock).'
+                );
+            }
         }
 
         // La lista completa de ids con su nombre, una sola vez, en el orden del listado.
