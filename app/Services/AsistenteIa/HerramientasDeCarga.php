@@ -312,6 +312,45 @@ class HerramientasDeCarga
          * también en modo directo.
          */
         AiMessageAction::TIPO_PUBLICACION_META,
+        /*
+         * 🔴 Gastar plata en Meta (misión meta-campanas-agente, 14/12/2026): activar anuncios o subir un presupuesto o un tope
+         * es plata real que se cobra a la tarjeta del dueño, y subir su lista de clientes saca datos de terceros del sistema.
+         * El dueño ve el bloque y confirma él, siempre, también en modo directo.
+         */
+        AiMessageAction::TIPO_GASTO_META,
+        AiMessageAction::TIPO_LISTA_CLIENTES_META,
+        /*
+         * 🔴 Publicar un reel en Facebook o Instagram (misión meta-campanas-agente, etapa E4): contenido PÚBLICO con la marca del
+         * cliente que sale del sistema. El dueño mira el video y confirma él, también en modo directo.
+         */
+        AiMessageAction::TIPO_PUBLICACION_VIDEO_META,
+    ];
+
+    /**
+     * Las tarjetas de META que mueven plata o datos de clientes (misión meta-campanas-agente, 14/12/2026): por MCP no se
+     * confirman nunca y por WhatsApp sólo con un sí explícito del dueño que tenía el bloque a la vista (las mismas guardas
+     * de los envíos, en ConfirmacionPorTextoIaHelper::rechazo()). NO son envíos a clientes: no entran en TIPOS_DE_ENVIO.
+     * Los dos están además en NUNCA_AUTO_CONFIRMABLES.
+     *
+     * @var array<int, string>
+     */
+    const TIPOS_DE_GASTO_META = [
+        AiMessageAction::TIPO_GASTO_META,
+        AiMessageAction::TIPO_LISTA_CLIENTES_META,
+    ];
+
+    /**
+     * Las tarjetas de META que se confirman por texto con las MISMAS guardas que el gasto (misión meta-campanas-agente, ronda 1 de
+     * E3/E4): las de TIPOS_DE_GASTO_META más la publicación de un reel (contenido PÚBLICO con la marca del cliente). Por MCP no
+     * se confirman nunca; por WhatsApp sólo con un sí explícito del dueño que tenía el bloque a la vista (ver
+     * ConfirmacionPorTextoIaHelper::rechazo()). La publicación de imágenes (`publicacion_meta`) queda afuera: deuda anotada.
+     *
+     * @var array<int, string>
+     */
+    const TIPOS_DE_META_CON_BLOQUE = [
+        AiMessageAction::TIPO_GASTO_META,
+        AiMessageAction::TIPO_LISTA_CLIENTES_META,
+        AiMessageAction::TIPO_PUBLICACION_VIDEO_META,
     ];
 
     /**

@@ -78,6 +78,30 @@ class ConfirmacionPorTextoIaHelper
     const MENSAJE_VARIOS_ENVIOS = 'No mandé nada: había más de un envío esperando el sí en el mismo mensaje, y un solo '
         . '"sí" no alcanza para saber a cuál contesta. Proponé un envío por vez y pedile el sí a cada uno.';
 
+    /** Más de una tarjeta de gasto en Meta esperando el sí en el mismo mensaje: se confirma de a una. */
+    const MENSAJE_VARIOS_GASTOS = 'No confirmé nada: había más de una tarjeta de gasto en Meta esperando el sí, y un solo "sí" no alcanza '
+        . 'para saber a cuál contesta. Que el dueño elija cuál confirma, o proponé una por vez y pedile el sí a cada una.';
+
+    /** Lo que se le contesta al modelo cuando quiere confirmar un GASTO EN META sin un sí explícito (misión meta-campanas-agente). */
+    const MENSAJE_GASTO_SIN_SI = 'El dueño no dijo que sí a este gasto en Meta: no lo hice. Mostrale el bloque, preguntale si lo confirma '
+        . 'y esperá a que te conteste que sí en un mensaje suyo. Si te pidió un cambio, armá la tarjeta de nuevo.';
+
+    /** Lo que se le contesta a un gasto en Meta (o a la subida de la lista de clientes) propuesto por MCP (no se confirma por ahí). */
+    const MENSAJE_GASTO_POR_MCP = 'Un gasto en anuncios de Meta (o subir la lista de clientes) no se confirma por MCP: lo tiene que confirmar '
+        . 'una persona desde el sistema o por WhatsApp, después de ver el bloque.';
+
+    /** Lo que se le contesta al modelo cuando quiere publicar un REEL sin un sí explícito del dueño. */
+    const MENSAJE_REEL_SIN_SI = 'El dueño no dijo que sí a publicar este reel: no lo publiqué. Mostrale el bloque, preguntale si lo confirma '
+        . 'y esperá a que te conteste que sí en un mensaje suyo. Si te pidió un cambio, armá la tarjeta de nuevo.';
+
+    /** Lo que se le contesta a la publicación de un reel propuesta por MCP (no se confirma por ahí). */
+    const MENSAJE_REEL_POR_MCP = 'Publicar un reel en Facebook o Instagram no se confirma por MCP: lo tiene que confirmar '
+        . 'una persona desde el sistema o por WhatsApp, después de ver el bloque.';
+
+    /** Más de una tarjeta de Meta con bloque esperando el sí en el mismo mensaje (con un reel en el medio). */
+    const MENSAJE_VARIOS_META = 'No confirmé nada: había más de una tarjeta de Meta (gasto o reel) esperando el sí, y un solo "sí" no alcanza '
+        . 'para saber a cuál contesta. Que el dueño elija cuál confirma, o proponé una por vez y pedile el sí a cada una.';
+
     /** Lo que se le contesta a un envío a clientes propuesto por MCP (no se confirma por ahí). */
     const MENSAJE_ENVIO_POR_MCP = 'Un envío a clientes no se confirma por MCP: lo tiene que mandar una persona desde '
         . 'el sistema o por WhatsApp, después de ver a quiénes y el texto.';
@@ -395,11 +419,16 @@ class ConfirmacionPorTextoIaHelper
          * agente externo podría proponer y confirmar 250 WhatsApps sin que una persona lea la tarjeta;
          * las herramientas ni se exponen por ahí, esto es el cinturón).
          */
-        if ($para_confirmar && in_array((string) $accion->tipo, HerramientasDeCarga::TIPOS_DE_ENVIO, true)) {
+        $es_gasto_meta = in_array((string) $accion->tipo, HerramientasDeCarga::TIPOS_DE_GASTO_META, true);
+
+        // El reel lleva las mismas guardas que el gasto (contenido público de la marca), con sus propios mensajes.
+        $es_reel_meta = (string) $accion->tipo === AiMessageAction::TIPO_PUBLICACION_VIDEO_META;
+
+        if ($para_confirmar && (in_array((string) $accion->tipo, HerramientasDeCarga::TIPOS_DE_ENVIO, true) || $es_gasto_meta || $es_reel_meta)) {
 
             if ((string) $propuso->canal === AiMessage::CANAL_MCP) {
 
-                return RespuestaDeCargaIa::error(self::MENSAJE_ENVIO_POR_MCP);
+                return RespuestaDeCargaIa::error($es_reel_meta ? self::MENSAJE_REEL_POR_MCP : ($es_gasto_meta ? self::MENSAJE_GASTO_POR_MCP : self::MENSAJE_ENVIO_POR_MCP));
             }
 
             /*
@@ -409,7 +438,7 @@ class ConfirmacionPorTextoIaHelper
             if (AiMessageImagen::where('ai_message_id', $pedido->id)->exists()
                 || !ConfirmacionDeterministaIaHelper::es_si_para_envio($pedido->contenido)) {
 
-                return RespuestaDeCargaIa::error(self::MENSAJE_ENVIO_SIN_SI);
+                return RespuestaDeCargaIa::error($es_reel_meta ? self::MENSAJE_REEL_SIN_SI : ($es_gasto_meta ? self::MENSAJE_GASTO_SIN_SI : self::MENSAJE_ENVIO_SIN_SI));
             }
 
             $no_visto = self::envio_no_visto($conversation, $accion, $propuso, $pedido);
@@ -492,7 +521,10 @@ class ConfirmacionPorTextoIaHelper
          * 5. Un solo envío esperando: en el mensaje que lo propuso, como siempre; y si el sí contesta un
          * mensaje de `mostrado_en` (que no propuso nada), en toda la conversación.
          */
-        $envios = AiMessageAction::whereIn('tipo', HerramientasDeCarga::TIPOS_DE_ENVIO)
+        // Una tarjeta de Meta con bloque (gasto, lista de clientes o reel) cuenta contra las otras del mismo grupo (un solo «sí» no puede confirmar dos).
+        $es_de_gasto = in_array((string) $accion->tipo, HerramientasDeCarga::TIPOS_DE_META_CON_BLOQUE, true);
+
+        $envios = AiMessageAction::whereIn('tipo', $es_de_gasto ? HerramientasDeCarga::TIPOS_DE_META_CON_BLOQUE : HerramientasDeCarga::TIPOS_DE_ENVIO)
                                  ->where('estado', AiMessageAction::ESTADO_PROPUESTA);
 
         if ((int) $a_la_vista->id === (int) $propuso->id) {
@@ -506,7 +538,12 @@ class ConfirmacionPorTextoIaHelper
 
         if ($envios->count() > 1) {
 
-            return self::MENSAJE_VARIOS_ENVIOS;
+            if (!$es_de_gasto) {
+
+                return self::MENSAJE_VARIOS_ENVIOS;
+            }
+
+            return (string) $accion->tipo === AiMessageAction::TIPO_PUBLICACION_VIDEO_META ? self::MENSAJE_VARIOS_META : self::MENSAJE_VARIOS_GASTOS;
         }
 
         return null;

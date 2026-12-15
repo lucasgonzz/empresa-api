@@ -48,6 +48,23 @@ class AiAvisoDelAsistente extends Model
 
     const TIPO_STOCK_CERO = 'stock_cero';
 
+    /**
+     * Los avisos de la vigilancia de anuncios en Meta (misión meta-campanas-agente, 14/12/2026): `meta_pausa` cuando el
+     * sistema pausó solo un anuncio o un conjunto, y `meta_tope` cuando una campaña ya gastó el 90 % de su tope. `uuid` es
+     * determinístico (uno por objeto por día) y el aviso ya viene con su mensaje en la conversación del dueño: sellarlo no
+     * lo vuelve a escribir. Ver MetaVigilanciaService.
+     */
+    const TIPO_META_PAUSA = 'meta_pausa';
+
+    const TIPO_META_TOPE = 'meta_tope';
+
+    /**
+     * El aviso «se agotó el saldo de IA del mes y tu agente de WhatsApp dejó de contestar solo» (misión
+     * whatsapp-corte-saldo-agotado, 14/12/2026): una fila por dueño y mes (`uuid` = `YYYY-MM`) que nace sin
+     * sellar y sale por el canal de recordatorios. Ver AvisoDeSaldoAgotadoIaHelper.
+     */
+    const TIPO_SALDO_AGOTADO_WHATSAPP = 'saldo_agotado_whatsapp';
+
     protected $table = 'ai_avisos_del_asistente';
 
     protected $guarded = [];

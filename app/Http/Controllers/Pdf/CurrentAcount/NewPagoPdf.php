@@ -76,6 +76,9 @@ class NewPagoPdf extends fpdf {
             // 'generado_por' => 'Generado por www.duxsoftware.com.ar'
         ];
 
+        // Misión pago-terceros-cc: quién hizo el pago (null si lo pagó el titular).
+        $datos['pago_de_tercero'] = \App\Http\Controllers\Helpers\currentAcount\ThirdPartyPaymentHelper::receipt_text($model);
+
         $datos = $this->set_concepto($datos);
         $datos = $this->set_saldo_cta($datos);
         $datos = $this->set_monto($datos);
@@ -299,6 +302,15 @@ class NewPagoPdf extends fpdf {
         $this->Cell(45,6, 'CATEGORIA FISCAL:', 'LBT', 0);
         $this->SetFont('Arial','',10);
         $this->Cell(145,6, $datos['categoria_fiscal'].'  C.U.I.T: '.$datos['cuit_cliente'], 'RBT', 1);
+
+        // Pago de un tercero: una fila más con quién pagó. Lo que sigue se posiciona relativo, así que baja solo.
+        if (!is_null($datos['pago_de_tercero'])) {
+            $this->SetFont('Arial','B',10);
+            $this->x = 10;
+            $this->Cell(30,6, 'PAGADO POR:', 'LBT', 0);
+            $this->SetFont('Arial','',10);
+            $this->Cell(160,6, $datos['pago_de_tercero'], 'RBT', 1);
+        }
     }
 
     function observaciones($datos) {

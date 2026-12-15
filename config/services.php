@@ -824,6 +824,16 @@ return [
         // Espera a que Instagram procese la imagen del contenedor antes de publicarlo: consultas y pausa entre ellas.
         'contenedor_intentos'  => 5,
         'contenedor_espera_ms' => 2000,
+        /*
+         * Misión meta-campanas-agente (14/12/2026): el agente crea campañas EN PAUSA, públicos, videos y anuncios, y
+         * activa sólo con la confirmación del dueño. `anuncios_disponibles` (META_ANUNCIOS_DISPONIBLE) nace APAGADO
+         * hasta que Meta apruebe `ads_management`: apagado, el agente tiene las 4 herramientas de antes y el cliente
+         * de Graph rechaza toda ruta de anuncios. `video_espera_segundos` y `video_lecturas_maximas` son la pausa y
+         * el tope de lecturas mientras Meta procesa un video subido.
+         */
+        'anuncios_disponibles'    => filter_var(env('META_ANUNCIOS_DISPONIBLE', false), FILTER_VALIDATE_BOOLEAN),
+        'video_espera_segundos'   => 5,
+        'video_lecturas_maximas'  => 18,
     ],
 
 ];

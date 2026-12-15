@@ -5,6 +5,8 @@ namespace App\Http\Controllers;
 use App\Http\Controllers\Helpers\UserHelper;
 use App\Http\Controllers\Helpers\asistente_ia\IaAppHelper;
 use App\Http\Controllers\Helpers\asistente_ia\LinkDePdfIaHelper;
+use App\Services\AsistenteIa\Mcp\McpOauthHelper;
+use App\Services\AsistenteIa\Mcp\McpOauthInstalacionHelper;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -19,6 +21,12 @@ use Laravel\Sanctum\TransientToken;
  *   POST   api/mcp/conexion  → crea la clave (revocando la anterior) y la devuelve UNA sola vez
  *   DELETE api/mcp/conexion  → la revoca
  *   PUT    api/mcp/conexion/permisos → prende o apaga «Puede importar Excel» de la clave viva (misión mcp-listas-excel)
+ *
+ * Misión mcp-chatgpt-oauth (14/12/2026): la conexión de ChatGPT por OAuth se administra desde la misma pantalla, con tres rutas
+ * propias que no tocan nada de lo de Claude (la lógica está en McpOauthHelper):
+ *   GET    api/mcp/conexion/chatgpt           → la ficha de la conexión de la persona (estado, fechas, URL, permiso de Excel)
+ *   PUT    api/mcp/conexion/chatgpt/permisos  → «Puede importar Excel» de la conexión con ChatGPT
+ *   DELETE api/mcp/conexion/chatgpt           → desconecta (revoca todos los tokens de la persona)
  *
  * La clave es un token personal de Sanctum (`personal_access_tokens`) de la PERSONA, con nombre
  * `mcp` y la habilidad `mcp`, que es la que McpController exige. Es el primer createToken() del
@@ -365,5 +373,104 @@ class McpConexionController extends Controller
         }
 
         return null;
+    }
+
+    /**
+     * GET api/mcp/conexion/chatgpt → la ficha de la conexión de la persona con ChatGPT (misión mcp-chatgpt-oauth).
+     *
+     * @param  \Illuminate\Http\Request  $request
+     * @return JsonResponse  `{disponible, conectada, conectada_at, ultimo_uso_at, url, puede_importar_excel}`; 404 con el OAuth apagado.
+     */
+    public function estado_chatgpt(Request $request): JsonResponse
+    {
+        $persona_o_rechazo = $this->persona_para_chatgpt($request);
+
+        if ($persona_o_rechazo instanceof JsonResponse) {
+
+            return $persona_o_rechazo;
+        }
+
+        return response()->json(McpOauthHelper::ficha_de_administracion($persona_o_rechazo), 200, [], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    }
+
+    /**
+     * PUT api/mcp/conexion/chatgpt/permisos → prende o apaga «Puede importar Excel» de la conexión con ChatGPT.
+     *
+     * Sin conexión no hay a quién dárselo (409): nada queda guardado para la próxima. Sólo desde el sistema (la misma guarda
+     * que la clave de Claude).
+     *
+     * @param  \Illuminate\Http\Request  $request  {puede_importar_excel: bool}
+     * @return JsonResponse  La misma ficha que estado_chatgpt().
+     */
+    public function permisos_chatgpt(Request $request): JsonResponse
+    {
+        $persona_o_rechazo = $this->persona_para_chatgpt($request);
+
+        if ($persona_o_rechazo instanceof JsonResponse) {
+
+            return $persona_o_rechazo;
+        }
+
+        // Booleano real: `(bool) "false"` en PHP es true, y el SPA puede mandar cualquiera de las dos formas.
+        $prender = filter_var($request->input('puede_importar_excel', false), FILTER_VALIDATE_BOOLEAN);
+
+        if (!McpOauthHelper::cambiar_permiso_de_excel($persona_o_rechazo, $prender)) {
+
+            return response()->json(['message' => 'ChatGPT no está conectado: conectalo primero.'], 409, [], JSON_UNESCAPED_UNICODE);
+        }
+
+        return response()->json(McpOauthHelper::ficha_de_administracion($persona_o_rechazo), 200, [], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    }
+
+    /**
+     * DELETE api/mcp/conexion/chatgpt → desconecta a la persona de ChatGPT (idempotente).
+     *
+     * @param  \Illuminate\Http\Request  $request
+     * @return JsonResponse  La ficha con `conectada: false`.
+     */
+    public function desconectar_chatgpt(Request $request): JsonResponse
+    {
+        $persona_o_rechazo = $this->persona_para_chatgpt($request);
+
+        if ($persona_o_rechazo instanceof JsonResponse) {
+
+            return $persona_o_rechazo;
+        }
+
+        McpOauthHelper::desconectar($persona_o_rechazo);
+
+        return response()->json(McpOauthHelper::ficha_de_administracion($persona_o_rechazo), 200, [], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    }
+
+    /**
+     * La persona que administra la conexión con ChatGPT, o la respuesta que corta el pedido: 404 con el OAuth apagado, 403 si no
+     * entró por el sistema (un token `mcp` o el propio token OAuth no administran su conexión) y 409 si no se resuelve la persona.
+     *
+     * @param  \Illuminate\Http\Request  $request
+     * @return \App\Models\User|JsonResponse
+     */
+    protected function persona_para_chatgpt(Request $request)
+    {
+        if (!McpOauthInstalacionHelper::habilitado()) {
+
+            return response()->json(['message' => 'No encontrado.'], 404);
+        }
+
+        $rechazo = $this->rechazo_si_no_es_la_sesion_del_sistema($request);
+
+        if (!is_null($rechazo)) {
+
+            return $rechazo;
+        }
+
+        $persona = UserHelper::user(false);
+        $dueno = UserHelper::user(true);
+
+        if (is_null($persona) || is_null($dueno)) {
+
+            return response()->json(['message' => 'No se pudo resolver la persona o el dueño de la cuenta.'], 409);
+        }
+
+        return $persona;
     }
 }

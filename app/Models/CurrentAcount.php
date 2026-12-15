@@ -132,6 +132,16 @@ class CurrentAcount extends Model
         return $this->belongsToMany(Discount::class)->withPivot('percentage');
     }
 
+    /**
+     * Cliente tercero que hizo el pago (misión pago-terceros-cc). Con borrados: si el tercero se elimina, el cobro sigue diciendo quién pagó.
+     * No confundir con pagado_por(), que es la imputación de pagos a débitos.
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\BelongsTo
+     */
+    public function third_party_client() {
+        return $this->belongsTo(Client::class, 'third_party_client_id')->withTrashed();
+    }
+
     public function pagado_por() {
         return $this->belongsToMany('App\Models\CurrentAcount', 'pagado_por', 'debe_id', 'haber_id')->withPivot('pagado', 'total_pago', 'a_cubrir', 'fondos_iniciales', 'nuevos_fondos', 'remantente')->orderBy('created_at', 'ASC');
     }

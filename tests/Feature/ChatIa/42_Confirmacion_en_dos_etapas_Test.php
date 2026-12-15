@@ -485,6 +485,17 @@ class Confirmacion_en_dos_etapas_Test extends EmpresaTestCase
                  * no despublica un posteo: la reserva corta y la ejecución va después.
                  */
                 AiMessageAction::TIPO_PUBLICACION_META,
+                /*
+                 * Misión meta-campanas-agente (14/12/2026): activar campañas (gasto real en Meta) y subir la
+                 * lista de clientes cifrada SALEN DEL SISTEMA, por lo mismo que la publicación.
+                 */
+                AiMessageAction::TIPO_GASTO_META,
+                AiMessageAction::TIPO_LISTA_CLIENTES_META,
+                /*
+                 * Misión meta-campanas-agente, etapa E4: publicar un reel editado en Facebook e Instagram también SALE
+                 * del sistema (habla con Graph): mismo motivo que la publicación de imágenes.
+                 */
+                AiMessageAction::TIPO_PUBLICACION_VIDEO_META,
             ],
             EjecutorAccionesIaHelper::TIPOS_DE_DOS_ETAPAS
         );

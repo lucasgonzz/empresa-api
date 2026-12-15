@@ -921,7 +921,9 @@ class AiConversationController extends Controller
             return $this->num('expenses');
         });
 
-        return response()->json($resultado['body'], $resultado['status']);
+        // Sin escapar barras ni tildes: un enlace o un «Cambió…» en el mensaje de un 422 (por ejemplo el de los términos de Meta)
+        // tiene que leerse tal cual en la respuesta. Es JSON válido igual: el cliente lo decodifica a lo mismo.
+        return response()->json($resultado['body'], $resultado['status'], [], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     }
 
     /**

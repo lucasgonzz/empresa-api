@@ -55,7 +55,7 @@ class AfipConstanciaInscripcionController extends Controller
             'cuit_representada' => '20423548984',
         ]);
 
-        $ws->setXmlTa(file_get_contents(TA_file));
+        $ws->setXmlTa(file_get_contents($afip_wsaa->ta_file_path()));
 
         $list_response = $ws->getIdPersonaListByDocumento(['documento' => $dni_digits]);
 
@@ -125,10 +125,61 @@ class AfipConstanciaInscripcionController extends Controller
             ];
         }
 
+        // El A13 no informa impuestos: se completa con la constancia de inscripción (condición de IVA).
+        $mapped = $this->completar_con_constancia($mapped, $dni_digits);
+
         return [
             'hubo_un_error' => false,
             'afip_data'     => Utf8Helper::convertir_utf8($mapped),
         ];
+    }
+
+    /**
+     * Completa los datos obtenidos del padrón A13 con la constancia de inscripción del CUIT hallado,
+     * para traer la condición de IVA real (el A13 la deja 'NO DETERMINADO'). Conserva el DNI consultado.
+     * Si la constancia falla o no informa una condición determinada, devuelve los datos del A13 sin
+     * cambios (nunca convierte en error una consulta que ya funcionaba).
+     *
+     * @param array  $padron_data   Datos mapeados desde el A13 (incluye 'cuit').
+     * @param string $consulted_dni DNI consultado (solo dígitos).
+     * @return array Mismo shape que $padron_data.
+     */
+    public function completar_con_constancia(array $padron_data, string $consulted_dni)
+    {
+        if (empty($padron_data['cuit'])) {
+            return $padron_data;
+        }
+
+        try {
+            $constancia = $this->get_constancia_inscripcion((string) $padron_data['cuit']);
+        } catch (\Throwable $e) {
+            Log::info('AFIP A13 por DNI: falló la constancia para el CUIT '.$padron_data['cuit'].': '.$e->getMessage());
+            return $padron_data;
+        }
+
+        if (
+            !is_array($constancia)
+            || !empty($constancia['hubo_un_error'])
+            || empty($constancia['afip_data'])
+            || empty($constancia['afip_data']['condicion_iva'])
+            || $constancia['afip_data']['condicion_iva'] === 'NO DETERMINADO'
+        ) {
+            return $padron_data;
+        }
+
+        // La condición de IVA sale siempre de la constancia. El resto de sus campos sólo pisan los del A13
+        // si traen un valor real (la constancia deja null / 'Sin asignar' cuando no hay domicilio fiscal).
+        $completed = $padron_data;
+        foreach ($constancia['afip_data'] as $field => $value) {
+            if ($field === 'condicion_iva' || ($value !== null && $value !== '' && $value !== 'Sin asignar')) {
+                $completed[$field] = $value;
+            }
+        }
+        $completed['dni'] = isset($padron_data['dni']) && $padron_data['dni'] !== ''
+            ? $padron_data['dni']
+            : $consulted_dni;
+
+        return $completed;
     }
 
     /**
@@ -230,7 +281,7 @@ class AfipConstanciaInscripcionController extends Controller
         Log::info('WSSRConstanciaInscripcion');
 
         $ws = new WSSRConstanciaInscripcion(['testing'=> $testing, 'cuit_representada' => '20423548984']);
-        $ws->setXmlTa(file_get_contents(TA_file));
+        $ws->setXmlTa(file_get_contents($afip_wsaa->ta_file_path()));
 
         // 30718519531 Cuit Ferreteria Colman
 

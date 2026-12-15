@@ -25,6 +25,8 @@ class CreditAccountController extends Controller
             'sale.consolidacion_facturacion.afip_tickets',
             'afip_ticket',
             'provider_order.provider_order_afip_tickets',
+            // Misión pago-terceros-cc: cliente que hizo el pago (null si lo pagó el titular).
+            'third_party_client:id,name,cuit,dni,razon_social',
         ];
 
         // Período por fecha (misión cuenta-corriente-periodo, 1/10/2026). Solo si `desde` viene y es
@@ -62,6 +64,8 @@ class CreditAccountController extends Controller
                             ->with('cheques')
                             ->with('sale.afip_tickets', 'sale.consolidacion_facturacion.afip_tickets', 'afip_ticket')
                             ->with('provider_order.provider_order_afip_tickets')
+                            // Misión pago-terceros-cc: cliente que hizo el pago.
+                            ->with('third_party_client:id,name,cuit,dni,razon_social')
                             // ->get();
                             ->get();
 

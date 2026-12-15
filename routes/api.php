@@ -155,6 +155,9 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
         Route::get('user/asistente-config', 'AsistenteConfigController@show');
         Route::put('user/asistente-config', 'AsistenteConfigController@update');
         Route::get('mi-consumo-ia', 'AsistenteConfigController@mi_consumo');
+        // Detalle en dólares del consumo del plan (misión config-asistente-consumo-plan): saldo, rubros y listas. Sólo
+        // lectura y sin tarifas; `mi-consumo-ia/detalle` tiene dos segmentos propios, no choca con `mi-consumo-ia`.
+        Route::get('mi-consumo-ia/detalle', 'AsistenteConfigController@mi_consumo_detalle');
     });
 
     // Acceso a datos para tableros externos (mision api-datos-tableros, f2): la ADMINISTRACION de las claves, desde la
@@ -980,6 +983,15 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
         Route::get('integraciones/meta/activos', 'MetaConexionController@activos');
         Route::put('integraciones/meta/seleccion', 'MetaConexionController@seleccion');
         Route::post('integraciones/meta/disconnect', 'MetaConexionController@disconnect');
+
+        // Videos del dueño para anunciar (misión meta-campanas-agente, 14/12/2026, etapa E4): el ERP es un relé del video crudo
+        // hacia el admin (V1 a V5). Contrato con la SPA en `.mision/CONTRATO-SPA-E4.md`.
+        Route::get('meta-videos', 'MetaVideoController@index');
+        Route::post('meta-videos', 'MetaVideoController@store');
+        Route::post('meta-videos/{uuid}/partes', 'MetaVideoController@parte');
+        Route::post('meta-videos/{uuid}/completar', 'MetaVideoController@completar');
+        Route::get('meta-videos/{uuid}', 'MetaVideoController@show');
+        Route::post('meta-videos/{uuid}/enlace', 'MetaVideoController@enlace');
     });
     // Solapa "Cuenta" del módulo: conexión, reputación, si puede publicar y la cola.
     Route::get('mercado-libre/cuenta', 'MercadoLibreConexionController@cuenta');
@@ -1551,6 +1563,15 @@ Route::middleware(['auth:sanctum', 'check_extencion_empresa:agentes_ia'])->group
     Route::post('stock-suggestion/{id}/resumen', 'StockSuggestionController@regenerar_resumen');
 });
 
+/*
+ * OAuth del MCP para ChatGPT (misión mcp-chatgpt-oauth, 14/12/2026): registro dinámico del cliente y canje del código o del
+ * refresh token. FUERA de `auth:sanctum` a propósito: ChatGPT es un cliente público y todavía no tiene ninguna credencial
+ * (sin Bearer, DelimitarAccesoPorToken los deja pasar). La seguridad es PKCE, el `redirect_uri` registrado y el límite de
+ * pedidos de cada punto (limitadores con clave propia en RouteServiceProvider). Con `mcp_oauth.enabled = false` dan 404.
+ */
+Route::post('mcp/oauth/register', 'McpOauthController@registrar')->middleware('throttle:mcp-oauth-registro');
+Route::post('mcp/oauth/token', 'McpOauthController@token')->middleware('throttle:mcp-oauth-token');
+
 // Chat con el asistente de IA del negocio (misión chat-ia-y-modulo-ia), gateado por auth
 // Sanctum + la extensión 'agentes_ia' (ver ExtencionAgentesIaSeeder). La tenencia adentro
 // del controller es por PERSONA (auth_user_id + user_id): el gate corta a quien no tiene la
@@ -1665,6 +1686,10 @@ Route::middleware(['auth:sanctum', 'check_extencion_empresa:agentes_ia'])->group
             Route::delete('mcp/conexion', 'McpConexionController@revocar');
             // Misión mcp-listas-excel: el permiso «Puede importar Excel» de la clave (sólo desde el sistema).
             Route::put('mcp/conexion/permisos', 'McpConexionController@permisos');
+            // Misión mcp-chatgpt-oauth: la conexión de ChatGPT por OAuth, administrada desde el sistema (404 con el OAuth apagado).
+            Route::get('mcp/conexion/chatgpt', 'McpConexionController@estado_chatgpt');
+            Route::put('mcp/conexion/chatgpt/permisos', 'McpConexionController@permisos_chatgpt');
+            Route::delete('mcp/conexion/chatgpt', 'McpConexionController@desconectar_chatgpt');
         });
 
         /*
@@ -2002,6 +2027,9 @@ Route::middleware('admin.api.key:siempre')
         // BORRA un secreto. 200 {ok, borrada, publicaciones_canceladas} · 422 falta_meta_user_id. Un cliente viejo
         // sin la ruta responde 404/405 y el admin reintenta.
         Route::delete('meta/conexion', 'AdminSync\\MetaConexionController@destroy');
+        // Aviso del admin de que el video quedó editado o rechazado (misión meta-campanas-agente, 14/12/2026, etapa E4, contrato V6).
+        // `siempre`: sin clave, 401. Idempotente: el admin reintenta. Un uuid que no es de este sistema contesta 404.
+        Route::post('meta-videos/{uuid}/estado', 'AdminSync\\MetaVideoEstadoController@store');
         // Acceso de soporte de un solo uso (misión acceso-soporte-firmado, 30/10/2026): el admin pide un token que
         // se canjea por una sesión del dueño en `acceso-soporte/canjear` (pública, más arriba). `siempre` es lo
         // que firma el pedido: esta ruta ABRE LA PUERTA de un comercio, así que una instancia sin

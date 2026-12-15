@@ -111,6 +111,10 @@ class AccionesHechasPorElAsistenteIaHelper
         AiMessageAction::TIPO_DESTACADO_ARTICULO   => 'destacado de artículo',
         // Misión meta-conexion-clientes (10/12/2026).
         AiMessageAction::TIPO_PUBLICACION_META     => 'publicación en redes',
+        // Misión meta-campanas-agente (14/12/2026).
+        AiMessageAction::TIPO_GASTO_META           => 'gasto en anuncios de Meta',
+        AiMessageAction::TIPO_LISTA_CLIENTES_META  => 'lista de clientes a Meta',
+        AiMessageAction::TIPO_PUBLICACION_VIDEO_META => 'reel en redes',
     ];
 
     /**
