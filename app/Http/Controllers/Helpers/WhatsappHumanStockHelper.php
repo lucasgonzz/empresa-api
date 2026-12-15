@@ -58,8 +58,21 @@ class WhatsappHumanStockHelper
     /** Encabezado de la nota interna del turno. */
     const NOTE_HEADER = '[Nota interna del sistema, el cliente no la ve] ';
 
-    /** Lo que sigue a la palabra de confirmación: una de éstas (o un número) o el fin del texto. Cualquier otra cosa («que ver», «que pedirlo») no confirma. */
-    const CONFIRMATION_TAILS = ['stock', 'de', 'los', 'las', 'ambos', 'todo', 'todos', 'cuantos', 'cuantas', 'disponible', 'disponibles', 'si'];
+    /**
+     * Los mensajes ENTEROS (normalizados) que confirman que hay stock. Lista cerrada (ronda 2 de la revisión): cualquier cosa de más («tenemos de 3
+     * nomás», «tenemos de otra marca», «hay 0», «quedan 2», «hay stock recien el jueves») cambia lo que se confirma y NO cuenta. Se admite un «si» delante.
+     */
+    const CONFIRMATIONS = [
+        'tenemos', 'tengo', 'hay', 'tenemos stock', 'tengo stock', 'hay stock', 'tenemos si', 'tengo si', 'hay si',
+        'tenemos cuantos necesitas', 'tenemos cuantas necesitas', 'tengo cuantos necesitas', 'tengo cuantas necesitas',
+        'hay cuantos necesitas', 'hay cuantas necesitas', 'tenemos cuantos necesites', 'tenemos cuantas necesites',
+    ];
+
+    /** Con qué palabras empieza un entrante que es un pedido o una consulta de OTRA cosa (invalida un «tenemos» posterior). */
+    const OTHER_REQUEST_PATTERN = '/^(?:tenes|tienen|tienes|hay|necesito|necesitamos|quiero|busco)\b/';
+
+    /** «no hay problema», «no tenemos drama»…: no es una negación del stock. */
+    const NOT_A_DENIAL_PATTERN = '/\bno (?:hay|tenemos|tengo) (?:ningun |ninguna )?(?:problemas?|dramas?|apuros?|inconvenientes?|drama|duda|dudas)\b/';
 
     /**
      * Lo que confirmó una persona del comercio en este chat y está vigente.
@@ -115,6 +128,11 @@ class WhatsappHumanStockHelper
 
                 $resolved = self::article_the_person_answered($messages, $index, (int) $chat->user_id);
 
+                // La persona contestaba a otra pregunta del cliente: no es una confirmación de ningún artículo ni hay qué citar.
+                if (! empty($resolved['blocked'])) {
+                    continue;
+                }
+
                 if (count($resolved['sold_out']) === 1) {
                     $row = $resolved['sold_out'][0];
                     $confirmed[(int) $row->id] = (string) $row->name;
@@ -152,8 +170,8 @@ class WhatsappHumanStockHelper
     }
 
     /**
-     * ¿El mensaje de una persona confirma que hay stock? Sin «?», hasta 60 caracteres, empieza con tenemos / tengo / hay / queda / quedan (tras un «sí»,
-     * «hola» o «dale» opcional) y sigue con el fin del texto o con una palabra de la lista cerrada o un número.
+     * ¿El mensaje de una persona confirma que hay stock? Sólo si el mensaje ENTERO, normalizado y sin «?», está en la lista cerrada CONFIRMATIONS
+     * (con un «si» delante opcional) y mide hasta 60 caracteres.
      *
      * @param  string  $body  Lo que escribió la persona.
      * @return bool
@@ -168,19 +186,11 @@ class WhatsappHumanStockHelper
 
         $normalized = self::normalize($body);
 
-        if (! preg_match('/^(?:(?:si|hola|dale|buenas|buen dia|buenos dias|buenas tardes)\s+)*(?:tenemos|tengo|hay|queda|quedan)(?:\s+(.*))?$/', $normalized, $match)) {
-            return false;
+        if (strpos($normalized, 'si ') === 0) {
+            $normalized = substr($normalized, 3);
         }
 
-        $rest = isset($match[1]) ? trim($match[1]) : '';
-
-        if ($rest === '') {
-            return true;
-        }
-
-        $first_word = explode(' ', $rest)[0];
-
-        return in_array($first_word, self::CONFIRMATION_TAILS, true) || ctype_digit($first_word);
+        return in_array($normalized, self::CONFIRMATIONS, true);
     }
 
     /**
@@ -191,7 +201,10 @@ class WhatsappHumanStockHelper
      */
     public static function is_denial(string $body): bool
     {
-        return (bool) preg_match('/\b(?:no tenemos|no tengo|no hay|no queda|no quedan|sin stock|se termino|se acabo|agotad[oa]s?)\b/', self::normalize($body));
+        // «no hay problema», «no tenemos drama», «no hay apuro» no dicen nada del stock.
+        $normalized = (string) preg_replace(self::NOT_A_DENIAL_PATTERN, ' ', self::normalize($body));
+
+        return (bool) preg_match('/\b(?:no tenemos|no tengo|no hay|no queda|no quedan|sin stock|se termino|se acabo|agotad[oa]s?)\b/', $normalized);
     }
 
     /**
@@ -226,7 +239,7 @@ class WhatsappHumanStockHelper
      * @param  \Illuminate\Support\Collection<int, WhatsappChatMessage>  $messages  Los mensajes del chat en orden cronológico.
      * @param  int  $index  Posición del mensaje de la persona.
      * @param  int  $owner_id  Dueño del catálogo.
-     * @return array{sold_out: array<int,object>, previous_text: string}  `previous_text` es la frase de la IA citada ('' si no hay ninguna).
+     * @return array{sold_out: array<int,object>, previous_text: string, blocked?: bool}  `blocked` = un entrante que pregunta o pide otra cosa quedó en el medio; `previous_text` es la frase de la IA citada ('' si no hay ninguna).
      */
     protected static function article_the_person_answered($messages, int $index, int $owner_id): array
     {
@@ -234,6 +247,17 @@ class WhatsappHumanStockHelper
 
         for ($position = $index - 1; $position >= 0 && $position >= $index - self::PREVIOUS_MESSAGES; $position--) {
             $previous = $messages->get($position);
+
+            // Un entrante que es una pregunta o un pedido de otra cosa entre la respuesta de la IA y el «tenemos»: la persona contestaba a eso.
+            if ($previous->direction === 'in') {
+                $incoming = trim((string) $previous->body);
+
+                if (strpos($incoming, '?') !== false || preg_match(self::OTHER_REQUEST_PATTERN, self::normalize($incoming))) {
+                    return ['sold_out' => [], 'previous_text' => '', 'blocked' => true];
+                }
+
+                continue;
+            }
 
             if ($previous->direction !== 'out' || (string) $previous->source !== 'ia' || trim((string) $previous->body) === '') {
                 continue;
