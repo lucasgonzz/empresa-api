@@ -84,6 +84,7 @@ class PlanUsageDetailHelper
         'whatsapp_sugerencia'         => 'Sugerencias de respuesta de WhatsApp',
         'whatsapp_simulacion_prueba'  => 'Simulación de WhatsApp (prueba)',
         'whatsapp_resumen'            => 'Resumen de chat de WhatsApp',
+        'whatsapp_aprendizaje'        => 'Aprendizajes del agente de WhatsApp',
         'embeddings_articulos'        => 'Embeddings: indexar catálogo',
         'embeddings_busqueda'         => 'Embeddings: búsqueda',
         'import_excel_articulos'      => 'Importar artículos desde Excel',
