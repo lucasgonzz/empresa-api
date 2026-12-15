@@ -447,7 +447,7 @@ class A5_Stock_que_ya_quedo_y_tarjeta_armada_Test extends EmpresaTestCase
      *
      * @test
      */
-    public function ca21_si_el_reintento_tampoco_la_arma_sale_el_texto_honesto()
+    public function ca21_si_el_reintento_tampoco_la_arma_queda_el_texto_del_modelo()
     {
         $this->el_modelo_contesta([$this->end_turn(self::LO_DEJE_ARMADO), $this->end_turn(self::LO_DEJE_ARMADO)]);
 
@@ -456,7 +456,8 @@ class A5_Stock_que_ya_quedo_y_tarjeta_armada_Test extends EmpresaTestCase
         $texto = (new AsistenteIaService())->responder($conversation, $assistant);
 
         $this->assertCount(2, $this->bodies_enviados());
-        $this->assertSame(TarjetaPrometidaIaHelper::TEXTO_HONESTO, $texto);
+        // Revisión 1: esta guarda NUNCA reemplaza el texto del modelo; sin tarjeta pendiente tampoco se agrega nada.
+        $this->assertSame(self::LO_DEJE_ARMADO, $texto);
         $this->assertSame(0, $this->tarjetas_de($assistant));
     }
 

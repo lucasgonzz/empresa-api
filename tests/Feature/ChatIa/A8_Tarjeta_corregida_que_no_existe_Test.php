@@ -289,7 +289,7 @@ class A8_Tarjeta_corregida_que_no_existe_Test extends EmpresaTestCase
      *
      * @test
      */
-    public function si_el_reintento_tampoco_la_arma_sale_el_texto_honesto_de_la_correccion()
+    public function si_el_reintento_tampoco_la_arma_el_texto_queda_con_la_linea_de_la_pendiente()
     {
         list($conversation, $assistant) = $this->escena_del_aguinaldo();
 
@@ -298,9 +298,9 @@ class A8_Tarjeta_corregida_que_no_existe_Test extends EmpresaTestCase
         $texto = (new AsistenteIaService())->responder($conversation, $assistant);
 
         $this->assertCount(2, $this->bodies_enviados());
-        $this->assertSame(TarjetaPrometidaIaHelper::TEXTO_HONESTO_DE_LA_CORRECCION, $texto);
-        $this->assertStringContainsString('datos anteriores', $texto);
-        $this->assertStringContainsString('no la confirmes', mb_strtolower($texto));
+        // Revisión 1: nunca se reemplaza el texto del modelo; se le agrega una línea objetiva con la tarjeta que está para confirmar.
+        $this->assertStringStartsWith(self::CORREGI_LA_TARJETA, $texto);
+        $this->assertStringContainsString('La tarjeta que está para confirmar dice: ', $texto);
         $this->assertSame(0, $this->tarjetas_de($assistant));
         $this->assertSame(AiMessageAction::ESTADO_PROPUESTA, AiMessageAction::find($this->tarjeta_vieja->id)->estado);
     }
