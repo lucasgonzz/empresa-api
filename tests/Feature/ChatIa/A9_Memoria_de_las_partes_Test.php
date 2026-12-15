@@ -104,11 +104,11 @@ class A9_Memoria_de_las_partes_Test extends EmpresaTestCase
         $antes = ini_get('memory_limit');
 
         try {
-            ini_set('memory_limit', '128M');
+            ini_set('memory_limit', '256M');
 
             $vigente = $m->invoke(null);
 
-            $this->assertGreaterThanOrEqual(128 * 1048576, $vigente);
+            $this->assertGreaterThanOrEqual(256 * 1048576, $vigente);
             $this->assertSame((int) (512 * 1048576), (int) $vigente, 'Se subió al piso de 512M (si el entorno lo permite).');
         } finally {
             ini_set('memory_limit', $antes);
