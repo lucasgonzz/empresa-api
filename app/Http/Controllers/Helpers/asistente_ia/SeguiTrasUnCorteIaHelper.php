@@ -70,7 +70,10 @@ class SeguiTrasUnCorteIaHelper
                                 ->orderBy('id', 'DESC')
                                 ->first();
 
-            if (is_null($pedido) || !self::es_segui($pedido->contenido)) {
+            // Un «seguí» o, después de un recorte por largo, el pedido del archivo («NECESITO EL EXCEL»): los dos retoman lo que quedó.
+            $pide_el_archivo = !is_null($pedido) && !self::es_segui($pedido->contenido) && self::pide_el_archivo($pedido->contenido);
+
+            if (is_null($pedido) || (!self::es_segui($pedido->contenido) && !$pide_el_archivo)) {
 
                 return null;
             }
@@ -86,6 +89,12 @@ class SeguiTrasUnCorteIaHelper
                 return null;
             }
 
+            // El pedido del archivo sólo vale después de un recorte por LARGO (no de una falla de conexión).
+            if ($pide_el_archivo && !self::fue_recorte_por_largo($cortado)) {
+
+                return null;
+            }
+
             $original = AiMessage::where('ai_conversation_id', $conversation->id)
                                     ->where('rol', 'user')
                                     ->where('id', '<', $cortado->id)
@@ -95,14 +104,12 @@ class SeguiTrasUnCorteIaHelper
             $original = trim((string) $original);
 
             // Un recorte por LARGO (no por una falla): lo consultado en ese turno no viaja en el historial y las filas no se escriben.
-            if (mb_strpos((string) $cortado->contenido, self::MARCA_DE_RECORTE_POR_LARGO) !== false
-                && mb_strpos((string) $cortado->contenido, 'No llegué a terminar esta respuesta') === false
-                && mb_strpos((string) $cortado->error_mensaje, self::PREFIJO_DEL_DETALLE) !== 0) {
+            if (self::fue_recorte_por_largo($cortado)) {
 
                 return '[El sistema: tu respuesta anterior se cortó por LARGO (la conexión anduvo bien) y la persona te pide que sigas.'
                     . ($original === '' ? '' : ' Lo que estabas resolviendo era su mensaje «' . mb_substr($original, 0, self::LARGO_DEL_PEDIDO) . '».')
                     . ' Lo que consultaste en ese turno no está en el historial: volvé a consultarlo. Un listado largo o un archivo no lo '
-                    . 'escribas ni mandes sus filas: armalo con la herramienta del servidor (exportar_pedido_de_reposicion, '
+                    . 'escribas ni mandes sus filas: armalo con la herramienta del servidor (exportar_compras_excel, exportar_pedido_de_reposicion, '
                     . 'exportar_articulos_excel, exportar_ventas_excel). 🔴 Un «seguí» NO confirma ninguna tarjeta: lo que estaba esperando el '
                     . 'sí sigue esperando un sí explícito de la persona; no llames a confirmar_carga_pendiente por este mensaje.]';
             }
@@ -125,6 +132,54 @@ class SeguiTrasUnCorteIaHelper
 
             return null;
         }
+    }
+
+    /** Largo máximo (normalizado) de un pedido de archivo para tomarlo como retomar lo que quedó. */
+    const LARGO_MAXIMO_DEL_PEDIDO_DE_ARCHIVO = 120;
+
+    /**
+     * true si el mensaje del asistente quedó recortado por LARGO (no por una falla de conexión).
+     *
+     * @param  \App\Models\AiMessage  $mensaje
+     * @return bool
+     */
+    public static function fue_recorte_por_largo(AiMessage $mensaje)
+    {
+        return mb_strpos((string) $mensaje->contenido, self::MARCA_DE_RECORTE_POR_LARGO) !== false
+            && mb_strpos((string) $mensaje->contenido, 'No llegué a terminar esta respuesta') === false
+            && mb_strpos((string) $mensaje->error_mensaje, self::PREFIJO_DEL_DETALLE) !== 0;
+    }
+
+    /**
+     * true si el texto es un pedido corto del archivo («NECESITO EL EXCEL», «quiero el archivo de excel», «pasame la planilla»).
+     *
+     * @param  string|null  $texto
+     * @return bool
+     */
+    public static function pide_el_archivo($texto)
+    {
+        $normalizado = VeracidadDelTurnoIaHelper::normalizar((string) $texto);
+
+        if ($normalizado === '' || mb_strlen($normalizado) > self::LARGO_MAXIMO_DEL_PEDIDO_DE_ARCHIVO || preg_match('/[?¿]/u', (string) $texto)) {
+
+            return false;
+        }
+
+        return preg_match('/\b(?:excel|archivo|planilla|xlsx)\b/', $normalizado) === 1;
+    }
+
+    /**
+     * true si el texto invita a la persona a escribir «seguí» («Escribime «seguí» y continúo desde acá.»): lo escribe el aviso fijo del recorte
+     * por largo y, desde el 14/12/2026, también el modelo imitándolo.
+     *
+     * @param  string|null  $texto
+     * @return bool
+     */
+    public static function invita_a_segui($texto)
+    {
+        $normalizado = VeracidadDelTurnoIaHelper::normalizar((string) $texto);
+
+        return preg_match('/\b(?:escribime|escribi|decime|pedime|mandame|contestame)\s+(?:la palabra\s+)?segui\b/', $normalizado) === 1;
     }
 
     /**

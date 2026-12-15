@@ -48,6 +48,8 @@ use App\Http\Controllers\Helpers\asistente_ia\ProveedorIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ReporteContableIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ResumenDeDatosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ResumenDeVentasIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\ArchivoPrometidoIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\SeguiTrasUnCorteIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\TarjetaPrometidaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\TextoFinalIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\TopeDeTokensHelper;
@@ -360,6 +362,20 @@ class AsistenteIaService
      * Empieza con «[El sistema» a propósito: si el modelo la copia en su respuesta,
      * TextoFinalIaHelper saca ese renglón como cualquier otra nota del sistema.
      */
+    /**
+     * Misión asistente-diario-20261215 (U2): lo que viaja como turno del asistente cuando la llamada cortada por `max_tokens` no trajo ningún texto
+     * (la API rechaza un turno en blanco).
+     */
+    const TEXTO_DE_LA_LLAMADA_CORTADA = 'Voy a armar lo que me pediste con las herramientas del sistema.';
+
+    /**
+     * Misión asistente-diario-20261215 (U2): la nota del único reintento por una llamada a herramienta cortada por `max_tokens`. Dice que no se
+     * ejecutó nada y que un archivo o un listado largo se arma con las herramientas del servidor, sin escribir las filas.
+     */
+    const NOTA_DE_LA_LLAMADA_CORTADA = '[El sistema: tu llamada a la herramienta se cortó por LARGO antes de terminar y no se ejecutó nada. Un archivo o un listado largo no se escribe fila por fila: '
+        . 'se arma con las herramientas del servidor (exportar_compras_excel, exportar_articulos_excel, exportar_ventas_excel, exportar_pedido_de_reposicion), que leen los datos ellas mismas. '
+        . 'Volvé a resolver el pedido con una de esas y no mandes las filas. No le menciones este aviso a la persona.]';
+
     const NOTA_DE_CIERRE = '[El sistema: se terminó el tiempo de esta respuesta y ya no podés llamar herramientas. '
         . 'Escribile ahora a la persona qué hiciste, con los datos concretos que te devolvieron las herramientas '
         . '(nombres, números, fechas, montos), y qué cargas quedaron hechas y cuáles esperan su confirmación. '
@@ -521,6 +537,14 @@ class AsistenteIaService
     protected $stocks_del_turno = [];
 
     /**
+     * true si en este turno alguna herramienta `exportar_*` contestó ok (misión asistente-diario-20261215, U2): el archivo prometido por el texto
+     * existe aunque el texto no pegue el link (ver ArchivoPrometidoIaHelper).
+     *
+     * @var bool
+     */
+    protected $exportacion_ok_del_turno = false;
+
+    /**
      * El detalle técnico de una respuesta que terminó en respuesta_sin_terminar() (segunda ronda de
      * arreglos, F3), o null. El job lo guarda en `error_mensaje` del mensaje aunque quede `listo`: el
      * mensaje no es un error para la persona, pero lo que lo cortó tiene que quedar a la vista para
@@ -603,6 +627,7 @@ class AsistenteIaService
         $this->herramientas_del_turno = [];
         $this->cifras_del_turno = [];
         $this->stocks_del_turno = [];
+        $this->exportacion_ok_del_turno = false;
         $this->detalle_tecnico = null;
         $this->marcar_progreso = true;
         $this->manual_de_prueba = null;
@@ -1105,6 +1130,13 @@ class AsistenteIaService
         /* Rama C (M2): true solo para la vuelta del reintento por portugués o inglés (sale sin herramientas). */
         $reintento_de_idioma = false;
 
+        /*
+         * U2 de asistente-diario-20261215: true si el único reintento del turno fue por una llamada a herramienta cortada por `max_tokens`, y
+         * true en `$quedo_una_llamada_cortada` si la ÚLTIMA respuesta trae una llamada cortada que no se ejecutó (no se invita a escribir «seguí»).
+         */
+        $reintento_de_la_llamada_cortada = false;
+        $quedo_una_llamada_cortada = false;
+
         /* Por qué cerró el turno ('techo', 'presupuesto' o 'ventana'), para el log y el detalle técnico. */
         $motivo_del_cierre = '';
 
@@ -1585,6 +1617,50 @@ class AsistenteIaService
             $final_text = $this->extract_response_text($response_body, $this->nombres_de_herramientas($tools));
 
             /*
+             * 🔴 MISIÓN asistente-diario-20261215 (U2, R1; Ferre Total, conv 170): UNA LLAMADA CORTADA POR `max_tokens` NO SE EJECUTA Y NO SE DEJA
+             * PASAR EN SILENCIO. El modelo intentó escribir 208 filas de un Excel dentro de la llamada a `exportar_excel`, se quedó sin salida, el
+             * `tool_use` quedó a medias y el turno terminó con el aviso «escribime seguí»: nueve veces. Un único reintento del turno, con la nota
+             * que dice que no se ejecutó nada y que un archivo se arma con las herramientas del servidor. El turno del asistente nunca va en
+             * blanco (la API rechaza un bloque vacío); si el reintento falla, se vuelve al texto de antes (que puede ser ''), como en las demás guardas.
+             */
+            $quedo_una_llamada_cortada = $stop_reason === 'max_tokens' && $this->tiene_tool_use($content_blocks);
+
+            if ($quedo_una_llamada_cortada
+                && ! $cerrando
+                && is_null($texto_antes_del_reintento)
+                && $iterations < $max_iterations
+                && ($this->ahora() - $inicio_del_loop) <= self::PRESUPUESTO_SEGUNDOS) {
+
+                Log::warning('AsistenteIaService: una llamada a herramienta se cortó por max_tokens y no se ejecutó; se reintenta una vez con la nota.', [
+                    'ai_conversation_id' => $conversation->id,
+                    'ai_message_id'      => $assistant_message->id,
+                    'iterations'         => $iterations,
+                    'modelo'             => $model,
+                ]);
+
+                $texto_antes_del_reintento       = $final_text;
+                $reintento_de_la_llamada_cortada = true;
+
+                $messages[] = [
+                    'role'    => 'assistant',
+                    'content' => trim(TextoFinalIaHelper::limpiar($final_text, $this->nombres_de_herramientas($tools))) === '' ? self::TEXTO_DE_LA_LLAMADA_CORTADA : $final_text,
+                ];
+
+                $messages[] = [
+                    'role'    => 'user',
+                    'content' => self::NOTA_DE_LA_LLAMADA_CORTADA,
+                ];
+
+                if ($this->toca_una_carga($content_blocks)) {
+                    $toco_una_carga = true;
+                }
+
+                $final_text = '';
+
+                continue;
+            }
+
+            /*
              * 🔴 MISIÓN asistente-truvari-pedidos-fallidos (A6, 13/11/2026): UNA VUELTA SIN TEXTO DESPUÉS DE
              * HERRAMIENTAS NO ES EL FINAL. Truvari, mensaje 64: «el loop terminó sin texto final en la
              * iteración 3 (después de 2 rondas de herramientas)» y el dueño leyó «No llegué a terminar…
@@ -1906,6 +1982,38 @@ class AsistenteIaService
             }
 
             /*
+             * 🔴 MISIÓN asistente-diario-20261215 (U2, R1; Ferre Total, conv 170, msg 1143): «Te dejo el Excel con el detalle por renglón» sin
+             * ningún archivo. Si una oración afirma la entrega, el texto no trae el link de un archivo del sistema y ninguna herramienta
+             * `exportar_*` contestó ok en este turno, va el mismo y único reintento (nunca reemplaza el texto: ante la duda no dispara).
+             */
+            if (! $cerrando
+                && is_null($texto_antes_del_reintento)
+                && $iterations < $max_iterations
+                && ($this->ahora() - $inicio_del_loop) <= self::PRESUPUESTO_SEGUNDOS
+                && ! $this->exportacion_ok_del_turno
+                && mb_strpos($final_text, '/asistente/archivo/') === false
+                && ArchivoPrometidoIaHelper::afirma_la_entrega(TextoFinalIaHelper::sanear((string) $final_text, $this->nombres_de_herramientas($tools)))) {
+
+                Log::warning('AsistenteIaService: el texto da por entregado un archivo que el turno no armó; se reintenta una vez.', [
+                    'ai_conversation_id'   => $conversation->id,
+                    'ai_message_id'        => $assistant_message->id,
+                    'iterations'           => $iterations,
+                    'herramientas_pedidas' => $herramientas_pedidas,
+                    'modelo'               => $model,
+                    'texto'                => mb_substr($final_text, 0, 300),
+                ]);
+
+                $texto_antes_del_reintento = $final_text;
+
+                $messages[] = ['role' => 'assistant', 'content' => $final_text];
+                $messages[] = ['role' => 'user', 'content' => ArchivoPrometidoIaHelper::nota_para_reintentar()];
+
+                $final_text = '';
+
+                continue;
+            }
+
+            /*
              * Misión asistente-diario-20261130 (P1): el stock y los precios de artículos que el texto afirma tienen
              * que salir de una consulta de ESTE turno (o de lo que escribió la persona). En TODOS los canales (panel,
              * app y WhatsApp; ronda R2, decisión de Lucas 30/11/2026). Si no, se reintenta una
@@ -2030,7 +2138,23 @@ class AsistenteIaService
                 'modelo'             => $model,
             ]);
 
-            $final_text = TextoFinalIaHelper::recortar_sin_cortar_frases($final_text);
+            $final_text = TextoFinalIaHelper::recortar_sin_cortar_frases($final_text, $this->conviene_invitar_a_segui($final_text, $quedo_una_llamada_cortada, $conversation, $assistant_message));
+
+        } elseif ($final_text !== '' && $stop_reason !== 'max_tokens' && mb_strpos($final_text, '/asistente/archivo/') === false
+            && $this->la_respuesta_anterior_ya_invitaba($conversation, $assistant_message)) {
+
+            /*
+             * U2 de asistente-diario-20261215 (CA10): la invitación a escribir «seguí» que escribió el MODELO imitando el aviso (Ferre Total, msgs
+             * 1147, 1155 y 1159) se saca cuando la respuesta anterior ya había invitado, ésta terminó sola y no trae ningún link. Sólo esa oración;
+             * si el texto quedara vacío, no se toca.
+             */
+            $sin_la_invitacion = \App\Http\Controllers\Helpers\asistente_ia\VeracidadDelTurnoIaHelper::sin_las_oraciones($final_text, function ($oracion) {
+                return SeguiTrasUnCorteIaHelper::invita_a_segui($oracion);
+            }, '');
+
+            if (trim($sin_la_invitacion) !== '') {
+                $final_text = $sin_la_invitacion;
+            }
         }
 
         /*
@@ -4976,6 +5100,50 @@ CONFIRMACION;
         }
 
         return $de_carga;
+    }
+
+    /**
+     * true si la respuesta anterior del asistente en la charla ya invitaba a escribir «seguí» (U2 de asistente-diario-20261215).
+     *
+     * @param  AiConversation  $conversation
+     * @param  AiMessage  $assistant_message
+     * @return bool
+     */
+    protected function la_respuesta_anterior_ya_invitaba(AiConversation $conversation, AiMessage $assistant_message): bool
+    {
+        $anterior = AiMessage::where('ai_conversation_id', $conversation->id)
+                             ->where('rol', 'assistant')
+                             ->where('id', '<', $assistant_message->id)
+                             ->orderBy('id', 'DESC')
+                             ->first();
+
+        return ! is_null($anterior) && SeguiTrasUnCorteIaHelper::invita_a_segui((string) $anterior->contenido);
+    }
+
+    /**
+     * Si el aviso de un recorte por largo puede invitar a escribir «seguí» (U2 de asistente-diario-20261215). No invita si quedó una llamada
+     * cortada sin ejecutar, ni si la respuesta anterior ya invitaba y ésta avanza poco (menos de 600 caracteres visibles): ahí «seguí» sólo
+     * repite el bucle (Ferre Total, conv 170, nueve veces).
+     *
+     * @param  string  $texto  El texto que se va a recortar.
+     * @param  bool  $quedo_una_llamada_cortada
+     * @param  AiConversation  $conversation
+     * @param  AiMessage  $assistant_message
+     * @return bool
+     */
+    protected function conviene_invitar_a_segui($texto, $quedo_una_llamada_cortada, AiConversation $conversation, AiMessage $assistant_message): bool
+    {
+        if ($quedo_una_llamada_cortada) {
+
+            return false;
+        }
+
+        if (! $this->la_respuesta_anterior_ya_invitaba($conversation, $assistant_message)) {
+
+            return true;
+        }
+
+        return mb_strlen(TextoFinalIaHelper::parte_visible_al_recortar($texto)) >= TextoFinalIaHelper::MINIMO_VISIBLE_PARA_INVITAR;
     }
 
     /**
@@ -8765,6 +8933,11 @@ CONFIRMACION;
                     $tool_input = PermisosDeLecturaIaHelper::entrada_sin_costos($conversation, $tool_name, $tool_input);
 
                     $datos = call_user_func($handler, $tool_input, $owner_id, $conversation, $assistant_message);
+
+                    // U2 de asistente-diario-20261215: una exportación ok del turno (el archivo existe aunque el texto no pegue el link).
+                    if (strpos((string) $tool_name, 'exportar_') === 0 && is_array($datos) && !empty($datos['ok'])) {
+                        $this->exportacion_ok_del_turno = true;
+                    }
 
                     // Misión asistente-empleados (ronda 2): al empleado sin `article.cost` se le saca de la respuesta el
                     // costo y la ganancia (resumen de ventas, artículos sin rotación). Al dueño y al administrador, nada.

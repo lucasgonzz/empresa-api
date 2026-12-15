@@ -110,19 +110,28 @@ class TextoFinalIaHelper
     const AVISO_DE_RESPUESTA_RECORTADA = 'La respuesta era más larga y la recorté para que no quede cortada a la mitad. Escribime «seguí» y continúo desde acá.';
 
     /**
-     * El texto de una respuesta que el modelo cortó por el máximo de salida (stop_reason `max_tokens`), sin
-     * dejar una frase a medias: se corta en el último salto de línea (o, si no hay, en el último punto) y se
-     * agrega el aviso de que sigue.
+     * Aviso de un recorte que NO invita a escribir «seguí» (misión asistente-diario-20261215, U2, R1).
      *
-     * 🔴 Misión asistente-diario-20261118 (M3, Ferre Total conv 61): la respuesta con el listado de ventas
-     * terminaba en «… la que más plata facturó en pocas unidades (10 unidad» y nada más: el dueño leyó una
-     * frase cortada sin saber que faltaba algo. Si no hay dónde cortar con sentido (texto de una sola línea
-     * sin punto), se deja entero y solo se suma el aviso.
+     * 🔴 EL CASO REAL (Ferre Total, 14/12/2026, conv 170, msgs 1142–1159): cada «seguí» recibía otra respuesta igual de larga, otra vez cortada y
+     * otra vez con la invitación a escribir «seguí»: nueve veces seguidas, sin avanzar. Cuando la respuesta anterior ya había invitado y ésta no
+     * avanza (muestra poco), repetir la invitación es repetir el bucle: se ofrece el Excel o una parte.
+     *
+     * EMPIEZA IGUAL que AVISO_DE_RESPUESTA_RECORTADA (SeguiTrasUnCorteIaHelper::MARCA_DE_RECORTE_POR_LARGO): así el turno siguiente lo reconoce
+     * como un recorte por largo. Y no contiene «Escribime «seguí»», que es lo que identifica una invitación.
+     */
+    const AVISO_RECORTADA_SIN_SEGUI = 'La respuesta era más larga y la recorté para que no quede cortada a la mitad. No hace falta que escribas «seguí»: pedímela en Excel o decime qué parte querés ver.';
+
+    /** Desde cuántos caracteres visibles una respuesta recortada «avanza» y puede volver a invitar a escribir «seguí». */
+    const MINIMO_VISIBLE_PARA_INVITAR = 600;
+
+    /**
+     * La parte de un texto que queda a la vista al recortarlo sin cortar frases: hasta el último salto de línea (o, si no hay, hasta el último
+     * fin de oración). Si no hay dónde cortar con sentido, el texto entero.
      *
      * @param  string  $texto
      * @return string
      */
-    public static function recortar_sin_cortar_frases($texto)
+    public static function parte_visible_al_recortar($texto)
     {
         $texto = rtrim((string) $texto);
 
@@ -140,9 +149,29 @@ class TextoFinalIaHelper
             $corte = $punto > (int) (mb_strlen($texto) * 0.3) ? $punto + 1 : false;
         }
 
-        $entero = $corte === false ? $texto : rtrim(mb_substr($texto, 0, $corte));
+        return $corte === false ? $texto : rtrim(mb_substr($texto, 0, $corte));
+    }
 
-        return $entero . "\n\n" . self::AVISO_DE_RESPUESTA_RECORTADA;
+    /**
+     * El texto de una respuesta que el modelo cortó por el máximo de salida (stop_reason `max_tokens`), sin
+     * dejar una frase a medias: se corta en el último salto de línea (o, si no hay, en el último punto) y se
+     * agrega el aviso de que sigue.
+     *
+     * 🔴 Misión asistente-diario-20261118 (M3, Ferre Total conv 61): la respuesta con el listado de ventas
+     * terminaba en «… la que más plata facturó en pocas unidades (10 unidad» y nada más: el dueño leyó una
+     * frase cortada sin saber que faltaba algo. Si no hay dónde cortar con sentido (texto de una sola línea
+     * sin punto), se deja entero y solo se suma el aviso.
+     *
+     * Misión asistente-diario-20261215 (U2): con `$invitar` en false el aviso es AVISO_RECORTADA_SIN_SEGUI, que ofrece el Excel o una parte
+     * en vez de pedir otro «seguí» (lo decide el servicio: ver `AsistenteIaService::conviene_invitar_a_segui()`).
+     *
+     * @param  string  $texto
+     * @param  bool  $invitar  true (por defecto) = el aviso de siempre, que invita a escribir «seguí».
+     * @return string
+     */
+    public static function recortar_sin_cortar_frases($texto, $invitar = true)
+    {
+        return self::parte_visible_al_recortar($texto) . "\n\n" . ($invitar ? self::AVISO_DE_RESPUESTA_RECORTADA : self::AVISO_RECORTADA_SIN_SEGUI);
     }
 
     /** Una oración en otro idioma, separada de los nombres breves que pueden venir del catálogo. */
