@@ -3907,6 +3907,7 @@ CARGA;
   artículos de tus mensajes recientes, incluidos los avisos automáticos que mandaste vos («Se
   quedaron sin stock: X e Y»). Un recordatorio o un aviso de otra cosa en el medio no la tapa.
   Armá la carga con esos sin preguntar cuáles; preguntá solo si de verdad hay dos listas posibles.
+- 🔴 «Que tal sucursal sea la primera o venga elegida al cargar stock»: proponer_edicion de address con default_address 1 (la «Sucursal principal»). Avisá que también cambia adónde va el stock que llega sin sucursal (tienda online, Mercado Libre). Espera el sí.
 - 🔴 Una advertencia se dice UNA sola vez («la foto no parece de un drywall», «ese precio queda
   por debajo del costo»). Si la persona ya la leyó y sigue con lo suyo, o insiste, o no la
   contesta, no la repitas en los mensajes siguientes: hacé lo que pidió.
