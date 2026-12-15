@@ -485,6 +485,16 @@ SUMMARY;
     private const NOT_A_CUSTOMER_RULE = 'Si quien escribe no es un cliente sino alguien que le ofrece algo al comercio (una visita, mercadería, servicios, un viajante o distribuidor), no le ofrezcas productos ni precios: agradecé en una frase y terminá con [CONSULTA:mensaje de proveedor o vendedor]. Si el cliente sólo agradece o se despide y vos ya te despediste, contestá con una sola palabra amable o nada más que un emoji; no vuelvas a despedirte ni preguntes nada.';
 
     /**
+     * R13 de asistente-diario-20261215-b: el agente no dice que un producto sirve si su medida no es la que pidió el cliente. Ferre Total (chat 147,
+     * mensaje 794): el cliente pidió una barra de 20 mm y el agente contestó «el rulemán que te sirve es el 6201, que tiene 12 mm… no 20».
+     *
+     * 🔴 ES SÓLO UNA CONSIGNA, A PROPÓSITO: no hay guarda de texto. El nombre «RULEMAN 6201» no trae el diámetro (haría falta una tabla de medidas por
+     * rubro) y frenar las frases con dos medidas cortaría respuestas correctas («no es de 12, es de 20»). Es la misma familia de guardas que se
+     * retiraron por falsos positivos (K9-B, K10, N6): no la conviertas en un detector. Parte FIJA del prompt, antes de las capas opcionales.
+     */
+    private const MEASURE_MATCH_RULE = 'Si el cliente dio una medida (diámetro, largo, rosca, voltaje), no digas que un producto le sirve si su medida no es ésa o si no la sabés: decí que de esa medida no lo encontrás cargado y, si ofrecés otro, aclará primero que es de otra medida.';
+
+    /**
      * Capa de prompt que acompaña al filtro de cotizaciones (sólo con `derivar_cotizacion_envio` prendida). 🔴 Baja
      * la cantidad de recortes, pero no alcanza sola: la red es `CotizacionEnvioGuardHelper`, que mira el
      * texto que sale y no depende de que el modelo obedezca ni de que marque (aun así es un filtro por patrones: no es una garantía absoluta).
@@ -1870,6 +1880,8 @@ RULE;
         $blocks[] = self::ORDER_TOTAL_RULE;
         // L6/L7: a quien no es un cliente no se le vende, y una cortesía después de la despedida no se contesta con otra.
         $blocks[] = self::NOT_A_CUSTOMER_RULE;
+        // R13: la medida pedida tiene que coincidir con la del producto que se ofrece (sólo consigna, sin guarda de texto).
+        $blocks[] = self::MEASURE_MATCH_RULE;
 
         $business_name = $this->business_name($config);
         if ($business_name !== '') {
