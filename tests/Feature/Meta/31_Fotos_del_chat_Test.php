@@ -925,6 +925,9 @@ class Fotos_del_chat_Test extends MetaTestCase
         $factura = $this->foto_en($turno['conversacion'], 'user', 500, 700);   // la más nueva, es una factura
         $this->compra_con_factura($turno, $factura, AiMessageAction::ESTADO_PROPUESTA);
 
+        // El turno siguiente (la factura llegó después del mensaje que ya existía): es el que propone.
+        $turno = ['conversacion' => $turno['conversacion'], 'assistant' => $this->turno_siguiente($turno['conversacion']), 'foto' => $turno['foto']];
+
         $publicacion = $this->proponer_publicacion(['destinos' => ['facebook'], 'texto' => self::TEXTO, 'con_foto' => true], $turno);
         $this->assertRechazada($publicacion, 'La más nueva es una factura en propuesta: error claro, no se salta a la foto de producto');
         $this->assertNull($publicacion['tarjeta'], 'No deja tarjeta con otra foto en silencio.');
@@ -1092,7 +1095,10 @@ class Fotos_del_chat_Test extends MetaTestCase
         $this->assertNotSame(ApiUrlHelper::storage($vieja), $urls[0], 'Sale con una copia nueva, no con la vieja.');
 
         $nueva = $this->assertUrlDeCopia($urls[0]);
-        $this->assertGreaterThan(Carbon::now()->subDays(1)->timestamp, Storage::disk('public')->lastModified($nueva), 'La nueva es de hoy: la limpieza no la toca.');
+        $this->assertGreaterThan(Storage::disk('public')->lastModified($vieja), Storage::disk('public')->lastModified($nueva), 'La nueva es más reciente que la vieja.');
+
+        Artisan::call('meta:limpiar-fotos-publicas');
+        $this->assertTrue(Storage::disk('public')->exists($nueva), 'La limpieza no toca la copia nueva.');
     }
 
     /* ─────────────────────────────── CA10 ─────────────────────────────── */
