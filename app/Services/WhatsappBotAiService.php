@@ -864,7 +864,11 @@ RULE;
 
             // J6 (asistente-diario-20261209): [BUSCAR:…] → buscar y volver a llamar; promesa de verificar → un reintento. Hasta 3 llamadas.
             $reintento_por_promesa = false;
-            $texto_del_modelo = $this->completar_busquedas_y_promesas($texto_del_modelo, $messages, $system_prompt, $eleccion, $model, $chat, $proceso, $auth_user_id, $owner_user, $reintento_por_promesa);
+            $estado_de_llamadas = null;
+            $texto_del_modelo = $this->completar_busquedas_y_promesas($texto_del_modelo, $messages, $system_prompt, $eleccion, $model, $chat, $proceso, $auth_user_id, $owner_user, $reintento_por_promesa, $estado_de_llamadas);
+
+            // R4b (asistente-diario-20261215-b): el cliente pidió el importe y la respuesta salió sin la marca [TOTAL:…]: UN reintento pidiéndola.
+            $texto_del_modelo = $this->reintentar_con_el_importe($texto_del_modelo, $estado_de_llamadas, $system_prompt, $eleccion, $chat, $proceso, $auth_user_id, $history, $catalog_articles, $agreed_articles);
 
             // K1: la marca [TOTAL:...] se saca ANTES que las demás (split_markers borraría una marca desconocida sin procesarla) y,
             // con marca, el modelo no puede dejar un total suyo escrito: el único número es el del sistema.
@@ -982,10 +986,11 @@ RULE;
      * @param int|null $auth_user_id
      * @param \App\Models\User|null $owner_user
      * @param bool $reintento_por_promesa Salida: true si hubo el reintento por promesa.
+     * @param array|null $estado_de_llamadas Salida (R4b): cuántas llamadas al modelo hubo en el turno (`llamadas`), el payload con el que se hizo la última (`mensajes`) y el modelo (`model`); sirve para un reintento más.
      *
      * @return string El texto final del modelo, sin marcas [BUSCAR].
      */
-    private function completar_busquedas_y_promesas(string $texto, array $messages, string $system_prompt, array $eleccion, string $model, WhatsappChat $chat, $proceso, $auth_user_id, $owner_user, &$reintento_por_promesa): string
+    private function completar_busquedas_y_promesas(string $texto, array $messages, string $system_prompt, array $eleccion, string $model, WhatsappChat $chat, $proceso, $auth_user_id, $owner_user, &$reintento_por_promesa, &$estado_de_llamadas = null): string
     {
         $llamadas          = 1;
         $busqueda_hecha    = false;
@@ -1052,7 +1057,125 @@ RULE;
             $texto = $nuevo;
         }
 
+        $estado_de_llamadas = ['llamadas' => $llamadas, 'mensajes' => $mensajes_actuales, 'model' => $model];
+
         return $this->without_search_marks($texto);
+    }
+
+    /** R4b: la nota del reintento cuando el cliente pidió el importe y el modelo no escribió la marca [TOTAL:…]. */
+    private const AMOUNT_RETRY_NOTE = '[Nota interna del sistema, el cliente no la ve] El cliente pidió el importe del pedido y tu respuesta no trae la marca [TOTAL:…]. Contestá lo mismo que antes, terminando con [TOTAL:art<Ref>x<cantidad>, ...] con todo lo que ya está definido del pedido (la Ref de cada producto del catálogo de arriba) y con ?<lo que pidió el cliente> por cada producto que todavía no está definido (la medida o la variante). No escribas importes ni sumes vos: el sistema agrega el detalle.';
+
+    /**
+     * R4b (asistente-diario-20261215-b). El cliente pidió el importe del pedido y el modelo contestó sin la marca [TOTAL:…]: el bloque «Detalle del
+     * pedido:» lo arma el sistema SÓLO con la marca, y en Ferre Total (chat 139) tres respuestas seguidas salieron sin ningún importe. Si el pedido de
+     * importe está abierto (`amount_request_is_open`), no hay marca y hay algún producto acordado o nombrado, se hace UNA llamada más pidiendo la misma
+     * respuesta terminada en la marca.
+     *
+     * Se acepta la respuesta del reintento SÓLO si trae la marca con al menos un renglón `art` activo del dueño; si no, sale la original (un falso positivo
+     * del detector cuesta una llamada y nunca cambia el mensaje). Respeta el tope MODEL_CALLS_LIMIT de llamadas por turno. Ante cualquier falla, el texto original.
+     *
+     * @param string $texto Texto del modelo hasta acá (ya sin [BUSCAR]).
+     * @param array|null $estado Lo que dejó `completar_busquedas_y_promesas()`: `llamadas`, `mensajes` y `model`. Null = no hay con qué reintentar.
+     * @param string $system_prompt
+     * @param array $eleccion Proveedor, modelo y thinking elegidos para el turno.
+     * @param WhatsappChat $chat
+     * @param string $proceso Nombre con el que se imputa el gasto de tokens.
+     * @param int|null $auth_user_id
+     * @param \Illuminate\Support\Collection<int, WhatsappChatMessage> $history Historial del turno.
+     * @param array<int, array|object> $catalog_articles Todo lo que vio el modelo este turno.
+     * @param array<int, array|object> $agreed_articles Los productos ya ofrecidos al cliente con stock.
+     *
+     * @return string El texto del reintento si se aceptó; si no, el original.
+     */
+    private function reintentar_con_el_importe(string $texto, $estado, string $system_prompt, array $eleccion, WhatsappChat $chat, $proceso, $auth_user_id, $history, array $catalog_articles, array $agreed_articles): string
+    {
+        try {
+            if (! $chat->exists || ! is_array($estado) || (int) $estado['llamadas'] >= self::MODEL_CALLS_LIMIT) {
+                return $texto;
+            }
+
+            // Ya trae la marca (aunque sea mal): el flujo de siempre se encarga.
+            if (preg_match('/\[\s*T\s*O\s*T\s*A\s*L\s*:/iu', $texto) || ! WhatsappOrderTotalHelper::amount_request_is_open($history)) {
+                return $texto;
+            }
+
+            // Algún producto acordado (ya ofrecido con stock) o nombrado en el texto del modelo; si no hay ninguno no hay qué cotizar.
+            $hay_producto = ! empty($agreed_articles);
+            foreach ($catalog_articles as $catalog_article) {
+                if (! $hay_producto && WhatsappTurnCatalogHelper::mentions_article($texto, $catalog_article)) {
+                    $hay_producto = true;
+                }
+            }
+
+            if (! $hay_producto) {
+                return $texto;
+            }
+
+            $nota = self::AMOUNT_RETRY_NOTE . ' Tu respuesta anterior fue: «' . mb_substr($texto, 0, 300, 'UTF-8') . '»';
+
+            // La nota va al final del último turno del cliente (el payload tiene que seguir terminando en un turno del cliente).
+            $mensajes = $estado['mensajes'];
+            $ultimo   = count($mensajes) - 1;
+
+            if ($ultimo < 0 || $mensajes[$ultimo]['role'] !== 'user') {
+                $mensajes[] = ['role' => 'user', 'content' => $nota];
+            } else {
+                $mensajes[$ultimo]['content'] = $this->merge_turn_contents($mensajes[$ultimo]['content'], $nota, "\n\n");
+            }
+
+            [$response, $model] = ProveedorIaHelper::pedir_mensaje($eleccion['proveedor'], self::TIMEOUT_SEGUNDOS, ProveedorIaHelper::agregar_thinking([
+                'model'      => $estado['model'],
+                'max_tokens' => 500,
+                'system'     => $system_prompt,
+                'messages'   => $mensajes,
+            ], $eleccion['thinking']));
+
+            if ($response->failed()) {
+                Log::channel('daily')->warning('WhatsappBotAiService: falló el reintento por importe pedido sin marca; sale la respuesta original.', [
+                    'chat_id' => $chat->id,
+                    'status'  => $response->status(),
+                ]);
+
+                return $texto;
+            }
+
+            $cuerpo = $response->json();
+
+            AiTokenUsageHelper::registrar([
+                'user_id'       => (int) $chat->user_id,
+                'proceso'       => $proceso,
+                'body'          => is_array($cuerpo) ? $cuerpo : [],
+                'proveedor'     => $eleccion['proveedor'],
+                'modelo'        => $model,
+                'auth_user_id'  => $auth_user_id,
+                'referencia_id' => (int) $chat->id,
+            ]);
+
+            $nuevo = $this->without_search_marks($this->extract_text($cuerpo));
+            $marca = WhatsappOrderTotalHelper::extract_marker($nuevo);
+
+            // Se acepta sólo con la marca y al menos un renglón que sea un artículo activo del dueño.
+            $ids = array_map(function ($renglon) {
+                return (int) $renglon['id'];
+            }, $marca['renglones']);
+
+            $validos = empty($ids) ? 0 : \Illuminate\Support\Facades\DB::table('articles')
+                ->where('user_id', (int) $chat->user_id)->where('status', 'active')->whereNull('deleted_at')->whereIn('id', $ids)->count();
+
+            Log::channel('daily')->info('WhatsappBotAiService: reintento por importe pedido sin marca.', [
+                'chat_id'  => $chat->id,
+                'aceptado' => $marca['hubo_marca'] && $validos > 0,
+            ]);
+
+            return ($marca['hubo_marca'] && $validos > 0) ? $nuevo : $texto;
+        } catch (\Throwable $exception) {
+            Log::channel('daily')->warning('WhatsappBotAiService: falló el reintento por importe pedido sin marca; sale la respuesta original.', [
+                'chat_id' => $chat->id,
+                'error'   => $exception->getMessage(),
+            ]);
+
+            return $texto;
+        }
     }
 
     /** La nota que acompaña al reintento por una promesa de verificar (J6). */
