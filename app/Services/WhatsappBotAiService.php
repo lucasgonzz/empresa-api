@@ -6,8 +6,6 @@ use App\Http\Controllers\Helpers\AiTokenUsageHelper;
 use App\Http\Controllers\Helpers\CotizacionEnvioGuardHelper;
 use App\Http\Controllers\Helpers\WhatsappAgentPromosHelper;
 use App\Http\Controllers\Helpers\WhatsappContactoSinVentaHelper;
-use App\Http\Controllers\Helpers\WhatsappFreeShippingHelper;
-use App\Http\Controllers\Helpers\WhatsappHumanStockHelper;
 use App\Http\Controllers\Helpers\WhatsappMultiItemSearchHelper;
 use App\Http\Controllers\Helpers\WhatsappOrderRetentionHelper;
 use App\Http\Controllers\Helpers\WhatsappOrderTotalHelper;
@@ -619,15 +617,6 @@ RULE;
         return $this->generar_respuesta($chat, $config, 'whatsapp_simulacion_prueba', $owner_id, $historial);
     }
 
-    /**
-     * R4a (asistente-diario-20261215-b): ids de los artículos cuyo stock confirmó una PERSONA del comercio en el chat del turno en curso. Se reinicia al
-     * empezar cada `generar_respuesta()` (el servicio puede atender varios chats) y lo lee `format_article_line()` para escribir
-     * «Stock: confirmado por una persona del comercio» en lugar de «Stock: 0».
-     *
-     * @var array<int,int>
-     */
-    private $human_confirmed_ids = [];
-
     private function generar_respuesta(
         WhatsappChat $chat,
         WhatsappBotConfig $config,
@@ -635,9 +624,6 @@ RULE;
         $auth_user_id,
         ?Collection $historial = null
     ): array {
-        // R4a: lo confirmado por una persona es de CADA turno; no se arrastra de un chat al siguiente.
-        $this->human_confirmed_ids = [];
-
         try {
             /*
              * El modelo del bot lo elige el admin por cliente (misión modelos-ia-por-cliente):
@@ -704,8 +690,6 @@ RULE;
             $agreed_articles   = [];
             $sold_out_articles = [];
             $carried_articles  = [];
-            // R4a: nota interna del turno con lo que confirmó una persona del comercio ('' si nada).
-            $human_note        = '';
             if ($chat->exists) {
                 $agreed_articles = WhatsappTurnCatalogHelper::agreed_articles($history, (int) $chat->user_id);
                 // Modo estricto: igual que los arrastrados, sólo lo que es mix o combo (consistencia con el ticket 190).
@@ -713,50 +697,6 @@ RULE;
                     $agreed_articles = WhatsappAgentPromosHelper::keep_strict_articles($agreed_articles, $promos_layer['free_words']);
                 }
                 list($agreed_articles, $sold_out_articles) = WhatsappTurnCatalogHelper::split_sold_out($agreed_articles);
-
-                // R4a (asistente-diario-20261215-b): lo que una persona del comercio confirmó en este chat («tenemos cuantos necesitas») vale más que el
-                // stock del sistema. El artículo sale de la sección SIN STOCK y entra a los acordados; si el catálogo del turno no lo trae, se suma.
-                // Ante cualquier falla el turno sigue como siempre.
-                try {
-                    $human_stock = WhatsappHumanStockHelper::confirmed_stock($chat);
-
-                    if (! empty($human_stock['article_ids'])) {
-                        $this->human_confirmed_ids = $human_stock['article_ids'];
-
-                        $moved_articles = [];
-                        $still_sold_out = [];
-                        foreach ($sold_out_articles as $sold_out_article) {
-                            if (in_array((int) $this->article_field($sold_out_article, 'id', 0), $this->human_confirmed_ids, true)) {
-                                $moved_articles[] = $sold_out_article;
-                            } else {
-                                $still_sold_out[] = $sold_out_article;
-                            }
-                        }
-                        $sold_out_articles = $still_sold_out;
-
-                        // Confirmados que el catálogo del turno no trae por ninguna vía (su oferta quedó fuera de los últimos mensajes).
-                        // En modo estricto de promos no se suma nada que no estuviera ya.
-                        if (! $strict_mode) {
-                            $present_ids = array_map(function ($article) {
-                                return (int) $this->article_field($article, 'id', 0);
-                            }, array_merge($articles, $agreed_articles, $moved_articles));
-
-                            $missing_ids = array_values(array_diff($this->human_confirmed_ids, $present_ids));
-                            $moved_articles = array_merge($moved_articles, WhatsappTurnCatalogHelper::carried_articles($missing_ids, [], (int) $chat->user_id));
-                        }
-
-                        $agreed_articles = array_merge($moved_articles, $agreed_articles);
-                    }
-
-                    $human_note = WhatsappHumanStockHelper::turn_note(array_values($human_stock['names']), $human_stock['quotes']);
-                } catch (\Throwable $human_exception) {
-                    $this->human_confirmed_ids = [];
-                    $human_note                = '';
-                    Log::channel('daily')->warning('WhatsappBotAiService: no se pudo aplicar el stock confirmado por una persona; el turno sigue como siempre.', [
-                        'chat_id' => $chat->id,
-                        'error'   => $human_exception->getMessage(),
-                    ]);
-                }
 
                 // Ids acordados (con y sin stock): salen de la búsqueda dibujada y de los arrastrados para que cada
                 // producto aparezca una sola vez, en su sección.
@@ -809,14 +749,9 @@ RULE;
             // K4: qué día y qué hora es en el comercio (y el horario de hoy y de mañana si está cargado), para no decir «mañana sábado» un miércoles.
             $fecha_note   = WhatsappContactoSinVentaHelper::nota_de_fecha_y_horario((int) $config->user_id, (string) $pending_customer_messages);
             $turn_block   = $fecha_note === '' ? $turn_block : ($turn_block === '' ? $fecha_note : $turn_block . "\n\n" . $fecha_note);
-            // R4a: lo que confirmó una persona del comercio viaja como nota del turno (sin confirmaciones, el payload es el de siempre).
-            $turn_block   = $human_note === '' ? $turn_block : ($turn_block === '' ? $human_note : $turn_block . "\n\n" . $human_note);
             // R12: quien le dijo al comercio que le cotiza y después pide algo como un cliente: se le contesta lo que pide, sin ofrecerle productos por las suyas.
             $cotiza_note  = $chat->exists && WhatsappContactoSinVentaHelper::cotiza_al_comercio($chat) ? WhatsappContactoSinVentaHelper::NOTA_DEL_TURNO_DE_QUIEN_COTIZA : '';
             $turn_block   = $cotiza_note === '' ? $turn_block : ($turn_block === '' ? $cotiza_note : $turn_block . "\n\n" . $cotiza_note);
-            // R9: si el cliente pregunta qué sumar para el envío sin cargo y el sistema va a escribir cuánto falta, el modelo no nombra productos ni montos.
-            $free_shipping_note = $this->nota_de_envio_sin_cargo($config, $chat, $history, (string) $pending_customer_messages);
-            $turn_block   = $free_shipping_note === '' ? $turn_block : ($turn_block === '' ? $free_shipping_note : $turn_block . "\n\n" . $free_shipping_note);
             $messages = $this->build_messages_payload($history, $articles, $owner_user, $config, $carried_articles, $photo_urls, $turn_block, $strict_mode, $agreed_articles, $sold_out_articles);
 
             /*
@@ -932,22 +867,11 @@ RULE;
 
             // Regla de envío del comercio (misión asistente-diario-20261128-envio): la agrega el SISTEMA, literal y
             // DESPUÉS del filtro (así no se filtra), cuando el cliente pregunta por envío. El modelo no habla de costos.
-            // R9: primero se calcula lo que falta para el envío sin cargo y se limpia el texto del modelo (ANTES de cualquier bloque del sistema).
-            list($resultado, $envio_sin_cargo) = $this->preparar_envio_sin_cargo($resultado, $config, $chat, $history, $total_del_pedido, (string) $pending_customer_messages);
-
-            // Si ya va el bloque nuevo con la regla, no se repite el bloque «Nuestra regla de envío:».
-            if (is_null($envio_sin_cargo)) {
-                $resultado = $this->agregar_regla_de_envio($resultado, $config, $history, $modelo_marco_envio, $chat, $se_hablo_de_envio);
-            }
+            $resultado = $this->agregar_regla_de_envio($resultado, $config, $history, $modelo_marco_envio, $chat, $se_hablo_de_envio);
 
             // Regla de venta del comercio (misión agente-regla-de-venta): la agrega el SISTEMA, literal, después del
             // bloque de envío, cuando el modelo marcó que el cliente preguntó cómo se vende.
             $resultado = $this->agregar_regla_de_venta($resultado, $config, $history, $venta['marco'], $venta['otra_marca'], $chat);
-
-            // R9 (asistente-diario-20261215-b): cuánto falta para el envío sin cargo y qué sumar, calculado por el SISTEMA, antes del «Detalle del pedido:».
-            if (! is_null($envio_sin_cargo)) {
-                $resultado = $this->agregar_envio_sin_cargo($resultado, $envio_sin_cargo);
-            }
 
             // K1: el detalle y el subtotal del pedido, escritos por el sistema DESPUÉS del filtro (no se filtran).
             if ($total_del_pedido['hubo_marca']) {
@@ -2259,166 +2183,6 @@ RULE;
         return $resultado;
     }
 
-    /** R9: nota interna del turno cuando el sistema va a escribir lo que falta para el envío sin cargo. */
-    private const FREE_SHIPPING_NOTE = '[Nota interna del sistema, el cliente no la ve] El cliente pregunta qué sumar para llegar al envío sin cargo. El sistema le agrega solo a tu respuesta cuánto falta y los productos que lo cubren: no nombres productos, precios ni montos, escribí una frase corta.';
-
-    /**
-     * R9. Los renglones del pedido con los que se calcula lo que falta para el envío sin cargo, o null si no se puede calcular con seguridad.
-     *
-     * Con la marca [TOTAL] de este turno son los de `reconcile()` (el pedido tal como va a quedar en el detalle); sin marca, los del último «Detalle del
-     * pedido:» que escribió el sistema. Con renglones pendientes, dados de baja, ilegibles o pedidos que nadie cubrió el subtotal no es confiable: null.
-     *
-     * @param array $marca Lo que devolvió `WhatsappOrderTotalHelper::extract_marker()` (o `['hubo_marca' => false]` antes de llamar al modelo).
-     * @param \Illuminate\Support\Collection<int, WhatsappChatMessage> $history Historial del turno.
-     * @param int $owner_id Dueño del catálogo.
-     * @param int $chat_id Chat del turno (sólo para el log de la fusión).
-     * @param string $customer_text Lo que escribió el cliente en este turno (sin marca, un número o un pedido concreto de sumar algo impide calcular).
-     *
-     * @return array<int, array{id: int, cantidad: int}>|null
-     */
-    private function lineas_del_pedido_para_el_envio(array $marca, $history, int $owner_id, int $chat_id, string $customer_text = '')
-    {
-        if (! empty($marca['hubo_marca'])) {
-            if ((int) $marca['ilegibles'] > 0) {
-                return null;
-            }
-
-            $conciliado = WhatsappOrderRetentionHelper::reconcile($marca['renglones'], isset($marca['pendientes']) ? (array) $marca['pendientes'] : [], $history, $owner_id, $chat_id);
-
-            return (empty($conciliado['pending']) && empty($conciliado['undeclared'])) ? $conciliado['lines'] : null;
-        }
-
-        $anterior = WhatsappOrderTotalHelper::previous_order_lines($history, $owner_id);
-
-        // El último detalle cerró incompleto (un renglón sin cotizar), con pendientes o con productos dados de baja: el subtotal no es confiable.
-        if (! empty($anterior['pending']) || ! empty($anterior['unavailable'])
-            || (! is_null($anterior['message']) && strpos((string) $anterior['message']->body, WhatsappOrderTotalHelper::INCOMPLETE_LINE) !== false)) {
-            return null;
-        }
-
-        // Sin marca en este turno, un número o un pedido concreto de sumar algo («agregame», «quiero»…) cambia el pedido: no se calcula con el detalle viejo.
-        $normalized_text = trim((string) preg_replace('/[^a-z0-9]+/', ' ', strtolower(\Illuminate\Support\Str::ascii($customer_text))));
-        if (preg_match('/\d|\b(?:agregame|sumame|poneme|quiero|mandame)\b/', $normalized_text)) {
-            return null;
-        }
-
-        return $anterior['lines'];
-    }
-
-    /**
-     * R9. La nota que se le pasa al modelo si el sistema va a agregar lo que falta para el envío sin cargo ('' si no).
-     *
-     * Se calcula ANTES de llamar al modelo con el último detalle del pedido. Sin regla de envío, sin pregunta de «qué sumar», con una regla dudosa o
-     * sin un pedido calculable, el turno es el de siempre (no hay nota).
-     *
-     * @param WhatsappBotConfig $config Configuración del agente.
-     * @param WhatsappChat $chat El chat del turno.
-     * @param \Illuminate\Support\Collection<int, WhatsappChatMessage> $history Historial del turno.
-     * @param string $customer_text Lo que escribió el cliente en este turno.
-     *
-     * @return string
-     */
-    private function nota_de_envio_sin_cargo(WhatsappBotConfig $config, WhatsappChat $chat, $history, string $customer_text): string
-    {
-        try {
-            $regla = $this->shipping_rule_text($config);
-
-            if (! $chat->exists || $regla === '' || ! WhatsappFreeShippingHelper::asks_to_reach_minimum($customer_text, $this->sales_rule_text($config))) {
-                return '';
-            }
-
-            $lineas = $this->lineas_del_pedido_para_el_envio(['hubo_marca' => false], $history, (int) $chat->user_id, (int) $chat->id, $customer_text);
-
-            if (empty($lineas)) {
-                return '';
-            }
-
-            return WhatsappFreeShippingHelper::plan((int) $chat->id, (int) $chat->user_id, $regla, $this->sales_rule_text($config), $customer_text, $lineas) === null ? '' : self::FREE_SHIPPING_NOTE;
-        } catch (\Throwable $exception) {
-            Log::channel('daily')->warning('WhatsappBotAiService: no se pudo preparar lo del envío sin cargo; el turno sigue como siempre.', [
-                'chat_id' => $chat->id,
-                'error'   => $exception->getMessage(),
-            ]);
-
-            return '';
-        }
-    }
-
-    /**
-     * R9 (asistente-diario-20261215-b), primera mitad. Calcula lo que falta para el envío sin cargo (con los renglones de la marca de este turno si la hay) y,
-     * si hay algo que agregar, limpia el TEXTO DEL MODELO: saca sus líneas con importe o enlace y sus fotos (la lista la pone el sistema). Corre ANTES de que se
-     * agregue cualquier bloque del sistema (reglas de envío y de venta, detalle del pedido), para que `strip_prices_and_links()` nunca toque un bloque literal.
-     * Ante cualquier duda o falla no hay plan y la respuesta queda como está.
-     *
-     * @param array $resultado Resultado de `generar_respuesta()` hasta acá (sólo con el texto del modelo).
-     * @param WhatsappBotConfig $config Configuración del agente.
-     * @param WhatsappChat $chat El chat del turno.
-     * @param \Illuminate\Support\Collection<int, WhatsappChatMessage> $history Historial del turno.
-     * @param array $marca Lo que devolvió `WhatsappOrderTotalHelper::extract_marker()` en este turno.
-     * @param string $customer_text Lo que escribió el cliente en este turno.
-     *
-     * @return array{0: array, 1: array|null} [resultado con el texto del modelo limpio, plan de `WhatsappFreeShippingHelper::plan()` o null]
-     */
-    private function preparar_envio_sin_cargo(array $resultado, WhatsappBotConfig $config, WhatsappChat $chat, $history, array $marca, string $customer_text): array
-    {
-        try {
-            $regla = $this->shipping_rule_text($config);
-
-            if (! $chat->exists || $regla === '' || ! WhatsappFreeShippingHelper::asks_to_reach_minimum($customer_text, $this->sales_rule_text($config))) {
-                return [$resultado, null];
-            }
-
-            $lineas = $this->lineas_del_pedido_para_el_envio($marca, $history, (int) $chat->user_id, (int) $chat->id, $customer_text);
-
-            if (empty($lineas)) {
-                return [$resultado, null];
-            }
-
-            $plan = WhatsappFreeShippingHelper::plan((int) $chat->id, (int) $chat->user_id, $regla, $this->sales_rule_text($config), $customer_text, $lineas);
-
-            if (is_null($plan)) {
-                return [$resultado, null];
-            }
-
-            $resultado['body']              = WhatsappFreeShippingHelper::strip_prices_and_links((string) $resultado['body']);
-            $resultado['bar_code']          = '';
-            $resultado['bar_codes']         = [];
-            $resultado['photo_article_ids'] = [];
-
-            return [$resultado, $plan];
-        } catch (\Throwable $exception) {
-            Log::channel('daily')->warning('WhatsappBotAiService: no se pudo calcular lo que falta para el envío sin cargo; la respuesta queda como está.', [
-                'chat_id' => $chat->id,
-                'error'   => $exception->getMessage(),
-            ]);
-
-            return [$resultado, null];
-        }
-    }
-
-    /**
-     * R9, segunda mitad. Agrega al final de la respuesta el bloque calculado por `preparar_envio_sin_cargo()` (cuánto falta, la regla literal, los artículos
-     * más baratos que lo cubren y la zona del cliente). Va DESPUÉS del filtro de cotizaciones y de los bloques de regla de envío y de venta, y ANTES del
-     * «Detalle del pedido:». Los sugeridos entran a `catalog_article_ids` después de los del pedido (para que «sumame el primero» funcione).
-     *
-     * @param array $resultado Resultado de `generar_respuesta()` hasta acá.
-     * @param array $plan El plan de `WhatsappFreeShippingHelper::plan()`.
-     *
-     * @return array El mismo resultado con el bloque agregado.
-     */
-    private function agregar_envio_sin_cargo(array $resultado, array $plan): array
-    {
-        $resultado['body'] = trim((string) $resultado['body']) === '' ? $plan['block'] : rtrim((string) $resultado['body']) . "\n\n" . $plan['block'];
-
-        $resultado['catalog_article_ids'] = array_slice(
-            array_values(array_unique(array_merge($plan['order_ids'], $plan['suggested_ids'], (array) $resultado['catalog_article_ids']))),
-            0,
-            WhatsappTurnCatalogHelper::CARRIED_MAX
-        );
-
-        return $resultado;
-    }
-
     /**
      * K1 (asistente-diario-20261210). Agrega al final del mensaje el detalle del pedido y su subtotal de productos, calculados por el
      * sistema con los precios del catálogo. Va después del filtro de cotizaciones y de las reglas de envío y de venta, así que ninguno lo
@@ -3353,10 +3117,7 @@ RULE;
         }
 
         if ($stock !== null && $stock !== '') {
-            // R4a: una persona del comercio confirmó en el chat que hay; el cero del sistema no es lo que tiene que leer el modelo.
-            $line .= in_array((int) $this->article_field($article, 'id', 0), $this->human_confirmed_ids, true)
-                ? ' | '.WhatsappHumanStockHelper::CONFIRMED_LABEL
-                : ' | Stock: '.(int) $stock;
+            $line .= ' | Stock: '.(int) $stock;
         }
 
         $url = $this->article_url($article, $owner_user);
