@@ -377,6 +377,13 @@ class AsistenteIaService
         . 'se arma con las herramientas del servidor (exportar_compras_excel, exportar_articulos_excel, exportar_ventas_excel, exportar_pedido_de_reposicion), que leen los datos ellas mismas. '
         . 'Volvé a resolver el pedido con una de esas y no mandes las filas. No le menciones este aviso a la persona.]';
 
+    /** Revisión 1 (ronda 2): la nota cuando lo cortado era una CARGA (proponer_*): rehacerla más corta, sin repetir texto. */
+    const NOTA_DE_LA_CARGA_CORTADA = '[El sistema: tu llamada a la herramienta de carga se cortó por LARGO antes de terminar y no se ejecutó nada. Rehacé la misma carga, más corta: sin repetir texto que ya dijiste ni '
+        . 'descripciones de más en los campos, y volvé a llamar a la herramienta. No le menciones este aviso a la persona.]';
+
+    /** Revisión 1 (ronda 2): el tope de salida de la vuelta del reintento de una carga cortada por largo. */
+    const MAX_TOKENS_DEL_REINTENTO_DE_CARGA = 4000;
+
     const NOTA_DE_CIERRE = '[El sistema: se terminó el tiempo de esta respuesta y ya no podés llamar herramientas. '
         . 'Escribile ahora a la persona qué hiciste, con los datos concretos que te devolvieron las herramientas '
         . '(nombres, números, fechas, montos), y qué cargas quedaron hechas y cuáles esperan su confirmación. '
@@ -1147,6 +1154,7 @@ class AsistenteIaService
          */
         $reintento_de_la_llamada_cortada = false;
         $quedo_una_llamada_cortada = false;
+        $max_tokens_de_la_proxima_vuelta = self::MAX_TOKENS;
 
         /* Por qué cerró el turno ('techo', 'presupuesto' o 'ventana'), para el log y el detalle técnico. */
         $motivo_del_cierre = '';
@@ -1291,6 +1299,10 @@ class AsistenteIaService
 
             $iterations++;
 
+            // El tope de salida de ESTA vuelta: el de siempre, salvo el reintento de una carga cortada por largo (revisión 1, ronda 2).
+            $max_tokens_de_esta_vuelta       = $max_tokens_de_la_proxima_vuelta;
+            $max_tokens_de_la_proxima_vuelta = self::MAX_TOKENS;
+
             /* Las cargas pueden escalar el modelo dentro de DeepSeek a partir de la próxima vuelta. */
             $eleccion = ProveedorIaHelper::modelo_del_asistente($owner, false, $toco_una_carga || $pedido_sobre_tareas, $modelo_pedido);
             $model    = $modelo_de_respaldo_del_turno ?? $eleccion['modelo'];
@@ -1309,7 +1321,7 @@ class AsistenteIaService
              */
             $body = ProveedorIaHelper::agregar_thinking([
                 'model'      => $model,
-                'max_tokens' => self::MAX_TOKENS,
+                'max_tokens' => $max_tokens_de_esta_vuelta,
                 'system'     => $system,
                 'tools'      => $tools,
                 'messages'   => $messages,
@@ -1638,6 +1650,7 @@ class AsistenteIaService
 
             if ($quedo_una_llamada_cortada
                 && ! $cerrando
+                && ! $reintento_de_la_llamada_cortada
                 && is_null($texto_antes_del_reintento)
                 && $iterations < $max_iterations
                 && ($this->ahora() - $inicio_del_loop) <= self::PRESUPUESTO_SEGUNDOS) {
@@ -1649,8 +1662,13 @@ class AsistenteIaService
                     'modelo'             => $model,
                 ]);
 
-                $texto_antes_del_reintento       = $final_text;
+                /*
+                 * Revisión 1 (ronda 2): NO se usa `$texto_antes_del_reintento`: un reintento «en curso» apagaba la llamada de cierre. Se marca sólo este reintento
+                 * (uno por turno); si vuelve a cortarse o sin texto, el turno sigue como en develop (la llamada de cierre cuenta lo hecho y no pierde un link ya creado).
+                 */
                 $reintento_de_la_llamada_cortada = true;
+
+                $era_una_carga = $this->toca_una_carga($content_blocks);
 
                 $messages[] = [
                     'role'    => 'assistant',
@@ -1659,11 +1677,13 @@ class AsistenteIaService
 
                 $messages[] = [
                     'role'    => 'user',
-                    'content' => self::NOTA_DE_LA_LLAMADA_CORTADA,
+                    'content' => $era_una_carga ? self::NOTA_DE_LA_CARGA_CORTADA : self::NOTA_DE_LA_LLAMADA_CORTADA,
                 ];
 
-                if ($this->toca_una_carga($content_blocks)) {
+                if ($era_una_carga) {
                     $toco_una_carga = true;
+                    // Una carga larga (una lista de presupuesto) necesita más salida: sólo para la vuelta del reintento.
+                    $max_tokens_de_la_proxima_vuelta = self::MAX_TOKENS_DEL_REINTENTO_DE_CARGA;
                 }
 
                 $final_text = '';
@@ -2042,7 +2062,7 @@ class AsistenteIaService
                 && $iterations < $max_iterations
                 && ($this->ahora() - $inicio_del_loop) <= self::PRESUPUESTO_SEGUNDOS
                 && ! $this->exportacion_ok_del_turno
-                && mb_strpos($final_text, '/asistente/archivo/') === false
+                && ! preg_match('~https?://~i', (string) $final_text)
                 && ArchivoPrometidoIaHelper::afirma_la_entrega(TextoFinalIaHelper::sanear((string) $final_text, $this->nombres_de_herramientas($tools)))) {
 
                 Log::warning('AsistenteIaService: el texto da por entregado un archivo que el turno no armó; se reintenta una vez.', [
@@ -2192,6 +2212,7 @@ class AsistenteIaService
             $final_text = TextoFinalIaHelper::recortar_sin_cortar_frases($final_text, $this->conviene_invitar_a_segui($final_text, $quedo_una_llamada_cortada, $conversation, $assistant_message));
 
         } elseif ($final_text !== '' && $stop_reason !== 'max_tokens' && mb_strpos($final_text, '/asistente/archivo/') === false
+            && mb_strlen($final_text) < TextoFinalIaHelper::MINIMO_VISIBLE_PARA_INVITAR
             && $this->la_respuesta_anterior_ya_invitaba($conversation, $assistant_message)) {
 
             /*

@@ -69,13 +69,18 @@ class ArchivoPrometidoIaHelper
             return false;
         }
 
-        // «Te dejo / paso / mando / adjunto el Excel», «ya te adjunto el archivo».
-        if (preg_match('/\bte (?:dejo|paso|mando|adjunto|envio|comparto)\b.*\b' . self::ARCHIVO . '\b/', $normalizada) === 1) {
+        /*
+         * Revisión 1 (ronda 2): el objeto va PEGADO al verbo («te dejo|paso|mando|adjunto [acá|ahí|ahora] el|la|un|una Excel|archivo|planilla») y no lo sigue «que»,
+         * «de la factura» ni «pdf» (ahí habla de otro documento). Lo que está a media oración no cuenta.
+         */
+        $objeto = '(?:el|la|un|una)\s+' . self::ARCHIVO . '\b(?!\s+(?:que|de la factura|pdf)\b)';
+
+        if (preg_match('/\bte (?:dejo|paso|mando|adjunto)\s+(?:(?:aca|ahi|ahora)\s+)?' . $objeto . '/', $normalizada) === 1) {
 
             return true;
         }
 
         // «Acá tenés el Excel», «ahí va el archivo».
-        return preg_match('/\b(?:aca|ahi|aqui|abajo) (?:te |lo |la )?(?:tenes|esta|va|dejo)\b.*\b' . self::ARCHIVO . '\b/', $normalizada) === 1;
+        return preg_match('/\b(?:aca|ahi|aqui)\s+(?:te\s+)?(?:tenes|va|dejo)\s+' . $objeto . '/', $normalizada) === 1;
     }
 }
