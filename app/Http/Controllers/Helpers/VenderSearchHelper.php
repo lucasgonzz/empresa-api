@@ -486,16 +486,18 @@ class VenderSearchHelper
             return $article;
         }
 
-        $variant_final_price = self::get_variant_price($variant);
+        // El artículo ya está cargado: se le pasa a los helpers para no resolver la relación inversa de la variante por fila.
+        $variant_final_price = self::get_variant_price($variant, $article);
+        $owner_id = request()->attributes->get('precios_owner_id');
 
         return (object) [
             'is_variant'              => true,
-            'id'                      => $variant->article->id,
+            'id'                      => $article->id,
             'variant_id'              => $variant->id,
             'variant_description'     => $variant->variant_description,
             'final_price'             => $variant_final_price,
             // Capa 3 (Prompt 263): desglose por metodo de pago con precio_base_incluye_tarjeta.
-            'precios_por_metodo_pago' => ArticlePricesHelper::calcular_precios_por_metodo_pago_con_tarjeta_incluida($variant_final_price, UserHelper::userId()),
+            'precios_por_metodo_pago' => ArticlePricesHelper::calcular_precios_por_metodo_pago_con_tarjeta_incluida($variant_final_price, $owner_id !== null ? $owner_id : UserHelper::userId()),
             'price_types'             => $article->price_types,
             'bar_code'                => $variant->bar_code,
             // Stock de la variante (`article_variants.stock`, null si no tiene). Sin esta clave, con la
@@ -526,9 +528,101 @@ class VenderSearchHelper
             'presentacion'            => $article->presentacion,
             'name'                    => $article->name . ' ' . $variant->variant_description,
             'article'                 => $article,
-            'images'                  => self::get_variant_images($variant),
+            'images'                  => self::get_variant_images($variant, $article),
             'addresses'               => $variant->addresses,
         ];
+    }
+
+    /**
+     * Agrega, debajo de la última fila de cada artículo original, las filas de sus equivalentes.
+     *
+     * El equivalente sale como una fila por variante disponible (con la extensión de variantes) o como fila de
+     * artículo. Cada fila suma `equivalente_de` ({article_id, name}) y `codigos_compartidos`. Las filas
+     * directas no cambian.
+     *
+     * @param \Illuminate\Support\Collection $rows Filas directas de la página, en orden.
+     * @param array $equivalents Salida de `ArticleEquivalenceHelper::equivalentes_por_origen`.
+     * @param \Illuminate\Support\Collection $full_articles Artículos completos por id (originales y equivalentes).
+     * @return \Illuminate\Support\Collection Filas directas con sus equivalentes intercalados.
+     */
+    public static function intercalate_equivalents($rows, array $equivalents, $full_articles)
+    {
+        if (empty($equivalents)) {
+            return $rows;
+        }
+
+        $with_variants = UserHelper::hasExtencion('article_variants');
+        $last_index = [];
+        foreach ($rows as $index => $row) {
+            $last_index[(int) $row->id] = $index;
+        }
+
+        $merged = collect();
+        foreach ($rows as $index => $row) {
+            $merged->push($row);
+            $origin_id = (int) $row->id;
+            if ($last_index[$origin_id] !== $index || empty($equivalents[$origin_id])) {
+                continue;
+            }
+            foreach ($equivalents[$origin_id] as $pair) {
+                $article = $full_articles->get($pair['article_id']);
+                if (is_null($article)) {
+                    continue;
+                }
+                $variants = $with_variants
+                    ? $article->article_variants->filter(function ($variant) { return !$variant->oculta; })->values()
+                    : collect();
+                $equivalent_rows = $variants->count()
+                    ? $variants->map(function ($variant) use ($article) { return self::build_row($article, $variant); })
+                    : collect([self::build_row($article, null)]);
+                foreach ($equivalent_rows as $equivalent_row) {
+                    $equivalent_row->equivalente_de = ['article_id' => $origin_id, 'name' => optional($full_articles->get($origin_id))->name ?: $row->name];
+                    $equivalent_row->codigos_compartidos = $pair['shared_codes'];
+                    $merged->push($equivalent_row);
+                }
+            }
+        }
+
+        return $merged;
+    }
+
+    /**
+     * Devuelve un paginador con las mismas filas pero con el rango `from`/`to` de la página de directos.
+     *
+     * Con equivalentes intercalados `models.data` tiene más filas que la página; `from`/`to` (y el resto del
+     * formato, `total`, `last_page`) tienen que seguir diciendo lo de siempre.
+     *
+     * @param \Illuminate\Pagination\LengthAwarePaginator $paginator Paginador con las filas expandidas.
+     * @param int $direct_rows Cantidad de filas directas de la página (sin equivalentes).
+     * @return \Illuminate\Pagination\LengthAwarePaginator
+     */
+    public static function paginador_con_rango_directo($paginator, int $direct_rows)
+    {
+        return new class($paginator->items(), $paginator->total(), $paginator->perPage(), $paginator->currentPage(), $direct_rows) extends \Illuminate\Pagination\LengthAwarePaginator {
+            /** @var int Filas directas de la página. */
+            private $direct_rows;
+
+            public function __construct($items, $total, $per_page, $current_page, $direct_rows)
+            {
+                parent::__construct($items, $total, $per_page, $current_page);
+                $this->direct_rows = $direct_rows;
+            }
+
+            /**
+             * Igual al toArray de siempre, con from/to de los directos.
+             *
+             * @return array
+             */
+            public function toArray()
+            {
+                $array = parent::toArray();
+                $first = ($this->currentPage() - 1) * $this->perPage() + 1;
+                $array['from'] = $this->direct_rows > 0 ? $first : null;
+                $array['to'] = $this->direct_rows > 0 ? $first + $this->direct_rows - 1 : null;
+
+                return $array;
+            }
+        };
     }
 
     /**
@@ -584,11 +678,12 @@ class VenderSearchHelper
      * que ya estaba extraida aca. Sin este port, el fix quedaba solo en codigo muerto.
      *
      * @param \App\Models\ArticleVariant $variant
+     * @param \App\Models\Article|null $article Artículo ya cargado de la variante (evita resolver la relación inversa).
      * @return mixed
      */
-    public static function get_variant_images($variant)
+    public static function get_variant_images($variant, $article = null)
     {
-        $images = $variant->article->images;
+        $images = ($article ?: $variant->article)->images;
         if (!is_null($variant->image_url)) {
             $images = [
                 [
@@ -604,11 +699,12 @@ class VenderSearchHelper
      * articulo. Movido literal desde `VenderController::get_variant_price`.
      *
      * @param \App\Models\ArticleVariant $variant
+     * @param \App\Models\Article|null $article Artículo ya cargado de la variante (evita resolver la relación inversa).
      * @return float|int|null
      */
-    public static function get_variant_price($variant)
+    public static function get_variant_price($variant, $article = null)
     {
-        $final_price = $variant->article->final_price;
+        $final_price = ($article ?: $variant->article)->final_price;
 
         if (!is_null($variant->price)) {
             $final_price = $variant->price;
