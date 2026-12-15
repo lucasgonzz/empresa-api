@@ -338,6 +338,13 @@ class Kernel extends ConsoleKernel
                 });
             });
 
+            // Limpieza de las copias públicas de fotos para Meta (misión meta-fotos-del-chat, 15/12/2026): una vez por día, de madrugada,
+            // y sólo si la carpeta `meta/` existe (sin ninguna publicación con foto no hay nada que borrar). Borra únicamente meta/*.jpg
+            // de más de 100 días.
+            $schedule->command('meta:limpiar-fotos-publicas')->dailyAt('04:30')->withoutOverlapping(30)->runInBackground()->when(function () {
+                return \Illuminate\Support\Facades\Storage::disk('public')->exists('meta');
+            });
+
             // Vigilancia de los anuncios de Meta que armó el asistente (misión meta-campanas-agente, 14/12/2026): cada hora, sólo
             // con el interruptor de anuncios prendido y algún objeto ACTIVE en el registro. Pausa lo rechazado o lo que gasta sin
             // rendir y avisa cerca del tope; NUNCA activa nada.

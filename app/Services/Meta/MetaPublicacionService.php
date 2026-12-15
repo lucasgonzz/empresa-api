@@ -67,9 +67,11 @@ class MetaPublicacionService
     /**
      * Valida y normaliza lo que pidió el agente para publicar o programar. No toca Graph ni la base.
      *
-     * @param  array  $input  `destinos` (lista o texto), `texto`, `imagen_url`, `programar_para`.
+     * @param  array  $input  `destinos` (lista o texto), `texto`, `imagen_url`, `imagen_id`, `programar_para`. Un `imagen_id` es la
+     *                        foto del chat ya resuelta por quien llama (misión meta-fotos-del-chat): cuenta como imagen para Instagram,
+     *                        pero acá no se hace pública ninguna; la copia se crea al confirmar la tarjeta.
      * @param  array  $extra_config  `extra_config` del conector (Página e Instagram elegidos).
-     * @return array  `['destinos' => string[], 'texto', 'imagen_url' => string|null, 'programada_para' => Carbon|null]`
+     * @return array  `['destinos' => string[], 'texto', 'imagen_url' => string|null, 'imagen_id' => int|null, 'programada_para' => Carbon|null]`
      *                o `['error' => texto para contarle al dueño]`.
      */
     public function validar_pedido(array $input, array $extra_config)
@@ -95,9 +97,17 @@ class MetaPublicacionService
 
         $imagen = trim((string) (isset($input['imagen_url']) ? $input['imagen_url'] : ''));
 
-        if ($imagen === '' && in_array('instagram', $destinos, true)) {
+        // La foto del chat que el dueño mandó (misión meta-fotos-del-chat): su id, ya validado por quien llama.
+        $imagen_id = isset($input['imagen_id']) && is_numeric($input['imagen_id']) ? (int) $input['imagen_id'] : 0;
 
-            return ['error' => 'Instagram necesita una imagen: pasame la URL pública (https://) de la foto, o publicá sólo en Facebook.'];
+        if ($imagen !== '' && $imagen_id > 0) {
+
+            return ['error' => 'Elegí una sola imagen: la URL (imagen_url) o la foto que mandó el dueño por el chat (con_foto / imagen_id), no las dos.'];
+        }
+
+        if ($imagen === '' && $imagen_id <= 0 && in_array('instagram', $destinos, true)) {
+
+            return ['error' => 'Instagram necesita una imagen: pasame la URL pública (https://) de la foto, usá la foto que el dueño mandó por el chat (con_foto: true; si no la mandó, pedile que la mande por acá), o publicá sólo en Facebook.'];
         }
 
         if ($imagen !== '' && !$this->es_url_https($imagen)) {
@@ -143,6 +153,7 @@ class MetaPublicacionService
             'destinos'        => $destinos,
             'texto'           => $texto,
             'imagen_url'      => $imagen !== '' ? $imagen : null,
+            'imagen_id'       => $imagen_id > 0 ? $imagen_id : null,
             'programada_para' => $cuando,
         ];
     }

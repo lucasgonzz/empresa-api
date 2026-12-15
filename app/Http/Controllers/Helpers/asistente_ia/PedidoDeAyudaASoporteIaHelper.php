@@ -168,6 +168,9 @@ class PedidoDeAyudaASoporteIaHelper
             'delivered_at'      => Carbon::now(),
         ]);
 
+        // U6 de asistente-diario-20261215 (R8): la imagen de la charla que la persona mandó, adjunta al pedido (antes de sincronizar: viaja con él).
+        $adjunto = self::adjuntar_la_imagen($contexto, $ticket, $mensaje, $input);
+
         /*
          * Al admin, como el chat de soporte (SupportMessageController::store). Si no llegó, queda marcado y el
          * comando support:retry-pending-syncs lo reintenta: el pedido quedó guardado igual.
@@ -200,8 +203,87 @@ class PedidoDeAyudaASoporteIaHelper
             'pedidos_de_hoy'  => is_null($falla) ? $de_hoy + 1 : $de_hoy,
             'nota'            => 'Listo: el pedido quedó en el chat de soporte de la persona con ComercioCity (el mismo de Ayuda del sistema), con lo que '
                 . 'charlaron. Decile eso en una oración: que soporte lo va a ver y le contesta por ese chat. No prometas tiempos ni digas que ya está resuelto.'
-                . ($llego ? '' : ' Todavía no llegó a ComercioCity por una falla de conexión: queda guardado y se reenvía solo en unos minutos; decíselo así.'),
+                . ($llego ? '' : ' Todavía no llegó a ComercioCity por una falla de conexión: queda guardado y se reenvía solo en unos minutos; decíselo así.')
+                . ($adjunto === 'adjuntada' ? ' Va la imagen que mandó la persona adjunta al pedido.' : '')
+                . ($adjunto === 'fallida' ? ' No pude adjuntar la imagen (no es de esta charla o no se pudo leer): el pedido salió sin imagen. Decíselo a la persona y, si hace falta, que la mande ella en el chat de Ayuda del sistema.' : ''),
         ];
+    }
+
+    /** Tope de la imagen que se adjunta a un pedido a soporte, en bytes (5 MB). */
+    const MAX_BYTES_DE_LA_IMAGEN = 5242880;
+
+    /**
+     * Adjunta al pedido la imagen de esta MISMA conversación que indica `imagen_id` (misión asistente-diario-20261215, U6, R8). La copia al disco público,
+     * en `support_messages/<ticket>/`, como un `SupportMessageAttachment` (lo mismo que hace el chat de soporte con una imagen subida), así viaja al admin
+     * con `SupportSyncHelper`. Una imagen de otra conversación, de otro dueño o ilegible no se adjunta: el pedido sale igual y la nota lo dice.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  \App\Models\SupportTicket  $ticket
+     * @param  \App\Models\SupportMessage  $mensaje
+     * @param  array  $input
+     * @return string  'sin_imagen' (no se pidió ninguna), 'adjuntada' o 'fallida'.
+     */
+    protected static function adjuntar_la_imagen(ContextoDeCargaIa $contexto, $ticket, $mensaje, array $input): string
+    {
+        $imagen_id = filter_var(isset($input['imagen_id']) ? $input['imagen_id'] : null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+
+        if (!isset($input['imagen_id']) || EntradaDeCargaIa::vacio($input['imagen_id'])) {
+
+            return 'sin_imagen';
+        }
+
+        if ($imagen_id === false) {
+
+            return 'fallida';
+        }
+
+        try {
+
+            $imagen = \App\Models\AiMessageImagen::whereKey($imagen_id)
+                ->where('user_id', (int) $contexto->owner_id)
+                ->whereHas('message', function ($query) use ($contexto) {
+                    $query->where('ai_conversation_id', (int) $contexto->conversation->id)->where('rol', 'user');
+                })
+                ->first();
+
+            if (is_null($imagen) || (int) $imagen->bytes > self::MAX_BYTES_DE_LA_IMAGEN) {
+
+                return 'fallida';
+            }
+
+            $binario = AsistenteImagenHelper::binario($imagen);
+            $mime = is_string($binario) ? AsistenteImagenHelper::media_type($binario) : null;
+
+            $extensiones = ['image/png' => 'png', 'image/jpeg' => 'jpg', 'image/webp' => 'webp', 'image/gif' => 'gif'];
+
+            if (is_null($mime) || !isset($extensiones[$mime])) {
+
+                return 'fallida';
+            }
+
+            $ruta = 'support_messages/' . (int) $ticket->id . '/' . \Illuminate\Support\Str::random(40) . '.' . $extensiones[$mime];
+
+            if (\Illuminate\Support\Facades\Storage::disk('public')->put($ruta, $binario) === false) {
+
+                return 'fallida';
+            }
+
+            \App\Models\SupportMessageAttachment::create(\App\Models\SupportMessageAttachment::con_nombre_original([
+                'support_message_id' => (int) $mensaje->id,
+                'disk'               => 'public',
+                'path'               => $ruta,
+                'mime'               => $mime,
+                'size'               => strlen($binario),
+            ], 'imagen-de-la-charla.' . $extensiones[$mime]));
+
+            return 'adjuntada';
+
+        } catch (\Throwable $e) {
+
+            Log::warning('PedidoDeAyudaASoporteIaHelper: no se pudo adjuntar la imagen del pedido.', ['error' => $e->getMessage()]);
+
+            return 'fallida';
+        }
     }
 
     /**

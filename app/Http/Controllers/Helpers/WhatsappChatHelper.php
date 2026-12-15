@@ -128,6 +128,15 @@ class WhatsappChatHelper
     private const MAX_CAPTION_LENGTH = 1024;
 
     /**
+     * Largo de las columnas que guardan un wamid (`wa_message_id`, `reply_to_wa_message_id`) desde la migración
+     * `2026_12_15_100000`. Meta manda ids de hasta ~106 caracteres; el recorte sólo es la última red de seguridad.
+     */
+    private const MAX_WAMID_LENGTH = 191;
+
+    /** Campos del chat que mueve un entrante y que se restauran si el mensaje no se puede guardar. */
+    private const CAMPOS_QUE_MUEVE_UN_ENTRANTE = ['display_name', 'last_message_at', 'last_inbound_at', 'last_inbound_simulated', 'unread_count', 'updated_at'];
+
+    /**
      * Busca o crea el `WhatsappChat` del teléfono entrante, guarda el mensaje `in`,
      * actualiza los timestamps/contador de no leídos, auto-vincula el cliente (solo si
      * matchea EXACTAMENTE uno) y emite el broadcast del mensaje nuevo.
@@ -181,6 +190,10 @@ class WhatsappChatHelper
         }
 
         // Si Kapso mandó nombre de contacto y todavía no tenemos uno cargado, lo usamos.
+        // Estado previo del chat (si ya existía), para devolverlo tal cual si guardar el mensaje falla más abajo.
+        $chat_existia = $chat->exists;
+        $estado_previo = $chat_existia ? array_intersect_key($chat->getAttributes(), array_flip(self::CAMPOS_QUE_MUEVE_UN_ENTRANTE)) : [];
+
         $contact_name = self::extract_contact_name($payload);
         if (! is_null($contact_name) && empty($chat->display_name)) {
             $chat->display_name = $contact_name;
@@ -211,7 +224,7 @@ class WhatsappChatHelper
         // seguro desde que `handle_delivery_status_event()` filtra `direction = out` (ver ahí). Nulo si
         // Kapso no lo mandó o si el mensaje es simulado.
         $wa_message_id = isset($payload['message']['id']) && trim((string) $payload['message']['id']) !== ''
-            ? trim((string) $payload['message']['id'])
+            ? mb_substr(trim((string) $payload['message']['id']), 0, self::MAX_WAMID_LENGTH)
             : null;
 
         // Misión asistente-diario-20261205 (U5, F4): wamid del mensaje que el cliente está respondiendo con el «Responder» de
@@ -240,19 +253,37 @@ class WhatsappChatHelper
             }
         }
 
-        $message = WhatsappChatMessage::create(array_merge([
-            'whatsapp_chat_id' => $chat->id,
-            'direction' => 'in',
-            'source' => 'cliente',
-            'body' => $body,
-            'wa_message_id' => $wa_message_id,
-            'reply_to_wa_message_id' => $reply_to_wa_message_id,
-            // Lo único que distingue en la base este mensaje de uno que el cliente escribió
-            // de verdad: `direction` y `source` son idénticos a propósito (la simulación tiene
-            // que recorrer el mismo camino), así que sin esta columna el registro comercial
-            // quedaba falseado y la única traza era una línea de log.
-            'is_simulated' => $is_simulated ? 1 : 0,
-        ], $media_columns));
+        try {
+            $message = WhatsappChatMessage::create(array_merge([
+                'whatsapp_chat_id' => $chat->id,
+                'direction' => 'in',
+                'source' => 'cliente',
+                'body' => $body,
+                'wa_message_id' => $wa_message_id,
+                'reply_to_wa_message_id' => $reply_to_wa_message_id,
+                // Lo único que distingue en la base este mensaje de uno que el cliente escribió
+                // de verdad: `direction` y `source` son idénticos a propósito (la simulación tiene
+                // que recorrer el mismo camino), así que sin esta columna el registro comercial
+                // quedaba falseado y la única traza era una línea de log.
+                'is_simulated' => $is_simulated ? 1 : 0,
+            ], $media_columns));
+        } catch (\Throwable $e) {
+            // El mensaje no se pudo guardar: el chat NO puede quedar con la ventana de 24 h y el contador de no leídos
+            // movidos sin mensaje (el agente nunca se entera y el operador ve un chat vacío). Se deshace lo del `save()`.
+            self::deshacer_chat_de_entrante($chat, $chat_existia, $estado_previo);
+
+            Log::channel('daily')->error('WhatsappChatHelper: NO se pudo guardar el mensaje entrante; se deshizo el cambio del chat.', [
+                'user_id'       => $user_id,
+                'phone'         => $phone,
+                'chat_id'       => $chat->id,
+                'wa_message_id' => $wa_message_id,
+                'wamid_largo'   => is_null($wa_message_id) ? 0 : strlen($wa_message_id),
+                'body'          => mb_substr((string) $body, 0, 200),
+                'error'         => $e->getMessage(),
+            ]);
+
+            throw $e;
+        }
 
         self::broadcast_update($user_id, $chat, $message);
 
@@ -262,9 +293,35 @@ class WhatsappChatHelper
     }
 
     /**
+     * Deshace lo que `store_inbound_message()` escribió en el chat antes de que fallara el guardado del mensaje: un chat
+     * nuevo se borra; uno existente recupera los campos que movió el entrante. Nunca lanza (ya hay un error en curso).
+     *
+     * @param  WhatsappChat  $chat  Chat ya guardado por `store_inbound_message()`.
+     * @param  bool  $existia  Si el chat ya existía antes del entrante.
+     * @param  array  $estado_previo  Valores previos de `CAMPOS_QUE_MUEVE_UN_ENTRANTE`.
+     * @return void
+     */
+    protected static function deshacer_chat_de_entrante(WhatsappChat $chat, $existia, array $estado_previo)
+    {
+        try {
+            if (! $existia) {
+                $chat->delete();
+                return;
+            }
+
+            WhatsappChat::where('id', $chat->id)->update($estado_previo);
+        } catch (\Throwable $e) {
+            Log::channel('daily')->error('WhatsappChatHelper: no se pudo deshacer el chat tras un entrante fallido.', [
+                'chat_id' => $chat->id,
+                'error'   => $e->getMessage(),
+            ]);
+        }
+    }
+
+    /**
      * El wamid del mensaje que el cliente está citando, o null (misión asistente-diario-20261205, U5, F4).
      *
-     * Lee `message.context.id` del payload del webhook. Sólo acepta un string no vacío y lo acota a 128 caracteres (el
+     * Lee `message.context.id` del payload del webhook. Sólo acepta un string no vacío y lo acota a 191 caracteres (el
      * largo de la columna): cualquier otra forma, o su ausencia, es «no cita nada».
      *
      * @param  array  $payload  Payload completo del webhook.
@@ -278,7 +335,7 @@ class WhatsappChatHelper
             return null;
         }
 
-        return mb_substr(trim($id), 0, 128);
+        return mb_substr(trim($id), 0, self::MAX_WAMID_LENGTH);
     }
 
     /**
@@ -679,6 +736,10 @@ class WhatsappChatHelper
         }
         $message->save();
 
+        // Aprendizajes del agente: si una persona editó el borrador antes de mandarlo, queda la corrección
+        // (nunca lanza ni cambia el resultado del envío).
+        WhatsappAgentLearningHelper::capture_edit($message);
+
         $chat = WhatsappChat::find($message->whatsapp_chat_id);
         if (! is_null($chat)) {
             $chat->last_message_at = now();
@@ -873,6 +934,16 @@ class WhatsappChatHelper
             $columns = ['ai_auto_send_at' => null];
             if (! is_null($body)) {
                 $columns['body'] = $body;
+
+                // Aprendizajes del agente (misión aprendizajes-agente-wpp): la PRIMERA vez que una persona cambia
+                // el texto se guarda el original del agente; sirve para registrar el «antes / después» al enviar.
+                if (WhatsappAgentLearningHelper::learning_available()) {
+                    $actual = WhatsappChatMessage::where('id', $message->id)->first(['body', 'ai_original_body']);
+
+                    if (! is_null($actual) && is_null($actual->ai_original_body) && trim((string) $actual->body) !== trim((string) $body)) {
+                        $columns['ai_original_body'] = $actual->body;
+                    }
+                }
 
                 // Una persona reescribió el texto: se hizo cargo del contenido, y la marca del modelo
                 // («pedido», «consulta») describía el texto VIEJO. Solo pausar (sin `body`) NO la

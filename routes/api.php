@@ -1509,6 +1509,15 @@ Route::middleware(['auth:sanctum', 'check_extencion_empresa:agentes_ia'])->group
     // sugerencia-ia-como-borrador): el "clic para editar" de la burbuja `a_confirmar`.
     Route::put('whatsapp-chats/messages/{message_id}', 'WhatsappChatController@update_ai_message');
 
+    // Aprendizajes del agente (misión aprendizajes-agente-wpp): «Corregir» una respuesta ya enviada (cualquier
+    // usuario del negocio) y la pantalla de reglas aprendidas (sólo dueño; el controller responde 403 solo_dueno).
+    Route::post('whatsapp-chats/messages/{message_id}/correction', 'WhatsappChatController@correct_ai_message');
+    Route::get('whatsapp-agent-learnings', 'WhatsappAgentLearningController@index');
+    Route::put('whatsapp-agent-learnings/rules/{id}', 'WhatsappAgentLearningController@update_rule');
+    Route::put('whatsapp-agent-learnings/rules/{id}/status', 'WhatsappAgentLearningController@set_rule_status');
+    Route::post('whatsapp-agent-learnings/corrections/{id}/retry', 'WhatsappAgentLearningController@retry_correction');
+    Route::put('whatsapp-agent-learnings/corrections/{id}/resolve-notice', 'WhatsappAgentLearningController@resolve_notice');
+
     // Inyecta un mensaje entrante como si lo hubiera mandado el cliente (solo dueño). Corre
     // exactamente el mismo camino que el webhook real: ventana de 24 h, debounce y agente.
     // Throttle propio y bajo, contra los 300/min genéricos: cada llamada gasta un embedding

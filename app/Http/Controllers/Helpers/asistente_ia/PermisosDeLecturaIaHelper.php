@@ -88,6 +88,8 @@ class PermisosDeLecturaIaHelper
         'exportar_ventas_excel'                => [['sale.index'], 'ventas'],
         // Misión asistente-diario-20261214-b (Q1): el pedido a proveedores con lo vendido (mismo permiso que el ranking; sin costos ni precios).
         'exportar_pedido_de_reposicion'        => [['sale.index'], 'ventas'],
+        // Misión asistente-diario-20261215 (U1): el Excel de compras, una fila por renglón (sin article.cost sale sin costos: lo resuelve el helper).
+        'exportar_compras_excel'               => [['provider_order.index'], 'compras'],
         // Misión asistente-diario-20261209 (J3): verificar cómo quedó una actualización masiva de artículos.
         'consultar_actualizacion_masiva'       => [['article.index'], 'artículos'],
         // `consultar_permisos_de_empleados` no figura a propósito: sólo la usa el dueño y el helper lo exige él mismo (con su mensaje).

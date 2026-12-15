@@ -146,6 +146,22 @@ class PedidosDeImagenIaHelper
             return self::sin_pedido(self::SALDO_AGOTADO_PARA_EL_MODELO, false);
         }
 
+        /*
+         * 🔴 Misión asistente-diario-20261215 (U6, R7; Truvari, conv 164): «agarrá el logo de Truvari de la tienda». Si el mensaje de la persona nombra el
+         * logo, el negocio tiene uno utilizable y la llamada no trae ninguna referencia ni la clave `usar_logo`, NO se gasta una generación ni se adivina
+         * si quería el logo o uno nuevo: se le contesta al modelo que repita con `usar_logo` true o false.
+         */
+        if (!array_key_exists('usar_logo', $input) && !isset($input['imagen_id']) && !isset($input['articulo_id'])
+            && self::el_mensaje_nombra_el_logo($assistant_message) && !is_null(self::logo_del_negocio($owner_id))) {
+
+            return self::sin_pedido(
+                'No se pidió la imagen todavía: la persona nombró el logo y el negocio tiene uno cargado (el de la tienda o el de la empresa). '
+                . 'Volvé a llamar a pedir_imagen con usar_logo en true si quiere esa imagen como referencia, o con usar_logo en false si pide un logo nuevo o sin el cargado. '
+                . 'No gastes otra pregunta con la persona: decidilo vos con lo que dijo.',
+                false
+            );
+        }
+
         $tope = self::tope_diario();
 
         if (self::pedidos_de_hoy($owner_id) >= $tope) {
@@ -242,7 +258,7 @@ class PedidosDeImagenIaHelper
                 'bloque'   => self::bloque_del_pedido($pedido),
                 'texto'    => 'Listo: la imagen quedó pedida. Por WhatsApp no aparece en este mensaje: cuando esté lista le llega a la persona en otro mensaje por este mismo chat, con el link para verla. '
                     . 'Decile en una línea «' . ImagenPorWhatsappIaHelper::FRASE_PARA_EL_DUENO . '»: no prometas tiempos, no digas que ya está ni pongas un link.'
-                    . (isset($referencia['nombre']) ? ' Artículo: ' . $referencia['nombre'] . '.' : ''),
+                    . (isset($referencia['nombre']) ? ' Artículo: ' . $referencia['nombre'] . '.' : '') . self::AVISO_DEL_LOGO[!empty($referencia['logo']) ? 1 : 0],
                 'es_error' => false,
             ];
         }
@@ -253,7 +269,8 @@ class PedidosDeImagenIaHelper
             'texto'    => 'Listo: la imagen quedó pedida y aparece sola en este mismo mensaje cuando esté lista. '
                 . 'Decile a la persona en una línea «la pedí; aparece acá cuando esté lista»: no prometas tiempos, no digas que ya está ni pongas un link.'
                 . (isset($referencia['nombre']) ? ' Artículo: ' . $referencia['nombre'] . '. El pedido es '
-                    . $pedido->uuid . '. Después de ver la imagen, la persona puede pedirte que la agregues a la galería o la pongas como principal.' : ''),
+                    . $pedido->uuid . '. Después de ver la imagen, la persona puede pedirte que la agregues a la galería o la pongas como principal.' : '')
+                . self::AVISO_DEL_LOGO[!empty($referencia['logo']) ? 1 : 0],
             'es_error' => false,
         ];
     }
@@ -272,12 +289,91 @@ class PedidosDeImagenIaHelper
         }
     }
 
+    /** Lo que se agrega al texto que lee el modelo según se haya usado o no el logo como referencia (índice 1 = se usó). */
+    const AVISO_DEL_LOGO = ['', ' Se usó el logo del negocio como referencia de la imagen.'];
+
+    /**
+     * El logo del negocio listo para usar como referencia: el de la tienda (`online_configurations.logo_url`) y, si no sirve, el de la empresa
+     * (`users.image_url`). Sólo archivos del propio almacenamiento (una URL de otro dominio nunca se descarga), de hasta 2 MB y en un formato válido.
+     *
+     * @param  int  $owner_id
+     * @return string|null  El binario, o null si ninguno de los dos sirve.
+     */
+    protected static function logo_del_negocio($owner_id)
+    {
+        $candidatos = [
+            DB::table('online_configurations')->where('user_id', (int) $owner_id)->value('logo_url'),
+            DB::table('users')->where('id', (int) $owner_id)->value('image_url'),
+        ];
+
+        foreach ($candidatos as $url) {
+
+            if (is_null($url) || trim((string) $url) === '') {
+
+                continue;
+            }
+
+            $archivo = PropuestaFotoArticuloIaHelper::archivo_de_la_url($url);
+
+            if (is_null($archivo['ruta'])) {
+
+                continue;
+            }
+
+            $binario = @file_get_contents($archivo['ruta'], false, null, 0, self::MAX_BYTES_REFERENCIA + 1);
+
+            if (self::referencia_valida($binario)) {
+
+                return $binario;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * true si el último mensaje de la persona (el que este turno contesta) nombra el logo.
+     *
+     * @param  AiMessage  $mensaje  El mensaje del asistente que se está generando.
+     * @return bool
+     */
+    protected static function el_mensaje_nombra_el_logo(AiMessage $mensaje): bool
+    {
+        $pedido = AiMessage::where('ai_conversation_id', $mensaje->ai_conversation_id)
+            ->where('rol', 'user')
+            ->where('id', '<', $mensaje->id)
+            ->orderBy('id', 'DESC')
+            ->value('contenido');
+
+        return preg_match('/\blogo(?:tipo)?s?\b/', mb_strtolower(Str::ascii((string) $pedido))) === 1;
+    }
+
     /**
      * Sólo admite archivos propios y de la conversación o del artículo identificado.
      * Una referencia inválida corta el pedido para evitar cobrar una generación sin la foto.
      */
     protected static function preparar_referencia($owner_id, AiMessage $mensaje, array $input): array
     {
+        // U6 de asistente-diario-20261215: el logo del negocio como referencia (excluyente con una foto de la charla y con un artículo).
+        $usar_logo = isset($input['usar_logo']) && filter_var($input['usar_logo'], FILTER_VALIDATE_BOOLEAN);
+
+        if ($usar_logo) {
+
+            if (isset($input['imagen_id']) || isset($input['articulo_id'])) {
+
+                return ['error' => 'usar_logo no se combina con imagen_id ni con articulo_id: elegí una sola referencia.'];
+            }
+
+            $logo = self::logo_del_negocio($owner_id);
+
+            if (is_null($logo)) {
+
+                return ['error' => 'El negocio no tiene un logo que pueda usar como referencia (el de la tienda o el de la empresa, propio y de hasta 2 MB). Pedile a la persona que mande la imagen del logo en este chat y usá su imagen_id.'];
+            }
+
+            return ['binario' => $logo, 'logo' => true];
+        }
+
         $adjunto_id = filter_var($input['imagen_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
         $articulo_id = filter_var($input['articulo_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
         if ((isset($input['imagen_id']) && $adjunto_id === false)

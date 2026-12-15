@@ -2,7 +2,11 @@
 
 namespace App\Services\Meta;
 
+use App\Http\Controllers\Helpers\asistente_ia\ContextoDeCargaIa;
+use App\Http\Controllers\Helpers\asistente_ia\FotosDeLaConversacionIaHelper;
 use App\Http\Controllers\Helpers\MetaVideoHelper;
+use App\Models\AiConversation;
+use App\Models\AiMessage;
 use App\Models\MetaVideo;
 use App\Models\MetaObjetoPublicitario;
 use App\Models\User;
@@ -737,11 +741,19 @@ class MetaAnunciosService
      * existente) y después el anuncio atado al conjunto.
      *
      * @param  int  $owner_id
-     * @param  array  $input  `conjunto_id`, `nombre`, `texto`, `titulo?`, y `video_id` o `imagen_url` o `publicacion_id`.
-     * @param  int|null  $ai_message_id
+     * Con la foto del chat (misión meta-fotos-del-chat): SÓLO `imagen_id` (explícito: el anuncio no tiene tarjeta y `con_foto` podría tomar una
+     * factura recién llegada; con `con_foto` sin id es un error) usa una foto que el dueño mandó por el chat o por
+     * WhatsApp como material del anuncio. Se valida primero (sin hacer pública ninguna), y la copia JPEG pública se crea recién DESPUÉS
+     * de todas las validaciones y ANTES de hablar con Meta; si algo falla antes, no queda ninguna copia. Un `imagen_id` inválido es un
+     * error: nunca se usa otra foto. Una `imagen_url` propia (WebP del storage) también sale como copia JPEG.
+     *
+     * @param  int  $owner_id
+     * @param  array  $input  `conjunto_id`, `nombre`, `texto`, `titulo?`, y `video_id` o `imagen_url` o `con_foto`/`imagen_id` o `publicacion_id`.
+     * @param  int|null  $ai_message_id  El mensaje `assistant` del turno (de ahí sale «la foto más nueva sin usar»).
+     * @param  \App\Models\AiConversation|null  $conversacion  La conversación del dueño (hace falta para usar la foto del chat).
      * @return array
      */
-    public function crear_anuncio($owner_id, array $input, $ai_message_id = null)
+    public function crear_anuncio($owner_id, array $input, $ai_message_id = null, $conversacion = null)
     {
         $conjunto_id = isset($input['conjunto_id']) ? trim((string) $input['conjunto_id']) : '';
         $nombre = isset($input['nombre']) ? trim((string) $input['nombre']) : '';
@@ -756,14 +768,48 @@ class MetaAnunciosService
             return ['error' => 'Falta el nombre del anuncio (nombre) o el texto (texto).'];
         }
 
-        if ($video_id === '' && $imagen_url === '' && $publicacion_id === '') {
+        $pide_foto_del_chat = MetaFotoPublicaService::pide_foto_del_chat($input);
 
-            return ['error' => 'No hay con qué armar el anuncio: pasá un video (video_id), una imagen (imagen_url) o un posteo ya publicado (publicacion_id).'];
+        // 🔴 Un anuncio no tiene tarjeta de confirmación: «la foto más nueva» podría ser una factura que acaba de llegar. Por eso
+        // sólo se usa una foto del chat por su imagen_id explícito, el de la foto que el dueño señaló.
+        if ($pide_foto_del_chat && !MetaFotoPublicaService::hay_imagen_id($input)) {
+
+            return ['error' => 'Para un anuncio no uso «la foto más nueva» (con_foto): puede no ser la que el dueño quiere. Pasame el imagen_id de la foto que señaló (el de la marca «[imagen_id N]» de esa foto en el historial); si no estás seguro de cuál es, preguntale.'];
+        }
+
+        if ($video_id === '' && $imagen_url === '' && $publicacion_id === '' && !$pide_foto_del_chat) {
+
+            return ['error' => 'No hay con qué armar el anuncio: pasá un video (video_id), una imagen (imagen_url), la foto que mandó el dueño por el chat (con_foto) o un posteo ya publicado (publicacion_id).'];
+        }
+
+        if ($pide_foto_del_chat && ($video_id !== '' || $imagen_url !== '' || $publicacion_id !== '')) {
+
+            return ['error' => 'Un anuncio lleva UN solo material: la foto del chat (con_foto / imagen_id) no se combina con video_id, imagen_url ni publicacion_id.'];
         }
 
         if ($imagen_url !== '' && strpos($imagen_url, 'https://') !== 0) {
 
             return ['error' => 'La imagen tiene que estar en una dirección pública que empiece con https://.'];
+        }
+
+        // La foto del chat se RESUELVE ahora (para que un id inválido no deje nada hecho) pero no se hace pública todavía.
+        $fotos = new MetaFotoPublicaService();
+
+        $foto_del_chat = null;
+
+        // Nombre de la copia creada en ESTE intento (si se crea): si el anuncio falla en Meta se borra, y sólo ésa.
+        $copia_de_este_intento = null;
+
+        if ($pide_foto_del_chat) {
+
+            $resolucion = $this->resolver_foto_del_chat($fotos, $conversacion, $ai_message_id, $input);
+
+            if (isset($resolucion['error'])) {
+
+                return $resolucion;
+            }
+
+            $foto_del_chat = $resolucion['foto'];
         }
 
         $contexto = $this->contexto($owner_id);
@@ -783,6 +829,33 @@ class MetaAnunciosService
         if ($contexto['pagina_id'] === '' && $publicacion_id === '') {
 
             return ['error' => 'No hay una Página de Facebook elegida: pedile al dueño que la elija en Integraciones → Facebook e Instagram.'];
+        }
+
+        // Pasadas TODAS las validaciones y antes de hablar con Meta: recién ahora se hace pública la copia JPEG de la foto
+        // (la del chat o la propia en WebP). Una imagen de otro host sale igual, y la portada de un video no se toca.
+        if (!is_null($foto_del_chat)) {
+
+            $copia = $fotos->copia_de_la_foto($foto_del_chat);
+
+            if (isset($copia['error'])) {
+
+                return $copia;
+            }
+
+            $imagen_url = $copia['url'];
+            $copia_de_este_intento = $copia['nombre'];
+
+        } elseif ($imagen_url !== '' && $video_id === '' && $publicacion_id === '') {
+
+            $adaptada = $fotos->adaptar_url_propia($imagen_url);
+
+            if (isset($adaptada['error'])) {
+
+                return $adaptada;
+            }
+
+            $imagen_url = $adaptada['url'];
+            $copia_de_este_intento = isset($adaptada['nombre']) ? $adaptada['nombre'] : null;
         }
 
         $creativo = ['name' => mb_substr($nombre, 0, 200)];
@@ -863,14 +936,20 @@ class MetaAnunciosService
 
         } catch (MetaOperacionNoPermitidaException $e) {
 
+            $fotos->borrar_copia($copia_de_este_intento);
+
             return ['error' => 'No se pudo crear el creativo: ' . $e->getMessage()];
 
         } catch (MetaGraphException $e) {
+
+            $fotos->borrar_copia($copia_de_este_intento);
 
             return ['error' => $this->falla($contexto, $e)];
         }
 
         if (empty($creado['id'])) {
+
+            $fotos->borrar_copia($copia_de_este_intento);
 
             return ['error' => 'Meta no devolvió el id del creativo: revisá tu Administrador de anuncios antes de volver a intentarlo.'];
         }
@@ -890,6 +969,8 @@ class MetaAnunciosService
 
         if (isset($anuncio['error'])) {
 
+            $fotos->borrar_copia($copia_de_este_intento);
+
             return ['error' => $anuncio['error'] . ' (El creativo ' . $creativo_id . ' ya quedó creado.)'];
         }
 
@@ -897,11 +978,47 @@ class MetaAnunciosService
             'padre_meta_id' => $conjunto_id, 'estado_meta' => 'PAUSED', 'ai_message_id' => $ai_message_id,
         ]);
 
-        return [
+        $respuesta = [
             'ok'          => true,
             'anuncio_id'  => $anuncio['id'],
             'creativo_id' => $creativo_id,
             'texto'       => 'El anuncio quedó creado EN PAUSA (id ' . $anuncio['id'] . ') en el conjunto ' . $conjunto_id . '. Todavía no gasta: para activarlo se arma la tarjeta de gasto con proponer_gasto_en_meta.',
         ];
+
+        // Con la foto del chat: se dice cuál se usó y cuándo llegó, para que el dueño pueda corregirla (el anuncio no tiene tarjeta).
+        if (!is_null($foto_del_chat)) {
+
+            $llego = FotosDeLaConversacionIaHelper::cuando_llego($foto_del_chat);
+
+            $respuesta['foto_usada'] = ['imagen_id' => (int) $foto_del_chat->id, 'llego' => $llego];
+            $respuesta['texto'] .= ' Usé la foto imagen_id ' . (int) $foto_del_chat->id . ' que el dueño mandó ' . $llego . ': decile cuál usaste para que confirme que es la que quería.';
+        }
+
+        return $respuesta;
+    }
+
+    /**
+     * La foto del chat que pidió el modelo para un anuncio, ya validada (sin hacerla pública).
+     *
+     * @param  \App\Services\Meta\MetaFotoPublicaService  $fotos
+     * @param  \App\Models\AiConversation|null  $conversacion
+     * @param  int|null  $ai_message_id  El mensaje `assistant` del turno.
+     * @param  array  $input  Lo que mandó el modelo (`con_foto`, `imagen_id`).
+     * @return array  `['foto' => AiMessageImagen]` o `['error' => texto]`.
+     */
+    protected function resolver_foto_del_chat(MetaFotoPublicaService $fotos, $conversacion, $ai_message_id, array $input)
+    {
+        if (!($conversacion instanceof AiConversation)) {
+
+            return ['error' => 'La foto del chat sólo se puede usar desde una conversación con el dueño: pasame una imagen_url.'];
+        }
+
+        $mensaje = $ai_message_id ? AiMessage::find((int) $ai_message_id) : null;
+
+        return $fotos->foto_del_chat(
+            ContextoDeCargaIa::de_la_conversacion($conversacion),
+            $mensaje,
+            MetaFotoPublicaService::hay_imagen_id($input) ? $input['imagen_id'] : null
+        );
     }
 }

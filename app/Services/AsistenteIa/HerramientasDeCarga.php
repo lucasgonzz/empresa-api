@@ -1511,6 +1511,14 @@ class HerramientasDeCarga
                             'type'        => 'integer',
                             'description' => 'El número (N°) de un presupuesto que se rehace o renueva (vencido o viejo): sus renglones se copian por id y con los precios de hoy, y el cliente es el suyo si no mandás cliente. En items mandá SOLO lo que se agrega o cambia (un artículo que ya estaba con otra cantidad la reemplaza). Nunca pidas el nombre de un artículo que ya estaba en ese presupuesto.',
                         ],
+                        /*
+                         * U4 de asistente-diario-20261215 (San Cayetano, conv 110): la foto de una lista. AL FINAL por el prefijo del caché. Ver
+                         * PropuestaPresupuestoIaHelper::leer_los_renglones().
+                         */
+                        'marca'                => [
+                            'type'        => 'string',
+                            'description' => 'Una marca que la persona dijo para TODOS los renglones sin articulo_id ("todo de Awaduct"): se busca cada renglón con esa marca. Si ningún artículo tiene esa marca la respuesta trae marca_sin_articulos y los renglones quedan para confirmar.',
+                        ],
                     ],
                     'required'   => ['items', 'cliente'],
                 ],
@@ -1883,6 +1891,11 @@ class HerramientasDeCarga
                         'avisar_cuando_este_resuelto' => [
                             'type'        => 'boolean',
                             'description' => 'true si la persona pidió que le avisen cuando esté resuelto ("avisame cuando esté arreglado"): soporte lo ve en el pedido. Opcional.',
+                        ],
+                        // Misión asistente-diario-20261215 (U6, R8): al final del esquema por el prefijo del caché.
+                        'imagen_id' => [
+                            'type'        => 'integer',
+                            'description' => 'Opcional: el imagen_id de una foto que la persona mandó en ESTA conversación (por ejemplo la que quiere como foto de perfil de WhatsApp): se adjunta al pedido para que soporte la reciba. Si no es de esta charla, el pedido sale igual, sin imagen.',
                         ],
                     ],
                     'required'   => ['detalle'],
@@ -2402,9 +2415,19 @@ class HerramientasDeCarga
 
         $datos = json_decode($respuesta['content'], true);
 
-        if (is_array($datos) && !empty($datos['ya_resueltos']) && is_array($datos['ya_resueltos'])) {
+        // U4 de asistente-diario-20261215: también la lectura de una lista (los renglones sin resolver), aunque no se haya resuelto ninguno.
+        $hay_resueltos = is_array($datos) && !empty($datos['ya_resueltos']) && is_array($datos['ya_resueltos']);
+        $hay_lectura = is_array($datos) && !empty($datos['lectura']) && is_array($datos['lectura']);
 
-            RenglonesResueltosIaHelper::guardar((int) $conversation->user_id, $conversation, $assistant_message, $datos['ya_resueltos']);
+        if ($hay_resueltos || $hay_lectura) {
+
+            RenglonesResueltosIaHelper::guardar(
+                (int) $conversation->user_id,
+                $conversation,
+                $assistant_message,
+                $hay_resueltos ? $datos['ya_resueltos'] : [],
+                $hay_lectura ? $datos['lectura'] : []
+            );
         }
     }
 
@@ -3168,7 +3191,8 @@ class HerramientasDeCarga
 
             // P7 y K9 (asistente-diario-20261214): en el acto el modelo lee el resultado, no la propuesta: los importes de cada renglón
             // y lo que K9 dice del precio (margen, precio que queda, exacto, IVA y su nota) también.
-            foreach (['renglones', 'nota_de_importes', 'precio_que_queda', 'margen_calculado', 'exacto', 'lleva_iva', 'nota_del_precio'] as $clave_de_importes) {
+            // Revisión 1 (ronda 2): el aviso del presupuesto anterior también sobrevive a la auto-confirmación.
+            foreach (['renglones', 'nota_de_importes', 'precio_que_queda', 'margen_calculado', 'exacto', 'lleva_iva', 'nota_del_precio', 'presupuesto_anterior'] as $clave_de_importes) {
 
                 if (is_array($confirmada) && !empty($confirmada['ok']) && array_key_exists($clave_de_importes, $respuesta)) {
 

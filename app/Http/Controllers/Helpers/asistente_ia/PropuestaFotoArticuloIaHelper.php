@@ -939,7 +939,20 @@ class PropuestaFotoArticuloIaHelper
      */
     public static function archivo_de_la_imagen(Image $imagen)
     {
-        $publica = ApiUrlHelper::url_publica_de_imagen($imagen->hosting_url);
+        return self::archivo_de_la_url($imagen->hosting_url);
+    }
+
+    /**
+     * El archivo local al que apunta una URL guardada en la base (la de una foto de artículo, el logo de la tienda o de la empresa), si es de ESTA
+     * instalación (misión asistente-diario-20261215, U6: se extrae de archivo_de_la_imagen() para que el logo use el mismo camino, con la misma
+     * confinación de la ruta). Una URL de otro dominio nunca se descarga: devuelve 'externa'.
+     *
+     * @param  string|null  $url  Lo que hay guardado (absoluta, relativa o el nombre pelado).
+     * @return array{ruta: string|null, motivo: string}  motivo 'ok', 'externa' o 'ausente'.
+     */
+    public static function archivo_de_la_url($url)
+    {
+        $publica = ApiUrlHelper::url_publica_de_imagen($url);
 
         $prefijo = ApiUrlHelper::storage() . '/';
 

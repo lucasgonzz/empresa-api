@@ -140,7 +140,7 @@ class CatalogoDeTablasDelResetHelper
         'unmet_demands',
         'vehicle_versions', 'vehicle_models', 'vehicle_brands',
         'views',
-        'whatsapp_chat_messages', 'whatsapp_chats',
+        'whatsapp_agent_corrections', 'whatsapp_chat_messages', 'whatsapp_chats',
     ];
 
     /**
@@ -198,7 +198,7 @@ class CatalogoDeTablasDelResetHelper
         'sellers', 'sheet_types', 'sistemas_de_puntos', 'sizes', 'surchages', 'table_column_preferences',
         'tienda_nube_order_statuses', 'titles', 'turno_cajas', 'unidad_frecuencias', 'unidad_medidas',
         'user_configurations', 'user_workday', 'users', 'vender_keyboard_shortcuts', 'vender_layouts',
-        'venta_terminada_commissions', 'whatsapp_bot_configs', 'whatsapp_templates', 'workdays',
+        'venta_terminada_commissions', 'whatsapp_agent_rule_events', 'whatsapp_agent_rules', 'whatsapp_bot_configs', 'whatsapp_templates', 'workdays',
     ];
 
     /**

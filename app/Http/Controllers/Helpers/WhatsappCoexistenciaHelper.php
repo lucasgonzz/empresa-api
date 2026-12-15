@@ -84,7 +84,7 @@ class WhatsappCoexistenciaHelper
     {
         $message = isset($payload['message']) && is_array($payload['message']) ? $payload['message'] : [];
 
-        $wamid = isset($message['id']) ? trim((string) $message['id']) : '';
+        $wamid = isset($message['id']) ? mb_substr(trim((string) $message['id']), 0, 191) : '';
         if ($wamid === '') {
             Log::channel('daily')->warning('WhatsappCoexistenciaHelper: mensaje sin id, se ignora.', ['modo' => $modo]);
 

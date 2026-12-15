@@ -119,6 +119,7 @@ class TarjetaPrometidaIaHelper
      */
     const TEXTO_HONESTO = 'No pude armar la tarjeta para esto. ¿Lo intento de nuevo?';
 
+
     /**
      * Lo que ve la persona en la MENTIRA SEGURA (correcciones de la tercera vuelta, 10/10/2026): el
      * modelo dio por hecha una carga, el reintento tampoco la hizo, la persona pidió una carga, el turno
@@ -673,6 +674,50 @@ class TarjetaPrometidaIaHelper
             $anterior = $indice > 0 ? self::sin_tarjetas_de_pago(self::normalizar($oraciones[$indice - 1])) : '';
 
             if (self::oracion_afirma_una_tarjeta(self::normalizar($oracion), $anterior, mb_strtolower(trim((string) $oracion), 'UTF-8'), $con_flecha, $es_vista_previa)) {
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * true si el texto dice que dejó algo ARMADO para confirmar sin nombrar la palabra «tarjeta» (misión asistente-diario-20261215, U5, R6).
+     *
+     * 🔴 EL CASO REAL (Ferre Total, 14/12/2026, msgs 1183–1185): «NECESITO PONERLO EN 0 DE NUEVO» y el asistente dijo «Lo dejé armado para fijar el stock…» sin
+     * ninguna tarjeta; Pablo escribió «CONFIRMO» y recién ahí apareció, para confirmar otra vez. afirma_una_tarjeta() exige la palabra «tarjeta» o «para
+     * confirmar» y esa forma daba `false`.
+     *
+     * Exige LAS DOS señales en el mismo texto, para no disparar con «te lo dejé listo en la planilla»:
+     *  1. «(te) lo/la/los/las dejé armado/a(s), preparado/a(s) o listo/a(s)», sin negación en esa oración;
+     *  2. «al confirmarlo/la», «cuando lo/la confirmes» o «confirmalo/la» en cualquier parte.
+     * El servicio la cuenta sólo si el mensaje no tiene acciones y no hay tarjeta pendiente de la respuesta anterior (ahí el texto puede hablar de ésa).
+     *
+     * @param  string  $texto  El texto final, saneado (lo que leería la persona).
+     * @return bool
+     */
+    public static function dice_que_lo_dejo_armado($texto)
+    {
+        // Revisión 1: «confirmalo con el proveedor / el cliente» confirma con un tercero, no es la tarjeta del asistente.
+        $normalizado = (string) preg_replace('/\bconfirm\w*\s+con\s+(?:el|la|los|las|tu|su|mi)\s+(?:proveedor|cliente|vendedor|banco|contador|jefe|socio|encargado)\b/u', ' ', self::normalizar($texto));
+
+        if (!preg_match('/\b(?:al confirmar(?:l[oa]s?)|cuando (?:l[oa]s?) confirm(?:es|e)|confirmal[oa]s?)\b/u', $normalizado)) {
+
+            return false;
+        }
+
+        foreach (self::oraciones($texto) as $oracion) {
+
+            $de_la_oracion = self::normalizar($oracion);
+
+            if (self::es_pregunta($oracion)) {
+
+                continue;
+            }
+
+            if (preg_match('/\b(?:l[oa]s?) deje (?:armad[oa]s?|list[oa]s?|preparad[oa]s?)\b/u', $de_la_oracion)
+                && !preg_match('/\b(?:no|nunca|todavia no|aun no)\b[^.]{0,30}\bdeje\b/u', $de_la_oracion)) {
 
                 return true;
             }

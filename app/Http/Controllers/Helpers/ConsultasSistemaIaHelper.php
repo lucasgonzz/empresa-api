@@ -1063,7 +1063,69 @@ class ConsultasSistemaIaHelper
             $respuesta['contraste'] = $contraste;
         }
 
+        /*
+         * 🔴 Misión asistente-diario-20261215 (U6, R15; San Cayetano, conv 108, msg 284): «el último movimiento es del 23/10» con ventas hasta el 11/12. El
+         * modelo consultó con `tipo: haber` (sólo pagos) y llamó «último movimiento» al primero de la lista. Siempre, AL FINAL: el último movimiento y el
+         * último pago de la MISMA cuenta (o de los pesos) de la respuesta, pero SIN los filtros de tipo, fecha ni página. Un movimiento en dólares no se
+         * mezcla con la respuesta en pesos. «Último pago» es el último `haber` mayor a 0 (una nota de crédito se distingue por su `detalle`).
+         */
+        $respuesta['ultimo_movimiento'] = self::ultimo_de_la_cuenta($owner_id, (int) $cliente->id, $credit_account_id, false);
+        $respuesta['ultimo_pago']       = self::ultimo_de_la_cuenta($owner_id, (int) $cliente->id, $credit_account_id, true);
+
         return $respuesta;
+    }
+
+    /**
+     * El último movimiento (o el último pago) de la cuenta de un cliente, sin ningún filtro de tipo, fecha ni página.
+     *
+     * Mismo criterio de cuenta que movimientos_de_cuenta_corriente_detalle(): la pedida o, sin ella, los movimientos en pesos (por la moneda de la fila).
+     *
+     * @param  int  $owner_id
+     * @param  int  $client_id
+     * @param  int|null  $credit_account_id
+     * @param  bool  $solo_pagos  true = el último `haber` mayor a 0.
+     * @return array{fecha: string, detalle: string, debe: float, haber: float}|null  null si no hay.
+     */
+    protected static function ultimo_de_la_cuenta(int $owner_id, int $client_id, $credit_account_id, bool $solo_pagos)
+    {
+        $query = CurrentAcount::query()->where('user_id', $owner_id)->where('client_id', $client_id);
+
+        if (! is_null($credit_account_id) && $credit_account_id > 0) {
+
+            $query = $query->where('credit_account_id', $credit_account_id);
+
+        } else {
+
+            $query = $query->where(function ($sub) {
+                $sub->whereNull('moneda_id')->orWhereIn('moneda_id', RecolectorBase::MONEDAS_PESOS);
+            });
+        }
+
+        if ($solo_pagos) {
+
+            $query = $query->where('haber', '>', 0);
+        }
+
+        $movimiento = $query->orderBy('created_at', 'DESC')->orderBy('id', 'DESC')->first(['detalle', 'description', 'debe', 'haber', 'created_at']);
+
+        if (is_null($movimiento)) {
+
+            return null;
+        }
+
+        $detalle = trim((string) ($movimiento->detalle ?? ''));
+
+        if ($detalle === '') {
+
+            $detalle = trim((string) ($movimiento->description ?? ''));
+        }
+
+        return [
+            'fecha'   => $movimiento->created_at ? $movimiento->created_at->format('d/m/Y H:i') : '',
+            'detalle' => $detalle,
+            'debe'    => $movimiento->debe !== null ? (float) $movimiento->debe : 0,
+            'haber'   => $movimiento->haber !== null ? (float) $movimiento->haber : 0,
+        ];
     }
 
     /**
