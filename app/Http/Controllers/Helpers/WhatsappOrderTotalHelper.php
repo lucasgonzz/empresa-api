@@ -359,31 +359,32 @@ class WhatsappOrderTotalHelper
     const PROMO_WORDS_PATTERN = '/\b(?:promos?|promociones|promocion|combos?|mix|mixes)\b/';
 
     /**
-     * R10 de asistente-diario-20261215-b. ¿El PEDIDO menciona una promo o combo (que no tiene Ref y dejaría el subtotal sin ella)?
+     * R10 de asistente-diario-20261215-b (ronda 2: vuelve a develop salvo UNA cosa). ¿El pedido menciona una promo o combo (que no tiene Ref y dejaría el
+     * subtotal sin ella)?
      *
-     * 🔴 POR QUÉ NO ALCANZA CON BUSCAR LAS PALABRAS EN TODO EL TURNO. El control anterior miraba `promo|combo|mix` en el bloque de promos del turno, en lo
-     * que escribió el cliente y en el TEXTO DEL MODELO. En Truvari (chat 81) el modelo sugirió «ESTUCHE MADERA MIX PREMIUM X 3» y el pedido de un solo
-     * producto ya cotizado ($75.000) salió con «Hay un producto que no pude cotizar»: «MIX» es parte del nombre de un artículo sugerido, no un pedido.
-     * Ahora:
-     *  - el bloque de promos del turno ya no cuenta (es lo que se puede ofrecer, no lo pedido);
-     *  - del texto del modelo se borran antes los nombres de los artículos del catálogo del turno y de los renglones;
-     *  - en lo que escribió el cliente (y en los renglones pendientes que declaró el modelo) una palabra mix/combo/promo no cuenta si está en el nombre
-     *    de un renglón del pedido, hasta tantas veces como renglones la tengan.
-     * Límite aceptado: una promo real SUGERIDA por el modelo con otro nombre («Anotado el combo Catena») sigue marcando incompleto; se prefiere no
-     * dar un subtotal al que le falte algo.
+     * 🔴 EL CASO REAL (Truvari, chat 81, mensajes 541 y 548): el modelo sugirió «ESTUCHE MADERA MIX PREMIUM X 3» y un pedido de un solo producto ya
+     * cotizado salió con «Hay un producto que no pude cotizar»: «MIX» es parte del NOMBRE de un artículo sugerido. Lo único que cambia respecto de develop:
+     * del texto del MODELO se sacan antes los nombres de los artículos del catálogo del turno. El bloque de promos del turno y lo que escribió el cliente
+     * cuentan como siempre (ante la duda, incompleto). Sigue incompleto con «quiero la promo catena» o «Anotado el combo Catena» dicho por el modelo.
+     *
+     * 🔴 No agregues excepciones (por renglón, por pendiente…): la versión de la ronda 1 las tenía y la revisión la devolvió a develop.
      *
      * @param  string  $customer_text  Lo que escribió el cliente (los mensajes sin responder).
      * @param  string  $model_text  El texto del modelo (ya sin la marca).
-     * @param  array<int,string>  $pending  Textos de los renglones pendientes que declaró el modelo (`?texto`).
+     * @param  string  $promos_block  El bloque de promos del turno ('' si no hay).
      * @param  array<int,string>  $article_names  Nombres de los artículos del catálogo del turno.
-     * @param  array<int,string>  $line_names  Nombres de los renglones del pedido.
      * @return bool
      */
-    public static function order_mentions_promo(string $customer_text, string $model_text, array $pending, array $article_names, array $line_names): bool
+    public static function order_mentions_promo(string $customer_text, string $model_text, string $promos_block, array $article_names): bool
     {
+        // Lo que cuenta igual que en develop: el bloque de promos del turno y los mensajes del cliente.
+        if (preg_match('/\bpromo(?:s|ci[oó]n|ciones)?\b|\bcombos?\b|\bmix(?:es)?\b|^- (?:Promo|Combo):/imu', $promos_block . "\n" . $customer_text)) {
+            return true;
+        }
+
         // Nombres a borrar del texto del modelo, normalizados y los más largos primero (para que uno corto no se coma a medias a uno largo).
         $names_to_remove = [];
-        foreach (array_merge($article_names, $line_names) as $name) {
+        foreach ($article_names as $name) {
             $normalized_name = self::normalize_for_promo((string) $name);
             if ($normalized_name !== '') {
                 $names_to_remove[$normalized_name] = mb_strlen($normalized_name, 'UTF-8');
@@ -391,50 +392,44 @@ class WhatsappOrderTotalHelper
         }
         arsort($names_to_remove);
 
-        // Texto del modelo: sin los nombres de los artículos (que pueden traer «mix» o «combo» como parte del nombre).
         $model_normalized = ' ' . self::normalize_for_promo($model_text) . ' ';
         foreach (array_keys($names_to_remove) as $normalized_name) {
             $model_normalized = str_replace(' ' . $normalized_name . ' ', '  ', $model_normalized);
         }
 
-        if (preg_match(self::PROMO_WORDS_PATTERN, $model_normalized)) {
-            return true;
-        }
-
-        // Cada renglón cuyo nombre tiene una palabra de promo absorbe una de las que dijo el cliente.
-        $absorbed = 0;
-        foreach ($line_names as $line_name) {
-            if (preg_match(self::PROMO_WORDS_PATTERN, self::normalize_for_promo((string) $line_name))) {
-                $absorbed++;
-            }
-        }
-
-        // Palabras de promo que dijo el cliente (o que el modelo declaró como pendiente): lo pedido.
-        $said = preg_match_all(self::PROMO_WORDS_PATTERN, self::normalize_for_promo($customer_text . ' ' . implode(' ', $pending)));
-
-        return (int) $said > $absorbed;
+        return (bool) preg_match(self::PROMO_WORDS_PATTERN, $model_normalized);
     }
 
     /**
-     * Los nombres de los artículos de unos renglones (para `order_mentions_promo()`).
+     * Lo que pidió el cliente justo antes del último «Detalle del pedido:» SI ese detalle cerró incompleto («Hay un producto que no pude cotizar»): sirve para
+     * que una promo pedida en el turno anterior («quiero la promo catena y 1 fernet») siga marcando incompleto el detalle cuando el cliente después sólo dice
+     * «dale, cuánto es todo?». Si el último detalle no cerró incompleto, ''.
      *
-     * @param  array<int,array{id: int}>  $lines  Renglones del pedido.
-     * @param  int  $owner_id  Dueño del catálogo.
-     * @return array<int,string>
+     * @param  \Illuminate\Support\Collection<int, \App\Models\WhatsappChatMessage>  $history  Historial en orden cronológico.
+     * @return string  Los entrantes seguidos que preceden a ese detalle, unidos por saltos de línea.
      */
-    public static function names_of_lines(array $lines, int $owner_id): array
+    public static function previous_incomplete_requests($history): string
     {
-        $ids = array_values(array_filter(array_map(function ($line) {
-            return (int) $line['id'];
-        }, $lines)));
+        for ($index = $history->count() - 1; $index >= 0; $index--) {
+            $message = $history->get($index);
 
-        if (empty($ids)) {
-            return [];
+            if ($message->direction !== 'out' || strpos((string) $message->body, self::BLOCK_HEADER) === false) {
+                continue;
+            }
+
+            if (strpos((string) $message->body, self::INCOMPLETE_LINE) === false) {
+                return '';
+            }
+
+            $requests = [];
+            for ($before = $index - 1; $before >= 0 && $history->get($before)->direction === 'in'; $before--) {
+                array_unshift($requests, (string) $history->get($before)->body);
+            }
+
+            return implode("\n", $requests);
         }
 
-        return DB::table('articles')->where('user_id', $owner_id)->whereIn('id', $ids)->pluck('name')->map(function ($name) {
-            return (string) $name;
-        })->all();
+        return '';
     }
 
     /**
