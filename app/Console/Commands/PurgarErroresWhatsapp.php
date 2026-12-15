@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\Schema;
  * Retención de los errores de WhatsApp (misión errores-whatsapp-resumen): borra los errores ya RESUELTOS hace más de
  * N días (60 por defecto). Los errores sin resolver no vencen nunca: siguen mostrándose hasta que alguien los atienda.
  *
- * Itera sólo los dueños (`owner_id IS NULL`) con `chunkById`, nunca `User::all()`. Sale en una línea si la tabla
+ * Itera sólo los dueños (`owner_id IS NULL`) con `chunkById`, sin recorrer todos los usuarios. Sale en una línea si la tabla
  * todavía no existe (el código puede llegar antes que la migración).
  */
 class PurgarErroresWhatsapp extends Command
