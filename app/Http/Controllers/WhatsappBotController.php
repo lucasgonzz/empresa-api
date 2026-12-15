@@ -7,6 +7,7 @@ use App\Http\Controllers\Helpers\PruebaHelper;
 use App\Http\Controllers\Helpers\WhatsappBotConexionHelper;
 use App\Http\Controllers\Helpers\WhatsappChatHelper;
 use App\Http\Controllers\Helpers\WhatsappCoexistenciaHelper;
+use App\Http\Controllers\Helpers\WhatsappErrorEventHelper;
 use App\Http\Controllers\Helpers\WhatsappPhoneHelper;
 use App\Http\Controllers\Helpers\WhatsappReactionHelper;
 use App\Models\User;
@@ -74,6 +75,12 @@ class WhatsappBotController extends Controller
         // contesta 200 y no 401 para que Kapso no reintente para siempre (mismo criterio que el docblock de arriba).
         if (trim((string) $config->webhook_secret) === '') {
             Log::channel('daily')->warning('WhatsappBotController: conexión sin webhook_secret, se descarta el evento.');
+            // Errores de WhatsApp (misión errores-whatsapp-resumen): el dueño se entera de que se están descartando sus mensajes.
+            WhatsappErrorEventHelper::registrar([
+                'user_id' => $config->user_id,
+                'type'    => WhatsappErrorEventHelper::TIPO_CONEXION_WEBHOOK,
+                'message' => 'La conexión no tiene clave de webhook: se descartan los mensajes',
+            ]);
 
             return response()->json(['ok' => true], 200);
         }
@@ -81,6 +88,12 @@ class WhatsappBotController extends Controller
         if (! $this->verify_signature($request, $config)) {
             Log::channel('daily')->warning('WhatsappBotController: firma inválida.', [
                 'ip' => $request->ip(),
+            ]);
+            // Errores de WhatsApp (misión errores-whatsapp-resumen): una firma inválida sostenida suele ser una clave mal cargada.
+            WhatsappErrorEventHelper::registrar([
+                'user_id' => $config->user_id,
+                'type'    => WhatsappErrorEventHelper::TIPO_CONEXION_WEBHOOK,
+                'message' => 'Llegó un aviso de WhatsApp con firma inválida',
             ]);
             return response()->json(['message' => 'Invalid signature.'], 401);
         }
@@ -123,6 +136,21 @@ class WhatsappBotController extends Controller
                 'event' => $event_type,
                 'error' => $e->getMessage(),
             ]);
+
+            // Errores de WhatsApp (misión errores-whatsapp-resumen): lo que ya registró un enganche más específico (a2: el
+            // INSERT del entrante) no se duplica. Un entrante que explotó es un mensaje no guardado; cualquier otro evento,
+            // un problema de conexión. Sólo agrega el registro: la respuesta sigue siendo 200.
+            if (! WhatsappErrorEventHelper::fue_registrada($e)) {
+                $es_entrante = $event_type === 'whatsapp.message.received';
+                WhatsappErrorEventHelper::registrar([
+                    'user_id'   => $config->user_id,
+                    'type'      => $es_entrante ? WhatsappErrorEventHelper::TIPO_MENSAJE_NO_GUARDADO : WhatsappErrorEventHelper::TIPO_CONEXION_WEBHOOK,
+                    'message'   => $es_entrante ? 'No se pudo guardar un mensaje entrante' : 'No se pudo procesar un aviso de WhatsApp',
+                    'phone'     => $es_entrante && isset($payload['message']['from']) ? (string) $payload['message']['from'] : null,
+                    'context'   => ['event' => $event_type, 'direction' => $es_entrante ? 'in' : null],
+                    'exception' => $e,
+                ]);
+            }
         }
 
         return response()->json(['ok' => true], 200);

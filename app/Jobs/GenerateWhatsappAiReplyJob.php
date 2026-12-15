@@ -6,6 +6,7 @@ use App\Http\Controllers\Helpers\AgentesIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\AvisoDeSaldoAgotadoIaHelper;
 use App\Http\Controllers\Helpers\WhatsappChatHelper;
 use App\Http\Controllers\Helpers\WhatsappContactoSinVentaHelper;
+use App\Http\Controllers\Helpers\WhatsappErrorEventHelper;
 use App\Http\Controllers\Helpers\WhatsappSaldoAgotadoHelper;
 use App\Http\Controllers\Helpers\WhatsappTurnCatalogHelper;
 use App\Models\Article;
@@ -280,6 +281,18 @@ class GenerateWhatsappAiReplyJob implements ShouldQueue
                     'chat_id' => $this->chat_id,
                 ]);
 
+                // Errores de WhatsApp (misión errores-whatsapp-resumen): sólo las fallas técnicas. `sin_historial`, `sin_texto` y
+                // `solo_foto` no lo son (es criterio del modelo o no había nada que contestar) y quedan sólo en el log.
+                $motivo_vacio = isset($respuesta['motivo']) ? (string) $respuesta['motivo'] : '';
+                if (in_array($motivo_vacio, ['error_api', 'excepcion', 'sin_configurar'], true)) {
+                    WhatsappErrorEventHelper::registrar([
+                        'chat_id' => $this->chat_id,
+                        'type'    => WhatsappErrorEventHelper::TIPO_AGENTE_FALLO,
+                        'message' => 'El agente no pudo generar la respuesta',
+                        'context' => ['motivo' => $motivo_vacio, 'job' => 'generar'],
+                    ]);
+                }
+
                 return;
             }
 
@@ -369,6 +382,15 @@ class GenerateWhatsappAiReplyJob implements ShouldQueue
             Log::channel('daily')->error('GenerateWhatsappAiReplyJob: excepción al generar la respuesta del agente.', [
                 'chat_id' => $this->chat_id,
                 'error'   => $exception->getMessage(),
+            ]);
+
+            // Errores de WhatsApp (misión errores-whatsapp-resumen): el cliente se queda sin respuesta y el dueño se entera.
+            WhatsappErrorEventHelper::registrar([
+                'chat_id'   => $this->chat_id,
+                'type'      => WhatsappErrorEventHelper::TIPO_AGENTE_FALLO,
+                'message'   => 'Se cayó el trabajo que genera la respuesta del agente',
+                'context'   => ['job' => 'generar'],
+                'exception' => $exception,
             ]);
         } finally {
             // 🔴 SALGA POR DONDE SALGA (guard temprano, respuesta vacía, token que cambió, borrador humano,

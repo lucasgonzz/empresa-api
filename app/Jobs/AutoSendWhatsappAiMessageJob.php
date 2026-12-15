@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Http\Controllers\Helpers\AgentesIaHelper;
 use App\Http\Controllers\Helpers\WhatsappChatHelper;
+use App\Http\Controllers\Helpers\WhatsappErrorEventHelper;
 use App\Models\WhatsappChat;
 use App\Models\WhatsappChatMessage;
 use App\Services\WhatsappAiAutoSendScheduler;
@@ -195,6 +196,15 @@ class AutoSendWhatsappAiMessageJob implements ShouldQueue
             Log::channel('daily')->error('AutoSendWhatsappAiMessageJob: excepción al enviar la respuesta del agente.', [
                 'message_id' => $this->message_id,
                 'error'      => $exception->getMessage(),
+            ]);
+
+            // Errores de WhatsApp (misión errores-whatsapp-resumen): la respuesta del agente quedó sin salir y el dueño se entera.
+            WhatsappErrorEventHelper::registrar([
+                'message_id' => $this->message_id,
+                'type'       => WhatsappErrorEventHelper::TIPO_ENVIO_FALLIDO,
+                'message'    => 'Se cayó el envío automático de la respuesta del agente',
+                'context'    => ['job' => 'auto_envio', 'canal' => 'agente'],
+                'exception'  => $exception,
             ]);
         }
     }

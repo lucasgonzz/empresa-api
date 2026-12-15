@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Http\Controllers\Helpers\WhatsappErrorEventHelper;
 use App\Http\Controllers\Helpers\WhatsappPhoneHelper;
 use App\Models\WhatsappBotConfig;
 use App\Models\WhatsappChat;
@@ -73,12 +74,14 @@ class WhatsappBotSendService
             Log::channel('daily')->warning('WhatsappBotSendService: número destino inválido.', [
                 'to' => $to,
             ]);
+            $this->registrar_falla_de_envio($config, $to, 'texto', 'Número de destino inválido');
             return null;
         }
 
         $text_body = trim($body);
         if ($text_body === '') {
             Log::channel('daily')->warning('WhatsappBotSendService: cuerpo de mensaje vacío.');
+            $this->registrar_falla_de_envio($config, $to, 'texto', 'Mensaje vacío');
             return null;
         }
 
@@ -118,6 +121,7 @@ class WhatsappBotSendService
                     'status' => $response->status(),
                     'body'   => substr($response->body(), 0, 500),
                 ]);
+                $this->registrar_falla_de_envio($config, $to, 'texto', 'Kapso rechazó el envío', $response->status());
                 return null;
             }
         } catch (\Throwable $exception) {
@@ -125,6 +129,7 @@ class WhatsappBotSendService
                 'to'    => $to_digits,
                 'error' => $exception->getMessage(),
             ]);
+            $this->registrar_falla_de_envio($config, $to, 'texto', 'Excepción al enviar', null, $exception);
             return null;
         }
     }
@@ -160,6 +165,7 @@ class WhatsappBotSendService
             Log::channel('daily')->warning('WhatsappBotSendService: número destino inválido (template).', [
                 'to' => $to,
             ]);
+            $this->registrar_falla_de_envio($config, $to, 'plantilla', 'Número de destino inválido');
             return null;
         }
 
@@ -237,6 +243,7 @@ class WhatsappBotSendService
                     'status'   => $response->status(),
                     'body'     => substr($response->body(), 0, 500),
                 ]);
+                $this->registrar_falla_de_envio($config, $to, 'plantilla', 'Kapso rechazó el envío', $response->status());
                 return null;
             }
         } catch (\Throwable $exception) {
@@ -245,6 +252,7 @@ class WhatsappBotSendService
                 'template' => $template->meta_template_name,
                 'error'    => $exception->getMessage(),
             ]);
+            $this->registrar_falla_de_envio($config, $to, 'plantilla', 'Excepción al enviar', null, $exception);
             return null;
         }
     }
@@ -285,12 +293,14 @@ class WhatsappBotSendService
             Log::channel('daily')->warning('WhatsappBotSendService: número destino inválido (documento).', [
                 'to' => $to,
             ]);
+            $this->registrar_falla_de_envio($config, $to, 'documento', 'Número de destino inválido');
             return null;
         }
 
         $document_url = trim($document_url);
         if ($document_url === '') {
             Log::channel('daily')->warning('WhatsappBotSendService: URL de documento vacía.');
+            $this->registrar_falla_de_envio($config, $to, 'documento', 'URL del documento vacía');
             return null;
         }
 
@@ -335,6 +345,7 @@ class WhatsappBotSendService
                     'status' => $response->status(),
                     'body'   => substr($response->body(), 0, 500),
                 ]);
+                $this->registrar_falla_de_envio($config, $to, 'documento', 'Kapso rechazó el envío', $response->status());
                 return null;
             }
         } catch (\Throwable $exception) {
@@ -342,6 +353,7 @@ class WhatsappBotSendService
                 'to'    => $to_digits,
                 'error' => $exception->getMessage(),
             ]);
+            $this->registrar_falla_de_envio($config, $to, 'documento', 'Excepción al enviar', null, $exception);
             return null;
         }
     }
@@ -566,6 +578,7 @@ class WhatsappBotSendService
             Log::channel('daily')->warning('WhatsappBotSendService: el archivo a subir no existe.', [
                 'path' => $absolute_path,
             ]);
+            $this->registrar_falla_de_envio($config, '', 'subida', 'El archivo a subir no existe');
             return null;
         }
 
@@ -579,6 +592,7 @@ class WhatsappBotSendService
                 Log::channel('daily')->warning('WhatsappBotSendService: archivo a subir vacío o ilegible.', [
                     'path' => $absolute_path,
                 ]);
+                $this->registrar_falla_de_envio($config, '', 'subida', 'Archivo a subir vacío o ilegible');
                 return null;
             }
 
@@ -630,6 +644,7 @@ class WhatsappBotSendService
                     'body'   => substr($response->body(), 0, 500),
                 ]);
 
+                $this->registrar_falla_de_envio($config, '', 'subida', 'Kapso no devolvió media_id', $response->status());
                 return null;
             }
 
@@ -639,6 +654,7 @@ class WhatsappBotSendService
                 'body'   => substr($response->body(), 0, 500),
             ]);
 
+            $this->registrar_falla_de_envio($config, '', 'subida', 'Kapso rechazó la subida', $response->status());
             return null;
         } catch (\Throwable $exception) {
             Log::channel('daily')->error('WhatsappBotSendService: excepción al subir el archivo.', [
@@ -646,6 +662,7 @@ class WhatsappBotSendService
                 'error' => $exception->getMessage(),
             ]);
 
+            $this->registrar_falla_de_envio($config, '', 'subida', 'Excepción al subir', null, $exception);
             return null;
         }
     }
@@ -711,6 +728,7 @@ class WhatsappBotSendService
             Log::channel('daily')->warning('WhatsappBotSendService: número destino inválido (imagen).', [
                 'to' => $to,
             ]);
+            $this->registrar_falla_de_envio($config, $to, 'imagen', 'Número de destino inválido');
             return null;
         }
 
@@ -729,6 +747,7 @@ class WhatsappBotSendService
             Log::channel('daily')->warning('WhatsappBotSendService: imagen sin media_id ni link.', [
                 'to' => $to_digits,
             ]);
+            $this->registrar_falla_de_envio($config, $to, 'imagen', 'Imagen sin media_id ni link');
             return null;
         }
 
@@ -770,6 +789,7 @@ class WhatsappBotSendService
                     'status' => $response->status(),
                     'body'   => substr($response->body(), 0, 500),
                 ]);
+                $this->registrar_falla_de_envio($config, $to, 'imagen', 'Kapso rechazó el envío', $response->status());
                 return null;
             }
         } catch (\Throwable $exception) {
@@ -777,6 +797,7 @@ class WhatsappBotSendService
                 'to'    => $to_digits,
                 'error' => $exception->getMessage(),
             ]);
+            $this->registrar_falla_de_envio($config, $to, 'imagen', 'Excepción al enviar', null, $exception);
             return null;
         }
     }
@@ -834,6 +855,7 @@ class WhatsappBotSendService
             Log::channel('daily')->warning('WhatsappBotSendService: número destino inválido (audio).', [
                 'to' => $to,
             ]);
+            $this->registrar_falla_de_envio($config, $to, 'audio', 'Número de destino inválido');
             return null;
         }
 
@@ -842,6 +864,7 @@ class WhatsappBotSendService
             Log::channel('daily')->warning('WhatsappBotSendService: audio sin media_id.', [
                 'to' => $to_digits,
             ]);
+            $this->registrar_falla_de_envio($config, $to, 'audio', 'Audio sin media_id');
             return null;
         }
 
@@ -894,6 +917,7 @@ class WhatsappBotSendService
                     'status' => $response->status(),
                     'body'   => substr($response->body(), 0, 500),
                 ]);
+                $this->registrar_falla_de_envio($config, $to, 'audio', 'Kapso rechazó el envío', $response->status());
                 return null;
             }
         } catch (\Throwable $exception) {
@@ -901,7 +925,34 @@ class WhatsappBotSendService
                 'to'    => $to_digits,
                 'error' => $exception->getMessage(),
             ]);
+            $this->registrar_falla_de_envio($config, $to, 'audio', 'Excepción al enviar', null, $exception);
             return null;
         }
+    }
+
+    /**
+     * Deja registrada una falla de envío para el grupo «Errores» del Resumen de WhatsApp (misión
+     * errores-whatsapp-resumen). Este service es el embudo único de salida, así que acá se cubren todos los callers.
+     * Sólo registra: no cambia lo que cada método devuelve. NO se llama desde los frenos a propósito (chat en
+     * simulación, modo demostración). Nunca lanza (el helper atrapa todo).
+     *
+     * @param  WhatsappBotConfig  $config       Configuración del comercio (de ahí sale el dueño).
+     * @param  string             $to           Destino tal cual llegó (vacío en una subida de archivo).
+     * @param  string             $canal        texto | plantilla | documento | imagen | audio | subida.
+     * @param  string             $motivo       Por qué falló, en español.
+     * @param  int|null           $http_status  Código HTTP de Kapso si lo hubo.
+     * @param  \Throwable|null    $exception    Excepción capturada si la hubo.
+     * @return void
+     */
+    private function registrar_falla_de_envio(WhatsappBotConfig $config, string $to, string $canal, string $motivo, ?int $http_status = null, ?\Throwable $exception = null): void
+    {
+        WhatsappErrorEventHelper::registrar([
+            'user_id'   => $config->user_id,
+            'type'      => WhatsappErrorEventHelper::TIPO_ENVIO_FALLIDO,
+            'message'   => 'No se pudo enviar por WhatsApp (' . $canal . '): ' . $motivo,
+            'phone'     => $to,
+            'context'   => ['canal' => $canal, 'motivo' => $motivo, 'http_status' => $http_status],
+            'exception' => $exception,
+        ]);
     }
 }
