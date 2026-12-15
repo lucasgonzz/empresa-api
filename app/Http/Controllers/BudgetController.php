@@ -19,6 +19,7 @@ use App\Http\Controllers\Helpers\sale\CotizacionDeVentaHelper;
 use App\Http\Controllers\Helpers\sale\DeleteSaleHelper;
 use App\Http\Controllers\Helpers\sale\DescuentosEnPreciosEsquemaHelper;
 use App\Http\Controllers\Helpers\sale\ForzarTotalEsquemaHelper;
+use App\Http\Controllers\Helpers\sale\SalePdfFileNameHelper;
 use App\Http\Controllers\Helpers\sale\IvaEnArticulosSinIvaEsquemaHelper;
 use App\Http\Controllers\Helpers\UserHelper;
 use App\Http\Controllers\Helpers\address\SucursalVigenteHelper;
@@ -1119,6 +1120,12 @@ class BudgetController extends Controller
 
         if (is_null($budget)) {
             abort(404);
+        }
+
+        // Nombres extendidos (ticket 205, misión 76): «Cliente - Presupuesto N.pdf» si el dueño lo prendió.
+        if (SalePdfFileNameHelper::extended_names_enabled($budget->user_id)) {
+            SalePdfFileNameHelper::emit_budget_pdf_with_extended_name($budget, $request, $with_prices, $with_images);
+            return;
         }
 
         /**

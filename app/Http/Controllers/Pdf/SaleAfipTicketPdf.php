@@ -34,7 +34,8 @@ require_once(__DIR__.'/../CommonLaravel/fpdf/fpdf.php');
 // Este se usa para las ventas
 class SaleAfipTicketPdf extends fpdf {
 
-	function __construct($afip_ticket, $pdf_column_profile_id = null) {
+	/** $emitir = false: arma el PDF sin emitirlo (lo emite quien llama, con nombre sugerido; ticket 205). */
+	function __construct($afip_ticket, $pdf_column_profile_id = null, $emitir = true) {
 		parent::__construct();
 		$this->SetAutoPageBreak(true, 1);
 		$this->afip_ticket = $afip_ticket;
@@ -114,6 +115,8 @@ class SaleAfipTicketPdf extends fpdf {
 
 		$this->num_page = 0;
 		$this->Y = 220;
+		// Lo lee printSales() justo antes de emitir (ticket 205).
+		$this->emitir_al_terminar = $emitir;
 		$this->printSales();
 	}
 
@@ -213,6 +216,9 @@ class SaleAfipTicketPdf extends fpdf {
 	    //     exit;
         // }
 
+        if (! $this->emitir_al_terminar) {
+            return;
+        }
 
         $this->Output();
         exit;
