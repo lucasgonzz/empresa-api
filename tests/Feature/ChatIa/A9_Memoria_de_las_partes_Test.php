@@ -103,6 +103,11 @@ class A9_Memoria_de_las_partes_Test extends EmpresaTestCase
 
         $antes = ini_get('memory_limit');
 
+        // PHP no deja bajar el límite por debajo de lo que el proceso ya usa: en una corrida larga (la carpeta entera) este caso se prueba solo, no acá.
+        if (memory_get_usage(true) > 200 * 1048576) {
+            $this->markTestSkipped('El proceso ya usa más de 200 MB: el límite de prueba (256M) no se puede fijar. Corre completo con --filter A9_Memoria.');
+        }
+
         try {
             ini_set('memory_limit', '256M');
 
