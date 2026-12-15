@@ -46,18 +46,6 @@ class WhatsappFreeShippingHelper
     /** Un renglón de la regla habla de gratuidad (sobre el texto normalizado). */
     const FREE_PATTERN = '/\bsin cargo\b|\bsin costo\b|\bsin recargo\b|\bgratis\b|\bgratuito\b|\bgratuita\b|\bbonificad[oa]\b/';
 
-    /** Comparadores hacia abajo: el monto es un TOPE, no un mínimo. Si aparece uno en un renglón de gratuidad no se calcula. */
-    const DOWNWARD_PATTERN = '/\bno (?:superen|supere|superan|alcancen|alcance|lleguen|llegue|pasen|pase)\b|\bhasta\b|\bmenos de\b|\bmenor(?:es)?\b|\binferior(?:es)?\b|\bpor debajo\b/';
-
-    /** Comparadores hacia arriba ESTRICTOS: hay que superar el monto. */
-    const STRICT_PATTERN = '/\b(?:superen|supere|superan|exceda|excedan)\b|\bsuperior(?:es)? a\b|\bmayor(?:es)? (?:a|que|de)\b|\bmas de\b|\bpor encima de\b/';
-
-    /** Comparadores hacia arriba INCLUSIVOS: alcanza con llegar al monto. */
-    const INCLUSIVE_PATTERN = '/\bdesde\b|\ba partir de\b|\bminimo de\b|\bigual o (?:mayor|superior)\b|\bo mas\b/';
-
-    /** Un monto escrito en «mil» o «k» (no legible en cifras: no se calcula). */
-    const UNREADABLE_AMOUNT_PATTERN = '/\b\d+\s*(?:mil|k)\b/';
-
     /** Palabras de un renglón de zona que no son un lugar (se descartan al buscar lugares con mayúscula). */
     const NOT_PLACES = ['zonas', 'envios', 'costo', 'interior', 'resto', 'pais', 'villa', 'barrio', 'ciudad', 'santa', 'parque', 'servicio', 'retiro', 'entregas', 'especiales'];
 
@@ -85,13 +73,17 @@ class WhatsappFreeShippingHelper
     }
 
     /**
-     * Lee de la regla de envío el monto a partir del cual el envío es sin cargo.
+     * Lee de la regla de envío el monto a partir del cual el envío es sin cargo, con una LISTA BLANCA estricta (ronda 2 de la revisión: las lecturas
+     * flexibles de la ronda 1 daban montos de retiro, de zonas o de otras condiciones).
      *
-     * Corta la regla por renglón u oración (sin cortar «$80.000»). Un segmento sirve si tiene palabra de gratuidad, exactamente UN importe en cifras y un
-     * comparador hacia arriba: «superen / más de / mayor a» es estricto; «desde / a partir de / mínimo de» es inclusivo. Devuelve null (y el turno sigue
-     * como hoy) si un segmento con gratuidad trae dos importes, un importe no legible («80 mil»), un comparador hacia abajo («no superen», «hasta»,
-     * «menos de») o ninguno, o si dos segmentos dan montos distintos. «Costo: $7.000 … no superen los $80.000» no sirve: trae dos importes y ninguna
-     * palabra de gratuidad.
+     * Un segmento (renglón u oración, sin cortar «$80.000») vale sólo si: dice explícitamente ENVÍO gratuito («envío sin cargo / gratis / sin costo /
+     * bonificado» o «sin costo de envío»), nombra «pedido», «compra» o «monto», trae el comparador PEGADO a un importe con «$» («superen los $80.000» y
+     * «superiores / mayores a» y «más de» son estrictos; «a partir de» y «desde» son inclusivos) y no tiene ningún otro número. Con «retiro/retirar»,
+     * «costo» (que no sea «sin costo»), «hasta», «menos» o «mil/millón» en letras, el segmento no vale. Un segmento que habla de gratuidad y NO pasa la
+     * lista blanca invalida toda la lectura (null), igual que dos montos distintos: ante la duda no se calcula. «Costo: $7.000 … no superen los
+     * $80.000» no tiene palabra de gratuidad y se ignora.
+     *
+     * 🔴 No ensanches esta lista con excepciones: es la parte que ya se retiró y se reescribió por falsos positivos.
      *
      * @param  string  $rule  La regla de envío tal como la cargó el dueño.
      * @return array{amount: float, strict: bool, line: string}|null  `line` es el segmento literal (sin los espacios invisibles U+200B).
@@ -107,36 +99,14 @@ class WhatsappFreeShippingHelper
                 continue;
             }
 
-            // Un importe en «mil» o «k» no se puede leer en cifras: no se calcula nada.
-            if (preg_match(self::UNREADABLE_AMOUNT_PATTERN, $normalized)) {
+            $read = self::read_whitelisted_segment($segment, $normalized);
+
+            // Habla de gratuidad pero no pasa la lista blanca: la regla no se puede leer con seguridad.
+            if (is_null($read)) {
                 return null;
             }
 
-            $amounts = self::amounts_in($segment);
-
-            // Un importe que no se pudo leer (null) o dos importes en un renglón de gratuidad: duda.
-            if (in_array(null, $amounts, true) || count($amounts) >= 2) {
-                return null;
-            }
-
-            // Sin importe: este renglón no dice cuánto (puede decirlo otro).
-            if (count($amounts) === 0) {
-                continue;
-            }
-
-            if (preg_match(self::DOWNWARD_PATTERN, $normalized)) {
-                return null;
-            }
-
-            $is_strict    = (bool) preg_match(self::STRICT_PATTERN, $normalized);
-            $is_inclusive = (bool) preg_match(self::INCLUSIVE_PATTERN, $normalized);
-
-            // Sin comparador, o con los dos a la vez, no se sabe si el monto cuenta.
-            if ($is_strict === $is_inclusive) {
-                return null;
-            }
-
-            $candidates[] = ['amount' => (float) $amounts[0], 'strict' => $is_strict, 'line' => $segment];
+            $candidates[] = $read + ['line' => $segment];
         }
 
         if (empty($candidates)) {
@@ -151,6 +121,42 @@ class WhatsappFreeShippingHelper
         }
 
         return $candidates[0];
+    }
+
+    /**
+     * Aplica la lista blanca a UN segmento que habla de gratuidad.
+     *
+     * @param  string  $segment  El segmento literal.
+     * @param  string  $normalized  El mismo segmento normalizado.
+     * @return array{amount: float, strict: bool}|null  null si no pasa.
+     */
+    protected static function read_whitelisted_segment(string $segment, string $normalized)
+    {
+        // Tiene que decir ENVÍO gratuito y nombrar el pedido, la compra o el monto.
+        if (! preg_match('/\benvios? (?:sin cargo|gratis|sin costo|bonificad[oa]s?)\b|\bsin costo de envio\b/', $normalized) || ! preg_match('/\b(?:pedidos?|compras?|monto)\b/', $normalized)) {
+            return null;
+        }
+
+        // Fuera: retiro, costo (salvo «sin costo»), hasta, menos, mil o millón en letras.
+        $without_free_cost = str_replace('sin costo', '', $normalized);
+        if (preg_match('/\bretir\w*|\bcosto\b|\bhasta\b|\bmenos\b|\bmil\b|\bmill\w+/', $without_free_cost)) {
+            return null;
+        }
+
+        // El comparador PEGADO a un importe con «$»: es lo único que hay en el segmento.
+        if (! preg_match('/(superen los|superiores a|superior a|mayores a|mayor a|a partir de|desde|más de|mas de)\s+\$\s?(\d{1,3}(?:\.\d{3})+|\d+)(?!\d|[.,]\d)/iu', $segment, $match)) {
+            return null;
+        }
+
+        // Ningún otro número en el segmento (con o sin «$»).
+        if (preg_match_all('/\d+/', str_replace($match[2], '', $segment)) > 0) {
+            return null;
+        }
+
+        $comparator = mb_strtolower($match[1], 'UTF-8');
+        $strict     = in_array($comparator, ['superen los', 'superiores a', 'superior a', 'mayores a', 'mayor a', 'más de', 'mas de'], true);
+
+        return ['amount' => (float) str_replace('.', '', $match[2]), 'strict' => $strict];
     }
 
     /**
@@ -383,35 +389,6 @@ class WhatsappFreeShippingHelper
         }
 
         return $segments;
-    }
-
-    /**
-     * Los importes en cifras de un segmento («$80.000», «80.000 pesos»). Un importe que no se puede leer entra como null.
-     *
-     * @param  string  $segment
-     * @return array<int,float|null>
-     */
-    protected static function amounts_in(string $segment): array
-    {
-        preg_match_all('/\$\s?(\d[\d.,]*)|(\d[\d.,]*)\s*(?:pesos|ars)\b/iu', $segment, $matches, PREG_SET_ORDER);
-
-        $amounts = [];
-
-        foreach ($matches as $match) {
-            $raw = rtrim(isset($match[2]) && $match[2] !== '' ? $match[2] : $match[1], '.,');
-
-            if (preg_match('/^\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?$/', $raw)) {
-                $amounts[] = (float) str_replace(',', '.', str_replace('.', '', $raw));
-            } elseif (preg_match('/^\d+(?:,\d{1,2})?$/', $raw)) {
-                $amounts[] = (float) str_replace(',', '.', $raw);
-            } elseif (preg_match('/^\d+\.\d{1,2}$/', $raw)) {
-                $amounts[] = (float) $raw;
-            } else {
-                $amounts[] = null;
-            }
-        }
-
-        return $amounts;
     }
 
     /**
