@@ -939,6 +939,16 @@ class AsistenteIaService
         }
 
         /*
+         * U6 de asistente-diario-20261215 (R8; Truvari, conv 164): «ponete esta imagen en foto de perfil de WhatsApp». Una nota: no hay herramienta, la
+         * pone el equipo de ComercioCity y no hay que mandar a Ajustes (cambiaría la foto de la persona). Ofrece pedir_ayuda_a_soporte con la imagen.
+         */
+        $nota_de_foto_de_perfil = \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::nota_de_foto_de_perfil($conversation, $assistant_message);
+
+        if (! is_null($nota_de_foto_de_perfil)) {
+            $messages = $this->con_nota_en_el_ultimo_user($messages, $nota_de_foto_de_perfil);
+        }
+
+        /*
          * K3 de asistente-diario-20261211: un «sí» a la pregunta con que terminó el resultado de una tarea programada (por ejemplo «¿Querés
          * que sume el detalle por método de pago al aviso de las 21:00?»). La nota le dice de qué tarea venía y que la edite con
          * reprogramar_tarea_del_asistente en vez de volver a correrla. Es un cambio de tarea: el turno corre con el modelo Profundo.
@@ -7346,7 +7356,7 @@ CONFIRMACION;
             ],
             [
                 'name' => 'consultar_movimientos_de_cuenta_corriente',
-                'description' => 'Devuelve los movimientos de cuenta corriente de UN cliente del ERP: fecha, detalle, debe, haber y saldo acumulado. Podés filtrar por tipo (solo deudas o solo pagos), acotar por rango de fechas, elegir el orden y pedir la página siguiente. Por defecto contesta la cuenta EN PESOS: si el cliente además tiene cuenta en dólares, viene en "cuentas" y podés volver a llamar con su credit_account_id — no mezcles las dos, el saldo de cada fila es el acumulado de SU cuenta. La respuesta trae movimientos_encontrados (cuántos hay en total) y movimientos_en_esta_lista (cuántos viajan): si difieren, pedí la página siguiente en vez de contestar con los que tenés. Cada pago (haber) trae metodos_de_pago, que dice cómo se pagó (efectivo, transferencia…) con el monto de cada uno; si viene vacío, ese pago no tiene método cargado: decilo así. Para saber QUÉ VENTAS quedaron sin cobrar, que es la pregunta de "qué me debe" y "desde cuándo", usá consultar_ventas_impagas_de_un_cliente. Primero conseguí el id del cliente con consultar_clientes.',
+                'description' => 'Devuelve los movimientos de cuenta corriente de UN cliente del ERP: fecha, detalle, debe, haber y saldo acumulado. Podés filtrar por tipo (solo deudas o solo pagos), acotar por rango de fechas, elegir el orden y pedir la página siguiente. Por defecto contesta la cuenta EN PESOS: si el cliente además tiene cuenta en dólares, viene en "cuentas" y podés volver a llamar con su credit_account_id — no mezcles las dos, el saldo de cada fila es el acumulado de SU cuenta. La respuesta trae movimientos_encontrados (cuántos hay en total) y movimientos_en_esta_lista (cuántos viajan): si difieren, pedí la página siguiente en vez de contestar con los que tenés. Cada pago (haber) trae metodos_de_pago, que dice cómo se pagó (efectivo, transferencia…) con el monto de cada uno; si viene vacío, ese pago no tiene método cargado: decilo así. Para saber QUÉ VENTAS quedaron sin cobrar, que es la pregunta de "qué me debe" y "desde cuándo", usá consultar_ventas_impagas_de_un_cliente. 🔴 La respuesta trae siempre ultimo_movimiento y ultimo_pago (de la misma cuenta, SIN los filtros de tipo, fecha ni página): el primero de una lista filtrada por haber es el último PAGO, no el último movimiento; "el último movimiento" es ultimo_movimiento. Primero conseguí el id del cliente con consultar_clientes.',
                 'input_schema' => [
                     'type' => 'object',
                     'properties' => [

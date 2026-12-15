@@ -1896,6 +1896,11 @@ class HerramientasDeCarga
                             'type'        => 'boolean',
                             'description' => 'true si la persona pidió que le avisen cuando esté resuelto ("avisame cuando esté arreglado"): soporte lo ve en el pedido. Opcional.',
                         ],
+                        // Misión asistente-diario-20261215 (U6, R8): al final del esquema por el prefijo del caché.
+                        'imagen_id' => [
+                            'type'        => 'integer',
+                            'description' => 'Opcional: el imagen_id de una foto que la persona mandó en ESTA conversación (por ejemplo la que quiere como foto de perfil de WhatsApp): se adjunta al pedido para que soporte la reciba. Si no es de esta charla, el pedido sale igual, sin imagen.',
+                        ],
                     ],
                     'required'   => ['detalle'],
                 ],
