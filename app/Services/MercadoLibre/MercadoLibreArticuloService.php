@@ -22,6 +22,42 @@ class MercadoLibreArticuloService
     /** Precio mínimo de una publicación en Mercado Libre Argentina ($3.500 en consumo masivo). */
     const PRECIO_MINIMO = 1000;
 
+    /** Atributos de ML con las medidas del paquete que manda el vendedor (en la categoría que los tenga). */
+    const ATRIBUTOS_DE_PAQUETE = [
+        'SELLER_PACKAGE_WEIGHT',
+        'SELLER_PACKAGE_HEIGHT',
+        'SELLER_PACKAGE_WIDTH',
+        'SELLER_PACKAGE_LENGTH',
+    ];
+
+    /**
+     * Peso y medidas del paquete del artículo en las unidades de ML: gramos y centímetros, enteros.
+     * En el artículo el peso está en kg y alto / ancho / profundidad (el largo) en cm. Un valor
+     * vacío, 0 o negativo es "sin dato": si falta CUALQUIERA de los cuatro no se manda nada (ML
+     * necesita el juego completo y no se inventa lo que el comercio no cargó).
+     *
+     * @param Article $article
+     * @return array<string, int>|null Por atributo (`SELLER_PACKAGE_WEIGHT`, `_HEIGHT`, `_WIDTH`, `_LENGTH`) o null.
+     */
+    public static function medidas_del_paquete(Article $article)
+    {
+        $peso_en_gramos = (int) round((float) $article->peso * 1000);
+        $alto = (int) round((float) $article->alto);
+        $ancho = (int) round((float) $article->ancho);
+        $largo = (int) round((float) $article->profundidad);
+
+        if ($peso_en_gramos <= 0 || $alto <= 0 || $ancho <= 0 || $largo <= 0) {
+            return null;
+        }
+
+        return [
+            'SELLER_PACKAGE_WEIGHT' => $peso_en_gramos,
+            'SELLER_PACKAGE_HEIGHT' => $alto,
+            'SELLER_PACKAGE_WIDTH'  => $ancho,
+            'SELLER_PACKAGE_LENGTH' => $largo,
+        ];
+    }
+
     /**
      * Con qué dato del artículo se completa solo un atributo de ML, si el usuario no lo cargó.
      *
@@ -55,6 +91,20 @@ class MercadoLibreArticuloService
      */
     public static function valor_automatico(Article $article, $meli_id)
     {
+        // Medidas del paquete: salen del peso y las dimensiones del artículo (todo o nada).
+        if (in_array((string) $meli_id, self::ATRIBUTOS_DE_PAQUETE, true)) {
+            $medidas = self::medidas_del_paquete($article);
+
+            if (is_null($medidas)) {
+                return null;
+            }
+
+            // Son atributos `number_unit` de ML (peso en gramos, medidas en cm): el valor lleva la unidad.
+            $unidad = (string) $meli_id === 'SELLER_PACKAGE_WEIGHT' ? 'g' : 'cm';
+
+            return $medidas[(string) $meli_id].' '.$unidad;
+        }
+
         $auto = self::auto_de_atributo($meli_id);
 
         if ($auto === 'brand') {
