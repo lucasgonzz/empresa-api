@@ -599,6 +599,11 @@ class ProductService extends MercadoLibreService
             'atributos' => isset($meli_payload['attributes']) ? $this->hash_de($meli_payload['attributes']) : null,
         ];
 
+        // Medidas mandadas en `shipping.dimensions`: se anotan para no repetirlas en cada sync.
+        if (isset($meli_payload['shipping']['dimensions'])) {
+            $estado['dimensiones'] = $this->hash_de($meli_payload['shipping']['dimensions']);
+        }
+
         $columnas = [
             'me_li_id'             => (string) $item['id'],
             'meli_permalink'       => isset($item['permalink']) ? (string) $item['permalink'] : null,
@@ -697,6 +702,11 @@ class ProductService extends MercadoLibreService
         $atributos = $this->armar_atributos($article);
         if (count($atributos) > 0) {
             $meli_payload['attributes'] = $atributos;
+        }
+
+        $dimensiones = $this->dimensiones_de_envio($article);
+        if (!is_null($dimensiones)) {
+            $meli_payload['shipping'] = ['dimensions' => $dimensiones];
         }
 
         return $meli_payload;
@@ -962,6 +972,17 @@ class ProductService extends MercadoLibreService
                 if (!isset($estado['atributos']) || $estado['atributos'] !== $hash_atributos) {
                     $meli_payload['attributes'] = $atributos;
                     $estado_nuevo['atributos'] = $hash_atributos;
+                }
+            }
+
+            // Medidas del paquete en `shipping.dimensions` (categorías sin los atributos): si
+            // cambian cuentan como cambio, igual que las fotos y los atributos.
+            $dimensiones = $this->dimensiones_de_envio($article);
+            if (!is_null($dimensiones)) {
+                $hash_dimensiones = $this->hash_de($dimensiones);
+                if (!isset($estado['dimensiones']) || $estado['dimensiones'] !== $hash_dimensiones) {
+                    $meli_payload['shipping'] = ['dimensions' => $dimensiones];
+                    $estado_nuevo['dimensiones'] = $hash_dimensiones;
                 }
             }
         }
@@ -1770,7 +1791,7 @@ class ProductService extends MercadoLibreService
 
     /**
      * Atributos del ítem: los que cargó el usuario y, para los que no cargó, los automáticos
-     * (marca, código de barras, SKU) si la categoría los tiene.
+     * (marca, código de barras, SKU y medidas del paquete) si la categoría los tiene.
      *
      * @param Article $article
      * @return array<int, array<string, string>>
@@ -1807,7 +1828,7 @@ class ProductService extends MercadoLibreService
 
         if ($category) {
             $automaticos = MeliAttribute::where('meli_category_id', $category->id)
-                ->whereIn('meli_id', ['BRAND', 'GTIN', 'SELLER_SKU'])
+                ->whereIn('meli_id', array_merge(['BRAND', 'GTIN', 'SELLER_SKU'], MercadoLibreArticuloService::ATRIBUTOS_DE_PAQUETE))
                 ->pluck('meli_id')
                 ->all();
 
@@ -1825,6 +1846,37 @@ class ProductService extends MercadoLibreService
         }
 
         return array_values($por_id);
+    }
+
+    /**
+     * `shipping.dimensions` ("alto x ancho x largo,gramos", ej. `10x20x30,350`): las medidas del
+     * paquete para las categorías que NO tienen los atributos `SELLER_PACKAGE_*` (en las que sí, van
+     * como atributos). Sin ellas ML calcula el envío gratis obligatorio con las medidas por defecto
+     * de la categoría y puede rechazar un repuesto chico ("el costo de envío supera el precio").
+     * No se manda `free_shipping` ni `mode`: eso lo decide ML.
+     *
+     * @param Article $article
+     * @return string|null null si falta alguna medida o la categoría ya las recibe como atributos.
+     */
+    protected function dimensiones_de_envio(Article $article)
+    {
+        $medidas = MercadoLibreArticuloService::medidas_del_paquete($article);
+        if (is_null($medidas)) {
+            return null;
+        }
+
+        $category = $article->meli_category;
+        if ($category) {
+            $tiene_atributos = MeliAttribute::where('meli_category_id', $category->id)
+                ->whereIn('meli_id', MercadoLibreArticuloService::ATRIBUTOS_DE_PAQUETE)
+                ->exists();
+
+            if ($tiene_atributos) {
+                return null;
+            }
+        }
+
+        return $medidas['SELLER_PACKAGE_HEIGHT'].'x'.$medidas['SELLER_PACKAGE_WIDTH'].'x'.$medidas['SELLER_PACKAGE_LENGTH'].','.$medidas['SELLER_PACKAGE_WEIGHT'];
     }
 
     /**
