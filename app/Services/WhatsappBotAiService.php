@@ -1108,10 +1108,11 @@ RULE;
 
             Log::channel('daily')->info('WhatsappBotAiService: reintento por importe pedido sin marca.', [
                 'chat_id'  => $chat->id,
-                'aceptado' => $marca['hubo_marca'] && $validos > 0,
+                'aceptado' => $marca['hubo_marca'] && $validos > 0 && (int) $marca['ilegibles'] === 0,
             ]);
 
-            if (! ($marca['hubo_marca'] && $validos > 0)) {
+            // Con algún renglón ilegible (sin art<Ref>) se descarta el reintento entero: nunca un subtotal completo al que le falta algo.
+            if (! ($marca['hubo_marca'] && $validos > 0) || (int) $marca['ilegibles'] > 0) {
                 return $texto;
             }
 
