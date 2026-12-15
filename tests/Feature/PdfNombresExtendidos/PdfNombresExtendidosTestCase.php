@@ -55,6 +55,31 @@ abstract class PdfNombresExtendidosTestCase extends PdfNombreCuentaCorrienteTest
     const ETIQUETA_EXTENDIDA = 'Incluir cliente y número en el nombre de los PDF de ventas, presupuestos y facturas';
 
     // ---------------------------------------------------------------------
+    // Determinismo del QR fiscal
+    // ---------------------------------------------------------------------
+
+    /** Semilla fija del azar: tcpdf elige al azar (`rand()`) la máscara del QR y dos renders darían bytes distintos. */
+    const SEMILLA_DEL_QR = 20261215;
+
+    /**
+     * Igual que el de `ComprobantesConDisenoDePagina`, pero fija la semilla del azar justo antes de ejecutar el
+     * callback. Todo render de referencia y todo pedido HTTP de factura pasan por acá, así que el QR sale idéntico
+     * y la comparación del cuerpo sigue siendo byte a byte.
+     *
+     * @param  callable  $callback
+     * @return mixed
+     */
+    protected function sin_red_https(callable $callback)
+    {
+        return parent::sin_red_https(function () use ($callback) {
+            mt_srand(self::SEMILLA_DEL_QR);
+            srand(self::SEMILLA_DEL_QR);
+
+            return $callback();
+        });
+    }
+
+    // ---------------------------------------------------------------------
     // La opción nueva
     // ---------------------------------------------------------------------
 
