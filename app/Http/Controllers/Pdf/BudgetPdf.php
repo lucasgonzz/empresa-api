@@ -32,7 +32,8 @@ require_once(__DIR__.'/../CommonLaravel/fpdf/fpdf.php');
 
 class BudgetPdf extends fpdf {
 
-	function __construct($budget, $with_prices, $with_images) {
+	/** $emitir = false: arma el PDF sin emitirlo (lo emite quien llama, con nombre sugerido; ticket 205). */
+	function __construct($budget, $with_prices, $with_images, $emitir = true) {
 		parent::__construct();
 		$this->SetAutoPageBreak(true, 1);
 		$this->b = 0;
@@ -50,6 +51,9 @@ class BudgetPdf extends fpdf {
 
 		$this->AddPage();
 		$this->items();
+        if (! $emitir) {
+            return;
+        }
         $this->Output();
         exit;
 	}
