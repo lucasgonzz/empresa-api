@@ -59,14 +59,13 @@ class ArticleEquivalenceHelper
      *
      * @param int $owner_id Comercio.
      * @param array $origin_ids Ids de los artículos de origen, en el orden en que se muestran.
-     * @param array|null $allowed_ids Si se pasa, sólo equivalentes con alguno de estos ids (ya filtrados por quien llama).
      * @return array Por origen (en el orden recibido): lista de {article_id, name, shared_codes[]},
      *               ordenada por nombre e id. Un origen sin equivalentes no aparece.
      */
-    public static function equivalent_pairs(int $owner_id, array $origin_ids, ?array $allowed_ids = null): array
+    public static function equivalent_pairs(int $owner_id, array $origin_ids): array
     {
         $origin_ids = array_values(array_unique(array_map('intval', $origin_ids)));
-        if (empty($origin_ids) || ($allowed_ids !== null && empty($allowed_ids))) {
+        if (empty($origin_ids)) {
             return [];
         }
 
@@ -84,10 +83,6 @@ class ArticleEquivalenceHelper
             ->whereIn('mine.article_id', $origin_ids)
             ->groupBy('mine.article_id', 'other.article_id', 'eq.name')
             ->selectRaw("mine.article_id as origin_id, other.article_id, eq.name, GROUP_CONCAT(DISTINCT mine.code ORDER BY mine.code SEPARATOR '\n') as shared_codes");
-
-        if ($allowed_ids !== null) {
-            $query->whereIn('other.article_id', array_map('intval', $allowed_ids));
-        }
 
         $by_origin = [];
         foreach ($query->get() as $row) {
@@ -113,6 +108,56 @@ class ArticleEquivalenceHelper
         }
 
         return $ordered;
+    }
+
+    /**
+     * Resuelve, en lote y sin tope, qué equivalentes se muestran debajo de los resultados de una página.
+     *
+     * Una consulta de pares y una de filtros: un equivalente sólo entra si cumple los mismos filtros que el usuario
+     * eligió (`$allowed_query`: usuario, estado activo, filtros extra y de columna, SIN el criterio de texto). Si un
+     * equivalente ya es resultado directo de la página manda el directo; si lo comparten dos originales va sólo bajo
+     * el primero de `$page_ids`. Lo usan Vender y el Listado.
+     *
+     * @param int $owner_id Comercio.
+     * @param array $page_ids Ids de los artículos directos de la página, en el orden en que se muestran.
+     * @param \Illuminate\Database\Eloquent\Builder $allowed_query Consulta de artículos con los filtros del usuario.
+     * @return array Por origen: lista de {article_id, name, shared_codes[]}, ordenada por nombre e id.
+     */
+    public static function equivalentes_por_origen(int $owner_id, array $page_ids, $allowed_query): array
+    {
+        $pairs = self::equivalent_pairs($owner_id, $page_ids);
+        if (empty($pairs)) {
+            return [];
+        }
+
+        $candidate_ids = [];
+        foreach ($pairs as $list) {
+            foreach ($list as $pair) {
+                $candidate_ids[$pair['article_id']] = true;
+            }
+        }
+        $allowed = array_flip(array_map('intval', (clone $allowed_query)
+            ->whereIn('articles.id', array_keys($candidate_ids))
+            ->reorder()
+            ->select('articles.id')
+            ->pluck('id')
+            ->all()));
+
+        $direct = array_flip(array_map('intval', $page_ids));
+        $used = [];
+        $result = [];
+        foreach ($pairs as $origin_id => $list) {
+            foreach ($list as $pair) {
+                $id = $pair['article_id'];
+                if (!isset($allowed[$id]) || isset($direct[$id]) || isset($used[$id])) {
+                    continue;
+                }
+                $used[$id] = true;
+                $result[$origin_id][] = $pair;
+            }
+        }
+
+        return $result;
     }
 
     /**

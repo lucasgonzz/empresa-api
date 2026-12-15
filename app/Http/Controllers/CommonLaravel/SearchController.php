@@ -12,6 +12,7 @@ use App\Http\Controllers\Helpers\GlobalSearchMatchesHelper;
 use App\Http\Controllers\Helpers\GlobalSearchQueryHelper;
 use App\Http\Controllers\Helpers\sale\ListadoVentasHelper;
 use App\Http\Controllers\Helpers\sale\SaleArticlesEagerLoadHelper;
+use App\Http\Controllers\Helpers\ArticleEquivalenceHelper;
 use App\Http\Controllers\Helpers\UserHelper;
 use App\Http\Controllers\Helpers\VehicleCompatibilityHelper;
 use App\Http\Controllers\Helpers\VenderSearchHelper;
@@ -703,13 +704,23 @@ class SearchController extends Controller
             $models = VenderSearchHelper::apply_conditions($models, $query_value, $contexto);
         }
 
-        // Equivalentes debajo de cada resultado (misión servian-equivalentes-en-vender). Opt-in estricto: sólo
-        // con contexto Vender, `con_equivalentes` y la extensión Autopartes. Se guarda una copia de la consulta
-        // con usuario e insumos ya aplicados y SIN el criterio de texto: más abajo se le suman los mismos
-        // filtros que eligió el usuario, para que un equivalente los respete igual que un directo.
-        $con_equivalentes = $usar_contexto_vender && $contexto === 'vender' && $request->boolean('con_equivalentes')
+        // Equivalentes de los resultados (misión servian-equivalentes-en-vender). Opt-in estricto con
+        // `con_equivalentes`, la extensión Autopartes y la tabla de códigos:
+        // - Vender (contexto 'vender'): cualquier criterio, equivalentes intercalados en `models.data`.
+        // - Listado (sin contexto): sólo con un criterio del buscador (texto o filtros fijos con valor); los
+        //   equivalentes van en la clave paralela `equivalentes`, fuera de `models`.
+        // Se guarda una copia de la consulta con usuario (e insumos, en Vender) ya aplicados y SIN el criterio de
+        // texto: más abajo se le suman los mismos filtros que eligió el usuario, para que un equivalente los
+        // respete igual que un directo.
+        $opt_in_equivalentes = $model_name_param === 'article' && $request->boolean('con_equivalentes')
             && UserHelper::hasExtencion(VehicleCompatibilityHelper::EXTENSION) && Schema::hasTable('article_reference_codes');
-        $base_equivalentes = $con_equivalentes ? clone $models : null;
+        $con_equivalentes = $opt_in_equivalentes && $usar_contexto_vender && $contexto === 'vender';
+        $con_equivalentes_listado = $opt_in_equivalentes && !$usar_contexto_vender && $contexto === null
+            && ($query_value !== '' || $this->tiene_filtros_fijos_con_valor($extra_filters));
+        $base_equivalentes = ($con_equivalentes || $con_equivalentes_listado) ? clone $models : null;
+
+        // Dueño ya resuelto: la serialización de cada artículo no vuelve a buscarlo (precios_por_metodo_pago).
+        $request->attributes->set('precios_owner_id', $this->userId());
 
         // Callback de condiciones extra de texto (coincidencia exacta de código de barras, artículo
         // y variantes), solo con contexto Vender válido. Se le pasa a GlobalSearchQueryHelper::apply
@@ -764,7 +775,7 @@ class SearchController extends Controller
         $models = $column_filters_result['models'];
         $used_column_filters = $column_filters_result['used_filters'];
 
-        if ($con_equivalentes) {
+        if ($base_equivalentes !== null) {
             $base_equivalentes = ExtraFiltersHelper::apply($base_equivalentes, $table, $extra_filters);
             $base_equivalentes = ColumnFiltersHelper::apply($base_equivalentes, $column_filters, $model_name_param, $model_name)['models'];
             $base_equivalentes = $base_equivalentes->where('status', 'active');
@@ -959,7 +970,7 @@ class SearchController extends Controller
                 return $por_nombre !== 0 ? $por_nombre : $left <=> $right;
             });
             $equivalentes_por_origen = $con_equivalentes
-                ? VenderSearchHelper::equivalents_of_page((int) $this->userId(), $ids_en_orden_visible, $base_equivalentes)
+                ? ArticleEquivalenceHelper::equivalentes_por_origen((int) $this->userId(), $ids_en_orden_visible, $base_equivalentes)
                 : [];
             $ids_a_cargar = $original_ids->all();
             foreach ($equivalentes_por_origen as $lista_de_pares) {
@@ -994,6 +1005,7 @@ class SearchController extends Controller
                         ->filter()
                         ->values();
 
+            $filas_directas = $results->count();
             $results = VenderSearchHelper::intercalate_equivalents($results, $equivalentes_por_origen, $full_articles);
 
             $models = new LengthAwarePaginator(
@@ -1002,12 +1014,22 @@ class SearchController extends Controller
                 $per_page,
                 $current_page
             );
+
+            // El rango from/to describe la página de directos, no las filas expandidas con equivalentes.
+            if (!empty($equivalentes_por_origen)) {
+                $models = VenderSearchHelper::paginador_con_rango_directo($models, $filas_directas);
+            }
         } else {
 
             // La página va EXPLÍCITA (4to argumento) y no la resuelve Laravel solo: ver la nota
             // donde se calcula $page_actual. El 3er argumento es el nombre del parámetro, que se
             // mantiene en 'page' para que los links del paginador salgan iguales que siempre.
             $models = $models->paginate($per_page, ['*'], 'page', $page_actual);
+
+            // Equivalentes del Listado: mapa paralelo a `models`, que no cambia (ver ArticleEquivalenceHelper).
+            if ($con_equivalentes_listado) {
+                $equivalentes_del_listado = $this->equivalentes_del_listado($models->getCollection(), $base_equivalentes);
+            }
         }
 
         if ($model_name_param === 'client' && $request->boolean('clientes_acopio_pendiente')) {
@@ -1058,6 +1080,12 @@ class SearchController extends Controller
             $respuesta['total_es_minimo'] = $total_es_minimo;
         }
 
+        // `equivalentes` SOLO con el opt-in del Listado (texto o filtros fijos del buscador): mapa por id de original,
+        // siempre objeto JSON aunque esté vacío. Sin las condiciones la clave no existe.
+        if ($con_equivalentes_listado) {
+            $respuesta['equivalentes'] = (object) $equivalentes_del_listado;
+        }
+
         // `totales` SOLO con la marca de la pantalla de Ventas: para cualquier otro caso la clave no
         // existe (no se agrega un `totales => null`), asi la respuesta es identica a la de siempre.
         if (!is_null($totales_de_pantalla)) {
@@ -1065,6 +1093,74 @@ class SearchController extends Controller
         }
 
         return response()->json($respuesta, 200);
+    }
+
+    /**
+     * Indica si los filtros extra traen algún criterio con valor (filtros fijos elegidos en el buscador, atajos
+     * incluidos). Un valor vacío, «todos» o «con_o_sin_stock» no filtra nada y no cuenta.
+     *
+     * @param mixed $extra_filters Lista `extra_filters` del request.
+     * @return bool
+     */
+    protected function tiene_filtros_fijos_con_valor($extra_filters)
+    {
+        if (!is_array($extra_filters)) {
+            return false;
+        }
+        foreach ($extra_filters as $filter) {
+            $value = is_array($filter) && array_key_exists('value', $filter) ? $filter['value'] : null;
+            if ($value === null || $value === '' || $value === 'todos' || $value === 'con_o_sin_stock' || $value === []) {
+                continue;
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Equivalentes de la página del Listado: mapa `{id del original: [equivalente completo, …]}`.
+     *
+     * Los pares se resuelven en lote con ArticleEquivalenceHelper::equivalentes_por_origen y los artículos se
+     * cargan con UNA consulta `withAll()` (misma forma que una fila del Listado). Cada equivalente suma
+     * `equivalente_de` y `codigos_compartidos`.
+     *
+     * @param \Illuminate\Support\Collection $page_rows Filas directas de la página, en orden.
+     * @param \Illuminate\Database\Eloquent\Builder $base_equivalentes Consulta con los filtros del usuario, sin texto.
+     * @return array
+     */
+    protected function equivalentes_del_listado($page_rows, $base_equivalentes)
+    {
+        $page_ids = $page_rows->pluck('id')->all();
+        $by_origin = ArticleEquivalenceHelper::equivalentes_por_origen((int) $this->userId(), $page_ids, $base_equivalentes);
+        if (empty($by_origin)) {
+            return [];
+        }
+
+        $ids = [];
+        foreach ($by_origin as $pairs) {
+            foreach ($pairs as $pair) {
+                $ids[] = $pair['article_id'];
+            }
+        }
+        $articles = Article::whereIn('id', $ids)->withAll()->get()->keyBy('id');
+        $origin_names = $page_rows->pluck('name', 'id');
+
+        $map = [];
+        foreach ($by_origin as $origin_id => $pairs) {
+            foreach ($pairs as $pair) {
+                $article = $articles->get($pair['article_id']);
+                if (is_null($article)) {
+                    continue;
+                }
+                $article->setAttribute('equivalente_de', ['article_id' => $origin_id, 'name' => $origin_names->get($origin_id)]);
+                $article->setAttribute('codigos_compartidos', $pair['shared_codes']);
+                $map[$origin_id][] = $article;
+            }
+        }
+
+        return $map;
     }
 
     /**
