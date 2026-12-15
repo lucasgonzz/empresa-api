@@ -469,6 +469,17 @@ class UserController extends Controller
         }
 
         /**
+         * Opción del negocio: mostrar en Vender el resumen fiscal (subtotal sin IVA, IVA por alícuota y total
+         * con IVA) mientras se carga una Factura A. Es del dueño y sólo la cambia el dueño, con el mismo guard
+         * que las opciones de arriba: un empleado no se la apaga al guardar su formulario y un request sin la
+         * clave no la cambia.
+         */
+        if ($owner_user && is_null($model->owner_id) && $request->has('vender_factura_a_iva_summary')) {
+            $owner_user->vender_factura_a_iva_summary = $request->boolean('vender_factura_a_iva_summary');
+            $owner_user->save();
+        }
+
+        /**
          * Preferencia del negocio: con qué valor arranca «Total de las facturas» en una compra
          * nueva. La aplica la SPA al abrir el formulario; acá sólo se guarda.
          *
