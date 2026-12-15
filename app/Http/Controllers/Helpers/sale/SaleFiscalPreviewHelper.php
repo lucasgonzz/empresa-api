@@ -64,7 +64,10 @@ class SaleFiscalPreviewHelper
         }
 
         // 3. Sólo Factura A (código 1) y FCE A (código 201).
-        $tipo = AfipTipoComprobante::find($request->input('afip_tipo_comprobante_id'));
+        /** @var mixed $tipo_id_crudo Id recibido; un arreglo u objeto (payload malformado) se trata como inexistente, nunca como 500. */
+        $tipo_id_crudo = $request->input('afip_tipo_comprobante_id');
+
+        $tipo = is_scalar($tipo_id_crudo) && is_numeric($tipo_id_crudo) ? AfipTipoComprobante::find((int) $tipo_id_crudo) : null;
 
         if (is_null($tipo) || !in_array((int) $tipo->codigo, self::CODIGOS_FACTURA_A, true)) {
             return self::estado_sin_importes('no_disponible', $secuencia, 'no_es_factura_a', 'El resumen de IVA sólo está disponible para Factura A.');
