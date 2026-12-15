@@ -682,6 +682,49 @@ class TarjetaPrometidaIaHelper
     }
 
     /**
+     * true si el texto dice que dejó algo ARMADO para confirmar sin nombrar la palabra «tarjeta» (misión asistente-diario-20261215, U5, R6).
+     *
+     * 🔴 EL CASO REAL (Ferre Total, 14/12/2026, msgs 1183–1185): «NECESITO PONERLO EN 0 DE NUEVO» y el asistente dijo «Lo dejé armado para fijar el stock…» sin
+     * ninguna tarjeta; Pablo escribió «CONFIRMO» y recién ahí apareció, para confirmar otra vez. afirma_una_tarjeta() exige la palabra «tarjeta» o «para
+     * confirmar» y esa forma daba `false`.
+     *
+     * Exige LAS DOS señales en el mismo texto, para no disparar con «te lo dejé listo en la planilla»:
+     *  1. «(te) lo/la/los/las dejé armado/a(s), preparado/a(s) o listo/a(s)», sin negación en esa oración;
+     *  2. «al confirmarlo/la», «cuando lo/la confirmes» o «confirmalo/la» en cualquier parte.
+     * El servicio la cuenta sólo si el mensaje no tiene acciones y no hay tarjeta pendiente de la respuesta anterior (ahí el texto puede hablar de ésa).
+     *
+     * @param  string  $texto  El texto final, saneado (lo que leería la persona).
+     * @return bool
+     */
+    public static function dice_que_lo_dejo_armado($texto)
+    {
+        $normalizado = self::normalizar($texto);
+
+        if (!preg_match('/\b(?:al confirmar(?:l[oa]s?)|cuando (?:l[oa]s?) confirm(?:es|e)|confirmal[oa]s?)\b/u', $normalizado)) {
+
+            return false;
+        }
+
+        foreach (self::oraciones($texto) as $oracion) {
+
+            $de_la_oracion = self::normalizar($oracion);
+
+            if (self::es_pregunta($oracion)) {
+
+                continue;
+            }
+
+            if (preg_match('/\b(?:l[oa]s?) deje (?:armad[oa]s?|list[oa]s?|preparad[oa]s?)\b/u', $de_la_oracion)
+                && !preg_match('/\b(?:no|nunca|todavia no|aun no)\b[^.]{0,30}\bdeje\b/u', $de_la_oracion)) {
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * La nota que viaja como turno de la persona en el reintento. Va entre corchetes y empieza con
      * "[El sistema", igual que la de la confirmación determinista: si el modelo la repitiera,
      * TextoFinalIaHelper saca ese renglón.

@@ -50,6 +50,7 @@ use App\Http\Controllers\Helpers\asistente_ia\ResumenDeDatosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ResumenDeVentasIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ArchivoPrometidoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\SeguiTrasUnCorteIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\StockYaQuedoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\TarjetaPrometidaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\TextoFinalIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\TopeDeTokensHelper;
@@ -1979,6 +1980,40 @@ class AsistenteIaService
 
                     continue;
                 }
+            }
+
+            /*
+             * 🔴 MISIÓN asistente-diario-20261215 (U5, R5; Ferre Total, conv 180, msgs 1178–1181): «ya quedó en 0» SIN haber mirado nada. Si la persona pidió
+             * fijar un stock, el texto dice que ya quedó, el turno no pidió ninguna herramienta y no hubo confirmación determinista, va el mismo y único
+             * reintento (la nota pide consultar el stock actual). Sólo reintenta: si insiste, el texto queda como está.
+             */
+            if (! $cerrando
+                && is_null($texto_antes_del_reintento)
+                && $iterations < $max_iterations
+                && ($this->ahora() - $inicio_del_loop) <= self::PRESUPUESTO_SEGUNDOS
+                && StockYaQuedoIaHelper::debe_reintentar(
+                    $this->pedido_de_la_persona($conversation, $assistant_message),
+                    TextoFinalIaHelper::sanear((string) $final_text, $this->nombres_de_herramientas($tools)),
+                    $herramientas_pedidas,
+                    ! is_null($confirmacion_determinista)
+                )) {
+
+                Log::warning('AsistenteIaService: el texto dice que el stock ya quedó y el turno no miró nada; se reintenta una vez.', [
+                    'ai_conversation_id' => $conversation->id,
+                    'ai_message_id'      => $assistant_message->id,
+                    'iterations'         => $iterations,
+                    'modelo'             => $model,
+                    'texto'              => mb_substr($final_text, 0, 300),
+                ]);
+
+                $texto_antes_del_reintento = $final_text;
+
+                $messages[] = ['role' => 'assistant', 'content' => $final_text];
+                $messages[] = ['role' => 'user', 'content' => StockYaQuedoIaHelper::nota_para_reintentar()];
+
+                $final_text = '';
+
+                continue;
             }
 
             /*
@@ -5168,7 +5203,20 @@ CONFIRMACION;
         $saneado = TextoFinalIaHelper::sanear((string) $texto, $this->nombres_de_herramientas($tools));
 
         if (! TarjetaPrometidaIaHelper::afirma_una_tarjeta($saneado)) {
-            return false;
+
+            /*
+             * U5 de asistente-diario-20261215 (R6; Ferre Total, msgs 1183–1185): «Lo dejé armado para fijar… al confirmarlo» sin la palabra tarjeta.
+             * Cuenta sólo si el mensaje no tiene acciones (abajo) y NO hay una tarjeta pendiente de la respuesta anterior: ahí el texto puede hablar de ésa.
+             */
+            if (! TarjetaPrometidaIaHelper::dice_que_lo_dejo_armado($saneado)) {
+                return false;
+            }
+
+            $conversacion_del_mensaje = AiConversation::find((int) $assistant_message->ai_conversation_id);
+
+            if (! is_null($conversacion_del_mensaje) && $this->hay_tarjetas_pendientes_de_antes($conversacion_del_mensaje, $assistant_message)) {
+                return false;
+            }
         }
 
         return ! AiMessageAction::where('ai_message_id', $assistant_message->id)->exists();
