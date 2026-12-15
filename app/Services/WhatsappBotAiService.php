@@ -485,6 +485,26 @@ SUMMARY;
     private const NOT_A_CUSTOMER_RULE = 'Si quien escribe no es un cliente sino alguien que le ofrece algo al comercio (una visita, mercadería, servicios, un viajante o distribuidor), no le ofrezcas productos ni precios: agradecé en una frase y terminá con [CONSULTA:mensaje de proveedor o vendedor]. Si el cliente sólo agradece o se despide y vos ya te despediste, contestá con una sola palabra amable o nada más que un emoji; no vuelvas a despedirte ni preguntes nada.';
 
     /**
+     * R4a de asistente-diario-20261215-b (D1 mínimo): salvedad que se suma a la cabecera de la sección SIN STOCK cuando en el historial del turno escribió
+     * una persona del comercio. Ferre Total (chat 139): una persona contestó «tenemos cuantos necesitas» y el agente siguió diciendo «sin stock»; la
+     * cabecera «están SIN STOCK: no los ofrezcas ni los sumes a un pedido» contradecía a HUMAN_REPLIES_RULE y ganaba.
+     *
+     * 🔴 ES SÓLO CONSIGNA, A PROPÓSITO: no se detecta qué artículo confirmó la persona ni se busca «tenemos» en el texto (los detectores de esa frase se
+     * retiraron por falsos positivos). La decide el modelo, que ve la charla. Sin persona en el historial la cabecera es la de siempre, byte por byte.
+     */
+    private const SOLD_OUT_HUMAN_CLAUSE = 'salvo que una persona del comercio haya dicho en este chat que ESE producto hay: ahí vale lo que dijo la persona, tomalo como disponible y cotizalo';
+
+    /**
+     * R13 de asistente-diario-20261215-b: el agente no dice que un producto sirve si su medida no es la que pidió el cliente. Ferre Total (chat 147,
+     * mensaje 794): el cliente pidió una barra de 20 mm y el agente contestó «el rulemán que te sirve es el 6201, que tiene 12 mm… no 20».
+     *
+     * 🔴 ES SÓLO UNA CONSIGNA, A PROPÓSITO: no hay guarda de texto. El nombre «RULEMAN 6201» no trae el diámetro (haría falta una tabla de medidas por
+     * rubro) y frenar las frases con dos medidas cortaría respuestas correctas («no es de 12, es de 20»). Es la misma familia de guardas que se
+     * retiraron por falsos positivos (K9-B, K10, N6): no la conviertas en un detector. Parte FIJA del prompt, antes de las capas opcionales.
+     */
+    private const MEASURE_MATCH_RULE = 'Si el cliente dio una medida (diámetro, largo, rosca, voltaje), no digas que un producto le sirve si su medida no es ésa o si no la sabés: decí que de esa medida no lo encontrás cargado y, si ofrecés otro, aclará primero que es de otra medida.';
+
+    /**
      * Capa de prompt que acompaña al filtro de cotizaciones (sólo con `derivar_cotizacion_envio` prendida). 🔴 Baja
      * la cantidad de recortes, pero no alcanza sola: la red es `CotizacionEnvioGuardHelper`, que mira el
      * texto que sale y no depende de que el modelo obedezca ni de que marque (aun así es un filtro por patrones: no es una garantía absoluta).
@@ -739,6 +759,9 @@ RULE;
             // K4: qué día y qué hora es en el comercio (y el horario de hoy y de mañana si está cargado), para no decir «mañana sábado» un miércoles.
             $fecha_note   = WhatsappContactoSinVentaHelper::nota_de_fecha_y_horario((int) $config->user_id, (string) $pending_customer_messages);
             $turn_block   = $fecha_note === '' ? $turn_block : ($turn_block === '' ? $fecha_note : $turn_block . "\n\n" . $fecha_note);
+            // R12: quien le dijo al comercio que le cotiza y después pide algo como un cliente: se le contesta lo que pide, sin ofrecerle productos por las suyas.
+            $cotiza_note  = $chat->exists && WhatsappContactoSinVentaHelper::cotiza_al_comercio($chat) ? WhatsappContactoSinVentaHelper::NOTA_DEL_TURNO_DE_QUIEN_COTIZA : '';
+            $turn_block   = $cotiza_note === '' ? $turn_block : ($turn_block === '' ? $cotiza_note : $turn_block . "\n\n" . $cotiza_note);
             $messages = $this->build_messages_payload($history, $articles, $owner_user, $config, $carried_articles, $photo_urls, $turn_block, $strict_mode, $agreed_articles, $sold_out_articles);
 
             /*
@@ -858,7 +881,14 @@ RULE;
 
             // K1: el detalle y el subtotal del pedido, escritos por el sistema DESPUÉS del filtro (no se filtran).
             if ($total_del_pedido['hubo_marca']) {
-                $resultado = $this->agregar_total_del_pedido($resultado, $total_del_pedido, (int) $chat->user_id, $owner_user, (string) $promos_layer['block'] . "\n" . $pending_customer_messages . "\n" . $texto_del_modelo, $history, (int) $chat->id);
+                $resultado = $this->agregar_total_del_pedido($resultado, $total_del_pedido, (int) $chat->user_id, $owner_user, [
+                    'customer'      => (string) $pending_customer_messages,
+                    'promos_block'  => (string) $promos_layer['block'],
+                    'model'         => (string) $texto_del_modelo,
+                    'catalog_names' => array_map(function ($article) {
+                        return (string) $this->article_field($article, 'name', '');
+                    }, $catalog_articles),
+                ], $history, (int) $chat->id);
             }
 
             if ($resultado['body'] === '') {
@@ -1870,6 +1900,8 @@ RULE;
         $blocks[] = self::ORDER_TOTAL_RULE;
         // L6/L7: a quien no es un cliente no se le vende, y una cortesía después de la despedida no se contesta con otra.
         $blocks[] = self::NOT_A_CUSTOMER_RULE;
+        // R13: la medida pedida tiene que coincidir con la del producto que se ofrece (sólo consigna, sin guarda de texto).
+        $blocks[] = self::MEASURE_MATCH_RULE;
 
         $business_name = $this->business_name($config);
         if ($business_name !== '') {
@@ -1973,6 +2005,12 @@ RULE;
     private const SHIPPING_RULE_BLOCK_LOOKBACK = 10;
 
     /**
+     * R11 (asistente-diario-20261215-b): el bloque de la regla de ENVÍO idéntico mandado en las últimas 24 horas en ese chat no se repite, aunque
+     * hayan pasado más de SHIPPING_RULE_BLOCK_LOOKBACK salientes. Venta usa 0 (apagado): el test 49 fija que su bloque vuelve a salir tras 10 salientes.
+     */
+    private const SHIPPING_RULE_BLOCK_REPEAT_HOURS = 24;
+
+    /**
      * Con regla de envío cargada, deja la respuesta terminando en el bloque «Nuestra regla de envío:» más la regla
      * tal cual (a lo sumo una vez). Se llama DESPUÉS del filtro de cotizaciones: el bloque no se filtra. Se agrega
      * si (i) el modelo marcó una consulta de cotizar envío (`[CONSULTA:cotizar envío y total]`, que el servicio ya
@@ -2009,7 +2047,7 @@ RULE;
         $bloque = self::SHIPPING_RULE_BLOCK_HEADER . "\n" . $regla;
 
         // J8 (asistente-diario-20261209): la regla no se repite aunque el dueño la haya editado entre mensajes (ver el método).
-        if ($this->el_bloque_ya_salio_en_el_chat(self::SHIPPING_RULE_BLOCK_HEADER, $bloque, self::SHIPPING_RULE_BLOCK_LOOKBACK, $history, $chat)) {
+        if ($this->el_bloque_ya_salio_en_el_chat(self::SHIPPING_RULE_BLOCK_HEADER, $bloque, self::SHIPPING_RULE_BLOCK_LOOKBACK, $history, $chat, self::SHIPPING_RULE_BLOCK_REPEAT_HOURS)) {
             return $resultado;
         }
 
@@ -2028,13 +2066,13 @@ RULE;
      * @param array $marca Lo que devolvió `WhatsappOrderTotalHelper::extract_marker()`.
      * @param int $owner_id Dueño del catálogo.
      * @param \App\Models\User|null $owner_user Dueño del bot (para saber qué artículos se venden por caja).
-     * @param string $context_text Bloque de promos del turno, mensajes del cliente y texto del modelo: de ahí se detecta si el pedido menciona una promo o combo.
+     * @param array{customer: string, model: string, promos_block: string, catalog_names: array<int,string>} $promo_context Lo que escribió el cliente, el texto del modelo, el bloque de promos y los nombres del catálogo del turno: de ahí se detecta si el pedido menciona una promo o combo (R10: del texto del modelo se sacan los nombres de los artículos).
      * @param \Illuminate\Support\Collection<int, WhatsappChatMessage>|null $history Historial del turno: de ahí salen el detalle anterior y lo que pidió el cliente (soporte-t190-m64). Sin historial no hay fusión.
      * @param int $chat_id Chat del turno (sólo para el log).
      *
      * @return array El mismo resultado con el bloque agregado.
      */
-    private function agregar_total_del_pedido(array $resultado, array $marca, int $owner_id, $owner_user = null, string $context_text = '', $history = null, int $chat_id = 0): array
+    private function agregar_total_del_pedido(array $resultado, array $marca, int $owner_id, $owner_user = null, array $promo_context = [], $history = null, int $chat_id = 0): array
     {
         // Renglones y pendientes tal cual los marcó el modelo; si la fusión falla, el bloque sale así pero marcado incompleto.
         $renglones = $marca['renglones'];
@@ -2063,7 +2101,14 @@ RULE;
         $boxes     = $this->box_presentations_for_catalog(array_map(function ($line) {
             return ['id' => $line['id']];
         }, $renglones), $owner_user);
-        $has_promo = (bool) preg_match('/\bpromo(?:s|ci[oó]n|ciones)?\b|\bcombos?\b|\bmix(?:es)?\b|^- (?:Promo|Combo):/imu', $context_text);
+        // R10 (asistente-diario-20261215-b, ronda 2): como en develop, salvo que del texto del modelo se sacan los nombres de los artículos del catálogo.
+        // Si el último detalle cerró incompleto, lo que se pidió justo antes también cuenta (una promo pedida un turno antes no se pierde).
+        $has_promo = WhatsappOrderTotalHelper::order_mentions_promo(
+            (string) (isset($promo_context['customer']) ? $promo_context['customer'] : '') . "\n" . ($history !== null ? WhatsappOrderTotalHelper::previous_incomplete_requests($history) : ''),
+            (string) (isset($promo_context['model']) ? $promo_context['model'] : ''),
+            (string) (isset($promo_context['promos_block']) ? $promo_context['promos_block'] : ''),
+            isset($promo_context['catalog_names']) ? (array) $promo_context['catalog_names'] : []
+        );
 
         // Con la fusión caída el subtotal no es confiable: se fuerza incompleto (sin subtotal) por el mismo camino que una promo.
         $pedido = WhatsappOrderTotalHelper::build_block($renglones, $owner_id, (int) $marca['ilegibles'], $boxes, $has_promo || $fallo_la_fusion, $pendientes);
@@ -2099,10 +2144,16 @@ RULE;
      * @param int $ventana Cuántos salientes recientes se miran para el bloque idéntico.
      * @param \Illuminate\Support\Collection<int, WhatsappChatMessage> $history Historial del turno (sirve cuando el chat no está guardado).
      * @param WhatsappChat|null $chat El chat del turno.
+     * @param int $horas_sin_repetir R11 (asistente-diario-20261215-b): si es mayor que 0, el bloque idéntico mandado en ese chat en las últimas N horas
+     *                               tampoco se repite, aunque haya más de `$ventana` salientes de por medio (0 = apagado, como siempre).
+     *
+     * 🔴 R11: las fotos sueltas NO cuentan para la ventana. Cada foto que manda el agente es un mensaje saliente más, y en Truvari (chat 81) cuatro fotos
+     * empujaron el bloque al puesto 11 de los últimos salientes: la regla de envío salió dos veces. No cuenta un saliente de la IA con imagen cuyo
+     * mensaje anterior también es saliente (una foto que sigue a otro mensaje de la misma respuesta). No «simplifiques» este salto: es lo que arregla el caso.
      *
      * @return bool
      */
-    private function el_bloque_ya_salio_en_el_chat(string $encabezado, string $bloque, int $ventana, $history, $chat = null): bool
+    private function el_bloque_ya_salio_en_el_chat(string $encabezado, string $bloque, int $ventana, $history, $chat = null, int $horas_sin_repetir = 0): bool
     {
         // (1) El bloque de HOY (idéntico) dentro de los últimos mensajes salientes: lo de siempre (tests 46 y 49).
         $vistos = 0;
@@ -2113,7 +2164,15 @@ RULE;
                 continue;
             }
 
-            $vistos++;
+            // R11: una foto suelta (saliente de la IA con imagen que sigue a otro saliente) no corre la ventana.
+            $anterior = $index > 0 ? $history->get($index - 1) : null;
+            $es_foto_suelta = (string) $message->media_type === 'image' && (string) $message->source === 'ia'
+                && ! is_null($anterior) && $anterior->direction === 'out';
+
+            if (! $es_foto_suelta) {
+                $vistos++;
+            }
+
             if (strpos((string) $message->body, $bloque) !== false) {
                 return true;
             }
@@ -2131,6 +2190,24 @@ RULE;
             foreach ($con_encabezado as $cuerpo) {
                 if (strpos((string) $cuerpo, $bloque) === false) {
                     return true;
+                }
+            }
+
+            // (3) R11: el bloque IDÉNTICO mandado en las últimas N horas (sólo envío). Sólo cuentan los que el cliente recibió: un borrador sin confirmar no.
+            if ($horas_sin_repetir > 0) {
+                $recientes = WhatsappChatMessage::where('whatsapp_chat_id', (int) $chat->id)
+                    ->where('direction', 'out')
+                    ->where('created_at', '>=', now()->subHours($horas_sin_repetir))
+                    ->where(function ($query) {
+                        $query->whereNull('ai_status')->orWhere('ai_status', '!=', 'a_confirmar');
+                    })
+                    ->where('body', 'like', '%' . $encabezado . '%')
+                    ->pluck('body');
+
+                foreach ($recientes as $cuerpo) {
+                    if (strpos((string) $cuerpo, $bloque) !== false) {
+                        return true;
+                    }
                 }
             }
         }
@@ -2450,7 +2527,7 @@ RULE;
         // la nota de promos y combos. Se unen sólo los que no están vacíos.
         $catalog_block = '';
         if (! ($strict && empty($articles) && empty($carried_articles) && empty($agreed_articles) && empty($sold_out_articles))) {
-            $catalog_block = $this->build_catalog_block($articles, $owner_user, $carried_articles, $photo_urls, $agreed_articles, $sold_out_articles);
+            $catalog_block = $this->build_catalog_block($articles, $owner_user, $carried_articles, $photo_urls, $agreed_articles, $sold_out_articles, count(self::human_replies_texts($history_messages)) > 0);
         }
         if ($promos_block !== '') {
             $catalog_block = $catalog_block === '' ? $promos_block : $catalog_block . "\n\n" . $promos_block;
@@ -2799,10 +2876,11 @@ RULE;
      * @param array<int,string>     $photo_urls id => URL de los artículos con foto cargada.
      * @param array                 $agreed_articles Productos ya ofrecidos al cliente con stock (sección propia, antes de los arrastrados).
      * @param array                 $sold_out_articles Productos de la conversación sin stock (sección propia, cada línea marcada AGOTADO).
+     * @param bool                  $hay_persona_del_comercio true si el historial del turno trae algo que escribió una persona del comercio: la cabecera de SIN STOCK suma la salvedad.
      *
      * @return string
      */
-    private function build_catalog_block(array $articles, $owner_user = null, array $carried_articles = [], array $photo_urls = [], array $agreed_articles = [], array $sold_out_articles = []): string
+    private function build_catalog_block(array $articles, $owner_user = null, array $carried_articles = [], array $photo_urls = [], array $agreed_articles = [], array $sold_out_articles = [], bool $hay_persona_del_comercio = false): string
     {
         if (empty($articles) && empty($carried_articles) && empty($agreed_articles) && empty($sold_out_articles)) {
             return self::CATALOG_EMPTY;
@@ -2826,7 +2904,10 @@ RULE;
 
         // Productos de la conversación sin stock: no se ofrecen ni se anotan; cada línea lleva el sufijo AGOTADO.
         if (! empty($sold_out_articles)) {
-            $lines[] = WhatsappTurnCatalogHelper::SOLD_OUT_HEADER;
+            // R4a: con una persona del comercio en el chat, la cabecera no puede contradecir lo que ella dijo.
+            $lines[] = $hay_persona_del_comercio
+                ? rtrim(WhatsappTurnCatalogHelper::SOLD_OUT_HEADER, '.') . '; ' . self::SOLD_OUT_HUMAN_CLAUSE . '.'
+                : WhatsappTurnCatalogHelper::SOLD_OUT_HEADER;
             foreach ($sold_out_articles as $article) {
                 $lines[] = $this->format_article_line($article, $owner_user, $photo_urls, $boxes) . WhatsappTurnCatalogHelper::SOLD_OUT_SUFFIX;
             }
