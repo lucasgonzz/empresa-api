@@ -19,6 +19,11 @@ use App\Models\Article;
  *
  * Sigue el molde de ContextoDeBusquedaDeProductoIaHelper: se guarda junto al mensaje que lo generó, nunca global.
  *
+ * 🔴 Misión asistente-diario-20261215 (U4, R3; San Cayetano, conv 110, msgs 287–300): además de los resueltos se guardan los renglones LEÍDOS Y TODAVÍA SIN
+ * RESOLVER (texto, cantidad y estado, sin `articulo_id`), en la misma columna JSON y sin migración. La foto de la lista deja de viajar a los pocos
+ * mensajes (S:201, ≤ 3 mensajes del dueño) y con ella se perdía la lectura: «desde "De TUBONOR", el cuarto mensaje, el modelo ya no tenía la foto». Así
+ * la lectura sobrevive en el historial aunque la foto ya no esté; también se guarda cuando no se encontró ninguno.
+ *
  * PHP 7.4: sin match, sin str_contains, sin argumentos nombrados, sin union types.
  */
 class RenglonesResueltosIaHelper
@@ -37,14 +42,18 @@ class RenglonesResueltosIaHelper
      * @param  mixed  $conversacion  AiConversation en curso.
      * @param  mixed  $mensaje  AiMessage del asistente que se está generando.
      * @param  array<int, array<string, mixed>>  $ya_resueltos  [{renglon, articulo_id, articulo, cantidad}].
+     * @param  array<int, array<string, mixed>>  $lectura  Opcional (U4 de asistente-diario-20261215): los renglones leídos de una lista, con su
+     *                                                      estado; los que no son `seguro` se guardan sin resolver.
      * @return void
      */
-    public static function guardar($owner_id, $conversacion, $mensaje, array $ya_resueltos)
+    public static function guardar($owner_id, $conversacion, $mensaje, array $ya_resueltos, array $lectura = [])
     {
+        $sin_resolver = self::sin_resolver_de_la_lectura($lectura);
+
         if (!($conversacion instanceof AiConversation) || !($mensaje instanceof AiMessage)
             || (int) $conversacion->user_id !== (int) $owner_id
             || (int) $mensaje->ai_conversation_id !== (int) $conversacion->id
-            || $mensaje->rol !== 'assistant' || !$mensaje->exists || !count($ya_resueltos)) {
+            || $mensaje->rol !== 'assistant' || !$mensaje->exists || (!count($ya_resueltos) && !count($sin_resolver))) {
             return;
         }
 
@@ -59,7 +68,7 @@ class RenglonesResueltosIaHelper
             }
         }
 
-        if (!count($normalizados)) {
+        if (!count($normalizados) && !count($sin_resolver)) {
             return;
         }
 
@@ -76,6 +85,8 @@ class RenglonesResueltosIaHelper
                 $conservados[] = $normalizado;
             }
         }
+
+        $conservados = array_merge($conservados, $sin_resolver);
 
         if (!count($conservados)) {
             return;
@@ -98,6 +109,7 @@ class RenglonesResueltosIaHelper
         }
 
         $renglones = [];
+        $sin_resolver = [];
 
         foreach ((array) $mensaje->renglones_resueltos as $renglon) {
 
@@ -105,15 +117,110 @@ class RenglonesResueltosIaHelper
 
             if (!is_null($normalizado)) {
                 $renglones[] = $normalizado;
+                continue;
+            }
+
+            $leido = is_array($renglon) ? self::normalizar_sin_resolver($renglon) : null;
+
+            if (!is_null($leido)) {
+                $sin_resolver[] = $leido;
             }
         }
 
-        if (!count($renglones)) {
-            return '';
+        $nota = '';
+
+        if (count($renglones)) {
+
+            $nota .= "\n[Renglones del presupuesto en armado YA resueltos en este mensaje (datos del sistema): mandalos con su articulo_id y no los vuelvas a preguntar] "
+                . json_encode(array_map([self::class, 'para_la_nota'], $renglones), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         }
 
-        return "\n[Renglones del presupuesto en armado YA resueltos en este mensaje (datos del sistema): mandalos con su articulo_id y no los vuelvas a preguntar] "
-            . json_encode($renglones, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        // U4 de asistente-diario-20261215: la lectura de la lista que todavía espera una respuesta de la persona.
+        if (count($sin_resolver)) {
+
+            $nota .= "\n[Renglones leídos y todavía sin resolver (datos del sistema; son lo que se leyó de la lista de la persona, aunque la foto ya no viaje): "
+                . "cuando conteste, mandalos de nuevo con la aclaración] " . json_encode(array_map([self::class, 'para_la_nota'], $sin_resolver), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        }
+
+        return $nota;
+    }
+
+    /**
+     * Los renglones de una lectura que NO quedaron seguros, normalizados para guardar.
+     *
+     * @param  array<int, array<string, mixed>>  $lectura  [{n, pedido, cantidad, estado, ...}]
+     * @return array<int, array<string, mixed>>
+     */
+    protected static function sin_resolver_de_la_lectura(array $lectura): array
+    {
+        $guardados = [];
+
+        foreach (array_slice($lectura, 0, self::MAX_RENGLONES) as $renglon) {
+
+            if (!is_array($renglon) || (isset($renglon['estado']) && $renglon['estado'] === 'seguro')) {
+                continue;
+            }
+
+            $leido = self::normalizar_sin_resolver([
+                'renglon'  => isset($renglon['pedido']) ? $renglon['pedido'] : '',
+                'cantidad' => isset($renglon['cantidad']) ? $renglon['cantidad'] : null,
+                'estado'   => isset($renglon['estado']) ? $renglon['estado'] : 'no_encontrado',
+            ]);
+
+            if (!is_null($leido)) {
+                $guardados[] = $leido;
+            }
+        }
+
+        return $guardados;
+    }
+
+    /**
+     * Un renglón leído y sin resolver con sólo las claves y los tipos que se guardan, o null si no sirve (sin texto, o ya resuelto).
+     *
+     * @param  array<string, mixed>  $renglon
+     * @return array<string, mixed>|null
+     */
+    protected static function normalizar_sin_resolver(array $renglon)
+    {
+        $texto = isset($renglon['renglon']) && is_scalar($renglon['renglon']) ? mb_substr(trim((string) $renglon['renglon']), 0, 150) : '';
+
+        if ($texto === '' || (isset($renglon['articulo_id']) && (int) $renglon['articulo_id'] > 0)) {
+            return null;
+        }
+
+        return [
+            'renglon'  => $texto,
+            'cantidad' => self::cantidad_legible(isset($renglon['cantidad']) ? $renglon['cantidad'] : null),
+            'estado'   => isset($renglon['estado']) && in_array($renglon['estado'], ['dudoso', 'no_encontrado', 'con_problema'], true) ? $renglon['estado'] : 'no_encontrado',
+        ];
+    }
+
+    /**
+     * La cantidad de un renglón leído: el número si es legible y mayor a 0; null si está vacía, es ilegible o es 0 (revisión 2 de U4: nunca un 1 callado).
+     *
+     * @param  mixed  $cantidad
+     * @return float|null
+     */
+    protected static function cantidad_legible($cantidad)
+    {
+        return (is_numeric($cantidad) && (float) $cantidad > 0) ? round((float) $cantidad, 2) : null;
+    }
+
+    /**
+     * El renglón para el JSON de la nota del historial: una cantidad sin leer sale como «sin cantidad».
+     *
+     * @param  array<string, mixed>  $renglon
+     * @return array<string, mixed>
+     */
+    protected static function para_la_nota(array $renglon): array
+    {
+        if (array_key_exists('cantidad', $renglon) && is_null($renglon['cantidad'])) {
+
+            $renglon['cantidad'] = 'sin cantidad';
+        }
+
+        return $renglon;
     }
 
     /**
@@ -134,7 +241,7 @@ class RenglonesResueltosIaHelper
             'renglon'     => isset($renglon['renglon']) && is_scalar($renglon['renglon']) ? mb_substr(trim((string) $renglon['renglon']), 0, 150) : '',
             'articulo_id' => $articulo_id,
             'articulo'    => isset($renglon['articulo']) && is_scalar($renglon['articulo']) ? mb_substr(trim((string) $renglon['articulo']), 0, 150) : '',
-            'cantidad'    => isset($renglon['cantidad']) && is_numeric($renglon['cantidad']) ? round((float) $renglon['cantidad'], 2) : 1,
+            'cantidad'    => self::cantidad_legible(isset($renglon['cantidad']) ? $renglon['cantidad'] : null),
         ];
     }
 }

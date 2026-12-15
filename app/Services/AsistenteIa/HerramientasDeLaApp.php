@@ -139,6 +139,7 @@ class HerramientasDeLaApp
                     . 'Para editar una foto adjunta usá su imagen_id. Para generar otra imagen de un artículo basándote en su foto actual, usá su articulo_id real. '
                     . 'Para un lote, consultá primero los filtros del catálogo, identificá cada artículo y pedí una imagen por artículo. Si hay más de tres, proponé revisar hasta tres muestras antes de seguir. '
                     . 'Si el dueño pidió usar la cantidad de la presentación de cada artículo, mandá usar_presentacion. '
+                    . 'Si pide usar el logo del negocio («agarrá el logo de la tienda»), mandá usar_logo en true. '
                     . 'No publiques la imagen en el mismo turno: primero mostrá la vista previa y esperá que el dueño te pida agregarla o ponerla como principal.',
                 'input_schema' => [
                     'type'       => 'object',
@@ -153,6 +154,8 @@ class HerramientasDeLaApp
                         'imagen_id' => ['type' => 'integer', 'description' => 'Foto que mandó el dueño en esta conversación. Excluye articulo_id.'],
                         'articulo_id' => ['type' => 'integer', 'description' => 'ID real del artículo del negocio cuya foto principal se usa como referencia. Excluye imagen_id.'],
                         'usar_presentacion' => ['type' => 'boolean', 'description' => 'Con articulo_id, agregá la cantidad del pack registrada en el artículo. Usalo si el dueño pidió esa cantidad y no indicó un número.'],
+                        // Misión asistente-diario-20261215 (U6, R7): AL FINAL, por el prefijo del caché.
+                        'usar_logo' => ['type' => 'boolean', 'description' => 'true para usar de referencia el LOGO del negocio (el de la tienda online o, si no hay, el de la empresa): "agarrá el logo de la tienda", "poné nuestro logo". false si pide un logo nuevo o sin el cargado. Excluye imagen_id y articulo_id. Si el mensaje nombra el logo y no mandás esta clave, no se genera nada: la respuesta te pide que elijas.'],
                     ],
                     'required'   => ['prompt', 'tamano'],
                 ],
@@ -208,6 +211,7 @@ class HerramientasDeLaApp
             . 'Pedir una imagen NO autoriza a preparar promociones, envíos ni mensajes a clientes: si te parece útil, ofrecelo en una línea y no lo armes hasta que la persona lo pida. '
             . 'Para editar una foto que la persona mandó por acá usá su imagen_id. Para generar otra imagen de un artículo basándote en su foto actual, usá su articulo_id real (buscalo antes por nombre o código). '
             . 'Si la persona pidió la cantidad de la presentación del artículo («una caja de 6») y no dio otro número, mandá usar_presentacion. '
+            . 'Si pide usar el logo del negocio («agarrá el logo de la tienda»), mandá usar_logo en true. '
             . 'Por acá no se publica la imagen en el artículo: si la quiere en la ficha, decile que la cargue desde el sistema o desde la app ComercioCity IA.';
 
         return $definicion;

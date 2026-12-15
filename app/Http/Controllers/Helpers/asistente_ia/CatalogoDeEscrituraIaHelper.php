@@ -496,7 +496,7 @@ class CatalogoDeEscrituraIaHelper
             'etiqueta'           => 'sucursales',
             'singular'           => 'sucursal',
             'genero'             => 'f',
-            'descripcion'        => 'Las sucursales del comercio (ABM > Sucursales). El nombre de la sucursal es el campo street. El teléfono y el email se cargan editándola, no al crearla. Solo una sucursal puede ser el depósito madre: marcar otra desmarca la anterior.',
+            'descripcion'        => 'Las sucursales del comercio (ABM > Sucursales). El nombre de la sucursal es el campo street. El teléfono y el email se cargan editándola, no al crearla. Solo una sucursal puede ser el depósito madre: marcar otra desmarca la anterior. La «Sucursal principal» (campo default_address) es la que viene elegida al agregar stock y en Vender, y adonde va el stock de lo que llega sin decir sucursal; hay una sola, y marcar otra desmarca la anterior: pedirlo es una edición de este campo (default_address: 1) en la sucursal que la persona quiere.',
             'operaciones'        => null,
             'solo_lectura'       => ['image_url', 'lat', 'lng', 'buyer_id', 'default_afip_information_id'],
             'claves_de_pantalla' => [],

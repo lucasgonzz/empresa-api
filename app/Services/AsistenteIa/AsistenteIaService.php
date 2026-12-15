@@ -48,6 +48,9 @@ use App\Http\Controllers\Helpers\asistente_ia\ProveedorIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ReporteContableIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ResumenDeDatosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ResumenDeVentasIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\ArchivoPrometidoIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\SeguiTrasUnCorteIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\StockYaQuedoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\TarjetaPrometidaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\TextoFinalIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\TopeDeTokensHelper;
@@ -360,6 +363,27 @@ class AsistenteIaService
      * Empieza con «[El sistema» a propósito: si el modelo la copia en su respuesta,
      * TextoFinalIaHelper saca ese renglón como cualquier otra nota del sistema.
      */
+    /**
+     * Misión asistente-diario-20261215 (U2): lo que viaja como turno del asistente cuando la llamada cortada por `max_tokens` no trajo ningún texto
+     * (la API rechaza un turno en blanco).
+     */
+    const TEXTO_DE_LA_LLAMADA_CORTADA = 'Voy a armar lo que me pediste con las herramientas del sistema.';
+
+    /**
+     * Misión asistente-diario-20261215 (U2): la nota del único reintento por una llamada a herramienta cortada por `max_tokens`. Dice que no se
+     * ejecutó nada y que un archivo o un listado largo se arma con las herramientas del servidor, sin escribir las filas.
+     */
+    const NOTA_DE_LA_LLAMADA_CORTADA = '[El sistema: tu llamada a la herramienta se cortó por LARGO antes de terminar y no se ejecutó nada. Un archivo o un listado largo no se escribe fila por fila: '
+        . 'se arma con las herramientas del servidor (exportar_compras_excel, exportar_articulos_excel, exportar_ventas_excel, exportar_pedido_de_reposicion), que leen los datos ellas mismas. '
+        . 'Volvé a resolver el pedido con una de esas y no mandes las filas. No le menciones este aviso a la persona.]';
+
+    /** Revisión 1 (ronda 2): la nota cuando lo cortado era una CARGA (proponer_*): rehacerla más corta, sin repetir texto. */
+    const NOTA_DE_LA_CARGA_CORTADA = '[El sistema: tu llamada a la herramienta de carga se cortó por LARGO antes de terminar y no se ejecutó nada. Rehacé la misma carga, más corta: sin repetir texto que ya dijiste ni '
+        . 'descripciones de más en los campos, y volvé a llamar a la herramienta. No le menciones este aviso a la persona.]';
+
+    /** Revisión 1 (ronda 2): el tope de salida de la vuelta del reintento de una carga cortada por largo. */
+    const MAX_TOKENS_DEL_REINTENTO_DE_CARGA = 4000;
+
     const NOTA_DE_CIERRE = '[El sistema: se terminó el tiempo de esta respuesta y ya no podés llamar herramientas. '
         . 'Escribile ahora a la persona qué hiciste, con los datos concretos que te devolvieron las herramientas '
         . '(nombres, números, fechas, montos), y qué cargas quedaron hechas y cuáles esperan su confirmación. '
@@ -521,6 +545,14 @@ class AsistenteIaService
     protected $stocks_del_turno = [];
 
     /**
+     * true si en este turno alguna herramienta `exportar_*` contestó ok (misión asistente-diario-20261215, U2): el archivo prometido por el texto
+     * existe aunque el texto no pegue el link (ver ArchivoPrometidoIaHelper).
+     *
+     * @var bool
+     */
+    protected $exportacion_ok_del_turno = false;
+
+    /**
      * El detalle técnico de una respuesta que terminó en respuesta_sin_terminar() (segunda ronda de
      * arreglos, F3), o null. El job lo guarda en `error_mensaje` del mensaje aunque quede `listo`: el
      * mensaje no es un error para la persona, pero lo que lo cortó tiene que quedar a la vista para
@@ -603,6 +635,7 @@ class AsistenteIaService
         $this->herramientas_del_turno = [];
         $this->cifras_del_turno = [];
         $this->stocks_del_turno = [];
+        $this->exportacion_ok_del_turno = false;
         $this->detalle_tecnico = null;
         $this->marcar_progreso = true;
         $this->manual_de_prueba = null;
@@ -913,6 +946,16 @@ class AsistenteIaService
         }
 
         /*
+         * U6 de asistente-diario-20261215 (R8; Truvari, conv 164): «ponete esta imagen en foto de perfil de WhatsApp». Una nota: no hay herramienta, la
+         * pone el equipo de ComercioCity y no hay que mandar a Ajustes (cambiaría la foto de la persona). Ofrece pedir_ayuda_a_soporte con la imagen.
+         */
+        $nota_de_foto_de_perfil = \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::nota_de_foto_de_perfil($conversation, $assistant_message);
+
+        if (! is_null($nota_de_foto_de_perfil)) {
+            $messages = $this->con_nota_en_el_ultimo_user($messages, $nota_de_foto_de_perfil);
+        }
+
+        /*
          * K3 de asistente-diario-20261211: un «sí» a la pregunta con que terminó el resultado de una tarea programada (por ejemplo «¿Querés
          * que sume el detalle por método de pago al aviso de las 21:00?»). La nota le dice de qué tarea venía y que la edite con
          * reprogramar_tarea_del_asistente en vez de volver a correrla. Es un cambio de tarea: el turno corre con el modelo Profundo.
@@ -1105,6 +1148,14 @@ class AsistenteIaService
         /* Rama C (M2): true solo para la vuelta del reintento por portugués o inglés (sale sin herramientas). */
         $reintento_de_idioma = false;
 
+        /*
+         * U2 de asistente-diario-20261215: true si el único reintento del turno fue por una llamada a herramienta cortada por `max_tokens`, y
+         * true en `$quedo_una_llamada_cortada` si la ÚLTIMA respuesta trae una llamada cortada que no se ejecutó (no se invita a escribir «seguí»).
+         */
+        $reintento_de_la_llamada_cortada = false;
+        $quedo_una_llamada_cortada = false;
+        $max_tokens_de_la_proxima_vuelta = self::MAX_TOKENS;
+
         /* Por qué cerró el turno ('techo', 'presupuesto' o 'ventana'), para el log y el detalle técnico. */
         $motivo_del_cierre = '';
 
@@ -1248,6 +1299,10 @@ class AsistenteIaService
 
             $iterations++;
 
+            // El tope de salida de ESTA vuelta: el de siempre, salvo el reintento de una carga cortada por largo (revisión 1, ronda 2).
+            $max_tokens_de_esta_vuelta       = $max_tokens_de_la_proxima_vuelta;
+            $max_tokens_de_la_proxima_vuelta = self::MAX_TOKENS;
+
             /* Las cargas pueden escalar el modelo dentro de DeepSeek a partir de la próxima vuelta. */
             $eleccion = ProveedorIaHelper::modelo_del_asistente($owner, false, $toco_una_carga || $pedido_sobre_tareas, $modelo_pedido);
             $model    = $modelo_de_respaldo_del_turno ?? $eleccion['modelo'];
@@ -1266,7 +1321,7 @@ class AsistenteIaService
              */
             $body = ProveedorIaHelper::agregar_thinking([
                 'model'      => $model,
-                'max_tokens' => self::MAX_TOKENS,
+                'max_tokens' => $max_tokens_de_esta_vuelta,
                 'system'     => $system,
                 'tools'      => $tools,
                 'messages'   => $messages,
@@ -1585,6 +1640,58 @@ class AsistenteIaService
             $final_text = $this->extract_response_text($response_body, $this->nombres_de_herramientas($tools));
 
             /*
+             * 🔴 MISIÓN asistente-diario-20261215 (U2, R1; Ferre Total, conv 170): UNA LLAMADA CORTADA POR `max_tokens` NO SE EJECUTA Y NO SE DEJA
+             * PASAR EN SILENCIO. El modelo intentó escribir 208 filas de un Excel dentro de la llamada a `exportar_excel`, se quedó sin salida, el
+             * `tool_use` quedó a medias y el turno terminó con el aviso «escribime seguí»: nueve veces. Un único reintento del turno, con la nota
+             * que dice que no se ejecutó nada y que un archivo se arma con las herramientas del servidor. El turno del asistente nunca va en
+             * blanco (la API rechaza un bloque vacío); si el reintento falla, se vuelve al texto de antes (que puede ser ''), como en las demás guardas.
+             */
+            $quedo_una_llamada_cortada = $stop_reason === 'max_tokens' && $this->tiene_tool_use($content_blocks);
+
+            if ($quedo_una_llamada_cortada
+                && ! $cerrando
+                && ! $reintento_de_la_llamada_cortada
+                && is_null($texto_antes_del_reintento)
+                && $iterations < $max_iterations
+                && ($this->ahora() - $inicio_del_loop) <= self::PRESUPUESTO_SEGUNDOS) {
+
+                Log::warning('AsistenteIaService: una llamada a herramienta se cortó por max_tokens y no se ejecutó; se reintenta una vez con la nota.', [
+                    'ai_conversation_id' => $conversation->id,
+                    'ai_message_id'      => $assistant_message->id,
+                    'iterations'         => $iterations,
+                    'modelo'             => $model,
+                ]);
+
+                /*
+                 * Revisión 1 (ronda 2): NO se usa `$texto_antes_del_reintento`: un reintento «en curso» apagaba la llamada de cierre. Se marca sólo este reintento
+                 * (uno por turno); si vuelve a cortarse o sin texto, el turno sigue como en develop (la llamada de cierre cuenta lo hecho y no pierde un link ya creado).
+                 */
+                $reintento_de_la_llamada_cortada = true;
+
+                $era_una_carga = $this->toca_una_carga($content_blocks);
+
+                $messages[] = [
+                    'role'    => 'assistant',
+                    'content' => trim(TextoFinalIaHelper::limpiar($final_text, $this->nombres_de_herramientas($tools))) === '' ? self::TEXTO_DE_LA_LLAMADA_CORTADA : $final_text,
+                ];
+
+                $messages[] = [
+                    'role'    => 'user',
+                    'content' => $era_una_carga ? self::NOTA_DE_LA_CARGA_CORTADA : self::NOTA_DE_LA_LLAMADA_CORTADA,
+                ];
+
+                if ($era_una_carga) {
+                    $toco_una_carga = true;
+                    // Una carga larga (una lista de presupuesto) necesita más salida: sólo para la vuelta del reintento.
+                    $max_tokens_de_la_proxima_vuelta = self::MAX_TOKENS_DEL_REINTENTO_DE_CARGA;
+                }
+
+                $final_text = '';
+
+                continue;
+            }
+
+            /*
              * 🔴 MISIÓN asistente-truvari-pedidos-fallidos (A6, 13/11/2026): UNA VUELTA SIN TEXTO DESPUÉS DE
              * HERRAMIENTAS NO ES EL FINAL. Truvari, mensaje 64: «el loop terminó sin texto final en la
              * iteración 3 (después de 2 rondas de herramientas)» y el dueño leyó «No llegué a terminar…
@@ -1721,7 +1828,7 @@ class AsistenteIaService
                 && is_null($texto_antes_del_reintento)
                 && $iterations < $max_iterations
                 && ($this->ahora() - $inicio_del_loop) <= self::PRESUPUESTO_SEGUNDOS
-                && $this->afirma_una_tarjeta_que_no_existe($final_text, $tools, $assistant_message)) {
+                && ($this->afirma_lo_dejo_armado_que_no_existe($final_text, $tools, $assistant_message) || $this->afirma_una_tarjeta_que_no_existe($final_text, $tools, $assistant_message))) {
 
                 Log::warning('AsistenteIaService: el texto afirma una tarjeta que no se creó; se reintenta una vez.', $this->rastro_de_la_tarjeta_prometida(
                     $conversation, $assistant_message, $iterations, $herramientas_pedidas, $stop_reason, $model, $final_text, $tools
@@ -1906,6 +2013,72 @@ class AsistenteIaService
             }
 
             /*
+             * 🔴 MISIÓN asistente-diario-20261215 (U5, R5; Ferre Total, conv 180, msgs 1178–1181): «ya quedó en 0» SIN haber mirado nada. Si la persona pidió
+             * fijar un stock, el texto dice que ya quedó, el turno no pidió ninguna herramienta y no hubo confirmación determinista, va el mismo y único
+             * reintento (la nota pide consultar el stock actual). Sólo reintenta: si insiste, el texto queda como está.
+             */
+            if (! $cerrando
+                && is_null($texto_antes_del_reintento)
+                && $iterations < $max_iterations
+                && ($this->ahora() - $inicio_del_loop) <= self::PRESUPUESTO_SEGUNDOS
+                && StockYaQuedoIaHelper::debe_reintentar(
+                    $this->pedido_de_la_persona($conversation, $assistant_message),
+                    TextoFinalIaHelper::sanear((string) $final_text, $this->nombres_de_herramientas($tools)),
+                    $herramientas_pedidas,
+                    ! is_null($confirmacion_determinista)
+                )) {
+
+                Log::warning('AsistenteIaService: el texto dice que el stock ya quedó y el turno no miró nada; se reintenta una vez.', [
+                    'ai_conversation_id' => $conversation->id,
+                    'ai_message_id'      => $assistant_message->id,
+                    'iterations'         => $iterations,
+                    'modelo'             => $model,
+                    'texto'              => mb_substr($final_text, 0, 300),
+                ]);
+
+                $texto_antes_del_reintento = $final_text;
+
+                $messages[] = ['role' => 'assistant', 'content' => $final_text];
+                $messages[] = ['role' => 'user', 'content' => StockYaQuedoIaHelper::nota_para_reintentar()];
+
+                $final_text = '';
+
+                continue;
+            }
+
+            /*
+             * 🔴 MISIÓN asistente-diario-20261215 (U2, R1; Ferre Total, conv 170, msg 1143): «Te dejo el Excel con el detalle por renglón» sin
+             * ningún archivo. Si una oración afirma la entrega, el texto no trae el link de un archivo del sistema y ninguna herramienta
+             * `exportar_*` contestó ok en este turno, va el mismo y único reintento (nunca reemplaza el texto: ante la duda no dispara).
+             */
+            if (! $cerrando
+                && is_null($texto_antes_del_reintento)
+                && $iterations < $max_iterations
+                && ($this->ahora() - $inicio_del_loop) <= self::PRESUPUESTO_SEGUNDOS
+                && ! $this->exportacion_ok_del_turno
+                && ! preg_match('~https?://~i', (string) $final_text)
+                && ArchivoPrometidoIaHelper::afirma_la_entrega(TextoFinalIaHelper::sanear((string) $final_text, $this->nombres_de_herramientas($tools)))) {
+
+                Log::warning('AsistenteIaService: el texto da por entregado un archivo que el turno no armó; se reintenta una vez.', [
+                    'ai_conversation_id'   => $conversation->id,
+                    'ai_message_id'        => $assistant_message->id,
+                    'iterations'           => $iterations,
+                    'herramientas_pedidas' => $herramientas_pedidas,
+                    'modelo'               => $model,
+                    'texto'                => mb_substr($final_text, 0, 300),
+                ]);
+
+                $texto_antes_del_reintento = $final_text;
+
+                $messages[] = ['role' => 'assistant', 'content' => $final_text];
+                $messages[] = ['role' => 'user', 'content' => ArchivoPrometidoIaHelper::nota_para_reintentar()];
+
+                $final_text = '';
+
+                continue;
+            }
+
+            /*
              * Misión asistente-diario-20261130 (P1): el stock y los precios de artículos que el texto afirma tienen
              * que salir de una consulta de ESTE turno (o de lo que escribió la persona). En TODOS los canales (panel,
              * app y WhatsApp; ronda R2, decisión de Lucas 30/11/2026). Si no, se reintenta una
@@ -2030,7 +2203,24 @@ class AsistenteIaService
                 'modelo'             => $model,
             ]);
 
-            $final_text = TextoFinalIaHelper::recortar_sin_cortar_frases($final_text);
+            $final_text = TextoFinalIaHelper::recortar_sin_cortar_frases($final_text, $this->conviene_invitar_a_segui($final_text, $quedo_una_llamada_cortada, $conversation, $assistant_message));
+
+        } elseif ($final_text !== '' && $stop_reason !== 'max_tokens' && mb_strpos($final_text, '/asistente/archivo/') === false
+            && mb_strlen($final_text) < TextoFinalIaHelper::MINIMO_VISIBLE_PARA_INVITAR
+            && $this->la_respuesta_anterior_ya_invitaba($conversation, $assistant_message)) {
+
+            /*
+             * U2 de asistente-diario-20261215 (CA10): la invitación a escribir «seguí» que escribió el MODELO imitando el aviso (Ferre Total, msgs
+             * 1147, 1155 y 1159) se saca cuando la respuesta anterior ya había invitado, ésta terminó sola y no trae ningún link. Sólo esa oración;
+             * si el texto quedara vacío, no se toca.
+             */
+            $sin_la_invitacion = \App\Http\Controllers\Helpers\asistente_ia\VeracidadDelTurnoIaHelper::sin_las_oraciones($final_text, function ($oracion) {
+                return SeguiTrasUnCorteIaHelper::invita_a_segui($oracion);
+            }, '');
+
+            if (trim($sin_la_invitacion) !== '') {
+                $final_text = $sin_la_invitacion;
+            }
         }
 
         /*
@@ -3194,6 +3384,7 @@ REGLA;
   que lo volviste a armar ni que es otro.
 - 🔴 Un listado de ventas de más de 30 va DIRECTO en Excel con exportar_ventas_excel, sin preguntar formato; si la persona ya eligió formato en la charla, no lo vuelvas a preguntar. Si exportar_ventas_excel contesta que la persona no puede exportar, no insistas ni preguntes formato: seguí con la alternativa y pasale el listado por tandas con consultar_datos (respeta sus permisos).
 - 🔴 «Armame el pedido para los proveedores con lo vendido», «qué le pido a cada proveedor», «reponer lo vendido»: exportar_pedido_de_reposicion con el período. Sin proveedor arma un Excel por cada proveedor, con la cantidad a pedir igual a la vendida: no pidas el proveedor antes, no listes los artículos en el texto y no los mandes a exportar_excel. exportar_articulos_excel con proveedor trae TODO el catálogo de ese proveedor, no lo vendido.
+- 🔴 «Pasame las compras en Excel», «las compras con bonificación artículo por artículo», «el detalle de lo que compré»: exportar_compras_excel con desde y hasta (una fila por renglón de compra, con bonificación de la compra y del renglón). Nunca lo armes con exportar_excel ni lo escribas en el texto: si una respuesta se cortó por largo, no pidas «seguí»: armá el archivo con la herramienta.
 - 🔴 «X para Y» («riel para ménsula SC», «tapa para inodoro»): el artículo pedido es X; Y dice para qué es. Buscá X con las otras palabras que no son de Y (la línea, la medida, la marca: «riel SC») y contestá con X. Si lo que encontraste son los Y («MENSULA P/RIEL SC»), no los des como respuesta: buscá X otra vez sin Y y, si de verdad no hay, decilo y ofrecé los Y aparte.
 REGLA;
     }
@@ -3728,6 +3919,7 @@ CARGA;
   con TODOS los renglones y con_lo_que_encuentres: true. No le pidas los códigos ni le preguntes
   renglón por renglón. Contale cuántos entraron, los interpretados (lo que pidió → lo que pusiste)
   y los que no encontraste, por su texto, para que los revise.
+- 🔴 Foto o lista con varios renglones para un presupuesto: si proponer_presupuesto trae `lectura`, mostrale renglón por renglón lo leído con su candidato y preguntá SÓLO por los dudosos y no encontrados (con una marca para todos, marca).
 - 🔴 Cambiar un presupuesto que ya existe y no está confirmado («sacale la bonificación al 26», «poné 3 del Malbec»):
   proponer_cambios_en_presupuesto, por el número del presupuesto y el nombre del renglón. Para AGREGAR artículos a un
   presupuesto que ya existe usá agregar de esa misma herramienta (no armes uno nuevo ni borres el anterior). Nunca armes
@@ -3736,6 +3928,7 @@ CARGA;
   artículos de tus mensajes recientes, incluidos los avisos automáticos que mandaste vos («Se
   quedaron sin stock: X e Y»). Un recordatorio o un aviso de otra cosa en el medio no la tapa.
   Armá la carga con esos sin preguntar cuáles; preguntá solo si de verdad hay dos listas posibles.
+- 🔴 «Que tal sucursal sea la primera o venga elegida al cargar stock»: proponer_edicion de address con default_address 1 (la «Sucursal principal»). Avisá que también cambia adónde va el stock que llega sin sucursal (tienda online, Mercado Libre). Espera el sí.
 - 🔴 Una advertencia se dice UNA sola vez («la foto no parece de un drywall», «ese precio queda
   por debajo del costo»). Si la persona ya la leyó y sigue con lo suyo, o insiste, o no la
   contesta, no la repitas en los mensajes siguientes: hacé lo que pidió.
@@ -4978,6 +5171,50 @@ CONFIRMACION;
     }
 
     /**
+     * true si la respuesta anterior del asistente en la charla ya invitaba a escribir «seguí» (U2 de asistente-diario-20261215).
+     *
+     * @param  AiConversation  $conversation
+     * @param  AiMessage  $assistant_message
+     * @return bool
+     */
+    protected function la_respuesta_anterior_ya_invitaba(AiConversation $conversation, AiMessage $assistant_message): bool
+    {
+        $anterior = AiMessage::where('ai_conversation_id', $conversation->id)
+                             ->where('rol', 'assistant')
+                             ->where('id', '<', $assistant_message->id)
+                             ->orderBy('id', 'DESC')
+                             ->first();
+
+        return ! is_null($anterior) && SeguiTrasUnCorteIaHelper::invita_a_segui((string) $anterior->contenido);
+    }
+
+    /**
+     * Si el aviso de un recorte por largo puede invitar a escribir «seguí» (U2 de asistente-diario-20261215). No invita si quedó una llamada
+     * cortada sin ejecutar, ni si la respuesta anterior ya invitaba y ésta avanza poco (menos de 600 caracteres visibles): ahí «seguí» sólo
+     * repite el bucle (Ferre Total, conv 170, nueve veces).
+     *
+     * @param  string  $texto  El texto que se va a recortar.
+     * @param  bool  $quedo_una_llamada_cortada
+     * @param  AiConversation  $conversation
+     * @param  AiMessage  $assistant_message
+     * @return bool
+     */
+    protected function conviene_invitar_a_segui($texto, $quedo_una_llamada_cortada, AiConversation $conversation, AiMessage $assistant_message): bool
+    {
+        if ($quedo_una_llamada_cortada) {
+
+            return false;
+        }
+
+        if (! $this->la_respuesta_anterior_ya_invitaba($conversation, $assistant_message)) {
+
+            return true;
+        }
+
+        return mb_strlen(TextoFinalIaHelper::parte_visible_al_recortar($texto)) >= TextoFinalIaHelper::MINIMO_VISIBLE_PARA_INVITAR;
+    }
+
+    /**
      * true si el texto —saneado, como lo leería la persona— afirma una tarjeta para confirmar y el
      * mensaje que se está generando no tiene NINGUNA tarjeta colgada (misión
      * asistente-tarjeta-sin-accion). Una tarjeta reemplazada o auto-confirmada en el mismo turno
@@ -4998,6 +5235,39 @@ CONFIRMACION;
         $saneado = TextoFinalIaHelper::sanear((string) $texto, $this->nombres_de_herramientas($tools));
 
         if (! TarjetaPrometidaIaHelper::afirma_una_tarjeta($saneado)) {
+            return false;
+        }
+
+        return ! AiMessageAction::where('ai_message_id', $assistant_message->id)->exists();
+    }
+
+    /**
+     * true si el texto dice «lo dejé armado… al confirmarlo» y no hay con qué sostenerlo: el mensaje no tiene acciones, no hay tarjeta pendiente de la respuesta
+     * anterior, ninguna herramienta `exportar_*` contestó ok, el texto no trae ningún link y «confirmar» no es con un tercero (U5, R6, revisión 1).
+     *
+     * @param  string  $texto
+     * @param  array<int, array<string, mixed>>  $tools
+     * @param  AiMessage  $assistant_message
+     * @return bool
+     */
+    protected function afirma_lo_dejo_armado_que_no_existe($texto, array $tools, AiMessage $assistant_message): bool
+    {
+        if ($this->exportacion_ok_del_turno || preg_match('~https?://~i', (string) $texto)) {
+
+            return false;
+        }
+
+        $saneado = TextoFinalIaHelper::sanear((string) $texto, $this->nombres_de_herramientas($tools));
+
+        if (! TarjetaPrometidaIaHelper::dice_que_lo_dejo_armado($saneado)) {
+
+            return false;
+        }
+
+        $conversacion_del_mensaje = AiConversation::find((int) $assistant_message->ai_conversation_id);
+
+        if (! is_null($conversacion_del_mensaje) && $this->hay_tarjetas_pendientes_de_antes($conversacion_del_mensaje, $assistant_message)) {
+
             return false;
         }
 
@@ -7128,7 +7398,7 @@ CONFIRMACION;
             ],
             [
                 'name' => 'consultar_movimientos_de_cuenta_corriente',
-                'description' => 'Devuelve los movimientos de cuenta corriente de UN cliente del ERP: fecha, detalle, debe, haber y saldo acumulado. Podés filtrar por tipo (solo deudas o solo pagos), acotar por rango de fechas, elegir el orden y pedir la página siguiente. Por defecto contesta la cuenta EN PESOS: si el cliente además tiene cuenta en dólares, viene en "cuentas" y podés volver a llamar con su credit_account_id — no mezcles las dos, el saldo de cada fila es el acumulado de SU cuenta. La respuesta trae movimientos_encontrados (cuántos hay en total) y movimientos_en_esta_lista (cuántos viajan): si difieren, pedí la página siguiente en vez de contestar con los que tenés. Cada pago (haber) trae metodos_de_pago, que dice cómo se pagó (efectivo, transferencia…) con el monto de cada uno; si viene vacío, ese pago no tiene método cargado: decilo así. Para saber QUÉ VENTAS quedaron sin cobrar, que es la pregunta de "qué me debe" y "desde cuándo", usá consultar_ventas_impagas_de_un_cliente. Primero conseguí el id del cliente con consultar_clientes.',
+                'description' => 'Devuelve los movimientos de cuenta corriente de UN cliente del ERP: fecha, detalle, debe, haber y saldo acumulado. Podés filtrar por tipo (solo deudas o solo pagos), acotar por rango de fechas, elegir el orden y pedir la página siguiente. Por defecto contesta la cuenta EN PESOS: si el cliente además tiene cuenta en dólares, viene en "cuentas" y podés volver a llamar con su credit_account_id — no mezcles las dos, el saldo de cada fila es el acumulado de SU cuenta. La respuesta trae movimientos_encontrados (cuántos hay en total) y movimientos_en_esta_lista (cuántos viajan): si difieren, pedí la página siguiente en vez de contestar con los que tenés. Cada pago (haber) trae metodos_de_pago, que dice cómo se pagó (efectivo, transferencia…) con el monto de cada uno; si viene vacío, ese pago no tiene método cargado: decilo así. Para saber QUÉ VENTAS quedaron sin cobrar, que es la pregunta de "qué me debe" y "desde cuándo", usá consultar_ventas_impagas_de_un_cliente. 🔴 La respuesta trae siempre ultimo_movimiento y ultimo_pago (de la misma cuenta, SIN los filtros de tipo, fecha ni página): el primero de una lista filtrada por haber es el último PAGO, no el último movimiento; "el último movimiento" es ultimo_movimiento. Primero conseguí el id del cliente con consultar_clientes.',
                 'input_schema' => [
                     'type' => 'object',
                     'properties' => [
@@ -8079,7 +8349,7 @@ CONFIRMACION;
             ],
             [
                 'name' => 'exportar_articulos_excel',
-                'description' => 'Arma un EXCEL (.xlsx) con los ARTÍCULOS que cumplen un filtro y devuelve un LINK para bajarlo. Las filas las lee el SISTEMA (todas las que cumplen el filtro, hasta ' . \App\Http\Controllers\Helpers\asistente_ia\ValorizacionDeStockIaHelper::MAX_FILAS_DEL_EXCEL . '): vos mandás solo filtros y columnas, nunca las filas. 🔴 Para "pasame los artículos / el stock / la lista de precios en un Excel" va ESTA, no exportar_excel (que es para tablas chicas que ya consultaste). Mismos filtros que contar_articulos_por_filtro; solo recorta: con_stock, sin_stock, stock_negativo, sin_precio, sin_costo, precio_menor_o_igual_al_costo, precio_menor_al_costo (por debajo del costo) o precio_igual_al_costo (igual al costo, por redondeo; "por debajo" nunca es "igual") (la revisión de precios). Columnas: nombre, codigo, codigo_de_proveedor, rubro (la CATEGORÍA), subrubro (la SUBCATEGORÍA), proveedor, marca, stock, costo, precio (el precio de VENTA final, el que muestra el sistema), valor_a_costo, valor_a_precio, en_tienda, margen (el % de ganancia que resulta del precio, con el precio neto de IVA), margen_cargado (el % de ganancia CARGADO en el artículo: el "margen de ganancia" que pide el dueño; si sale vacío, el artículo hereda el margen de su categoría, su proveedor o el negocio: nunca digas que no tiene margen, mirá la columna margen) ganancia_por_unidad y precio_manual (el precio MANUAL cargado, vacío si no tiene; sirve con el filtro precio_manual no_en_blanco) (sin columnas van las de siempre, margen y ganancia incluidos; las de costo, margen y ganancia solo si quien pregunta puede ver costos). Si piden el margen o la ganancia y mandás columnas, sumá margen_cargado, margen y ganancia_por_unidad; si piden categoría y subcategoría, rubro y subrubro. 🔴 Un Excel de artículos SIEMPRE sale de acá con las columnas que pidan, nunca armado a mano con exportar_excel: acá el precio es el de venta y las filas son TODAS las del filtro. La respuesta trae el link: pasáselo TAL CUAL, sin acortarlo; vence a los 7 días. Si trae "error", contá el motivo tal cual (si son demasiados, preguntá por qué filtrar). Nunca digas que no podés armar un Excel. Con formato "sistema" arma EL MISMO Excel que el botón Exportar del Listado (todas sus columnas; se puede modificar y volver a importar), en segundo plano, y devuelve export_id sin link: por MCP se sigue con estado_exportacion cada 1 minuto o más; no admite solo, deposito, columnas, titulo ni nombre_archivo.',
+                'description' => 'Arma un EXCEL (.xlsx) con los ARTÍCULOS que cumplen un filtro y devuelve un LINK para bajarlo. Las filas las lee el SISTEMA (todas las que cumplen el filtro: un archivo hasta ' . \App\Http\Controllers\Helpers\asistente_ia\ValorizacionDeStockIaHelper::MAX_FILAS_DEL_EXCEL . ' filas y, si son más, varios archivos parejos sin repetidos ni faltantes hasta ' . \App\Http\Controllers\Helpers\asistente_ia\ValorizacionDeStockIaHelper::MAX_ARTICULOS_EN_PARTES . '; si trae archivos, pasá todos los links): vos mandás solo filtros y columnas, nunca las filas. Nunca partas el catálogo por letra. 🔴 Para "pasame los artículos / el stock / la lista de precios en un Excel" va ESTA, no exportar_excel (que es para tablas chicas que ya consultaste). Mismos filtros que contar_articulos_por_filtro; solo recorta: con_stock, sin_stock, stock_negativo, sin_precio, sin_costo, precio_menor_o_igual_al_costo, precio_menor_al_costo (por debajo del costo) o precio_igual_al_costo (igual al costo, por redondeo; "por debajo" nunca es "igual") (la revisión de precios). Columnas: nombre, codigo, codigo_de_proveedor, rubro (la CATEGORÍA), subrubro (la SUBCATEGORÍA), proveedor, marca, stock, costo, precio (el precio de VENTA final, el que muestra el sistema), valor_a_costo, valor_a_precio, en_tienda, margen (el % de ganancia que resulta del precio, con el precio neto de IVA), margen_cargado (el % de ganancia CARGADO en el artículo: el "margen de ganancia" que pide el dueño; si sale vacío, el artículo hereda el margen de su categoría, su proveedor o el negocio: nunca digas que no tiene margen, mirá la columna margen) ganancia_por_unidad y precio_manual (el precio MANUAL cargado, vacío si no tiene; sirve con el filtro precio_manual no_en_blanco) (sin columnas van las de siempre, margen y ganancia incluidos; las de costo, margen y ganancia solo si quien pregunta puede ver costos). Si piden el margen o la ganancia y mandás columnas, sumá margen_cargado, margen y ganancia_por_unidad; si piden categoría y subcategoría, rubro y subrubro. 🔴 Un Excel de artículos SIEMPRE sale de acá con las columnas que pidan, nunca armado a mano con exportar_excel: acá el precio es el de venta y las filas son TODAS las del filtro. La respuesta trae el link: pasáselo TAL CUAL, sin acortarlo; vence a los 7 días. Si trae "error", contá el motivo tal cual (si son demasiados, preguntá por qué filtrar). Nunca digas que no podés armar un Excel. Con formato "sistema" arma EL MISMO Excel que el botón Exportar del Listado (todas sus columnas; se puede modificar y volver a importar), en segundo plano, y devuelve export_id sin link: por MCP se sigue con estado_exportacion cada 1 minuto o más; no admite solo, deposito, columnas, titulo ni nombre_archivo.',
                 'input_schema' => [
                     'type' => 'object',
                     'properties' => [
@@ -8410,6 +8680,36 @@ CONFIRMACION;
                     );
                 },
             ],
+            /*
+             * Misión asistente-diario-20261215 (U1, R1), AL FINAL del registro por el prefijo del caché. Ferre Total (14/12): Pablo pidió el Excel de las
+             * compras con bonificación de una semana «con los artículos uno por uno» y no había ninguna herramienta que armara un Excel de renglones de
+             * compra: el modelo intentó escribir las 208 filas (tope de salida de 1500 tokens), se cortó por largo y pidió «seguí» nueve veces.
+             * ComprasEnExcelIaHelper arma las filas y el archivo en el servidor.
+             */
+            [
+                'name' => 'exportar_compras_excel',
+                'description' => 'EXCEL DE COMPRAS A PROVEEDORES, UNA FILA POR RENGLÓN DE COMPRA (artículo por artículo): arma un .xlsx con las compras del período y devuelve un LINK. Las filas las arma el SISTEMA (nunca las escribas vos ni uses exportar_excel para esto). Columnas: Compra N°, Fecha, Proveedor, Artículo, Código de barras, Código de proveedor, Cantidad (lo recibido; si no hay, lo pedido), Moneda del costo, Costo unitario, Bonificación del renglón %, Bonificación de la compra («10% y 5%»), Importe y Moneda de la compra. Con solo_con_bonificacion entran las compras con bonificación general o con algún renglón bonificado, con TODOS sus renglones. Usala para "pasame las compras de la semana en Excel", "las compras con bonificación artículo por artículo", "el detalle de lo que le compré a tal proveedor". desde y hasta son obligatorios (AAAA-MM-DD, hasta 400 días y 10.000 renglones; si es más, la respuesta pide acotar). Quien no puede ver costos recibe el archivo sin costos, bonificaciones ni importes. Pasá el link TAL CUAL y contá en una oración qué tiene: el importe NO incluye la bonificación general de la compra, el IVA ni los costos extra, así que no lo presentes como el total pagado. Si trae "error", contá ese motivo tal cual.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'desde' => ['type' => 'string', 'description' => 'Primer día del período, AAAA-MM-DD.'],
+                        'hasta' => ['type' => 'string', 'description' => 'Último día (inclusive), AAAA-MM-DD.'],
+                        'proveedor' => ['type' => 'string', 'description' => 'Opcional: UN solo proveedor, por su nombre.'],
+                        'deposito' => ['type' => 'string', 'description' => 'Opcional: el depósito o sucursal por su nombre.'],
+                        'solo_con_bonificacion' => ['type' => 'boolean', 'description' => 'true para traer sólo las compras con bonificación (general o en algún renglón). Sin esto, todas las compras del período.'],
+                        'nombre_archivo' => ['type' => 'string', 'description' => 'Opcional: el nombre del archivo, sin la extensión.'],
+                    ],
+                    'required' => ['desde', 'hasta'],
+                ],
+                'handler' => function (array $input, $owner_id, $conversation = null, $assistant_message = null) {
+                    return \App\Http\Controllers\Helpers\asistente_ia\ComprasEnExcelIaHelper::exportar(
+                        (int) $owner_id,
+                        ($conversation instanceof AiConversation) ? $conversation : null,
+                        ($assistant_message instanceof AiMessage) ? $assistant_message : null,
+                        $input
+                    );
+                },
+            ],
         ];
     }
 
@@ -8456,7 +8756,7 @@ CONFIRMACION;
     protected function es_lectura_sin_efectos(string $herramienta): bool
     {
         // Aunque se ofrecen con las consultas, estas herramientas guardan archivos, tokens o contexto.
-        if (in_array($herramienta, ['exportar_excel', 'consultar_link_de_pdf', 'buscar_producto_por_codigo_de_barras', 'exportar_articulos_excel', 'exportar_ventas_excel', 'exportar_pedido_de_reposicion'], true)) {
+        if (in_array($herramienta, ['exportar_excel', 'consultar_link_de_pdf', 'buscar_producto_por_codigo_de_barras', 'exportar_articulos_excel', 'exportar_ventas_excel', 'exportar_pedido_de_reposicion', 'exportar_compras_excel'], true)) {
             return false;
         }
         if ($herramienta === 'buscar_ficha_de_articulo') {
@@ -8734,6 +9034,11 @@ CONFIRMACION;
                     $tool_input = PermisosDeLecturaIaHelper::entrada_sin_costos($conversation, $tool_name, $tool_input);
 
                     $datos = call_user_func($handler, $tool_input, $owner_id, $conversation, $assistant_message);
+
+                    // U2 de asistente-diario-20261215: una exportación ok del turno (el archivo existe aunque el texto no pegue el link).
+                    if (strpos((string) $tool_name, 'exportar_') === 0 && is_array($datos) && !empty($datos['ok'])) {
+                        $this->exportacion_ok_del_turno = true;
+                    }
 
                     // Misión asistente-empleados (ronda 2): al empleado sin `article.cost` se le saca de la respuesta el
                     // costo y la ganancia (resumen de ventas, artículos sin rotación). Al dueño y al administrador, nada.

@@ -223,7 +223,7 @@ class RendimientoDeComprasIaHelper
      * @param  array  $input
      * @return array  [Carbon inicio, Carbon fin] o la respuesta negativa.
      */
-    protected static function rango(array $input)
+    public static function rango(array $input)
     {
         $desde = isset($input['desde']) ? trim((string) $input['desde']) : '';
         $hasta = isset($input['hasta']) ? trim((string) $input['hasta']) : '';
@@ -267,7 +267,7 @@ class RendimientoDeComprasIaHelper
      * @param  mixed  $pedido
      * @return array|null  {address_id, nombre}, null (todo el negocio) o la respuesta negativa.
      */
-    protected static function deposito($owner_id, $conversation, $pedido)
+    public static function deposito($owner_id, $conversation, $pedido)
     {
         $deposito = null;
 
@@ -319,7 +319,7 @@ class RendimientoDeComprasIaHelper
      * @param  string  $texto
      * @return array  {id, nombre} o la respuesta negativa.
      */
-    protected static function resolver_proveedor($owner_id, $texto)
+    public static function resolver_proveedor($owner_id, $texto)
     {
         $texto = trim($texto);
 
@@ -392,7 +392,7 @@ class RendimientoDeComprasIaHelper
      * @param  float|null  $dolar_del_negocio  `users.dollar` del dueño (null si no tiene).
      * @return string
      */
-    protected static function expresion_renglon($dolar_del_negocio)
+    public static function expresion_renglon($dolar_del_negocio)
     {
         // El dólar va como literal numérico (sale de un float casteado: no hay inyección posible) para no
         // depender del orden de los bindings en subconsultas anidadas.

@@ -25,7 +25,7 @@ class TranscripcionDeFotosIaHelper
     const HORAS_DE_CACHE = 24;
 
     /** Prefijo de la clave de caché: `<prefijo><ai_message_imagenes.id>:<sha1>`. */
-    const PREFIJO_DE_CACHE = 'asistente_ia:transcripcion_foto_flash:';
+    const PREFIJO_DE_CACHE = 'asistente_ia:transcripcion_foto_listas:';
 
     /**
      * Timeout de la llamada de transcripción, en segundos. Medido: 1,8 s para una foto. Corre ANTES
@@ -35,7 +35,7 @@ class TranscripcionDeFotosIaHelper
     const TIMEOUT_SEGUNDOS = 30;
 
     /** Techo de salida de la transcripción: alcanza para varias fotos con texto abundante. */
-    const MAX_TOKENS = 2000;
+    const MAX_TOKENS = 3000;
 
     /**
      * Lo que se le pide al modelo que ve. Las facturas se describen SIN montos ni renglones: el chat
@@ -50,6 +50,7 @@ class TranscripcionDeFotosIaHelper
         . "- La MARCA y el modelo impresos o grabados en el producto, el envase o la etiqueta (el nombre grabado en una herramienta, el logo con letras): anotá cada marca en un renglón aparte que empiece con \"Marca:\" y DELETREALA letra por letra separada por guiones, con los números y las mayúsculas tal como están (por ejemplo \"Marca: ACMEX (A-C-M-E-X), modelo 12-345\"). El texto grabado en metal suele ser CHICO y estar en un círculo o girado (en una pinza, alrededor del tornillo): deletrearlo es lo que te obliga a leerlo carácter por carácter. NO lo reemplaces por una marca conocida que se le parezca: si las letras no se distinguen con certeza, o el logo es una figura sin letras, escribí \"Marca: [dudosa] (mejor lectura: ...)\" o \"Marca: [no legible]\". Una marca mal leída es peor que una marca faltante.\n"
         . "- Si hay un código de barras: los dígitos impresos debajo de las barras TAL CUAL aparecen, con sus espacios, sin corregirlos ni completarlos. Si no se leen, decí \"código de barras ilegible\".\n"
         . "- Si es una factura, remito, ticket o cualquier comprobante: SÓLO el tipo (con su letra si la tiene), el emisor (nombre o razón social y CUIT) y la fecha. NO transcribas montos, totales, precios, cantidades ni renglones: esos datos los lee otro proceso.\n"
+        . "- EXCEPCIÓN: una lista, un pedido o una planilla de materiales o productos SIN datos fiscales (sin CUIT, CAE ni tipo de comprobante) NO es un comprobante: transcribila renglón por renglón, hasta 50, uno por línea con el formato \"Renglón N | cantidad | descripción tal cual | [dudoso]\" (agregá [dudoso] sólo si no se lee con certeza el renglón o la cantidad; si no hay cantidad, dejala vacía). No sumes, no resumas ni cambies lo escrito.\n"
         . "- Si algo no se lee, decilo. No inventes ni deduzcas nada que no esté en la foto.\n"
         . "- Letra chica (páginas web, mails, direcciones, teléfonos, ingredientes, códigos de lote): copiala SOLO si se lee con total claridad. Si está borrosa, cortada o a medias, escribí \"[texto chico ilegible]\" y NO la completes: un dato inventado es peor que uno faltante.\n"
         . "\n"

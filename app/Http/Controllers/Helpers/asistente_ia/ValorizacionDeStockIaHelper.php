@@ -63,6 +63,15 @@ class ValorizacionDeStockIaHelper
     /** Techo de filas del Excel armado por el servidor. Más que esto, se pide filtrar (nunca se corta callado). */
     const MAX_FILAS_DEL_EXCEL = 15000;
 
+    /**
+     * Techo de artículos que el Excel reparte en VARIAS partes (misión asistente-diario-20261215, U3). Pasado el techo de un archivo
+     * (MAX_FILAS_DEL_EXCEL) y hasta éste, el servidor arma varios archivos; pasado éste, se ofrece `formato: "sistema"` o filtrar.
+     */
+    const MAX_ARTICULOS_EN_PARTES = 60000;
+
+    /** Filas que como mucho tiene cada parte cuando el Excel sale en varios archivos (partes parejas: 15.043 son 7.522 + 7.521). */
+    const FILAS_POR_PARTE = 10000;
+
     /** De a cuántos artículos se leen las filas del Excel. */
     const LOTE = 1000;
 
@@ -414,6 +423,74 @@ class ValorizacionDeStockIaHelper
     }
 
     /**
+     * El techo de filas de UN solo archivo. Con `static::` para poder bajarlo en un test sin sembrar miles de artículos.
+     *
+     * @return int
+     */
+    protected static function max_filas_de_un_archivo()
+    {
+        return self::MAX_FILAS_DEL_EXCEL;
+    }
+
+    /**
+     * El techo de artículos que se reparten en varios archivos.
+     *
+     * @return int
+     */
+    protected static function max_articulos_en_partes()
+    {
+        return self::MAX_ARTICULOS_EN_PARTES;
+    }
+
+    /**
+     * Cuántas filas como mucho tiene cada parte.
+     *
+     * @return int
+     */
+    protected static function filas_por_parte()
+    {
+        return self::FILAS_POR_PARTE;
+    }
+
+    /**
+     * El memory_limit vigente en bytes (-1 = sin límite) después de intentar subir el piso a 512M con el mecanismo que ya usan los jobs de exportación
+     * (`InstrumentaMemoria`: best effort, nunca lo baja). El turno corre en una cola cuyo límite puede ser 128 MB. Con `static::` para poder simularlo en un test.
+     *
+     * @return int
+     */
+    protected static function memoria_disponible()
+    {
+        $medidor = new class {
+            use \App\Jobs\Concerns\InstrumentaMemoria;
+
+            /** Sube el piso (si se puede) y devuelve el límite que quedó vigente. */
+            public function vigente()
+            {
+                $this->asegurar_memoria_minima();
+
+                return $this->memory_limit_bytes();
+            }
+        };
+
+        return $medidor->vigente();
+    }
+
+    /**
+     * Guarda UNA parte como Excel. Es el único lugar por donde pasa el guardado de las partes (un test lo reemplaza para provocar una falla).
+     *
+     * @param  int  $owner_id
+     * @param  AiConversation|null  $conversation
+     * @param  \App\Models\AiMessage|null  $assistant_message
+     * @param  array  $tabla
+     * @param  string  $nombre  El nombre del archivo pedido (ya con «parte-N-de-M»).
+     * @return array<string, mixed>  La respuesta de ArchivosDelAgenteIaHelper::guardar_tabla_en_excel().
+     */
+    protected static function guardar_parte($owner_id, $conversation, $assistant_message, array $tabla, $nombre)
+    {
+        return ArchivosDelAgenteIaHelper::guardar_tabla_en_excel((int) $owner_id, $conversation, $assistant_message, $tabla, $nombre);
+    }
+
+    /**
      * Herramienta exportar_articulos_excel: el .xlsx de los artículos que cumplen el filtro, armado en
      * el servidor (las filas nunca pasan por el modelo).
      *
@@ -454,42 +531,16 @@ class ValorizacionDeStockIaHelper
             return RespuestaDeCargaIa::error('Ningún artículo cumple ese filtro, así que no armé ningún Excel. Decíselo a la persona tal cual.');
         }
 
-        if ($total > self::MAX_FILAS_DEL_EXCEL) {
+        // U3 de asistente-diario-20261215: pasado el techo de un archivo, el servidor reparte en varios (sin repetidos ni faltantes).
+        if ($total > static::max_filas_de_un_archivo()) {
 
-            return RespuestaDeCargaIa::error(
-                'Son ' . $total . ' artículos y el Excel llega hasta ' . self::MAX_FILAS_DEL_EXCEL . '. No armé nada: '
-                . 'preguntale a la persona por qué filtrar (rubro, proveedor, con stock) y volvé a llamar.'
-            );
+            return static::exportar_en_partes((int) $owner_id, $conversation, $assistant_message, $input, $preparado, $columnas, $total);
         }
-
-        $filas = [];
-
-        $consulta = self::consulta_de_filas($preparado);
 
         // El margen necesita el IVA y los impuestos de cada artículo: solo se cargan si se pidió (y se ve el costo).
         $con_margen = count(array_intersect(self::COLUMNAS_DE_MARGEN, $columnas)) > 0;
 
-        $consulta->chunkById(self::LOTE, function ($lote) use (&$filas, $columnas, $con_margen, $preparado) {
-
-            $factores = $con_margen ? self::factores_netos($lote, $preparado['owner']) : [];
-
-            foreach ($lote as $fila) {
-
-                $factor = isset($factores[(int) $fila->id]) ? $factores[(int) $fila->id] : null;
-
-                $filas[] = self::fila_del_excel($fila, $columnas, $factor);
-            }
-
-        }, 'articles.id', 'id');
-
-        // El orden del listado: por nombre (los lotes vienen por id).
-        usort($filas, function ($a, $b) {
-            return strcmp(mb_strtolower((string) $a['__orden']), mb_strtolower((string) $b['__orden']));
-        });
-
-        foreach ($filas as $i => $fila) {
-            unset($filas[$i]['__orden']);
-        }
+        $filas = self::filas_del_conjunto(self::consulta_de_filas($preparado), $preparado, $columnas, $con_margen);
 
         $titulo = isset($input['titulo']) && trim((string) $input['titulo']) !== '' ? trim((string) $input['titulo']) : 'Artículos';
 
@@ -528,6 +579,223 @@ class ValorizacionDeStockIaHelper
         }
 
         return $respuesta;
+    }
+
+    /**
+     * Lee las filas del Excel de un conjunto de artículos (por lotes) y las devuelve en el orden del listado: por nombre en minúscula y, a igual
+     * nombre, por id (determinista: dos partes nunca discuten a quién le toca un artículo).
+     *
+     * @param  \Illuminate\Database\Query\Builder  $consulta  La de consulta_de_filas() (con o sin el recorte a una parte).
+     * @param  array  $preparado  Lo que devuelve preparar().
+     * @param  array<int, string>  $columnas
+     * @param  bool  $con_margen
+     * @return array<int, array<string, mixed>>  Las filas, sin las claves internas.
+     */
+    protected static function filas_del_conjunto($consulta, array $preparado, array $columnas, $con_margen): array
+    {
+        $filas = [];
+
+        $consulta->chunkById(self::LOTE, function ($lote) use (&$filas, $columnas, $con_margen, $preparado) {
+
+            $factores = $con_margen ? self::factores_netos($lote, $preparado['owner']) : [];
+
+            foreach ($lote as $fila) {
+
+                $factor = isset($factores[(int) $fila->id]) ? $factores[(int) $fila->id] : null;
+
+                $armada = self::fila_del_excel($fila, $columnas, $factor);
+
+                // El id sólo sirve para desempatar el orden: sale antes de armar la tabla.
+                $armada['__id'] = (int) $fila->id;
+
+                $filas[] = $armada;
+            }
+
+        }, 'articles.id', 'id');
+
+        // El orden del listado: por nombre (los lotes vienen por id).
+        usort($filas, function ($a, $b) {
+
+            $por_nombre = strcmp(mb_strtolower((string) $a['__orden']), mb_strtolower((string) $b['__orden']));
+
+            return $por_nombre !== 0 ? $por_nombre : ($a['__id'] < $b['__id'] ? -1 : 1);
+        });
+
+        foreach ($filas as $i => $fila) {
+            unset($filas[$i]['__orden'], $filas[$i]['__id']);
+        }
+
+        return $filas;
+    }
+
+    /**
+     * 🔴 Misión asistente-diario-20261215 (U3, R2). El Excel de artículos de un catálogo que pasa el techo de un archivo sale en PARTES.
+     *
+     * EL CASO REAL (Ferre Total, 14/12/2026, conv 169): con 15.043 artículos el asistente partió el pedido por «contiene la letra A» y
+     * «contiene la letra B», con miles de repetidos, y afirmó que entre los dos estaban los 15.043 sin comprobarlo (los que no llevan ni A ni B
+     * faltaban). Acá el reparto lo hace el servidor y no puede repetir ni perder: se lee UNA sola vez la lista de ids con su nombre, se ordena como el
+     * listado (nombre en minúscula, desempate por id) y se corta en partes parejas; cada id está en una sola parte. Cada parte consulta sus ids
+     * por lotes, arma su archivo y libera la memoria antes de seguir (el pico lo fija la parte más grande, no el total).
+     *
+     * Si una parte falla, el resultado es un error: no se entrega un listado incompleto como si estuviera completo. Si un artículo se borra entre la
+     * lista y la lectura, esa parte sale con uno menos y las filas informadas son las reales.
+     *
+     * @param  int  $owner_id
+     * @param  AiConversation|null  $conversation
+     * @param  \App\Models\AiMessage|null  $assistant_message
+     * @param  array  $input
+     * @param  array  $preparado  Lo que devuelve preparar().
+     * @param  array<int, string>  $columnas
+     * @param  int  $total  Cuántos artículos cumplen el filtro.
+     * @return array<string, mixed>
+     */
+    protected static function exportar_en_partes($owner_id, $conversation, $assistant_message, array $input, array $preparado, array $columnas, $total): array
+    {
+        if ($total > static::max_articulos_en_partes()) {
+
+            return RespuestaDeCargaIa::error(
+                'Son ' . $total . ' artículos y ni en varios archivos entran (el tope es ' . static::max_articulos_en_partes() . '). No armé nada: '
+                . 'ofrecele a la persona el Excel completo del sistema (llamá de nuevo con formato "sistema": es el del botón Exportar del Listado, se arma en segundo plano) '
+                . 'o preguntale por qué filtrar (rubro, proveedor, con stock).'
+            );
+        }
+
+        /*
+         * La memoria: se sube el piso y, si el límite que queda no alcanza con margen, se corta ANTES de armar nada. Lo medido (PHP 7.4): unos 80 MB de base, unos
+         * 9 KB por fila de la parte más grande (10.000 filas = 91 MB) y 0,5 KB por artículo de la lista completa; con el 85 % del límite como techo.
+         */
+        $limite_de_memoria = static::memoria_disponible();
+
+        if ($limite_de_memoria > 0) {
+
+            $filas_de_la_parte_mas_grande = (int) ceil($total / max(2, (int) ceil($total / max(1, static::filas_por_parte()))));
+            $necesaria = 80 * 1048576 + $filas_de_la_parte_mas_grande * 9216 + $total * 512;
+
+            if ($necesaria > (int) ($limite_de_memoria * 0.85)) {
+
+                return RespuestaDeCargaIa::error(
+                    'Son ' . $total . ' artículos y este servidor no tiene la memoria para armar el Excel en partes (' . (int) round($limite_de_memoria / 1048576) . ' MB; hacen falta unos '
+                    . (int) round($necesaria / 0.85 / 1048576) . ' MB). No armé nada: ofrecele a la persona el Excel completo del sistema (llamá de nuevo con formato "sistema": es el del botón Exportar del Listado y se arma '
+                    . 'en segundo plano) o preguntale por qué filtrar (rubro, proveedor, con stock).'
+                );
+            }
+        }
+
+        // La lista completa de ids con su nombre, una sola vez, en el orden del listado.
+        $lista = (clone $preparado['base'])->get(['articles.id', 'articles.name'])->all();
+
+        usort($lista, function ($a, $b) {
+
+            $por_nombre = strcmp(mb_strtolower((string) $a->name), mb_strtolower((string) $b->name));
+
+            return $por_nombre !== 0 ? $por_nombre : ((int) $a->id < (int) $b->id ? -1 : 1);
+        });
+
+        $cantidad = count($lista);
+        $partes   = (int) max(2, ceil($cantidad / max(1, static::filas_por_parte())));
+
+        // Partes parejas: el resto se reparte de a uno entre las primeras (15.043 en 2 = 7.522 + 7.521).
+        $base_de_cada_una = intdiv($cantidad, $partes);
+        $sobran           = $cantidad % $partes;
+
+        $con_margen = count(array_intersect(self::COLUMNAS_DE_MARGEN, $columnas)) > 0;
+
+        $titulo_base = isset($input['titulo']) && trim((string) $input['titulo']) !== '' ? mb_substr(trim((string) $input['titulo']), 0, 100) : 'Artículos';
+        $nombre_base = isset($input['nombre_archivo']) && trim((string) $input['nombre_archivo']) !== '' ? (string) $input['nombre_archivo'] : $titulo_base;
+
+        $columnas_de_la_tabla = array_map(function ($clave) {
+            $def = self::COLUMNAS_EXCEL[$clave];
+
+            return ['clave' => $clave, 'etiqueta' => $def[0], 'formato' => $def[1]];
+        }, $columnas);
+
+        $archivos = [];
+        $vence    = null;
+        $filas_en_total = 0;
+        $desde_indice = 0;
+
+        for ($numero = 1; $numero <= $partes; $numero++) {
+
+            $largo = $base_de_cada_una + ($numero <= $sobran ? 1 : 0);
+            $de_la_parte = array_slice($lista, $desde_indice, $largo);
+            $desde_indice += $largo;
+
+            $ids = [];
+
+            foreach ($de_la_parte as $articulo) {
+                $ids[] = (int) $articulo->id;
+            }
+
+            // La misma consulta de siempre, recortada a los ids de esta parte.
+            $de_esta = $preparado;
+            $de_esta['base'] = (clone $preparado['base'])->whereIn('articles.id', $ids);
+
+            $filas = self::filas_del_conjunto(self::consulta_de_filas($de_esta), $de_esta, $columnas, $con_margen);
+
+            if (!count($filas)) {
+
+                return RespuestaDeCargaIa::error('La parte ' . $numero . ' de ' . $partes . ' quedó vacía (los artículos cambiaron mientras se armaba). No entregues el listado: pedilo de nuevo.');
+            }
+
+            $sufijo = 'parte-' . $numero . '-de-' . $partes;
+
+            $respuesta = static::guardar_parte(
+                $owner_id,
+                $conversation,
+                $assistant_message,
+                [
+                    'titulo'   => mb_substr($titulo_base . ' (parte ' . $numero . ' de ' . $partes . ')', 0, 120),
+                    'columnas' => $columnas_de_la_tabla,
+                    'filas'    => $filas,
+                ],
+                \Illuminate\Support\Str::slug($nombre_base) . '-' . $sufijo
+            );
+
+            if (empty($respuesta['ok'])) {
+
+                return RespuestaDeCargaIa::error(
+                    'No armé el listado completo: la parte ' . $numero . ' de ' . $partes . ' falló (' . (isset($respuesta['error']) ? $respuesta['error'] : 'sin detalle') . '). '
+                    . 'No entregues los archivos que alcanzaron a salir como si fueran el listado: contale a la persona que falló y ofrecé volver a intentarlo.'
+                );
+            }
+
+            $vence = $respuesta['vence'];
+            $filas_en_total += count($filas);
+
+            $archivos[] = [
+                'link'           => $respuesta['link'],
+                'nombre_archivo' => $respuesta['nombre_archivo'],
+                'filas'          => count($filas),
+                'desde'          => (string) $de_la_parte[0]->name,
+                'hasta'          => (string) $de_la_parte[count($de_la_parte) - 1]->name,
+            ];
+
+            // La memoria se recupera entre partes: el pico lo fija la más grande.
+            unset($filas, $de_esta, $ids, $de_la_parte);
+        }
+
+        $respuesta_final = [
+            'ok'               => true,
+            'partes'           => $partes,
+            'filas'            => $filas_en_total,
+            'archivos'         => $archivos,
+            'vence'            => $vence,
+            'filtros_legibles' => $preparado['legibles'],
+            'nota'             => 'El catálogo es grande y salió en ' . $partes . ' archivos Excel, sin artículos repetidos ni faltantes: pasá TODOS los links tal cual, uno por renglón y con el rango '
+                . '(desde → hasta) de cada uno, y decí cuántas filas tiene cada parte. Todos juntos son los ' . $filas_en_total . ' artículos. No los partas por letra ni vuelvas a pedirlos.',
+        ];
+
+        if (in_array('sin_stock', $preparado['solo'], true) || in_array('stock_negativo', $preparado['solo'], true)) {
+
+            $respuesta_final['sin_stock'] = self::desglose_sin_stock($preparado);
+        }
+
+        if (!$preparado['ver_costo']) {
+
+            $respuesta_final['sin_costos'] = 'Quien lo pidió no tiene permiso para ver costos: los Excel van sin costo ni valor a costo.';
+        }
+
+        return $respuesta_final;
     }
 
     /**

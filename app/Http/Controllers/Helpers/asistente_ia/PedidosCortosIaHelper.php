@@ -278,6 +278,51 @@ class PedidosCortosIaHelper
     }
 
     /**
+     * La nota para el pedido de cambiar la FOTO DE PERFIL de WhatsApp del asistente (misión asistente-diario-20261215, U6, R8).
+     *
+     * 🔴 EL CASO REAL (Truvari, conv 164, msgs 1246–1247, con 👎): «Ponete esta imagen en foto de perfil de WhatsApp». El asistente contestó «No puedo… Ajustes → tu foto de
+     * perfil»: esa indicación cambia la foto del teléfono de Fernando, no la del asistente. No hay herramienta para cambiarla (depende del canal de Meta): la
+     * pone el equipo de ComercioCity. Es una NOTA del turno, no una guarda de texto: le dice al modelo qué responder y le ofrece `pedir_ayuda_a_soporte` con la
+     * imagen. No aplica si el pedido es GENERAR la imagen («generame una imagen para el perfil»): ahí la foto de perfil no es lo que se pide cambiar.
+     *
+     * @param  \App\Models\AiConversation  $conversation
+     * @param  \App\Models\AiMessage  $assistant  El assistant que se está generando.
+     * @return string|null
+     */
+    public static function nota_de_foto_de_perfil(AiConversation $conversation, AiMessage $assistant)
+    {
+        try {
+
+            $ultimo = self::ultimo_de_la_persona($conversation, $assistant);
+
+            if (is_null($ultimo)) {
+
+                return null;
+            }
+
+            $pedido = self::normalizar($ultimo->contenido);
+
+            $es_la_foto_de_perfil = preg_match('/\b(?:foto|imagen) de perfil\b/', $pedido) === 1;
+            $pide_cambiarla = preg_match('/\b(?:pon\w*|cambi\w*|usa\w*|configur\w*|actualiz\w*|sub[ie]\w*)\b/', $pedido) === 1;
+            $pide_generarla = preg_match('/\b(?:genera\w*|hace\w*|crea\w*|dise\w*|armame|armar)\b/', $pedido) === 1;
+
+            if (!$es_la_foto_de_perfil || !$pide_cambiarla || $pide_generarla) {
+
+                return null;
+            }
+
+            return '[El sistema: la persona pide cambiar la foto de perfil de WhatsApp del asistente. No tenés ninguna herramienta para eso: esa foto la pone el equipo de ComercioCity. '
+                . '🔴 NO le digas que entre a Ajustes de WhatsApp ni que la cambie desde su teléfono: eso cambiaría la foto de SU cuenta, no la del asistente. '
+                . 'Decile que no podés cambiarla vos y ofrecé pasarle el pedido a soporte con pedir_ayuda_a_soporte (mandá la imagen_id de la foto que mandó, si la mandó, para que soporte la reciba). '
+                . 'Si ya aceptó, llamala; si no, preguntalo en una línea.]';
+
+        } catch (\Throwable $e) {
+
+            return null;
+        }
+    }
+
+    /**
      * La nota para un acuse o un saludo suelto («👌», «Buen dia», «Gracias») que contesta una respuesta que no preguntaba nada (L7 y L8).
      *
      * 🔴 LOS CASOS REALES: San Cayetano 147-148 («👌» → el asistente volvió con otra pregunta) y San Blas 567-568 («Buen dia» después de una cuenta →
