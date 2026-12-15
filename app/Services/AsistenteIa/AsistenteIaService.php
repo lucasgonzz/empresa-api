@@ -2318,27 +2318,7 @@ class AsistenteIaService
          * hablando de ésa, y el reintento ya le pidió al modelo que no diga "nueva" si no la armó. Sin
          * ninguna, va el texto honesto.
          */
-        if ($guarda_de_tarjeta && $this->afirma_lo_dejo_armado_que_no_existe($final_text, $tools, $assistant_message)) {
-
-            /*
-             * Revisión 1 (ronda 2): esta guarda NUNCA reemplaza el texto del modelo. Si insiste, el texto queda y, si hay una tarjeta pendiente de verdad, se
-             * le agrega una línea objetiva armada desde la base; sin pendiente, no se agrega nada.
-             */
-            $pendiente = $this->tarjeta_pendiente_mas_nueva((int) $conversation->id);
-
-            Log::warning('AsistenteIaService: el texto dice que dejó o corrigió una tarjeta que no se creó; el texto queda' . (is_null($pendiente) ? '.' : ' y se le agrega la línea de la pendiente.'), [
-                'ai_conversation_id' => $conversation->id,
-                'ai_message_id'      => $assistant_message->id,
-                'hubo_reintento'     => ! is_null($texto_antes_del_reintento),
-                'texto'              => mb_substr($final_text, 0, 300),
-            ]);
-
-            if (! is_null($pendiente)) {
-
-                $final_text = rtrim($final_text) . "\n\n" . TarjetaPrometidaIaHelper::linea_de_la_pendiente(AccionesIaHelper::resumen_de_la_accion($pendiente));
-            }
-
-        } elseif ($guarda_de_tarjeta && $this->afirma_una_tarjeta_que_no_existe($final_text, $tools, $assistant_message)) {
+        if ($guarda_de_tarjeta && $this->afirma_una_tarjeta_que_no_existe($final_text, $tools, $assistant_message)) {
             /* Con el texto CRUDO, el de antes del saneo: si no, `el_saneo_saco_algo` daría siempre false. */
             $rastro = $this->rastro_de_la_tarjeta_prometida(
                 $conversation, $assistant_message, $iterations, $herramientas_pedidas, $stop_reason, $model, $crudo, $tools
@@ -5259,30 +5239,6 @@ CONFIRMACION;
         }
 
         return ! AiMessageAction::where('ai_message_id', $assistant_message->id)->exists();
-    }
-
-    /**
-     * La tarjeta pendiente (propuesta y no vencida) más nueva de la conversación, o null (revisión 1, ronda 2).
-     *
-     * @param  int  $conversation_id
-     * @return AiMessageAction|null
-     */
-    protected function tarjeta_pendiente_mas_nueva($conversation_id)
-    {
-        $propuestas = AiMessageAction::where('ai_conversation_id', $conversation_id)
-                                     ->where('estado', AiMessageAction::ESTADO_PROPUESTA)
-                                     ->orderBy('id', 'DESC')
-                                     ->get();
-
-        foreach ($propuestas as $accion) {
-
-            if (! $accion->vencio()) {
-
-                return $accion;
-            }
-        }
-
-        return null;
     }
 
     /**

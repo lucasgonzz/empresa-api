@@ -727,18 +727,6 @@ class TarjetaPrometidaIaHelper
     }
 
     /**
-     * La línea objetiva que se agrega al final del texto cuando el modelo insiste en «corregí la tarjeta» sin haberla armado y HAY una tarjeta pendiente de verdad.
-     * Es cierta siempre: sale de la base.
-     *
-     * @param  string  $resumen  AccionesIaHelper::resumen_de_la_accion() de la pendiente.
-     * @return string
-     */
-    public static function linea_de_la_pendiente($resumen)
-    {
-        return 'La tarjeta que está para confirmar dice: ' . $resumen . '.';
-    }
-
-    /**
      * La nota que viaja como turno de la persona en el reintento. Va entre corchetes y empieza con
      * "[El sistema", igual que la de la confirmación determinista: si el modelo la repitiera,
      * TextoFinalIaHelper saca ese renglón.
