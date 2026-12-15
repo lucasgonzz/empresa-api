@@ -720,7 +720,10 @@ class SearchController extends Controller
         $base_equivalentes = ($con_equivalentes || $con_equivalentes_listado) ? clone $models : null;
 
         // Dueño ya resuelto: la serialización de cada artículo no vuelve a buscarlo (precios_por_metodo_pago).
-        $request->attributes->set('precios_owner_id', $this->userId());
+        // Sólo en la consulta opt-in de equivalentes; el resto de las búsquedas conserva el camino de siempre.
+        if ($base_equivalentes !== null) {
+            $request->attributes->set('precios_owner_id', $this->userId());
+        }
 
         // Callback de condiciones extra de texto (coincidencia exacta de código de barras, artículo
         // y variantes), solo con contexto Vender válido. Se le pasa a GlobalSearchQueryHelper::apply
