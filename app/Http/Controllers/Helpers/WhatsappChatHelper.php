@@ -282,6 +282,20 @@ class WhatsappChatHelper
                 'error'         => $e->getMessage(),
             ]);
 
+            // Errores de WhatsApp (misión errores-whatsapp-resumen): el dueño se entera de que un entrante no se guardó.
+            // Lo simulado lo dispara el dueño a mano y no es un problema del canal. Se registra con el teléfono y no con
+            // el chat: si el chat era nuevo, `deshacer_chat_de_entrante()` ya lo borró.
+            if (! $is_simulated) {
+                WhatsappErrorEventHelper::registrar([
+                    'user_id'   => $user_id,
+                    'type'      => WhatsappErrorEventHelper::TIPO_MENSAJE_NO_GUARDADO,
+                    'message'   => 'No se pudo guardar un mensaje entrante',
+                    'phone'     => $phone,
+                    'context'   => ['direction' => 'in', 'wamid_length' => is_null($wa_message_id) ? 0 : strlen($wa_message_id)],
+                    'exception' => $e,
+                ]);
+            }
+
             throw $e;
         }
 
@@ -492,6 +506,15 @@ class WhatsappChatHelper
             // podría mandar ni descartar nunca más. Por eso el catch la devuelve a
             // 'a_confirmar' antes de propagar el resultado.
             self::mark_ai_message_send_failed($message, 'No se pudo enviar por WhatsApp: '.$exception->getMessage());
+
+            // Errores de WhatsApp (misión errores-whatsapp-resumen): una excepción que se escapó del service de envío.
+            WhatsappErrorEventHelper::registrar([
+                'chat_id'   => $chat->id,
+                'type'      => WhatsappErrorEventHelper::TIPO_ENVIO_FALLIDO,
+                'message'   => 'No se pudo enviar la respuesta del agente por WhatsApp',
+                'context'   => ['canal' => 'agente'],
+                'exception' => $exception,
+            ]);
 
             return self::ENVIO_FALLIDO;
         }
@@ -1379,6 +1402,10 @@ class WhatsappChatHelper
      */
     private static function store_outbound_message(WhatsappChat $chat, $body, $wa_message_id, $source, $sent_by_user_id, $template_meta_name = null, $media_type = null, $media_url = null, $ai_status = null, array $extra = [])
     {
+        // Errores de WhatsApp (misión errores-whatsapp-resumen): si guardar el saliente falla se deja registro y se
+        // RELANZA la misma excepción, como antes: el caller sigue viendo el mismo error. (El cuerpo del `try` queda sin
+        // reindentar a propósito: el diff sólo agrega el registro y no reescribe el `create` de siempre.)
+        try {
         $message = WhatsappChatMessage::create(array_merge([
             'whatsapp_chat_id' => $chat->id,
             'direction' => 'out',
@@ -1400,6 +1427,17 @@ class WhatsappChatHelper
             // nunca miente sobre si el cliente recibió algo o no.
             'is_simulated' => $chat->last_inbound_simulated ? 1 : 0,
         ], $extra));
+        } catch (\Throwable $e) {
+            WhatsappErrorEventHelper::registrar([
+                'chat_id'   => $chat->id,
+                'type'      => WhatsappErrorEventHelper::TIPO_MENSAJE_NO_GUARDADO,
+                'message'   => 'No se pudo guardar un mensaje saliente',
+                'context'   => ['direction' => 'out', 'canal' => $source],
+                'exception' => $e,
+            ]);
+
+            throw $e;
+        }
 
         // 🔴 UNA PERSONA ESCRIBIÓ EN EL CHAT: el pedido o la consulta que el agente dejó marcados se dan
         // por atendidos (misión senal-pedidos-y-consultas-del-agente). Es el ÚNICO lugar por el que
@@ -1490,6 +1528,17 @@ class WhatsappChatHelper
             $message->send_error = self::extract_failure_reason($payload);
         }
         $message->save();
+
+        // Errores de WhatsApp (misión errores-whatsapp-resumen): Meta aceptó el mensaje y después dijo que no lo entregó.
+        // Sólo cuando la fila PASA a fallido (el rango de arriba ya descartó un `failed` repetido).
+        if ($new_status === 'fallido') {
+            WhatsappErrorEventHelper::registrar([
+                'chat_id' => $message->whatsapp_chat_id,
+                'type'    => WhatsappErrorEventHelper::TIPO_ENTREGA_FALLIDA,
+                'message' => 'WhatsApp no entregó el mensaje' . (trim((string) $message->send_error) !== '' ? ': ' . $message->send_error : ''),
+                'context' => ['direction' => 'out', 'event' => $event_type],
+            ]);
+        }
 
         /*
          * 🔴 UN WHATSAPP DEL ASISTENTE QUE META RECHAZÓ DESPUÉS DEL SÍ DEL DUEÑO (misión
