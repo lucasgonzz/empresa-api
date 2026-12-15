@@ -5,6 +5,7 @@ namespace App\Http\Controllers\AdminSync;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Helpers\GeneralHelper;
 use App\Models\OnlineConfiguration;
+use App\Models\OnlineTemplate;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 
@@ -65,8 +66,32 @@ class BrandingController extends Controller
                 'meta_description' => (!empty($online_configuration) && !empty($online_configuration->meta_description))
                     ? $online_configuration->meta_description
                     : null,
+                // Color de fondo de la tienda (misión pwa-colores-tienda): admin-api lo usa para el
+                // background_color del manifest de la PWA. String con valor real o null (nunca '').
+                'background_color' => (!empty($online_configuration) && !empty(trim((string) $online_configuration->background_color)))
+                    ? trim($online_configuration->background_color)
+                    : null,
+                // Slug de la plantilla de la tienda (sirve para el fondo por defecto si no hay color).
+                'online_template_slug' => $this->resolve_template_slug($online_configuration),
             ],
         ], 200);
+    }
+
+    /**
+     * Slug de la plantilla online del comercio, o null si no hay configuración, plantilla o slug.
+     *
+     * @param  OnlineConfiguration|null $online_configuration
+     * @return string|null
+     */
+    private function resolve_template_slug($online_configuration): ?string
+    {
+        if (empty($online_configuration) || empty($online_configuration->online_template_id)) {
+            return null;
+        }
+
+        $template = OnlineTemplate::find($online_configuration->online_template_id);
+
+        return (!empty($template) && !empty($template->slug)) ? $template->slug : null;
     }
 
     /**
