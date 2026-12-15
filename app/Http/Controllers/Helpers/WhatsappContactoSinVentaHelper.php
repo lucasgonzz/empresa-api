@@ -73,11 +73,11 @@ class WhatsappContactoSinVentaHelper
     const DIAS_DE_QUIEN_COTIZA = 30;
 
     /**
-     * R12: frases en primera persona de quien le cotiza al comercio, sobre el texto normalizado: «te lo cotizo», «les cotizamos», «ya les coticé»,
-     * «te paso la cotización», «les mando mi cotización». Con el pronombre delante (te / les) queda sólo el proveedor: «¿cómo cotizo el envío?» (un
+     * R12: frases en primera persona de quien le cotiza al comercio, sobre el texto normalizado: «te lo cotizo», «les cotizamos», «ya les coticé». Sólo el verbo con
+     * pronombre (ronda 2: «te paso/mando la cotización» lo dice también un cliente que trae la de otro lado). Con el pronombre delante (te / les) queda sólo el proveedor: «¿cómo cotizo el envío?» (un
      * cliente) y «te paso la lista» (lo dice también un cliente) no entran.
      */
-    const COTIZA_AL_COMERCIO = '/\b(?:te|les)\s+(?:(?:lo|la|los|las)\s+)?(?:cotizo|cotizamos|cotice|cotizaremos)\b|\b(?:te|les)\s+(?:paso|mando|envio)\s+(?:la|mi|nuestra)\s+cotizacion\b/';
+    const COTIZA_AL_COMERCIO = '/\b(?:te|les)\s+(?:lo|la|los|las)\s+(?:cotizo|cotizamos|cotice|cotizaremos)\b|\b(?:te|les)\s+(?:cotizo|cotizamos|cotice|cotizaremos)\b/';
 
     /**
      * El proveedor del dueño del chat cuyo teléfono coincide con el del chat (últimos 10 dígitos), o null.

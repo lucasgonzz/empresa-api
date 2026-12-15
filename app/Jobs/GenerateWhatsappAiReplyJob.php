@@ -161,7 +161,8 @@ class GenerateWhatsappAiReplyJob implements ShouldQueue
 
             // R12 (asistente-diario-20261215-b): quien le dice al comercio «ya te lo cotizo» es un proveedor aunque no esté cargado como tal (Ferre Total,
             // chat 126). Se lo trata igual que a uno de L6, con otra nota para que el comercio sepa que falta cargarlo.
-            $cotiza_sin_estar_cargado = is_null($proveedor) && WhatsappContactoSinVentaHelper::cotiza_al_comercio($chat);
+            // Si el mismo mensaje además pide como un cliente (precio, pedido, «quiero»…), se lo atiende normal.
+            $cotiza_sin_estar_cargado = is_null($proveedor) && WhatsappContactoSinVentaHelper::cotiza_al_comercio($chat) && ! WhatsappContactoSinVentaHelper::pide_como_un_cliente($chat);
 
             if (! is_null($proveedor) || $cotiza_sin_estar_cargado) {
                 if (! WhatsappContactoSinVentaHelper::ya_se_le_contesto_al_proveedor($chat)) {
