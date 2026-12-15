@@ -1077,7 +1077,7 @@ class ProductService extends MercadoLibreService
             // título, precio) NO quedó en ML, así que tampoco se da por mandado.
             if (!is_null($resultado['error_parcial'])) {
                 $errores_parciales[] = $resultado['error_parcial'];
-                foreach (['fotos', 'atributos'] as $clave) {
+                foreach (['fotos', 'atributos', 'dimensiones'] as $clave) {
                     if (isset($estado[$clave])) {
                         $estado_nuevo[$clave] = $estado[$clave];
                     } else {

@@ -230,10 +230,10 @@ class PublicacionTest extends MercadoLibreTestCase
         $payload = $this->cuerpo($this->pedidos_ml('POST', 'items')[0]);
         $atributos = $this->atributos_por_id($payload);
 
-        $this->assertSame('350', $atributos['SELLER_PACKAGE_WEIGHT']['value_name']);
-        $this->assertSame('10', $atributos['SELLER_PACKAGE_HEIGHT']['value_name']);
-        $this->assertSame('20', $atributos['SELLER_PACKAGE_WIDTH']['value_name']);
-        $this->assertSame('30', $atributos['SELLER_PACKAGE_LENGTH']['value_name']);
+        $this->assertSame('350 g', $atributos['SELLER_PACKAGE_WEIGHT']['value_name']);
+        $this->assertSame('10 cm', $atributos['SELLER_PACKAGE_HEIGHT']['value_name']);
+        $this->assertSame('20 cm', $atributos['SELLER_PACKAGE_WIDTH']['value_name']);
+        $this->assertSame('30 cm', $atributos['SELLER_PACKAGE_LENGTH']['value_name']);
         $this->assertArrayNotHasKey('shipping', $payload, 'Con los atributos en la categoría no hace falta shipping.dimensions.');
     }
 
@@ -257,7 +257,7 @@ class PublicacionTest extends MercadoLibreTestCase
         $atributos = $this->atributos_por_id($this->cuerpo($this->pedidos_ml('POST', 'items')[0]));
 
         $this->assertSame('500', $atributos['SELLER_PACKAGE_WEIGHT']['value_name'], 'Lo cargado a mano gana.');
-        $this->assertSame('10', $atributos['SELLER_PACKAGE_HEIGHT']['value_name'], 'Los que no cargó salen del artículo.');
+        $this->assertSame('10 cm', $atributos['SELLER_PACKAGE_HEIGHT']['value_name'], 'Los que no cargó salen del artículo.');
     }
 
     public function test_ca3_sin_los_atributos_en_la_categoria_las_medidas_viajan_en_shipping_dimensions()
@@ -338,8 +338,8 @@ class PublicacionTest extends MercadoLibreTestCase
         $puts = $this->pedidos_ml('PUT', 'items/MLA111');
         $this->assertCount(1, $puts);
         $atributos = $this->atributos_por_id($this->cuerpo($puts[0]));
-        $this->assertSame('350', $atributos['SELLER_PACKAGE_WEIGHT']['value_name']);
-        $this->assertSame('30', $atributos['SELLER_PACKAGE_LENGTH']['value_name']);
+        $this->assertSame('350 g', $atributos['SELLER_PACKAGE_WEIGHT']['value_name']);
+        $this->assertSame('30 cm', $atributos['SELLER_PACKAGE_LENGTH']['value_name']);
 
         // Sin cambios después: no hay un PUT más (se conserva el ahorro de llamadas).
         $sync3 = $this->sync_pendiente($article->fresh());
@@ -381,6 +381,50 @@ class PublicacionTest extends MercadoLibreTestCase
         $puts = $this->pedidos_ml('PUT', 'items/MLA111');
         $this->assertCount(2, $puts);
         $this->assertSame('12x20x30,350', $this->cuerpo($puts[1])['shipping']['dimensions']);
+    }
+
+    public function test_ca5_si_ml_rechaza_el_put_combinado_las_medidas_no_se_dan_por_mandadas()
+    {
+        $this->conector_ml();
+        $this->fake_ml($this->rutas_de_alta());
+
+        // Publicado sin medidas y después el comercio las carga.
+        $article = $this->articulo_ml($this->categoria);
+        $sync = $this->sync_pendiente($article);
+        (new ProductService($this->owner->id))->sync_article($sync);
+        $this->assertSame('exitosa', $sync->fresh()->status, (string) $sync->fresh()->error_message);
+
+        $article->update(array_merge($this->medidas_de_paquete(), ['stock' => 3]));
+        $article = $article->fresh();
+        $this->rutas_ml['GET items/MLA111'] = [200, $this->item_publicado($article, ['id' => 'MLA111'])];
+
+        // ML rechaza todo PUT que traiga las medidas y sólo deja pasar el stock.
+        $this->rutas_ml['PUT items/MLA111'] = function ($request) {
+            if (isset($request->data()['shipping'])) {
+                return Http::response([
+                    'message' => 'Validation error', 'error' => 'validation_error', 'status' => 400,
+                    'cause'   => [['code' => 'shipping.dimensions.invalid', 'message' => 'Invalid dimensions', 'type' => 'error']],
+                ], 400);
+            }
+
+            return Http::response(['id' => 'MLA111', 'status' => 'active'], 200);
+        };
+
+        $sync2 = $this->sync_pendiente($article);
+        (new ProductService($this->owner->id))->sync_article($sync2);
+        $this->assertSame('error', $sync2->fresh()->status);
+
+        $estado = json_decode((string) $article->fresh()->meli_sync_state, true);
+        $this->assertTrue(!is_array($estado) || !isset($estado['dimensiones']), 'Las medidas no llegaron: no se anotan como mandadas.');
+
+        // ML vuelve a aceptar: el siguiente sync reenvía las medidas.
+        $this->rutas_ml['PUT items/MLA111'] = [200, ['id' => 'MLA111', 'status' => 'active']];
+        $sync3 = $this->sync_pendiente($article->fresh());
+        (new ProductService($this->owner->id))->sync_article($sync3);
+
+        $puts = $this->pedidos_ml('PUT', 'items/MLA111');
+        $ultimo = $this->cuerpo($puts[count($puts) - 1]);
+        $this->assertSame('10x20x30,350', $ultimo['shipping']['dimensions']);
     }
 
     public function test_alta_user_products_manda_family_name_y_no_title()

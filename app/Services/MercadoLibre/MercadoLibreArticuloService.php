@@ -95,7 +95,14 @@ class MercadoLibreArticuloService
         if (in_array((string) $meli_id, self::ATRIBUTOS_DE_PAQUETE, true)) {
             $medidas = self::medidas_del_paquete($article);
 
-            return !is_null($medidas) ? (string) $medidas[(string) $meli_id] : null;
+            if (is_null($medidas)) {
+                return null;
+            }
+
+            // Son atributos `number_unit` de ML (peso en gramos, medidas en cm): el valor lleva la unidad.
+            $unidad = (string) $meli_id === 'SELLER_PACKAGE_WEIGHT' ? 'g' : 'cm';
+
+            return $medidas[(string) $meli_id].' '.$unidad;
         }
 
         $auto = self::auto_de_atributo($meli_id);
