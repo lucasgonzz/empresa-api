@@ -13,6 +13,7 @@ use App\Http\Controllers\Helpers\GlobalSearchQueryHelper;
 use App\Http\Controllers\Helpers\sale\ListadoVentasHelper;
 use App\Http\Controllers\Helpers\sale\SaleArticlesEagerLoadHelper;
 use App\Http\Controllers\Helpers\UserHelper;
+use App\Http\Controllers\Helpers\VehicleCompatibilityHelper;
 use App\Http\Controllers\Helpers\VenderSearchHelper;
 use App\Http\Controllers\Helpers\caja\CajaVisibilidadHelper;
 use App\Models\Caja;
@@ -702,6 +703,14 @@ class SearchController extends Controller
             $models = VenderSearchHelper::apply_conditions($models, $query_value, $contexto);
         }
 
+        // Equivalentes debajo de cada resultado (misión servian-equivalentes-en-vender). Opt-in estricto: sólo
+        // con contexto Vender, `con_equivalentes` y la extensión Autopartes. Se guarda una copia de la consulta
+        // con usuario e insumos ya aplicados y SIN el criterio de texto: más abajo se le suman los mismos
+        // filtros que eligió el usuario, para que un equivalente los respete igual que un directo.
+        $con_equivalentes = $usar_contexto_vender && $contexto === 'vender' && $request->boolean('con_equivalentes')
+            && UserHelper::hasExtencion(VehicleCompatibilityHelper::EXTENSION) && Schema::hasTable('article_reference_codes');
+        $base_equivalentes = $con_equivalentes ? clone $models : null;
+
         // Callback de condiciones extra de texto (coincidencia exacta de código de barras, artículo
         // y variantes), solo con contexto Vender válido. Se le pasa a GlobalSearchQueryHelper::apply
         // para que quede DENTRO del mismo grupo de coincidencia de texto (no como un AND aparte).
@@ -754,6 +763,12 @@ class SearchController extends Controller
         $column_filters_result = ColumnFiltersHelper::apply($models, $column_filters, $model_name_param, $model_name);
         $models = $column_filters_result['models'];
         $used_column_filters = $column_filters_result['used_filters'];
+
+        if ($con_equivalentes) {
+            $base_equivalentes = ExtraFiltersHelper::apply($base_equivalentes, $table, $extra_filters);
+            $base_equivalentes = ColumnFiltersHelper::apply($base_equivalentes, $column_filters, $model_name_param, $model_name)['models'];
+            $base_equivalentes = $base_equivalentes->where('status', 'active');
+        }
 
         // Modelos que solo se buscan entre los ACTIVOS, porque asi los devuelve el index que llena
         // su store y ese es el universo que el usuario espera ver en un buscador.
@@ -932,7 +947,28 @@ class SearchController extends Controller
 
             // Fase 2: recién acá se cargan las relaciones completas (withAllSinAcopio()), y SOLO
             // para los artículos de la página pedida.
-            $full_articles = $model_name::whereIn('id', $page_descriptors->pluck('article_id')->unique()->values())
+            // Equivalentes de los originales de la página (misma carga en lote, sin consulta por artículo).
+            $original_ids = $page_descriptors->pluck('article_id')->unique()->values();
+            // Un equivalente que comparten dos originales va bajo el que el modal muestra primero: se evalúan
+            // los originales en el mismo orden alfabético (nombre, id) con que el modal reordena las filas.
+            $nombres_de_originales = $light_articles->pluck('name', 'id');
+            $ids_en_orden_visible = $original_ids->all();
+            usort($ids_en_orden_visible, function ($left, $right) use ($nombres_de_originales) {
+                $por_nombre = strcasecmp((string) $nombres_de_originales->get($left), (string) $nombres_de_originales->get($right));
+
+                return $por_nombre !== 0 ? $por_nombre : $left <=> $right;
+            });
+            $equivalentes_por_origen = $con_equivalentes
+                ? VenderSearchHelper::equivalents_of_page((int) $this->userId(), $ids_en_orden_visible, $base_equivalentes)
+                : [];
+            $ids_a_cargar = $original_ids->all();
+            foreach ($equivalentes_por_origen as $lista_de_pares) {
+                foreach ($lista_de_pares as $par) {
+                    $ids_a_cargar[] = $par['article_id'];
+                }
+            }
+
+            $full_articles = $model_name::whereIn('id', $ids_a_cargar)
                                 ->withAllSinAcopio()
                                 ->get()
                                 ->keyBy('id');
@@ -957,6 +993,8 @@ class SearchController extends Controller
                         })
                         ->filter()
                         ->values();
+
+            $results = VenderSearchHelper::intercalate_equivalents($results, $equivalentes_por_origen, $full_articles);
 
             $models = new LengthAwarePaginator(
                 $results,

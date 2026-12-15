@@ -532,6 +532,109 @@ class VenderSearchHelper
     }
 
     /**
+     * Decide qué equivalentes se muestran debajo de los resultados de una página de Vender.
+     *
+     * Una sola consulta de pares (sin tope por artículo) y una sola de filtro: un equivalente sólo entra si
+     * cumple los mismos filtros que el usuario eligió (`$allowed_query`, que ya trae usuario, insumos,
+     * estado activo, filtros extra y de columna, SIN el criterio de texto). Si un equivalente ya es resultado
+     * directo de la página manda el directo; si lo comparten dos originales va sólo bajo el primero.
+     *
+     * @param int $owner_id Comercio.
+     * @param array $original_ids Ids de los artículos que son resultado directo, en el orden de la página.
+     * @param \Illuminate\Database\Eloquent\Builder $allowed_query Consulta de artículos con los filtros del usuario.
+     * @return array Por origen: lista de {article_id, name, shared_codes[]}.
+     */
+    public static function equivalents_of_page(int $owner_id, array $original_ids, $allowed_query): array
+    {
+        $pairs = ArticleEquivalenceHelper::equivalent_pairs($owner_id, $original_ids);
+        if (empty($pairs)) {
+            return [];
+        }
+
+        $candidate_ids = [];
+        foreach ($pairs as $list) {
+            foreach ($list as $pair) {
+                $candidate_ids[$pair['article_id']] = true;
+            }
+        }
+        $allowed = array_flip(array_map('intval', (clone $allowed_query)
+            ->whereIn('articles.id', array_keys($candidate_ids))
+            ->reorder()
+            ->select('articles.id')
+            ->pluck('id')
+            ->all()));
+
+        $direct = array_flip(array_map('intval', $original_ids));
+        $used = [];
+        $result = [];
+        foreach ($pairs as $origin_id => $list) {
+            foreach ($list as $pair) {
+                $id = $pair['article_id'];
+                if (!isset($allowed[$id]) || isset($direct[$id]) || isset($used[$id])) {
+                    continue;
+                }
+                $used[$id] = true;
+                $result[$origin_id][] = $pair;
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * Agrega, debajo de la última fila de cada artículo original, las filas de sus equivalentes.
+     *
+     * El equivalente sale como una fila por variante disponible (con la extensión de variantes) o como fila de
+     * artículo. Cada fila suma `equivalente_de` ({article_id, name}) y `codigos_compartidos`. Las filas
+     * directas no cambian.
+     *
+     * @param \Illuminate\Support\Collection $rows Filas directas de la página, en orden.
+     * @param array $equivalents Salida de `equivalents_of_page`.
+     * @param \Illuminate\Support\Collection $full_articles Artículos completos por id (originales y equivalentes).
+     * @return \Illuminate\Support\Collection Filas directas con sus equivalentes intercalados.
+     */
+    public static function intercalate_equivalents($rows, array $equivalents, $full_articles)
+    {
+        if (empty($equivalents)) {
+            return $rows;
+        }
+
+        $with_variants = UserHelper::hasExtencion('article_variants');
+        $last_index = [];
+        foreach ($rows as $index => $row) {
+            $last_index[(int) $row->id] = $index;
+        }
+
+        $merged = collect();
+        foreach ($rows as $index => $row) {
+            $merged->push($row);
+            $origin_id = (int) $row->id;
+            if ($last_index[$origin_id] !== $index || empty($equivalents[$origin_id])) {
+                continue;
+            }
+            foreach ($equivalents[$origin_id] as $pair) {
+                $article = $full_articles->get($pair['article_id']);
+                if (is_null($article)) {
+                    continue;
+                }
+                $variants = $with_variants
+                    ? $article->article_variants->filter(function ($variant) { return !$variant->oculta; })->values()
+                    : collect();
+                $equivalent_rows = $variants->count()
+                    ? $variants->map(function ($variant) use ($article) { return self::build_row($article, $variant); })
+                    : collect([self::build_row($article, null)]);
+                foreach ($equivalent_rows as $equivalent_row) {
+                    $equivalent_row->equivalente_de = ['article_id' => $origin_id, 'name' => optional($full_articles->get($origin_id))->name ?: $row->name];
+                    $equivalent_row->codigos_compartidos = $pair['shared_codes'];
+                    $merged->push($equivalent_row);
+                }
+            }
+        }
+
+        return $merged;
+    }
+
+    /**
      * Expande las variantes de cada articulo en filas propias, con su propio precio, imagenes y
      * depositos. Composicion de `match_descriptors()` + `build_row()`: mismo comportamiento exacto
      * que la version anterior (que tenia las dos mitades mezcladas en un solo loop), para cualquier

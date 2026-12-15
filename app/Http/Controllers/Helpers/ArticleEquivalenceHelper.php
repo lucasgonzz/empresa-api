@@ -51,6 +51,71 @@ class ArticleEquivalenceHelper
     }
 
     /**
+     * Pares (origen, equivalente) de varios artículos en UNA sola consulta, sin tope por artículo.
+     *
+     * Misma relación que `equivalents_query` (directa, no transitiva, mismo comercio, sin borrados) pero para
+     * una lista de orígenes. Es la pieza que comparten los buscadores que intercalan equivalentes (Vender y,
+     * después, el Listado): ninguna consulta por artículo.
+     *
+     * @param int $owner_id Comercio.
+     * @param array $origin_ids Ids de los artículos de origen, en el orden en que se muestran.
+     * @param array|null $allowed_ids Si se pasa, sólo equivalentes con alguno de estos ids (ya filtrados por quien llama).
+     * @return array Por origen (en el orden recibido): lista de {article_id, name, shared_codes[]},
+     *               ordenada por nombre e id. Un origen sin equivalentes no aparece.
+     */
+    public static function equivalent_pairs(int $owner_id, array $origin_ids, ?array $allowed_ids = null): array
+    {
+        $origin_ids = array_values(array_unique(array_map('intval', $origin_ids)));
+        if (empty($origin_ids) || ($allowed_ids !== null && empty($allowed_ids))) {
+            return [];
+        }
+
+        $query = DB::table('article_reference_codes as mine')
+            ->join('article_reference_codes as other', function ($join) {
+                $join->on('other.user_id', '=', 'mine.user_id')
+                    ->on('other.normalized_code', '=', 'mine.normalized_code')
+                    ->on('other.article_id', '<>', 'mine.article_id');
+            })
+            ->join('articles as eq', function ($join) {
+                $join->on('eq.id', '=', 'other.article_id')->on('eq.user_id', '=', 'mine.user_id');
+            })
+            ->whereNull('eq.deleted_at')
+            ->where('mine.user_id', $owner_id)
+            ->whereIn('mine.article_id', $origin_ids)
+            ->groupBy('mine.article_id', 'other.article_id', 'eq.name')
+            ->selectRaw("mine.article_id as origin_id, other.article_id, eq.name, GROUP_CONCAT(DISTINCT mine.code ORDER BY mine.code SEPARATOR '\n') as shared_codes");
+
+        if ($allowed_ids !== null) {
+            $query->whereIn('other.article_id', array_map('intval', $allowed_ids));
+        }
+
+        $by_origin = [];
+        foreach ($query->get() as $row) {
+            $by_origin[(int) $row->origin_id][] = [
+                'article_id' => (int) $row->article_id,
+                'name' => (string) $row->name,
+                'shared_codes' => explode("\n", $row->shared_codes),
+            ];
+        }
+
+        $ordered = [];
+        foreach ($origin_ids as $origin_id) {
+            if (empty($by_origin[$origin_id])) {
+                continue;
+            }
+            $pairs = $by_origin[$origin_id];
+            usort($pairs, function ($left, $right) {
+                $by_name = strcasecmp($left['name'], $right['name']);
+
+                return $by_name !== 0 ? $by_name : $left['article_id'] <=> $right['article_id'];
+            });
+            $ordered[$origin_id] = $pairs;
+        }
+
+        return $ordered;
+    }
+
+    /**
      * Ids de los equivalentes directos de un artículo (ordenados).
      *
      * @param int $owner_id
