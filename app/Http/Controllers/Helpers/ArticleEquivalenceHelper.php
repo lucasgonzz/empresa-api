@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Helpers;
 
+use App\Models\Article;
 use App\Models\VehicleCompatibilityImport;
 use App\Services\Compras\CodigosDeProveedor;
 use Illuminate\Support\Facades\DB;
@@ -177,9 +178,13 @@ class ArticleEquivalenceHelper
     /**
      * Payload del detalle de equivalencias de un artículo (PLAN §2.7).
      *
+     * Cada equivalente conserva sus claves históricas y suma `article`: el modelo completo (`withAll`, igual que
+     * GET article/{id}) del equivalente, buscado en UNA sola consulta y acotado al dueño y a los no borrados; es null
+     * si el artículo no se encuentra (clave opcional para el consumidor).
+     *
      * @param int $owner_id
      * @param int $article_id
-     * @return array {reference_codes:[{id,code,source}], equivalents:[{article_id,name,brand,provider_code,final_price,stock,shared_codes}]}
+     * @return array {reference_codes:[{id,code,source}], equivalents:[{article_id,name,brand,provider_code,final_price,stock,shared_codes,article}]}
      */
     public static function detail(int $owner_id, int $article_id): array
     {
@@ -195,6 +200,9 @@ class ArticleEquivalenceHelper
                 ->where('a.user_id', $owner_id)->whereNull('a.deleted_at')->whereIn('a.id', array_keys($shared))
                 ->orderBy('a.name')->orderBy('a.id')->limit(self::MAX_EQUIVALENTS)
                 ->get(['a.id', 'a.name', 'b.name as brand', 'a.provider_code', 'a.final_price', 'a.stock']);
+            // Modelos completos de los equivalentes (una consulta, sin N+1), indexados por id; Article ya excluye borrados.
+            $full_articles = Article::whereIn('id', $articles->pluck('id')->all())
+                ->where('user_id', $owner_id)->withAll()->get()->keyBy('id');
             foreach ($articles as $article) {
                 $equivalents[] = [
                     'article_id' => (int) $article->id,
@@ -204,6 +212,7 @@ class ArticleEquivalenceHelper
                     'final_price' => $article->final_price === null ? null : (float) $article->final_price,
                     'stock' => $article->stock === null ? null : (float) $article->stock,
                     'shared_codes' => explode("\n", (string) $shared[$article->id]),
+                    'article' => $full_articles->get($article->id),
                 ];
             }
         }
