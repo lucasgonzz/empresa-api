@@ -1991,6 +1991,12 @@ RULE;
     private const SHIPPING_RULE_BLOCK_LOOKBACK = 10;
 
     /**
+     * R11 (asistente-diario-20261215-b): el bloque de la regla de ENVÍO idéntico mandado en las últimas 24 horas en ese chat no se repite, aunque
+     * hayan pasado más de SHIPPING_RULE_BLOCK_LOOKBACK salientes. Venta usa 0 (apagado): el test 49 fija que su bloque vuelve a salir tras 10 salientes.
+     */
+    private const SHIPPING_RULE_BLOCK_REPEAT_HOURS = 24;
+
+    /**
      * Con regla de envío cargada, deja la respuesta terminando en el bloque «Nuestra regla de envío:» más la regla
      * tal cual (a lo sumo una vez). Se llama DESPUÉS del filtro de cotizaciones: el bloque no se filtra. Se agrega
      * si (i) el modelo marcó una consulta de cotizar envío (`[CONSULTA:cotizar envío y total]`, que el servicio ya
@@ -2027,7 +2033,7 @@ RULE;
         $bloque = self::SHIPPING_RULE_BLOCK_HEADER . "\n" . $regla;
 
         // J8 (asistente-diario-20261209): la regla no se repite aunque el dueño la haya editado entre mensajes (ver el método).
-        if ($this->el_bloque_ya_salio_en_el_chat(self::SHIPPING_RULE_BLOCK_HEADER, $bloque, self::SHIPPING_RULE_BLOCK_LOOKBACK, $history, $chat)) {
+        if ($this->el_bloque_ya_salio_en_el_chat(self::SHIPPING_RULE_BLOCK_HEADER, $bloque, self::SHIPPING_RULE_BLOCK_LOOKBACK, $history, $chat, self::SHIPPING_RULE_BLOCK_REPEAT_HOURS)) {
             return $resultado;
         }
 
@@ -2124,10 +2130,16 @@ RULE;
      * @param int $ventana Cuántos salientes recientes se miran para el bloque idéntico.
      * @param \Illuminate\Support\Collection<int, WhatsappChatMessage> $history Historial del turno (sirve cuando el chat no está guardado).
      * @param WhatsappChat|null $chat El chat del turno.
+     * @param int $horas_sin_repetir R11 (asistente-diario-20261215-b): si es mayor que 0, el bloque idéntico mandado en ese chat en las últimas N horas
+     *                               tampoco se repite, aunque haya más de `$ventana` salientes de por medio (0 = apagado, como siempre).
+     *
+     * 🔴 R11: las fotos sueltas NO cuentan para la ventana. Cada foto que manda el agente es un mensaje saliente más, y en Truvari (chat 81) cuatro fotos
+     * empujaron el bloque al puesto 11 de los últimos salientes: la regla de envío salió dos veces. No cuenta un saliente de la IA con imagen cuyo
+     * mensaje anterior también es saliente (una foto que sigue a otro mensaje de la misma respuesta). No «simplifiques» este salto: es lo que arregla el caso.
      *
      * @return bool
      */
-    private function el_bloque_ya_salio_en_el_chat(string $encabezado, string $bloque, int $ventana, $history, $chat = null): bool
+    private function el_bloque_ya_salio_en_el_chat(string $encabezado, string $bloque, int $ventana, $history, $chat = null, int $horas_sin_repetir = 0): bool
     {
         // (1) El bloque de HOY (idéntico) dentro de los últimos mensajes salientes: lo de siempre (tests 46 y 49).
         $vistos = 0;
@@ -2138,7 +2150,15 @@ RULE;
                 continue;
             }
 
-            $vistos++;
+            // R11: una foto suelta (saliente de la IA con imagen que sigue a otro saliente) no corre la ventana.
+            $anterior = $index > 0 ? $history->get($index - 1) : null;
+            $es_foto_suelta = (string) $message->media_type === 'image' && (string) $message->source === 'ia'
+                && ! is_null($anterior) && $anterior->direction === 'out';
+
+            if (! $es_foto_suelta) {
+                $vistos++;
+            }
+
             if (strpos((string) $message->body, $bloque) !== false) {
                 return true;
             }
@@ -2156,6 +2176,24 @@ RULE;
             foreach ($con_encabezado as $cuerpo) {
                 if (strpos((string) $cuerpo, $bloque) === false) {
                     return true;
+                }
+            }
+
+            // (3) R11: el bloque IDÉNTICO mandado en las últimas N horas (sólo envío). Sólo cuentan los que el cliente recibió: un borrador sin confirmar no.
+            if ($horas_sin_repetir > 0) {
+                $recientes = WhatsappChatMessage::where('whatsapp_chat_id', (int) $chat->id)
+                    ->where('direction', 'out')
+                    ->where('created_at', '>=', now()->subHours($horas_sin_repetir))
+                    ->where(function ($query) {
+                        $query->whereNull('ai_status')->orWhere('ai_status', '!=', 'a_confirmar');
+                    })
+                    ->where('body', 'like', '%' . $encabezado . '%')
+                    ->pluck('body');
+
+                foreach ($recientes as $cuerpo) {
+                    if (strpos((string) $cuerpo, $bloque) !== false) {
+                        return true;
+                    }
                 }
             }
         }
