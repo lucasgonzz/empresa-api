@@ -150,6 +150,13 @@ class OnlineConfigurationController extends Controller
             $model->leyenda_retiro_deposito = $request->boolean('leyenda_retiro_deposito');
         }
 
+        // Foto completa en las tarjetas de la tienda (misión soporte-t234-m72, ticket #234).
+        // Solo se asigna si el PUT trae la clave y la columna existe: una pantalla vieja no la apaga
+        // sola y un deploy que sube el código antes de migrar no rompe.
+        if ($request->has('mostrar_foto_completa_en_tarjetas') && Schema::hasColumn('online_configurations', 'mostrar_foto_completa_en_tarjetas')) {
+            $model->mostrar_foto_completa_en_tarjetas = $request->boolean('mostrar_foto_completa_en_tarjetas');
+        }
+
         $model->online_description              = $request->online_description;
 
         // Descripción para vista previa al compartir el link de la tienda (og:description /
