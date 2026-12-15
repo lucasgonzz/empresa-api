@@ -303,6 +303,10 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
     Route::get('devoluciones/search-sale/{num}', 'DevolucionesController@search_sale');
     Route::get('devoluciones/search-provider-order/{num}', 'DevolucionesController@search_provider_order');
     Route::post('devoluciones/', 'DevolucionesController@store');
+    // Historial de devoluciones de mercadería por cliente (misión historial-devoluciones-cliente).
+    Route::get('devoluciones/clients/{client_id}', 'DevolucionesDeVentaController@index_del_cliente');
+    Route::get('devoluciones/clients/{client_id}/{return_id}', 'DevolucionesDeVentaController@show_del_cliente');
+    Route::get('devoluciones/clients/{client_id}/{return_id}/sale', 'DevolucionesDeVentaController@sale_del_cliente');
 
 
     // Hojas de ruta

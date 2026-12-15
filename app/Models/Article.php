@@ -258,7 +258,11 @@ class Article extends Model
         if (is_null(Auth()->user())) {
             return null;
         }
-        return ArticlePricesHelper::calcular_precios_por_metodo_pago_con_tarjeta_incluida($this->final_price, UserHelper::userId());
+        // El dueño ya resuelto por la búsqueda (atributo interno del request, ver SearchController::globalSearch)
+        // evita un User::find por cada artículo serializado. Sin ese atributo, el de siempre.
+        $owner_id = request()->attributes->get('precios_owner_id');
+
+        return ArticlePricesHelper::calcular_precios_por_metodo_pago_con_tarjeta_incluida($this->final_price, $owner_id !== null ? $owner_id : UserHelper::userId());
     }
 
     function unidad_medida() {
