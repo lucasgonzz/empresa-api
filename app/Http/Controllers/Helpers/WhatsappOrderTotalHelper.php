@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Helpers;
 
 use App\Models\WhatsappChat;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * El subtotal de un presupuesto o pedido del agente de clientes de WhatsApp lo calcula el SISTEMA, no el modelo
@@ -281,6 +282,97 @@ class WhatsappOrderTotalHelper
         }
 
         return ['block' => implode("\n", $out), 'article_ids' => $article_ids, 'incompleto' => $incomplete, 'pendientes' => $pending];
+    }
+
+    /**
+     * Las palabras que marcan una promo o combo en un texto ya normalizado (minúsculas, sin tildes, sin signos).
+     * Es la misma lista que miraba el control de siempre: promo(s), promoción(es), combo(s), mix(es).
+     */
+    const PROMO_WORDS_PATTERN = '/\b(?:promos?|promociones|promocion|combos?|mix|mixes)\b/';
+
+    /**
+     * R10 de asistente-diario-20261215-b (ronda 2: vuelve a develop salvo UNA cosa). ¿El pedido menciona una promo o combo (que no tiene Ref y dejaría el
+     * subtotal sin ella)?
+     *
+     * 🔴 EL CASO REAL (Truvari, chat 81, mensajes 541 y 548): el modelo sugirió «ESTUCHE MADERA MIX PREMIUM X 3» y un pedido de un solo producto ya
+     * cotizado salió con «Hay un producto que no pude cotizar»: «MIX» es parte del NOMBRE de un artículo sugerido. Lo único que cambia respecto de develop:
+     * del texto del MODELO se sacan antes los nombres de los artículos del catálogo del turno. El bloque de promos del turno y lo que escribió el cliente
+     * cuentan como siempre (ante la duda, incompleto). Sigue incompleto con «quiero la promo catena» o «Anotado el combo Catena» dicho por el modelo.
+     *
+     * 🔴 No agregues excepciones (por renglón, por pendiente…): la versión de la ronda 1 las tenía y la revisión la devolvió a develop.
+     *
+     * @param  string  $customer_text  Lo que escribió el cliente (los mensajes sin responder).
+     * @param  string  $model_text  El texto del modelo (ya sin la marca).
+     * @param  string  $promos_block  El bloque de promos del turno ('' si no hay).
+     * @param  array<int,string>  $article_names  Nombres de los artículos del catálogo del turno.
+     * @return bool
+     */
+    public static function order_mentions_promo(string $customer_text, string $model_text, string $promos_block, array $article_names): bool
+    {
+        // Lo que cuenta igual que en develop: el bloque de promos del turno y los mensajes del cliente.
+        if (preg_match('/\bpromo(?:s|ci[oó]n|ciones)?\b|\bcombos?\b|\bmix(?:es)?\b|^- (?:Promo|Combo):/imu', $promos_block . "\n" . $customer_text)) {
+            return true;
+        }
+
+        // Nombres a borrar del texto del modelo, normalizados y los más largos primero (para que uno corto no se coma a medias a uno largo).
+        $names_to_remove = [];
+        foreach ($article_names as $name) {
+            $normalized_name = self::normalize_for_promo((string) $name);
+            if ($normalized_name !== '') {
+                $names_to_remove[$normalized_name] = mb_strlen($normalized_name, 'UTF-8');
+            }
+        }
+        arsort($names_to_remove);
+
+        $model_normalized = ' ' . self::normalize_for_promo($model_text) . ' ';
+        foreach (array_keys($names_to_remove) as $normalized_name) {
+            $model_normalized = str_replace(' ' . $normalized_name . ' ', '  ', $model_normalized);
+        }
+
+        return (bool) preg_match(self::PROMO_WORDS_PATTERN, $model_normalized);
+    }
+
+    /**
+     * Lo que pidió el cliente justo antes del último «Detalle del pedido:» SI ese detalle cerró incompleto («Hay un producto que no pude cotizar»): sirve para
+     * que una promo pedida en el turno anterior («quiero la promo catena y 1 fernet») siga marcando incompleto el detalle cuando el cliente después sólo dice
+     * «dale, cuánto es todo?». Si el último detalle no cerró incompleto, ''.
+     *
+     * @param  \Illuminate\Support\Collection<int, \App\Models\WhatsappChatMessage>  $history  Historial en orden cronológico.
+     * @return string  Los entrantes seguidos que preceden a ese detalle, unidos por saltos de línea.
+     */
+    public static function previous_incomplete_requests($history): string
+    {
+        for ($index = $history->count() - 1; $index >= 0; $index--) {
+            $message = $history->get($index);
+
+            if ($message->direction !== 'out' || strpos((string) $message->body, self::BLOCK_HEADER) === false) {
+                continue;
+            }
+
+            if (strpos((string) $message->body, self::INCOMPLETE_LINE) === false) {
+                return '';
+            }
+
+            $requests = [];
+            for ($before = $index - 1; $before >= 0 && $history->get($before)->direction === 'in'; $before--) {
+                array_unshift($requests, (string) $history->get($before)->body);
+            }
+
+            return implode("\n", $requests);
+        }
+
+        return '';
+    }
+
+    /**
+     * Texto en minúsculas, sin tildes, con todo lo que no es letra o número como espacio y los espacios colapsados.
+     *
+     * @param  string  $text
+     * @return string
+     */
+    protected static function normalize_for_promo(string $text): string
+    {
+        return trim((string) preg_replace('/[^a-z0-9]+/', ' ', strtolower(Str::ascii($text))));
     }
 
     /**
