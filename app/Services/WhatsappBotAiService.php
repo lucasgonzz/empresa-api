@@ -1090,7 +1090,7 @@ RULE;
      * importe está abierto (`amount_request_is_open`), no hay marca y hay algún producto acordado o nombrado, se hace UNA llamada más pidiendo la misma
      * respuesta terminada en la marca.
      *
-     * Se acepta la respuesta del reintento SÓLO si trae la marca con al menos un renglón `art` activo del dueño; si no, sale la original (un falso positivo
+     * Del reintento se toma ÚNICAMENTE la marca, y sólo si trae al menos un renglón `art` activo del dueño; si no, sale la original (un falso positivo
      * del detector cuesta una llamada y nunca cambia el mensaje). Respeta el tope MODEL_CALLS_LIMIT de llamadas por turno. Ante cualquier falla, el texto original.
      *
      * @param string $texto Texto del modelo hasta acá (ya sin [BUSCAR]).
@@ -1104,7 +1104,7 @@ RULE;
      * @param array<int, array|object> $catalog_articles Todo lo que vio el modelo este turno.
      * @param array<int, array|object> $agreed_articles Los productos ya ofrecidos al cliente con stock.
      *
-     * @return string El texto del reintento si se aceptó; si no, el original.
+     * @return string El texto original; si el reintento se aceptó, con la marca [TOTAL:…] del reintento al final (sólo la marca).
      */
     private function reintentar_con_el_importe(string $texto, $estado, string $system_prompt, array $eleccion, WhatsappChat $chat, $proceso, $auth_user_id, $history, array $catalog_articles, array $agreed_articles): string
     {
@@ -1130,7 +1130,8 @@ RULE;
                 return $texto;
             }
 
-            $nota = self::AMOUNT_RETRY_NOTE . ' Tu respuesta anterior fue: «' . mb_substr($texto, 0, 300, 'UTF-8') . '»';
+            // El texto original COMPLETO: el modelo tiene que poder repetirlo tal cual (de su respuesta sólo se toma la marca).
+            $nota = self::AMOUNT_RETRY_NOTE . ' Tu respuesta anterior fue: «' . $texto . '»';
 
             // La nota va al final del último turno del cliente (el payload tiene que seguir terminando en un turno del cliente).
             $mensajes = $estado['mensajes'];
@@ -1186,7 +1187,20 @@ RULE;
                 'aceptado' => $marca['hubo_marca'] && $validos > 0,
             ]);
 
-            return ($marca['hubo_marca'] && $validos > 0) ? $nuevo : $texto;
+            if (! ($marca['hubo_marca'] && $validos > 0)) {
+                return $texto;
+            }
+
+            // De la respuesta del reintento se toma ÚNICAMENTE la marca [TOTAL:…]: el texto y las demás marcas ([CONSULTA:…], fotos…) son los de la original.
+            $piezas = [];
+            foreach ($marca['renglones'] as $renglon) {
+                $piezas[] = 'art' . (int) $renglon['id'] . 'x' . (int) $renglon['cantidad'];
+            }
+            foreach ($marca['pendientes'] as $pendiente) {
+                $piezas[] = '?' . $pendiente;
+            }
+
+            return rtrim($texto) . "\n[TOTAL:" . implode(', ', $piezas) . ']';
         } catch (\Throwable $exception) {
             Log::channel('daily')->warning('WhatsappBotAiService: falló el reintento por importe pedido sin marca; sale la respuesta original.', [
                 'chat_id' => $chat->id,
