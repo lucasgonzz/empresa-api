@@ -1235,11 +1235,21 @@ class PropuestaActualizacionMasivaIaHelper
 
         $ids = StockPorSucursalEnMasivaHelper::con_algun_negativo($query, $contexto->owner_id);
 
+        if (!count($ids)) {
+
+            return RespuestaDeCargaIa::error('Ningún artículo tiene stock negativo (ni en el total ni en una sucursal o variante) con ese filtro. Decíselo a la persona.');
+        }
+
+        // Sólo lo que esta persona puede editar (mismo criterio que la pantalla).
+        $permiso = StockPorSucursalEnMasivaHelper::separar_por_permiso($contexto->owner_id, $ids, $contexto->persona);
+
+        $ids = $permiso['ids'];
         $total = count($ids);
+        $donde = self::nombres_de_sucursales_de_stock($contexto->owner_id, $permiso['sucursales']);
 
         if ($total === 0) {
 
-            return RespuestaDeCargaIa::error('Ningún artículo tiene stock negativo (ni en el total ni en una sucursal o variante) con ese filtro. Decíselo a la persona.');
+            return RespuestaDeCargaIa::error('Tu usuario no puede tocar el stock donde está en negativo (' . $donde . '): no se puede cambiar nada. Decíselo a la persona.');
         }
 
         if ($total > self::TOPE) {
@@ -1273,6 +1283,15 @@ class PropuestaActualizacionMasivaIaHelper
             $renglones[] = ['etiqueta' => 'Atención', 'valor' => $avisos[0]];
         }
 
+        if ($permiso['bloqueados'] > 0) {
+
+            $aviso_de_permiso = 'Tu usuario no puede tocar el stock en ' . $donde . ': en ' . self::cantidad_de_articulos($permiso['bloqueados'])
+                . ' ese negativo queda sin cambiar';
+
+            $avisos[] = $aviso_de_permiso;
+            $renglones[] = ['etiqueta' => 'Atención', 'valor' => $aviso_de_permiso];
+        }
+
         $creada = AccionesIaHelper::crear(
             $contexto,
             $mensaje,
@@ -1303,6 +1322,30 @@ class PropuestaActualizacionMasivaIaHelper
     }
 
     /**
+     * Los nombres de las sucursales que la persona no puede tocar, para contárselo.
+     *
+     * @param  int  $owner_id
+     * @param  array  $address_ids  null = stock que no está en ninguna sucursal.
+     * @return string
+     */
+    protected static function nombres_de_sucursales_de_stock($owner_id, array $address_ids)
+    {
+        $nombres = [];
+
+        foreach (Address::sucursales_de($owner_id)->whereIn('id', array_filter($address_ids))->get() as $deposito) {
+
+            $nombres[] = PropuestaStockIaHelper::nombre_de_deposito($deposito);
+        }
+
+        if (in_array(null, $address_ids, true)) {
+
+            $nombres[] = 'el stock sin sucursal';
+        }
+
+        return self::enumerar($nombres);
+    }
+
+    /**
      * Con un cambio de stock, a cuántos de los alcanzados no se les va a poder aplicar (reparten entre
      * sucursales o variantes). Si el stock es el único cambio y no cambia ninguno, no hay tarjeta.
      *
@@ -1330,7 +1373,7 @@ class PropuestaActualizacionMasivaIaHelper
 
         $ids = FiltroDeArticulosIaHelper::ids($contexto->owner_id, $traducido['filter_form'], $traducido['imagen']);
 
-        $cuenta = StockPorSucursalEnMasivaHelper::clasificar($contexto->owner_id, $ids, $de_stock['key'] === 'set_stock' ? $de_stock['value'] : null);
+        $cuenta = StockPorSucursalEnMasivaHelper::clasificar($contexto->owner_id, $ids, $de_stock['key'] === 'set_stock' ? $de_stock['value'] : null, $contexto->persona);
 
         $textos = [];
 
@@ -1344,6 +1387,11 @@ class PropuestaActualizacionMasivaIaHelper
 
             $textos[] = 'A ' . self::cantidad_de_articulos($cuenta['repartidos']) . ' no se ' . ($cuenta['repartidos'] === 1 ? 'le' : 'les')
                 . ' va a cambiar el stock: está repartido entre sucursales o variantes y un número total no dice cuánto va a cada una. Se cambia por sucursal desde el Listado.';
+        }
+
+        if ($cuenta['sin_permiso'] > 0) {
+
+            $textos[] = 'En ' . self::cantidad_de_articulos($cuenta['sin_permiso']) . ' hay sucursales en negativo que tu usuario no puede tocar: ahí el stock no se cambia.';
         }
 
         if ($cuenta['cambian'] === 0 && count($update_form) === 1) {
@@ -1434,11 +1482,24 @@ class PropuestaActualizacionMasivaIaHelper
                 ->whereIn('articles.id', array_map('intval', $datos['articulo_ids']));
 
             // «Negativos a cero»: los que ya no tienen ningún negativo salen.
-            $ids_de_la_tarjeta = !empty($datos['stock_negativo'])
-                ? StockPorSucursalEnMasivaHelper::con_algun_negativo($de_la_tarjeta, $contexto->owner_id)
-                : $de_la_tarjeta->pluck('articles.id')->map(function ($id) {
+            if (!empty($datos['stock_negativo'])) {
+
+                $con_negativo = StockPorSucursalEnMasivaHelper::con_algun_negativo($de_la_tarjeta, $contexto->owner_id);
+
+                // El permiso es el de QUIEN CONFIRMA.
+                $ids_de_la_tarjeta = StockPorSucursalEnMasivaHelper::separar_por_permiso($contexto->owner_id, $con_negativo, $persona)['ids'];
+
+                if (count($con_negativo) && !count($ids_de_la_tarjeta)) {
+
+                    throw new AccionIaException(422, 'Tu usuario no puede tocar el stock de las sucursales en negativo de esta tarjeta.');
+                }
+
+            } else {
+
+                $ids_de_la_tarjeta = $de_la_tarjeta->pluck('articles.id')->map(function ($id) {
                     return (int) $id;
                 })->all();
+            }
 
             // Ronda 2: el que tiene precio fijo en una lista cuyo margen se setea no se pisa, tampoco si lo fijaron después de la tarjeta.
             $ids_de_la_tarjeta = array_values(array_diff($ids_de_la_tarjeta, self::ids_con_precio_fijo_en_listas($ids_de_la_tarjeta, self::listas_con_margen_a_setear($update_form))));

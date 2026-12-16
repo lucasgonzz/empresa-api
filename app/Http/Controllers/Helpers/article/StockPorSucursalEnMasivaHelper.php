@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Helpers\article;
 use App\Http\Controllers\Stock\StockMovementController;
 use App\Models\Address;
 use App\Models\Article;
+use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -17,7 +18,10 @@ use Illuminate\Support\Facades\Log;
  * Una "fila" es cada lugar donde vive stock: `articles.stock` (sin sucursales ni variantes),
  * `address_article`, `address_article_variant` o `article_variants.stock` (variante que no reparte).
  * Todo cambio va por un movimiento de stock, nunca escribiendo la columna. Lo usan el motor de masivas
- * y la tarjeta del asistente. PHP 7.4.
+ * y la tarjeta del asistente.
+ *
+ * 🔴 Permisos: nadie mueve por acá el stock que no puede editar en la pantalla
+ * (PermisoStockPorSucursalHelper, ver puede_tocar()). Lo que queda afuera se avisa. PHP 7.4.
  */
 class StockPorSucursalEnMasivaHelper
 {
@@ -37,6 +41,111 @@ class StockPorSucursalEnMasivaHelper
     public static function es_del_formulario(array $form)
     {
         return isset($form['type']) && $form['type'] === self::TIPO;
+    }
+
+    /**
+     * ¿La persona puede editar esta fila? Con sucursal, la regla de la pantalla. El stock sin sucursal no
+     * es "su sucursal": pide `article.edit_stock` sin el permiso acotado.
+     *
+     * @param  \App\Models\User|null  $persona
+     * @param  array  $fila
+     * @return bool
+     */
+    public static function puede_tocar($persona, array $fila)
+    {
+        if (!is_null($persona) && !is_null($fila['address_id'])) {
+            return PermisoStockPorSucursalHelper::puede_editar($persona, $fila['address_id']);
+        }
+
+        return !is_null($persona) && (PermisoStockPorSucursalHelper::es_admin($persona)
+            || (PermisoStockPorSucursalHelper::tiene_permiso($persona, PermisoStockPorSucursalHelper::PERMISO)
+                && !PermisoStockPorSucursalHelper::tiene_permiso($persona, PermisoStockPorSucursalHelper::PERMISO_SOLO_SU_SUCURSAL)));
+    }
+
+    /**
+     * Quien lanzó la masiva (sin employee_id, el dueño), leído una vez por corrida.
+     *
+     * @param  int  $owner_id
+     * @param  int|null  $employee_id
+     * @param  \ArrayObject|null  $memoria
+     * @return \App\Models\User|null
+     */
+    protected static function persona_de($owner_id, $employee_id, $memoria)
+    {
+        $id = empty($employee_id) ? $owner_id : $employee_id;
+        $clave = 'persona_de_stock_' . $id;
+
+        if (!is_null($memoria) && isset($memoria[$clave])) {
+            return $memoria[$clave];
+        }
+
+        $persona = User::find($id);
+
+        if (!is_null($memoria)) {
+            $memoria[$clave] = $persona;
+        }
+
+        return $persona;
+    }
+
+    /**
+     * Anota en la memoria de la corrida por qué un artículo quedó (en parte) sin cambiar.
+     *
+     * @param  \ArrayObject|null  $memoria
+     * @param  string  $motivo  Clave del aviso.
+     * @return void
+     */
+    public static function anotar_salteado($memoria, $motivo)
+    {
+        if (is_null($memoria)) {
+            return;
+        }
+
+        $motivos = isset($memoria['stock_salteado']) ? $memoria['stock_salteado'] : [];
+        $motivos[$motivo] = true;
+        $memoria['stock_salteado'] = $motivos;
+    }
+
+    /**
+     * De los artículos con negativos: cuáles puede corregir la persona (al menos una fila) y qué queda afuera.
+     *
+     * @param  int  $owner_id
+     * @param  array  $ids
+     * @param  \App\Models\User|null  $persona
+     * @return array ['ids' => int[], 'bloqueados' => int (artículos con algo afuera), 'sucursales' => array
+     *               de address_id afuera (null: stock sin sucursal)]
+     */
+    public static function separar_por_permiso($owner_id, array $ids, $persona)
+    {
+        $resultado = ['ids' => [], 'bloqueados' => 0, 'sucursales' => []];
+
+        foreach (self::filas_de_muchos($owner_id, $ids) as $id => $datos) {
+            $puede = false;
+            $afuera = false;
+
+            foreach ($datos['filas'] as $fila) {
+                if ($fila['cantidad'] >= -self::MARGEN) {
+                    continue;
+                }
+
+                if (self::puede_tocar($persona, $fila)) {
+                    $puede = true;
+                } else {
+                    $afuera = true;
+                    $resultado['sucursales'][(int) $fila['address_id']] = $fila['address_id'];
+                }
+            }
+
+            if ($puede) {
+                $resultado['ids'][] = (int) $id;
+            }
+
+            $resultado['bloqueados'] += $afuera ? 1 : 0;
+        }
+
+        $resultado['sucursales'] = array_values($resultado['sucursales']);
+
+        return $resultado;
     }
 
     /**
@@ -183,11 +292,12 @@ class StockPorSucursalEnMasivaHelper
      * @param  int  $owner_id
      * @param  array  $ids
      * @param  float|null  $valor  El stock que se fija; null si es subir o bajar un porcentaje.
-     * @return array ['cambian' => int, 'repartidos' => int, 'mixtos' => int]
+     * @param  \App\Models\User|null  $persona  Quien pide: lo que no puede editar no cuenta como cambio.
+     * @return array ['cambian' => int, 'repartidos' => int, 'mixtos' => int, 'sin_permiso' => int]
      */
-    public static function clasificar($owner_id, array $ids, $valor)
+    public static function clasificar($owner_id, array $ids, $valor, $persona)
     {
-        $cuenta = ['cambian' => 0, 'repartidos' => 0, 'mixtos' => 0];
+        $cuenta = ['cambian' => 0, 'repartidos' => 0, 'mixtos' => 0, 'sin_permiso' => 0];
 
         // Con una sola sucursal el número de la masiva va a esa sucursal (D15).
         $una_sola = !is_null(Address::unica_sucursal_de($owner_id));
@@ -202,7 +312,19 @@ class StockPorSucursalEnMasivaHelper
             } elseif ($positivas) {
                 $cuenta[$negativas ? 'mixtos' : 'repartidos']++;
             } elseif ($negativas) {
-                $cuenta['cambian']++;
+                $puede = false;
+                $afuera = false;
+
+                foreach ($datos['filas'] as $fila) {
+                    if ($fila['cantidad'] < -self::MARGEN) {
+                        $permitida = self::puede_tocar($persona, $fila);
+                        $puede = $puede || $permitida;
+                        $afuera = $afuera || !$permitida;
+                    }
+                }
+
+                $cuenta['cambian'] += $puede ? 1 : 0;
+                $cuenta['sin_permiso'] += $afuera ? 1 : 0;
             }
         }
 
@@ -210,16 +332,18 @@ class StockPorSucursalEnMasivaHelper
     }
 
     /**
-     * Lleva a 0, con un movimiento cada una, las filas en negativo. Las demás no se tocan.
+     * Lleva a 0, con un movimiento cada una, las filas en negativo que quien lanzó la masiva puede
+     * editar. Las demás no se tocan.
      *
      * @param  Article  $model
      * @param  string  $observacion
      * @param  string  $form_key
      * @param  \App\Models\User|null  $owner        Dueño del comercio (la masiva corre en cola).
      * @param  int|null  $employee_id  Quien disparó la masiva.
+     * @param  \ArrayObject|null  $memoria  Memoria de la corrida, donde se anota lo que no se pudo tocar.
      * @return array|null  El cambio, con la forma de apply_form_change() más `filas`; null si no hubo.
      */
-    public static function poner_negativos_en_cero($model, $observacion, $form_key, $owner = null, $employee_id = null)
+    public static function poner_negativos_en_cero($model, $observacion, $form_key, $owner = null, $employee_id = null, $memoria = null)
     {
         // Una selección resuelve por id: nunca se toca el artículo de otro dueño.
         if (!$model instanceof Article || (!is_null($owner) && (int) $model->user_id !== (int) $owner->id)) {
@@ -227,10 +351,20 @@ class StockPorSucursalEnMasivaHelper
         }
 
         $antes = DB::table('articles')->where('id', $model->id)->value('stock');
+        $persona = self::persona_de($model->user_id, $employee_id, $memoria);
         $filas = [];
 
         foreach (self::filas_de($model) as $fila) {
-            if ($fila['cantidad'] < -self::MARGEN && self::mover($model->id, $fila, -$fila['cantidad'], $observacion, $owner, $employee_id)) {
+            if ($fila['cantidad'] >= -self::MARGEN) {
+                continue;
+            }
+
+            if (!self::puede_tocar($persona, $fila)) {
+                self::anotar_salteado($memoria, 'stock_sin_permiso');
+                continue;
+            }
+
+            if (self::mover($model->id, $fila, -$fila['cantidad'], $observacion, $owner, $employee_id)) {
                 $filas[] = [
                     'address_id'         => $fila['address_id'],
                     'article_variant_id' => $fila['article_variant_id'],
@@ -264,12 +398,15 @@ class StockPorSucursalEnMasivaHelper
      * @param  array  $filas  Las que guardó el historial de la masiva.
      * @param  \App\Models\User|null  $owner
      * @param  int|null  $employee_id
-     * @return bool  Si movió algo.
+     * @param  \ArrayObject|null  $memoria
+     * @return array [bool movió algo, bool quedó algo afuera por permisos de quien revierte]
      */
-    public static function revertir_filas($model, array $filas, $owner = null, $employee_id = null)
+    public static function revertir_filas($model, array $filas, $owner = null, $employee_id = null, $memoria = null)
     {
+        $persona = self::persona_de($model->user_id, $employee_id, $memoria);
         $actuales = [];
         $movio = false;
+        $sin_permiso = false;
 
         foreach (self::filas_de($model) as $actual) {
             $actuales[$actual['address_id'] . '-' . $actual['article_variant_id']] = $actual;
@@ -286,7 +423,9 @@ class StockPorSucursalEnMasivaHelper
 
             $delta = round((float) $fila['antes'] - $actuales[$clave]['cantidad'], 4);
 
-            if (abs($delta) >= self::MARGEN) {
+            if (abs($delta) >= self::MARGEN && !self::puede_tocar($persona, $actuales[$clave])) {
+                $sin_permiso = true;
+            } elseif (abs($delta) >= self::MARGEN) {
                 $movio = self::mover($model->id, $actuales[$clave], $delta, 'Actualizacion masiva del listado (revert)', $owner, $employee_id) || $movio;
             }
         }
@@ -295,7 +434,7 @@ class StockPorSucursalEnMasivaHelper
             self::refrescar_stock($model);
         }
 
-        return $movio;
+        return [$movio, $sin_permiso];
     }
 
     /**
