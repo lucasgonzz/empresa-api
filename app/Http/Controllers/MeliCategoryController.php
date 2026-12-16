@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Article;
 use App\Models\MeliCategory;
 use App\Services\MercadoLibre\CategoryService;
+use App\Services\MercadoLibre\ErrorHandler;
 use App\Services\MercadoLibre\MercadoLibreCategoriaInvalidaException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -90,7 +91,7 @@ class MeliCategoryController extends Controller
         }
 
         if (is_null($hijas)) {
-            return response()->json(['message' => 'Mercado Libre no tiene esa categoría.'], 422);
+            return response()->json(['message' => 'Mercado Libre no tiene esa categoría. Volvé al selector y elegí otra.'], 422);
         }
 
         return response()->json($hijas, 200);
@@ -145,10 +146,12 @@ class MeliCategoryController extends Controller
 
         try {
             $service->assign_to_article($article, $mercado_libre_category_id);
+        } catch (MercadoLibreCategoriaInvalidaException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
         } catch (\Throwable $e) {
             Log::warning('MeliCategoryController asignar_meli_category: '.$e->getMessage());
 
-            return response()->json(['message' => 'No se pudo asignar la categoría de Mercado Libre: '.$e->getMessage()], 422);
+            return response()->json(['message' => ErrorHandler::mensaje_de_excepcion($e)], 422);
         }
 
         $full = $this->fullModel('article', $article_id);

@@ -2,12 +2,24 @@
 
 namespace App\Models;
 
+use App\Services\MercadoLibre\ErrorHandler;
+
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
 class SyncToMeliArticle extends Model
 {
     protected $guarded = [];
+
+    /** El diagnóstico interno se conserva para soporte y no se serializa a la interfaz. */
+    protected $hidden = ['error_message_crudo'];
+
+    /** Expone las indicaciones preparadas por ComercioCity, también en registros históricos. */
+    public function getErrorMessageAttribute($value): ?string
+    {
+        return ErrorHandler::mensaje_del_historial($value, $this->attributes['error_message_crudo'] ?? null);
+    }
+
 
     /** `error_corregido` no es una columna: la calcula `scopeWithAll` y viaja como booleano. */
     protected $casts = [

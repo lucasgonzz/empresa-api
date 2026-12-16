@@ -352,7 +352,7 @@ class ProductService extends MercadoLibreService
                 // Desmarcado de "Disponible en Mercado Libre": nunca se publica (aunque llegue por
                 // "Sincronizar ahora") y, si ya estaba publicado, se pausa.
                 if (empty($article->me_li_id)) {
-                    throw new \Exception('El artículo no está marcado como «Disponible en Mercado Libre»: no se publica. Marcalo en el formulario del artículo para publicarlo.');
+                    throw new MercadoLibreOperacionException('El artículo no está marcado como «Disponible en Mercado Libre»: no se publica. Marcalo en el formulario del artículo para publicarlo.');
                 }
 
                 $avisos = $this->pausar_por_no_disponible($article);
@@ -365,7 +365,7 @@ class ProductService extends MercadoLibreService
             $sync->status = 'exitosa';
             $sync->synced_at = now();
             $sync->error_message = count($avisos) > 0 ? 'Aviso: '.implode(' ', $avisos) : null;
-            $sync->error_message_crudo = null;
+            $sync->error_message_crudo = $avisos ? ErrorHandler::diagnostico_registrado('') : null;
             $sync->save();
 
             // Salió bien: si el mismo error vuelve más adelante, se vuelve a avisar.
@@ -378,22 +378,22 @@ class ProductService extends MercadoLibreService
             $sync->status = 'pendiente';
             $sync->attempted_at = now();
             $sync->error_message = 'Mercado Libre pidió esperar; se reintenta solo.';
-            $sync->error_message_crudo = $e->getMessage();
+            $sync->error_message_crudo = ErrorHandler::diagnostico_registrado($e->getMessage());
             $sync->save();
         } catch (MercadoLibreArticuloInexistenteException $e) {
             // Borrado o en la papelera: queda registrado, sin notificación (no hay nada que hacer).
             $sync->status = 'error';
             $sync->error_message = $e->getMessage();
-            $sync->error_message_crudo = $e->getMessage();
+            $sync->error_message_crudo = ErrorHandler::diagnostico_registrado($e->getMessage());
             $sync->save();
         } catch (\Throwable $e) {
             Log::error('Error al sincronizar artículo con MercadoLibre: '.$e->getMessage());
 
-            $error_message = $this->mensaje_legible($e->getMessage());
+            $error_message = ErrorHandler::mensaje_de_excepcion($e);
 
             $sync->status = 'error';
             $sync->error_message = $error_message;
-            $sync->error_message_crudo = $e->getMessage();
+            $sync->error_message_crudo = ErrorHandler::diagnostico_registrado($e->getMessage());
             $sync->save();
 
             /*
@@ -464,88 +464,6 @@ class ProductService extends MercadoLibreService
         $this->guardar_columnas($article, [], $estado);
     }
 
-    /**
-     * Mensaje para el comercio a partir del de una excepción: si es un error crudo de la API
-     * (`Mercado Libre API error: {json}`), las causas en castellano; si no, tal cual.
-     *
-     * @param string $error_message
-     * @return string
-     */
-    protected function mensaje_legible($error_message)
-    {
-        if (strpos($error_message, 'Mercado Libre API error:') === false) {
-            return $error_message;
-        }
-
-        $json_part = trim(str_replace('Mercado Libre API error:', '', $error_message));
-        $parsed_error = json_decode($json_part, true);
-
-        if (json_last_error() !== JSON_ERROR_NONE || !is_array($parsed_error)) {
-            return $error_message;
-        }
-
-        return "Errores al sincronizar con MercadoLibre:\n".$this->causas_legibles($parsed_error);
-    }
-
-    /**
-     * Renglones legibles con las causas de un error de ML (`cause[]`), primero los errores y, si
-     * no hay ninguno, las advertencias. Sin causas, el `message` general.
-     *
-     * @param array<string, mixed>|null $body
-     * @return string
-     */
-    protected function causas_legibles($body)
-    {
-        if (!is_array($body)) {
-            return '- Mercado Libre no explicó el motivo.';
-        }
-
-        $errores = [];
-        $advertencias = [];
-
-        if (isset($body['cause']) && is_array($body['cause'])) {
-            foreach ($body['cause'] as $causa) {
-                if (!is_array($causa) || empty($causa['message'])) {
-                    continue;
-                }
-
-                $renglon = '- '.ErrorHandler::translate_meli_message((string) $causa['message']);
-                if (!empty($causa['code'])) {
-                    $renglon .= ' (Código: '.$causa['code'].')';
-                }
-
-                if (isset($causa['type']) && $causa['type'] === 'warning') {
-                    $advertencias[] = $renglon;
-                } else {
-                    $errores[] = $renglon;
-                }
-            }
-        }
-
-        if (count($errores) > 0) {
-            return implode("\n", $errores);
-        }
-
-        if (count($advertencias) > 0) {
-            return implode("\n", $advertencias);
-        }
-
-        // Cuando `message` es un código ("BODY_INVALID_FIELDS") la explicación viene en `error`.
-        if (!empty($body['message']) && preg_match('/^[A-Z0-9_.]+$/', (string) $body['message']) && !empty($body['error']) && is_string($body['error'])) {
-            return '- '.ErrorHandler::translate_meli_message($body['error']).' (Código: '.$body['message'].')';
-        }
-
-        if (!empty($body['message'])) {
-            return '- '.ErrorHandler::translate_meli_message((string) $body['message']);
-        }
-
-        if (!empty($body['error'])) {
-            return '- '.(string) $body['error'];
-        }
-
-        return '- Mercado Libre no explicó el motivo.';
-    }
-
     // ------------------------------------------------------------------------------------------
     // Alta
     // ------------------------------------------------------------------------------------------
@@ -571,27 +489,34 @@ class ProductService extends MercadoLibreService
         } catch (ConnectionException $e) {
             Log::warning('Sync ML artículo '.$article->id.': el POST items se cortó: '.$e->getMessage());
 
-            throw new \Exception(
+            throw new MercadoLibreOperacionException(
                 'Se cortó la conexión con Mercado Libre mientras se creaba la publicación. Antes de reintentar, '.
                 'fijate en tu cuenta de Mercado Libre si la publicación quedó creada, para no duplicarla.'
             );
         }
 
         if ($response->status() >= 500) {
-            throw new \Exception(
-                'Mercado Libre falló al crear la publicación (HTTP '.$response->status().'). Antes de reintentar, '.
-                'fijate en tu cuenta de Mercado Libre si la publicación quedó creada, para no duplicarla.'
+            throw new MercadoLibreOperacionException(
+                'Mercado Libre no confirmó la creación de la publicación. Antes de reintentar, '.
+                'fijate en tu cuenta de Mercado Libre si la publicación quedó creada, para no duplicarla.',
+                'Mercado Libre falló al crear la publicación. HTTP '.$response->status()
             );
         }
 
         if (!$response->successful()) {
-            throw new \Exception('Mercado Libre API error: '.$response->body());
+            throw new MercadoLibreOperacionException(
+                $this->detalle_de_rechazo_del_alta($response, $meli_payload),
+                'Mercado Libre API error: '.$response->body()
+            );
         }
 
         $item = $response->json();
 
         if (!is_array($item) || empty($item['id'])) {
-            throw new \Exception('Mercado Libre no devolvió el código de la publicación creada.');
+            throw new MercadoLibreOperacionException(
+                'Mercado Libre no confirmó la creación. Buscá la publicación en tu cuenta antes de reintentar para evitar duplicarla.',
+                'Mercado Libre no devolvió el código de la publicación creada.'
+            );
         }
 
         $estado = [
@@ -624,7 +549,7 @@ class ProductService extends MercadoLibreService
                 $avisos[] = 'La publicación se creó pero la descripción no se pudo subir ahora; se sube en la próxima sincronización.';
             } catch (\Throwable $e) {
                 Log::warning('Sync ML artículo '.$article->id.': descripción no subida: '.$e->getMessage());
-                $avisos[] = 'La publicación se creó pero Mercado Libre no aceptó la descripción.';
+                $avisos[] = 'La publicación se creó pero la descripción quedó pendiente. '.ErrorHandler::mensaje_de_excepcion($e);
             }
         }
 
@@ -641,7 +566,7 @@ class ProductService extends MercadoLibreService
     {
         $category = $article->meli_category;
         if (!$category || empty($category->meli_category_id)) {
-            throw new \Exception('El artículo no tiene categoría de Mercado Libre. Elegila en el formulario del artículo.');
+            throw new MercadoLibreOperacionException('El artículo no tiene categoría de Mercado Libre. Elegila en el formulario del artículo.');
         }
 
         $category_id = (string) $category->meli_category_id;
@@ -650,12 +575,12 @@ class ProductService extends MercadoLibreService
 
         $fotos = MercadoLibreArticuloService::fotos_publicables($article);
         if (count($fotos) === 0) {
-            throw new \Exception('El artículo no tiene fotos que Mercado Libre pueda bajar. Cargale al menos una foto.');
+            throw new MercadoLibreOperacionException('El artículo no tiene fotos que Mercado Libre pueda bajar. Cargale al menos una foto.');
         }
 
         $stock_local = $this->stock_entero($article);
         if ($stock_local <= 0) {
-            throw new \Exception('El artículo no tiene stock: Mercado Libre no deja publicar sin unidades disponibles. Cuando le cargues stock se publica solo.');
+            throw new MercadoLibreOperacionException('El artículo no tiene stock: Mercado Libre no deja publicar sin unidades disponibles. Cuando le cargues stock se publica solo.');
         }
 
         $site_id = $this->resolve_site_id_from_category_id($category_id);
@@ -730,7 +655,7 @@ class ProductService extends MercadoLibreService
     {
         $response = $this->meli_authenticated_request('post', 'items/validate', $meli_payload);
 
-        if ($response->successful()) {
+        if ($response->status() === 204) {
             return [];
         }
 
@@ -740,15 +665,26 @@ class ProductService extends MercadoLibreService
             return $this->avisos_de_advertencias($body['cause']);
         }
 
-        $detalle = $this->causas_legibles($body);
-        $causas = $body['cause'] ?? [];
-        if (is_array($causas) && in_array('shipping.free_shipping.cost_exceeded', array_column($causas, 'code'), true)) {
-            $detalle = $this->indicacion_por_costo_de_envio($meli_payload)."\n\n".$detalle;
-        }
+        $detalle = $this->detalle_de_rechazo_del_alta($response, $meli_payload);
 
-        throw new \Exception(
-            "Mercado Libre no aceptó la publicación (no se publicó nada):\n".$detalle
+        throw new MercadoLibreOperacionException(
+            "Mercado Libre no aceptó la publicación (no se publicó nada).\n".$detalle,
+            'Mercado Libre API error: '.$response->body()
         );
+    }
+
+    /**
+     * Reúne los motivos del alta y aporta instrucciones según el paquete enviado.
+     *
+     * @param \Illuminate\Http\Client\Response $response Respuesta del alta o su validación.
+     * @param array<string, mixed> $meli_payload Datos enviados.
+     * @return string
+     */
+    protected function detalle_de_rechazo_del_alta($response, array $meli_payload)
+    {
+        return ErrorHandler::detalle_de_respuesta($response->json(), $response->status(), [
+            'shipping.free_shipping.cost_exceeded' => $this->indicacion_por_costo_de_envio($meli_payload),
+        ]);
     }
 
     /**
@@ -791,7 +727,7 @@ class ProductService extends MercadoLibreService
                 return false;
             }
 
-            if (!isset($causa['code']) || !in_array((string) $causa['code'], self::ADVERTENCIAS_QUE_NO_FRENAN, true)) {
+            if (!in_array($causa['code'] ?? null, self::ADVERTENCIAS_QUE_NO_FRENAN, true)) {
                 return false;
             }
         }
@@ -845,15 +781,6 @@ class ProductService extends MercadoLibreService
                 continue;
             }
 
-            if (empty($causa['message'])) {
-                continue;
-            }
-
-            $aviso = ErrorHandler::translate_meli_message((string) $causa['message']);
-            if ($codigo !== '') {
-                $aviso .= ' (Código: '.$codigo.')';
-            }
-            $avisos[] = $aviso.'.';
         }
 
         return $avisos;
@@ -877,7 +804,7 @@ class ProductService extends MercadoLibreService
 
         $meli_item = $this->make_request('get', "items/{$me_li_id}");
         if (!is_array($meli_item)) {
-            throw new \Exception("La publicación {$me_li_id} no existe en Mercado Libre (puede haber sido eliminada).");
+            throw new MercadoLibreOperacionException("La publicación {$me_li_id} no existe en Mercado Libre (puede haber sido eliminada).");
         }
 
         $status = isset($meli_item['status']) ? (string) $meli_item['status'] : null;
@@ -892,7 +819,7 @@ class ProductService extends MercadoLibreService
         if ($status === 'closed') {
             $this->guardar_columnas($article, $columnas, $estado);
 
-            throw new \Exception('La publicación está finalizada en Mercado Libre (cerrada) y no se puede reactivar. Para volver a venderlo hay que publicarlo de nuevo.');
+            throw new MercadoLibreOperacionException('La publicación está finalizada en Mercado Libre (cerrada) y no se puede reactivar. Para volver a venderlo hay que publicarlo de nuevo.');
         }
 
         /*
@@ -916,7 +843,7 @@ class ProductService extends MercadoLibreService
                 unset($estado['correccion_enviada']);
                 $this->guardar_columnas($article, $columnas, $estado);
 
-                throw new \Exception(
+                throw new MercadoLibreOperacionException(
                     'Mercado Libre está revisando la publicación'.
                     (!is_null($motivo_de_revision) ? ': '.$motivo_de_revision : '. Entrá a Mercado Libre para ver qué hay que corregir.')
                 );
@@ -931,6 +858,7 @@ class ProductService extends MercadoLibreService
         // Errores que NO frenan el resto (sobre todo el stock: no mandarlo es vender lo que no
         // hay). Se informan al final, con la sync en error, después de haber mandado lo demás.
         $errores_parciales = [];
+        $diagnosticos_parciales = [];
 
         // Precio. Solo si cambió (si ML ya no lo devuelve en /items, se manda igual). Si no valida
         // (mínimo de $1.000, sin precio), no se manda, pero el stock y el estado viajan igual.
@@ -942,7 +870,8 @@ class ProductService extends MercadoLibreService
         } catch (MercadoLibreLimiteException $e) {
             throw $e;
         } catch (\Exception $e) {
-            $errores_parciales[] = $e->getMessage();
+            $errores_parciales[] = ErrorHandler::mensaje_de_excepcion($e);
+            $diagnosticos_parciales[] = $e->getMessage();
         }
 
         // El nombre con el que sigue publicada, si el del artículo es otro y ML no deja cambiarlo
@@ -1067,7 +996,7 @@ class ProductService extends MercadoLibreService
 
                 $this->motivo_del_error = $correccion_ya_enviada ? implode("\n", $errores_parciales) : $encabezado;
 
-                throw new \Exception(
+                throw new MercadoLibreOperacionException(
                     $encabezado.
                     (count($errores_parciales) > 0 ? "\n".implode("\n", $errores_parciales) : '')
                 );
@@ -1104,7 +1033,8 @@ class ProductService extends MercadoLibreService
             // ML rechazó el PUT combinado y solo pasó el stock/estado: lo demás (fotos, atributos,
             // título, precio) NO quedó en ML, así que tampoco se da por mandado.
             if (!is_null($resultado['error_parcial'])) {
-                $errores_parciales[] = $resultado['error_parcial'];
+                $errores_parciales[] = ErrorHandler::mensaje_de_excepcion($resultado['error_parcial']);
+                $diagnosticos_parciales[] = $resultado['error_parcial']->getMessage();
                 foreach (['fotos', 'atributos', 'dimensiones'] as $clave) {
                     if (isset($estado[$clave])) {
                         $estado_nuevo[$clave] = $estado[$clave];
@@ -1123,7 +1053,7 @@ class ProductService extends MercadoLibreService
                     throw $e;
                 } catch (\Throwable $e) {
                     Log::warning('Sync ML artículo '.$article->id.': stock por user product falló: '.$e->getMessage());
-                    $avisos[] = 'Mercado Libre no dejó actualizar el stock de esta publicación.';
+                    $avisos[] = 'No se pudo actualizar el stock de esta publicación. '.ErrorHandler::mensaje_de_excepcion($e);
                 }
             }
         }
@@ -1138,7 +1068,7 @@ class ProductService extends MercadoLibreService
                 $avisos[] = 'La descripción no se pudo actualizar ahora; se reintenta en la próxima sincronización.';
             } catch (\Throwable $e) {
                 Log::warning('Sync ML artículo '.$article->id.': descripción no actualizada: '.$e->getMessage());
-                $avisos[] = 'Mercado Libre no aceptó la descripción.';
+                $avisos[] = 'No se pudo actualizar la descripción. '.ErrorHandler::mensaje_de_excepcion($e);
             }
         }
 
@@ -1158,10 +1088,11 @@ class ProductService extends MercadoLibreService
             if (!$correccion_enviada && !$correccion_ya_enviada) {
                 $this->motivo_del_error = $this->mensaje_de_correccion_pendiente($motivo_de_revision, $nombre_bloqueado);
 
-                throw new \Exception(
+                throw new MercadoLibreOperacionException(
                     $this->motivo_del_error.
                     (count($errores_parciales) > 0 ? "\n".implode("\n", $errores_parciales) : '').
-                    ($habia_stock_para_mandar ? "\nEl stock sí se actualizó en Mercado Libre." : '')
+                    ($habia_stock_para_mandar ? "\nEl stock sí se actualizó en Mercado Libre." : ''),
+                    $diagnosticos_parciales ? implode("\n", $diagnosticos_parciales) : null
                 );
             }
 
@@ -1179,7 +1110,10 @@ class ProductService extends MercadoLibreService
                 ? 'El stock y el estado de la publicación sí se actualizaron en Mercado Libre.'
                 : 'El stock en Mercado Libre ya estaba al día.';
 
-            throw new \Exception(implode("\n", $errores_parciales)."\n".$cierre);
+            throw new MercadoLibreOperacionException(
+                implode("\n", $errores_parciales)."\n".$cierre,
+                implode("\n", $diagnosticos_parciales)
+            );
         }
 
         return $avisos;
@@ -1200,7 +1134,7 @@ class ProductService extends MercadoLibreService
 
         $meli_item = $this->make_request('get', "items/{$me_li_id}");
         if (!is_array($meli_item)) {
-            throw new \Exception("La publicación {$me_li_id} no existe en Mercado Libre (puede haber sido eliminada).");
+            throw new MercadoLibreOperacionException("La publicación {$me_li_id} no existe en Mercado Libre (puede haber sido eliminada).");
         }
 
         $status = isset($meli_item['status']) ? (string) $meli_item['status'] : null;
@@ -1350,8 +1284,11 @@ class ProductService extends MercadoLibreService
                     continue;
                 }
                 foreach ($una['wordings'] as $wording) {
-                    if (is_array($wording) && !empty($wording['value']) && is_string($wording['value'])) {
-                        $textos[] = $this->texto_de_moderacion($wording['value']);
+                    if (is_array($wording) && in_array($wording['type'] ?? null, ['REASON', 'REMEDY'], true) && is_string($wording['value'] ?? null)) {
+                        $texto = $this->texto_de_moderacion($wording['value']);
+                        if ($texto !== '') {
+                            $textos[] = $texto;
+                        }
                     }
                 }
             }
@@ -1362,23 +1299,24 @@ class ProductService extends MercadoLibreService
         }
 
         $partes = [];
-        foreach (['reason', 'remedy', 'description', 'message'] as $clave) {
+        foreach (['reason', 'remedy', 'description'] as $clave) {
             if (!empty($moderacion[$clave]) && is_string($moderacion[$clave])) {
-                $partes[] = trim($moderacion[$clave]);
+                $partes[] = $this->texto_de_moderacion($moderacion[$clave]);
             }
         }
 
         if (count($partes) === 0 && isset($moderacion['reasons']) && is_array($moderacion['reasons'])) {
             foreach ($moderacion['reasons'] as $razon) {
-                if (is_array($razon) && !empty($razon['description'])) {
-                    $partes[] = trim((string) $razon['description']);
+                if (is_array($razon) && is_string($razon['description'] ?? null)) {
+                    $partes[] = $this->texto_de_moderacion($razon['description']);
                 } elseif (is_string($razon)) {
-                    $partes[] = trim($razon);
+                    $partes[] = $this->texto_de_moderacion($razon);
                 }
             }
         }
 
-        return count($partes) > 0 ? implode(' — ', array_unique($partes)) : null;
+        $partes = array_filter($partes);
+        return $partes ? implode(' — ', array_unique($partes)) : null;
     }
 
     /**
@@ -1431,6 +1369,10 @@ class ProductService extends MercadoLibreService
     protected function texto_de_moderacion($texto)
     {
         $texto = trim(strip_tags($texto));
+        if (preg_match('/^[[{]|SQLSTATE|Stack trace|Bearer\s+|access_token\s*[:=]|refresh_token\s*[:=]|cURL error|\bHTTP(?:\/\d(?:\.\d)?)?\s+[45]\d{2}\b/i', $texto)) {
+            return '';
+        }
+        $texto = mb_strcut($texto, 0, 800, 'UTF-8');
         // Solo una palabra entera en minúsculas pegada a otra que empieza en mayúscula: así no se
         // parten nombres como "WhatsApp", "iPhone" o "MercadoLibre" (revisión del 28/10/2026).
         $texto = preg_replace('/(?<!\p{L})(\p{Ll}{3,})(\p{Lu}\p{Ll}+\s)/u', '$1. $2', $texto);
@@ -1512,15 +1454,18 @@ class ProductService extends MercadoLibreService
 
         $stock_response = $this->meli_authenticated_request('get', "user-products/{$user_product_id}/stock");
         if ($stock_response->status() === 404) {
-            throw new \Exception("No se pudo obtener stock del user_product {$user_product_id} en Mercado Libre.");
+            throw new MercadoLibreOperacionException('No se encontró el stock de esta publicación. Revisá si sigue activa en tu cuenta de Mercado Libre.');
         }
         if (!$stock_response->successful()) {
-            throw new \Exception('Mercado Libre API error: '.$stock_response->body());
+            throw ErrorHandler::excepcion_de_respuesta($stock_response);
         }
 
         $x_version = $stock_response->header('x-version');
         if ($x_version === null || $x_version === '') {
-            throw new \Exception("Mercado Libre no devolvió x-version para user_product {$user_product_id}.");
+            throw new MercadoLibreOperacionException(
+                'No se pudo confirmar el estado del stock en Mercado Libre. Volvé a sincronizar en unos minutos.',
+                "Mercado Libre no devolvió x-version para user_product {$user_product_id}."
+            );
         }
 
         $stock_body = $stock_response->json();
@@ -1534,7 +1479,7 @@ class ProductService extends MercadoLibreService
         );
 
         if (!$put_response->successful()) {
-            throw new \Exception('Mercado Libre API error al actualizar stock user_product: '.$put_response->body());
+            throw ErrorHandler::excepcion_de_respuesta($put_response);
         }
 
         Log::info("Sync ML artículo {$article->id}: stock user_product {$user_product_id} → {$target_quantity} ({$location_type}).");
@@ -1585,7 +1530,7 @@ class ProductService extends MercadoLibreService
      *
      * @param string $me_li_id
      * @param array<string, mixed> $meli_payload
-     * @return array{item: array<string, mixed>|null, quitados: array<int, string>, avisos: array<int, string>, error_parcial: string|null}
+     * @return array{item: array<string, mixed>|null, quitados: array<int, string>, avisos: array<int, string>, error_parcial: \Throwable|null}
      */
     protected function put_meli_item_with_fallback($me_li_id, array $meli_payload)
     {
@@ -1653,7 +1598,7 @@ class ProductService extends MercadoLibreService
 
         $resultado['item'] = $this->make_request('put', "items/{$me_li_id}", $solo_stock);
         $resultado['quitados'] = array_values(array_diff(array_keys($original), array_keys($solo_stock)));
-        $resultado['error_parcial'] = $this->mensaje_legible($error->getMessage());
+        $resultado['error_parcial'] = $error;
 
         return $resultado;
     }
@@ -1724,11 +1669,11 @@ class ProductService extends MercadoLibreService
         $precio = MercadoLibreArticuloService::precio_para_meli($article);
 
         if (is_null($precio)) {
-            throw new \Exception('El artículo no tiene precio para Mercado Libre. Cargale un precio (o marcá una lista de precios para Mercado Libre).');
+            throw new MercadoLibreOperacionException('El artículo no tiene precio para Mercado Libre. Cargale un precio (o marcá una lista de precios para Mercado Libre).');
         }
 
         if ($precio < MercadoLibreArticuloService::PRECIO_MINIMO) {
-            throw new \Exception(
+            throw new MercadoLibreOperacionException(
                 'El precio para Mercado Libre ($'.MercadoLibreArticuloService::formatear_precio($precio).') está debajo del mínimo de $'.
                 MercadoLibreArticuloService::formatear_precio(MercadoLibreArticuloService::PRECIO_MINIMO).' que exige Mercado Libre.'
             );
@@ -1947,7 +1892,7 @@ class ProductService extends MercadoLibreService
         $response = $this->meli_authenticated_request($segundo, $endpoint, $payload);
 
         if (!$response->successful()) {
-            throw new \Exception('Mercado Libre API error: '.$response->body());
+            throw ErrorHandler::excepcion_de_respuesta($response);
         }
     }
 

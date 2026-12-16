@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Http\Controllers\Helpers\BackgroundProcessHelper;
 use App\Models\SyncFromMeliArticle;
+use App\Services\MercadoLibre\ErrorHandler;
 use App\Services\MercadoLibre\ProductoDownloaderService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -68,7 +69,12 @@ class SyncFromMeliArticlesJob implements ShouldQueue
              * del rollBack del servicio: si se escribiera adentro de esa transacción, se iría
              * con ella.
              */
-            BackgroundProcessHelper::fallar(BackgroundProcessHelper::por_referencia($sync_record), $e->getMessage());
+            $mensaje = ErrorHandler::mensaje_de_excepcion($e);
+            $this->guardar_error($sync_record, $mensaje, $e);
+            BackgroundProcessHelper::fallar(
+                BackgroundProcessHelper::por_referencia($sync_record),
+                ErrorHandler::marcar_mensaje_seguro($mensaje)
+            );
 
             throw $e;
         }
@@ -94,13 +100,35 @@ class SyncFromMeliArticlesJob implements ShouldQueue
      */
     public function failed($e)
     {
-        $motivo = !is_null($e) && $e->getMessage() !== ''
-            ? $e->getMessage()
-            : 'La importación se interrumpió sin dejar traza (probable timeout o worker reiniciado).';
+        $sync_record = SyncFromMeliArticle::find($this->sync_from_meli_article_id);
+        if (!$sync_record) {
+            return;
+        }
+
+        $motivo = 'La importación se interrumpió. Volvé a intentar cuando la aplicación esté disponible.';
+        if ($e instanceof \Throwable) {
+            $motivo = ErrorHandler::mensaje_de_excepcion($e);
+            $this->guardar_error($sync_record, $motivo, $e);
+        }
 
         BackgroundProcessHelper::fallar(
-            BackgroundProcessHelper::por_referencia(SyncFromMeliArticle::find($this->sync_from_meli_article_id)),
-            $motivo
+            BackgroundProcessHelper::por_referencia($sync_record),
+            ErrorHandler::marcar_mensaje_seguro($motivo)
         );
+    }
+
+    /** Registra los fallos ocurridos antes de que el servicio pudiera guardar el resultado. */
+    protected function guardar_error(SyncFromMeliArticle $sync_record, string $mensaje, \Throwable $error): void
+    {
+        $sync_record->refresh();
+        if (in_array($sync_record->status, [SyncFromMeliArticle::STATUS_ERROR, SyncFromMeliArticle::STATUS_EXITOSA], true)) {
+            return;
+        }
+
+        $sync_record->status = SyncFromMeliArticle::STATUS_ERROR;
+        $sync_record->error_message = $mensaje;
+        $sync_record->error_message_crudo = ErrorHandler::diagnostico_registrado($error->getMessage());
+        $sync_record->save();
+        ErrorHandler::notify_exception($sync_record->user_id, $error, 'No se pudieron importar los artículos de Mercado Libre');
     }
 }
