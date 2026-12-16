@@ -3,15 +3,22 @@
 namespace App\Http\Controllers\Helpers\sale;
 
 use App\Http\Controllers\Helpers\caja\CajaVisibilidadHelper;
+use App\Http\Controllers\Helpers\caja\CajaSucursalHelper;
+use App\Http\Controllers\Helpers\business_units\CuentaPorUnidadHelper;
+use App\Http\Controllers\Helpers\business_units\MultiempresaGate;
 use App\Http\Controllers\Helpers\currentAcount\CurrentAcountPagoAltaHelper;
 use App\Http\Controllers\Helpers\currentAcount\CurrentAcountPagoMonedaHelper;
+use App\Http\Controllers\Helpers\CurrentAcountHelper;
+use App\Http\Controllers\Helpers\puntos\PuntosConfigHelper;
 use App\Http\Controllers\Helpers\SaleHelper;
 use App\Http\Controllers\Helpers\UserHelper;
 use App\Models\Caja;
 use App\Models\Client;
 use App\Models\CurrentAcount;
 use App\Models\CurrentAcountPaymentMethod;
+use App\Models\PuntosReglaDeVenta;
 use App\Models\Sale;
+use App\Models\SistemaDePuntos;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 
@@ -30,6 +37,11 @@ class CobroAlVenderHelper
         $raw_rows = $request->input('cobro_al_vender');
         if ($raw_rows === null || $raw_rows === []) {
             return null;
+        }
+
+        if (!PuntosConfigHelper::filtra_por_medio(PuntosConfigHelper::programa_activo($owner_id))
+            || !SistemaDePuntos::soporta_filtro_por_medio_de_pago()) {
+            return self::error('El cobro al vender requiere un programa activo que dé puntos según el medio de pago.');
         }
 
         if ($request->omitir_en_cuenta_corriente || !SaleHelper::get_save_current_acount_de_venta_nueva($request)
@@ -74,16 +86,13 @@ class CobroAlVenderHelper
             return null;
         }
 
-        $debit = CurrentAcount::where('sale_id', $sale->id)
-            ->where('client_id', $sale->client_id)
-            ->whereNotNull('debe')
-            ->whereHas('credit_account', function ($query) use ($sale) {
-                $query->where('user_id', $sale->user_id)->where('model_name', 'client')->where('model_id', $sale->client_id);
-            })
-            ->lockForUpdate()
-            ->first();
+        $debit = self::debito_de_la_venta($sale);
         if (!$debit) {
             self::rechazar('La venta no tiene un débito en su cuenta corriente para imputar el cobro.');
+        }
+
+        if (!PuntosReglaDeVenta::where('user_id', $sale->user_id)->where('sale_id', $sale->id)->exists()) {
+            self::rechazar('No se pudo guardar la regla de puntos del cobro al vender.');
         }
 
         $rows = self::normalizar_filas($raw_rows, CotizacionDeVentaHelper::normalizar_moneda_id($sale->moneda_id));
@@ -96,8 +105,14 @@ class CobroAlVenderHelper
             self::rechazar($currency_error);
         }
 
+        $unit_id = MultiempresaGate::owner_enabled($sale->user_id)
+            ? CuentaPorUnidadHelper::unidades_de_movimientos($sale->user_id, [$debit->id])[$debit->id] ?? null
+            : null;
+
         // El ayudante de cuenta corriente toma sus candados y escribe caja y saldo en esta misma transacción.
         try {
+            CajaSucursalHelper::validar_cajas_para_sucursal(array_column($rows, 'caja_id'), $sale->address_id);
+
             $payment = CurrentAcountPagoAltaHelper::registrar([
                 'credit_account_id' => $debit->credit_account_id,
                 'model_name' => 'client',
@@ -106,6 +121,7 @@ class CobroAlVenderHelper
                 'haber' => $amount,
                 'description' => 'Cobro al vender — Venta N° '.$sale->num,
                 'is_provisorio' => false,
+                'business_unit_id' => $unit_id,
                 'current_date' => 1,
                 'to_pay' => $to_pay,
             ]);
@@ -116,6 +132,98 @@ class CobroAlVenderHelper
         }
 
         return ['pago' => $payment, 'filas' => $rows];
+    }
+
+    /** Busca el cobro original mientras exista. El programa puede haberse apagado después de vender. */
+    public static function cobro_vigente(Sale $sale): ?CurrentAcount
+    {
+        if (!SistemaDePuntos::soporta_filtro_por_medio_de_pago()) {
+            return null;
+        }
+
+        $payment_id = PuntosReglaDeVenta::where('user_id', $sale->user_id)->where('sale_id', $sale->id)
+            ->value('cobro_current_acount_id');
+        if (!$payment_id) {
+            return null;
+        }
+
+        return CurrentAcount::where('id', $payment_id)->where('user_id', $sale->user_id)
+            ->where('status', 'pago_from_client')->whereNotNull('haber')->lockForUpdate()->first();
+    }
+
+    /** Una venta con dinero recibido solo puede seguir en la misma cuenta y sucursal. */
+    public static function validar_edicion(Sale $sale, Request $request, $currency_id, $branch_id): void
+    {
+        $omit_account = $request->exists('omitir_en_cuenta_corriente')
+            ? $request->omitir_en_cuenta_corriente
+            : $sale->omitir_en_cuenta_corriente;
+
+        if ((int) $request->client_id === (int) $sale->client_id
+            && CotizacionDeVentaHelper::normalizar_moneda_id($currency_id) === CotizacionDeVentaHelper::normalizar_moneda_id($sale->moneda_id)
+            && (int) $branch_id === (int) $sale->address_id
+            && !$omit_account && $sale->save_current_acount && !$request->to_check && !$request->checked) {
+            return;
+        }
+
+        if (self::cobro_vigente($sale)) {
+            self::rechazar('Cancelá primero el cobro al vender desde la cuenta corriente para cambiar el cliente, la moneda, la sucursal o el modo de cuenta corriente.');
+        }
+    }
+
+    /** Actualiza el mismo débito para conservar la imputación dirigida del cobro inmediato. */
+    public static function actualizar_debito(Sale $sale, CurrentAcount $payment): void
+    {
+        if ((int) $payment->client_id !== (int) $sale->client_id || !SaleHelper::va_a_volver_a_la_cuenta_corriente($sale)) {
+            self::rechazar('El cobro al vender tiene que quedar en su cuenta corriente original.');
+        }
+
+        if (round((float) $sale->total, 2) < round((float) $payment->haber, 2)) {
+            self::rechazar('El total de la venta no puede quedar por debajo del cobro registrado al vender.');
+        }
+
+        $debit = self::debito_de_la_venta($sale);
+        if (!$debit) {
+            SaleHelper::create_current_acount($sale);
+            $debit = self::debito_de_la_venta($sale);
+        }
+
+        if (!$debit || (int) $debit->credit_account_id !== (int) $payment->credit_account_id) {
+            self::rechazar('No se pudo mantener el cobro al vender en su cuenta corriente original.');
+        }
+
+        $debit->fill([
+            'debe' => $sale->total,
+            'seller_id' => $sale->seller_id,
+            'created_at' => $sale->created_at,
+        ]);
+        $debit->save();
+
+        if (MultiempresaGate::owner_enabled($sale->user_id)) {
+            $unit_id = CuentaPorUnidadHelper::unidades_de_movimientos($sale->user_id, [$debit->id])[$debit->id] ?? null;
+            if ((int) $unit_id !== (int) $payment->business_unit_id) {
+                self::rechazar('Cancelá primero el cobro al vender desde la cuenta corriente para cambiar la unidad de negocio.');
+            }
+        }
+
+        if ((int) $payment->to_pay_id !== (int) $debit->id) {
+            $payment->to_pay_id = $debit->id;
+            $payment->save();
+        }
+
+        CurrentAcountHelper::check_saldos_y_pagos($debit->credit_account_id);
+    }
+
+    /** Lee el débito de la venta en la cuenta del cliente y de la moneda de la venta. */
+    private static function debito_de_la_venta(Sale $sale): ?CurrentAcount
+    {
+        return CurrentAcount::where('sale_id', $sale->id)->where('client_id', $sale->client_id)
+            ->whereNull('haber')->whereNotNull('debe')
+            ->whereHas('credit_account', function ($query) use ($sale) {
+                $query->where('user_id', $sale->user_id)->where('model_name', 'client')
+                    ->where('model_id', $sale->client_id)
+                    ->where('moneda_id', CotizacionDeVentaHelper::normalizar_moneda_id($sale->moneda_id));
+            })
+            ->lockForUpdate()->first();
     }
 
     /** Prepara los únicos campos permitidos en el cobro y fija la moneda de la venta. */

@@ -4,7 +4,6 @@ namespace App\Http\Controllers\Helpers\puntos;
 
 use App\Models\CurrentAcount;
 use App\Models\PuntosReglaDeVenta;
-use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
 class PuntosReglaDeVentaHelper
@@ -13,9 +12,7 @@ class PuntosReglaDeVentaHelper
     {
         $sistema = $sistema ?? PuntosConfigHelper::programa_activo($sale->user_id);
 
-        if (!PuntosConfigHelper::filtra_por_medio($sistema)
-            || !$sistema->filtro_medio_de_pago_desde || !$sale->created_at
-            || Carbon::parse($sale->created_at)->lt(Carbon::parse($sistema->filtro_medio_de_pago_desde))) {
+        if (!PuntosConfigHelper::filtra_por_medio($sistema)) {
             return null;
         }
 
@@ -55,7 +52,7 @@ class PuntosReglaDeVentaHelper
             return;
         }
 
-        $regla = self::regla_de($sale) ?? self::capturar($sale, $sistema);
+        $regla = self::regla_de($sale);
 
         if (!$regla) {
             return;

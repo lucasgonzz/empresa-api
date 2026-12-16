@@ -509,6 +509,10 @@ class SaleHelper extends Controller {
         Self::attachServices($model, $request->items);
 
         Self::attachSelectedPaymentMethods($model, $request);
+        if ($from_store) {
+            // La regla queda definida al crear la venta. La fecha del comprobante se puede editar.
+            \App\Http\Controllers\Helpers\puntos\PuntosReglaDeVentaHelper::capturar($model);
+        }
         
         Log::info('2');
         if (!$from_store) {
@@ -547,7 +551,6 @@ class SaleHelper extends Controller {
         Log::info('4');
         if ($from_store && !$model->to_check && !$model->checked) {
 
-            \App\Http\Controllers\Helpers\puntos\PuntosReglaDeVentaHelper::capturar($model);
             Self::create_current_acount($model);
 
             if ($request->cobro_al_vender ?? false) {
@@ -2403,7 +2406,9 @@ class SaleHelper extends Controller {
             }
         }
 
-        $credit_account_id_anterior = $conservar_cuenta ? null : Self::deleteCurrentAcountFromSale($sale);
+        // El cobro al vender pertenece a esta venta y no se debe soltar para imputarlo por FIFO.
+        $cobro_al_vender = $conservar_cuenta ? null : \App\Http\Controllers\Helpers\sale\CobroAlVenderHelper::cobro_vigente($sale);
+        $credit_account_id_anterior = $conservar_cuenta || $cobro_al_vender ? null : Self::deleteCurrentAcountFromSale($sale);
         if (!$conservar_comisiones) {
             Self::deleteSellerCommissionsFromSale($sale);
         }
@@ -2417,7 +2422,10 @@ class SaleHelper extends Controller {
             dos checkPagos de ~10 s cada uno por guardado—, y cuando el helper decidía mal que la venta
             era "la última" (comparaba por día) la única que corría era ésta.
         */
-        $credit_account_id_nuevo = $conservar_cuenta ? null : Self::create_current_acount($sale);
+        $credit_account_id_nuevo = $conservar_cuenta || $cobro_al_vender ? null : Self::create_current_acount($sale);
+        if ($cobro_al_vender) {
+            \App\Http\Controllers\Helpers\sale\CobroAlVenderHelper::actualizar_debito($sale, $cobro_al_vender);
+        }
 
         if (!$conservar_comisiones) {
             Self::crear_comision($sale);

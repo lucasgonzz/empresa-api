@@ -175,7 +175,6 @@ class PuntosAcumulacionHelper {
             $regla = array_key_exists('regla', $contexto ?? [])
                 ? $contexto['regla']
                 : PuntosReglaDeVentaHelper::regla_de($sale);
-            $regla = $regla ?? PuntosReglaDeVentaHelper::capturar($sale, $sistema);
         }
 
         $corresponde = self::corresponde_acumular($sale, $contexto, $regla);
