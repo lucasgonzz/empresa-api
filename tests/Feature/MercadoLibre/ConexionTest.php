@@ -6,6 +6,9 @@ use App\Models\OauthState;
 use App\Models\Platform;
 use App\Models\PlatformConnector;
 use Carbon\Carbon;
+use Illuminate\Contracts\Debug\ExceptionHandler;
+use Illuminate\Http\Request;
+use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
 
 /**
  * Conexión de la cuenta de Mercado Libre (misión mercado-libre-integracion, 27/10/2026): connect
@@ -169,14 +172,29 @@ class ConexionTest extends MercadoLibreTestCase
         $url = $this->getJson('/api/integraciones/mercadolibre/connect')->json('url');
         $state = substr($this->query_de($url)['state'], 0, 64);
 
-        $this->get('/platform-connector/mercadolibre/callback?code=X&state='.$state)->assertStatus(500);
+        $respuesta = $this->get('/platform-connector/mercadolibre/callback?code=X&state='.$state);
+        $respuesta->assertStatus(500);
+        $respuesta->assertSee('cuenta titular');
+        $respuesta->assertDontSee('invalid_grant');
+        $respuesta->assertDontSee('code expired');
 
         $fila = OauthState::where('state', $state)->first();
         $connector = PlatformConnector::find($fila->platform_connector_id);
 
         $this->assertSame(PlatformConnector::STATUS_ERROR, $connector->status);
-        $this->assertStringContainsString('Mercado Libre rechazó la conexión (invalid_grant)', $connector->error_message);
+        $this->assertStringContainsString('cuenta titular', $connector->error_message);
+        $this->assertStringNotContainsString('invalid_grant', $connector->error_message);
         $this->assertStringNotContainsString('code expired', $connector->error_message);
+    }
+
+    /** Una conexión que perdió sus parámetros orienta a empezar otra vez desde el sistema. */
+    public function test_callback_incompleto_indica_como_volver_a_conectar()
+    {
+        $this->get('/platform-connector/mercadolibre/callback')
+            ->assertStatus(400)
+            ->assertSee('Mercado Libre')
+            ->assertSee('Cuenta')
+            ->assertDontSee('code o state');
     }
 
     /**
@@ -381,6 +399,60 @@ class ConexionTest extends MercadoLibreTestCase
         $respuesta->assertStatus(200);
         $respuesta->assertJsonPath('cuenta.conectado', false);
         $this->assertStringContainsString('Volvé a conectar', (string) $respuesta->json('cuenta.error_conexion'));
+    }
+
+    /** La cuenta muestra el paso para resolver una restricción sin repetir el código del proveedor. */
+    public function test_cuenta_con_restricciones_de_publicacion_muestra_acciones_sin_codigos()
+    {
+        $this->conector_ml();
+        $usuario = $this->usuario_ml();
+        $usuario['status']['list'] = [
+            'allow' => false,
+            'codes' => ['rejected_by_regulations', 'future.unknown.restriction'],
+        ];
+        $this->fake_ml(['GET users/me' => [200, $usuario]]);
+
+        $respuesta = $this->getJson('/api/mercado-libre/cuenta')->assertOk();
+        $respuesta->assertJsonPath('cuenta.puede_publicar', false);
+        $respuesta->assertDontSee('rejected_by_regulations');
+        $respuesta->assertDontSee('future.unknown.restriction');
+        $this->assertStringContainsString('Mis datos', implode(' ', $respuesta->json('cuenta.motivos_no_publica')));
+    }
+
+    /** El error guardado antes del cambio no debe pasar al estado ni al ABM de integraciones. */
+    public function test_error_historico_del_conector_se_presenta_sin_el_detalle_crudo()
+    {
+        $connector = $this->conector_ml([
+            'status' => PlatformConnector::STATUS_ERROR,
+            'error_message' => 'Mercado Libre rechazó la conexión (invalid_grant). Diagnóstico de OAuth confidencial.',
+        ]);
+        $cuenta = $this->getJson('/api/mercado-libre/cuenta')->assertOk()->json('cuenta');
+        $abm = $this->getJson('/api/platform-connector')->assertOk()->json('models');
+        $mensaje_abm = collect($abm)->firstWhere('id', $connector->id)['error_message'];
+
+        foreach ([$cuenta['error_conexion'], $mensaje_abm] as $mensaje) {
+            $this->assertStringContainsString('cuenta titular', $mensaje);
+            $this->assertStringNotContainsString('invalid_grant', $mensaje);
+            $this->assertStringNotContainsString('Diagnóstico de OAuth confidencial', $mensaje);
+        }
+    }
+
+    /** Una respuesta 5xx en rutas ML no entrega la excepción aunque el servidor esté en debug. */
+    public function test_respuesta_5xx_de_mercado_libre_oculta_el_detalle_y_conserva_status()
+    {
+        config(['app.debug' => true]);
+        $excepcion = new ServiceUnavailableHttpException(5, 'Detalle técnico que no debe llegar al usuario');
+        $handler = $this->app->make(ExceptionHandler::class);
+        $request = Request::create('/api/mercado-libre/cuenta', 'GET');
+        $respuesta = $handler->render($request, $excepcion);
+
+        $this->assertSame(503, $respuesta->getStatusCode());
+        $this->assertSame('5', $respuesta->headers->get('Retry-After'));
+        $this->assertStringContainsString('application/json', (string) $respuesta->headers->get('Content-Type'));
+        $mensaje = json_decode($respuesta->getContent(), true)['message'];
+        $this->assertStringContainsString('Mercado Libre', $mensaje);
+        $this->assertStringNotContainsString('Detalle técnico', $respuesta->getContent());
+        $this->assertStringNotContainsString('trace', $respuesta->getContent());
     }
 
     public function test_el_listado_de_integraciones_no_muestra_vencimiento_y_da_conectado_con_el_access_vencido()
