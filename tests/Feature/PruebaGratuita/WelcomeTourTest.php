@@ -74,6 +74,18 @@ class WelcomeTourTest extends TestCase
         return $this->postJson(self::ENDPOINT, ['video_id' => $video, 'accion' => $action]);
     }
 
+    /**
+     * Entre dos ingresos del mismo caso cerramos la sesión por la ruta real. Laravel conserva
+     * el guard de la última petición a la API en este proceso y /logout usa el guard web.
+     * Un segundo actingAs por sí solo no libera el candado ni limpia la sesión anterior.
+     */
+    private function end_web_session(): void
+    {
+        $this->app['auth']->shouldUse('web');
+        $this->postJson('/logout')->assertOk();
+        $this->app['auth']->forgetGuards();
+    }
+
     /** El alta paga habilita la presentación una vez y conserva el punto de reanudación. */
     public function test_new_installation_persists_progress_without_enabling_trial()
     {
@@ -89,6 +101,7 @@ class WelcomeTourTest extends TestCase
         $this->postJson(self::ENDPOINT, [
             'video_id' => self::VIDEO, 'posicion_ms' => 63000, 'tramos' => [[0, 63000]],
         ])->assertOk()->assertJsonPath('primer_recorrido.completo', false);
+        $this->end_web_session();
         $this->actingAs($owner->fresh(), 'web')->getJson('/api/user')->assertOk()
             ->assertJsonPath('user.primer_recorrido.presentado', true)
             ->assertJsonPath('user.primer_recorrido.posicion_ms', 63000);
@@ -174,6 +187,7 @@ class WelcomeTourTest extends TestCase
         $this->actingAs($this->account($owner->id), 'web');
         $this->assertArrayNotHasKey('primer_recorrido', $this->getJson('/api/user')->assertOk()->json('user'));
         $this->send_action('quitar')->assertForbidden();
+        $this->end_web_session();
         $this->actingAs($owner->fresh(), 'web')->getJson('/api/user')->assertOk()
             ->assertJsonPath('user.primer_recorrido.quitado', false);
     }
@@ -183,5 +197,30 @@ class WelcomeTourTest extends TestCase
     {
         $this->trial(0);
         $this->send_action('quitar')->assertForbidden();
+    }
+
+    /** Valida que el mismo dueño con inscripción paga no use ese registro en modo prueba. */
+    public function test_no_fallback_to_paid_when_trial_active_or_expired()
+    {
+        $owner = $this->new_installation();
+        config(['app.FOR_USER' => 'prueba']);
+        PruebaHelper::activar_desde_payload($owner, ['dias' => 7, 'primer_recorrido_url' => self::URL]);
+        $this->send_action('quitar')->assertOk()->assertJsonPath('primer_recorrido.quitado', true);
+        $this->assertDatabaseHas('welcome_tours', ['owner_id' => $owner->id, 'primer_recorrido_progreso' => null]);
+        PruebaHelper::fijar_vencimiento($owner->id, now()->subDay());
+        $this->send_action('presentar')->assertForbidden();
+        $this->assertDatabaseHas('welcome_tours', ['owner_id' => $owner->id, 'primer_recorrido_progreso' => null]);
+    }
+
+    /** Una solicitud ambigua no puede modificar silenciosamente el avance. */
+    public function test_no_mixed_write()
+    {
+        $this->new_installation();
+        $this->postJson(self::ENDPOINT, [
+            'video_id' => self::VIDEO, 'accion' => 'quitar', 'posicion_ms' => 13000, 'tramos' => [[0, 13000]],
+        ])->assertUnprocessable();
+        $this->getJson('/api/user')->assertOk()
+            ->assertJsonPath('user.primer_recorrido.quitado', false)
+            ->assertJsonPath('user.primer_recorrido.posicion_ms', 0);
     }
 }
