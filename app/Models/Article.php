@@ -79,7 +79,18 @@ class Article extends Model
     // request segun las reglas de recargo del usuario). Se expone via $appends + accessor para que
     // siga viniendo en el JSON del articulo como antes, sin que Eloquent la trate como atributo a
     // persistir en ningun save() posterior.
-    protected $appends = ['precios_por_metodo_pago'];
+    protected $appends = ['precios_por_metodo_pago', 'online_store_seo_editable'];
+
+    /**
+     * Confirma al formulario que esta API puede guardar ambos campos SEO de la ficha.
+     *
+     * @return bool
+     */
+    public function getOnlineStoreSeoEditableAttribute()
+    {
+        return array_key_exists('online_store_seo_title', $this->attributes)
+            && array_key_exists('online_store_seo_description', $this->attributes);
+    }
 
     /**
      * Scope: todas las columnas de `articles` menos `embedding`, para no leer ni hidratar 29 KB
