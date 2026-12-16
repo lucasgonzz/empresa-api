@@ -88,7 +88,8 @@ final class SimpleWriteRouting
      */
     public function record_tool(string $tool, bool $is_read): void
     {
-        if ($is_read || in_array($tool, ['consultar_opciones_de_carga', 'que_puedo_cargar'], true)) {
+        // El despacho de cargas también ofrece un GET de pantalla que revierte cualquier escritura.
+        if ($is_read || in_array($tool, ['consultar_opciones_de_carga', 'que_puedo_cargar', 'consultar_por_pantalla'], true)) {
             return;
         }
 
