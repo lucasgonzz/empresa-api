@@ -555,7 +555,8 @@ class SaleController extends Controller
              * ESA, con la misma forma y el mismo 201 que el alta de abajo: para la SPA es "la venta
              * quedó guardada", que es la verdad. Sin uuid utilizable, la búsqueda no corre.
              */
-            $venta_ya_subida = VentaOfflineHelper::buscar_venta_ya_subida($this->userId(), $offline_uuid);
+            $user_id = $this->userId();
+            $venta_ya_subida = VentaOfflineHelper::buscar_venta_ya_subida($user_id, $offline_uuid);
 
             if (!is_null($venta_ya_subida)) {
                 VentaOfflineHelper::log_venta_ya_subida($venta_ya_subida, $offline_uuid, 'busqueda previa');
@@ -565,7 +566,7 @@ class SaleController extends Controller
             }
 
             // En un reintento de la misma venta no se valida ni se registra otra vez el cobro.
-            $error_cobro_al_vender = \App\Http\Controllers\Helpers\sale\CobroAlVenderHelper::validar($request, $this->userId());
+            $error_cobro_al_vender = \App\Http\Controllers\Helpers\sale\CobroAlVenderHelper::validar($request, $user_id);
             if ($error_cobro_al_vender !== null) {
                 DB::rollBack();
                 return response()->json($error_cobro_al_vender, 422);
