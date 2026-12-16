@@ -34,6 +34,7 @@ class AutoactualizacionAgenteImpresionTest extends TestCase
         config([
             'app.USER_ID' => 500, 'app.version_file' => $this->version_file,
             'services.admin_api.url' => self::ADMIN, 'services.admin_api.inbound_key' => 'saliente-sintetica',
+            'services.admin_api.client_front_id' => 237,
         ]);
         $this->assertNotNull(User::where('id', 500)->whereNull('owner_id')->first());
     }
@@ -71,7 +72,8 @@ class AutoactualizacionAgenteImpresionTest extends TestCase
 
         $this->heartbeat($first, 'v0.1.0')->assertOk()->assertExactJson(['ok' => true])
             ->assertHeader('X-ComercioCity-Print-Update', self::UPGRADE);
-        $this->heartbeat($second, '0.1.1')->assertOk()->assertHeader('X-ComercioCity-Print-Update', self::UPGRADE);
+        $this->heartbeat($second, '0.1.1', 'https://alias-martina.test')->assertOk()
+            ->assertHeader('X-ComercioCity-Print-Update', self::UPGRADE);
         $this->heartbeat($this->equipment(550), 'v0.1.0')->assertOk()->assertHeaderMissing('X-ComercioCity-Print-Update');
 
         Http::assertSentCount(1);
@@ -79,8 +81,27 @@ class AutoactualizacionAgenteImpresionTest extends TestCase
             return strpos($request->url(), self::ADMIN . '/api/inbound/print-agent/upgrade?') === 0
                 && $request->hasHeader('X-Admin-Api-Key', 'saliente-sintetica')
                 && !$request->hasHeader('X-Print-Agent-Token')
-                && $request['version'] === '4.4.5' && $request['api_url'] === self::API;
+                && $request['version'] === '4.4.5' && (string) $request['front_id'] === '237';
         });
+    }
+
+    /** Un sistema sin identidad de frente no oferta aun si tiene versión y lo llama una caja válida. */
+    public function test_requires_front_identity_and_revalidates_a_recent_offer(): void
+    {
+        Http::fake(['*' => Http::sequence()->push(['upgrade_id' => self::UPGRADE], 200)->push(['upgrade_id' => null], 200)]);
+        $token = $this->equipment(500);
+
+        config(['services.admin_api.client_front_id' => null]);
+        $this->heartbeat($token, 'v0.1.0')->assertOk()->assertHeaderMissing('X-ComercioCity-Print-Update');
+        Http::assertNothingSent();
+
+        config(['services.admin_api.client_front_id' => 237]);
+        $this->heartbeat($token, 'v0.1.0')->assertOk()->assertHeader('X-ComercioCity-Print-Update', self::UPGRADE);
+
+        $this->travel(11)->seconds();
+        $this->heartbeat($token, 'v0.1.0')->assertOk()->assertHeaderMissing('X-ComercioCity-Print-Update');
+        Http::assertSentCount(2);
+        $this->travelBack();
     }
 
     /** El fallo de red no cambia presencia ni impide volver a intentar. */
@@ -114,7 +135,7 @@ class AutoactualizacionAgenteImpresionTest extends TestCase
     }
 
     /** Realiza un heartbeat con la versión anunciada por un agente nuevo cuando corresponde. */
-    private function heartbeat(string $token, ?string $agent_version = null)
+    private function heartbeat(string $token, ?string $agent_version = null, string $api_url = self::API)
     {
         // El token de impresión nunca sale de empresa-api.
         $headers = ['X-Print-Agent-Token' => $token];
@@ -122,6 +143,6 @@ class AutoactualizacionAgenteImpresionTest extends TestCase
             $headers['X-ComercioCity-Print-Agent'] = $agent_version;
         }
 
-        return $this->postJson(self::API . '/api/print-agent/heartbeat', ['impresoras' => ['TEST']], $headers);
+        return $this->postJson($api_url . '/api/print-agent/heartbeat', ['impresoras' => ['TEST']], $headers);
     }
 }
