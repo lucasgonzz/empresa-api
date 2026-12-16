@@ -164,6 +164,36 @@ class FlashCargasSimplesTest extends EmpresaTestCase
         $this->assertSame([self::FLASH, $expected_model], $models);
     }
 
+    /** Consultar la pantalla entre vueltas no equivale a una segunda carga. */
+    public function test_screen_read_before_a_simple_sale_keeps_flash(): void
+    {
+        $request = 'Poneme en cuenta corriente de Ferretería Cliente de Prueba 3 m de cable taller 2x1,5 mm, de la sucursal Pje. Carmen Fría.';
+        $article = $this->article('CABLE TALLER 2 X 1,5 NEGRO');
+        $this->article('CABLE TALLER 2 X 2,5 NEGRO');
+        $models = [];
+        $this->fake_turns($models, [
+            [$this->tool('consultar_clientes', 'cliente', ['busqueda' => $this->customer->name])],
+            [$this->tool('que_puedo_consultar', 'catalogo', ['entidad' => 'article'])],
+            [$this->tool('consultar_por_pantalla', 'pantalla', [
+                'ruta' => 'api/article/index/from-status',
+                'consulta' => ['per_page' => 2],
+            ])],
+            [$this->tool('proponer_venta', 'venta', $this->input($article, 'venta', 3))],
+        ]);
+
+        list($conversation, $reply) = $this->vuelta($request);
+        (new ResponderMensajeChatIaJob($reply->id))->handle();
+        $this->assertSame('listo', $reply->fresh()->estado);
+        $tool_result = collect(Http::recorded()[3][0]->data()['messages'])->last()['content'][0];
+        $screen = json_decode($tool_result['content'], true);
+        $this->assertTrue($screen['ok']);
+        $this->assertSame('GET', $screen['metodo']);
+        $action = AiMessageAction::where('ai_conversation_id', $conversation->id)->sole();
+        $this->assertSame(AiMessageAction::ESTADO_PROPUESTA, $action->estado);
+        $this->assertSame($article->id, (int) $action->datos['payload']['items'][0]['id']);
+        $this->assertSame([self::FLASH, self::FLASH, self::FLASH, self::FLASH, self::FLASH], $models);
+    }
+
     /** Una consulta por depósito acredita el artículo, aunque enumere varias sucursales. */
     public function test_stock_by_branch_suffices_for_a_simple_transfer(): void
     {
