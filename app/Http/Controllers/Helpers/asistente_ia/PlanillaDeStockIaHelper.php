@@ -107,6 +107,11 @@ class PlanillaDeStockIaHelper
 
     const MOTIVO_REPETIDO = 'repetido con cantidades distintas';
 
+    const MOTIVO_APROXIMADO_REPETIDO = 'código aproximado (sin espacios ni guiones) que cae en un artículo que otro código de la planilla ya tomó exacto: no se suma';
+
+    /** El grupo con el que se cuentan juntos los «tiene X y sumando Y sigue en negativo» (cada uno lleva sus números en su motivo). */
+    const MOTIVO_NEGATIVO_AL_SUMAR = 'sumando, el stock sigue en negativo: corregilo aparte';
+
     // =====================================================================
     // 1. Qué planilla
     // =====================================================================
@@ -462,131 +467,211 @@ class PlanillaDeStockIaHelper
     /**
      * Reconoce la columna del código y la de la cantidad.
      *
-     * Por encabezado, en las primeras filas con algo: «código», «cod», «código de barras», «ean», «sku», «código proveedor»… y
-     * «cantidad», «cant», «stock», «unidades», «conteo»… Las que nombró la persona (por encabezado o por letra) mandan. Con más de una
-     * candidata, o ninguna, se pregunta con los encabezados y tres filas de muestra: NUNCA se elige una por su posición.
+     * 🔴 LOS DOS SALEN DE LA MISMA FILA DE ENCABEZADO (ronda 2, hallazgo 1). Se prueba fila por fila (las primeras con algo) y se toma la PRIMERA donde se
+     * resuelven los dos: un título como «STOCK» arriba de «N° | Código | Stock» no es el encabezado, porque ahí no hay código. Por encabezado se
+     * reconocen «código», «cod», «código de barras», «ean», «sku», «código proveedor»… y «cantidad», «cant», «stock», «unidades», «conteo»…, o el texto
+     * que nombró la persona. Con más de una columna candidata en esa fila (dos «Cantidad») se pregunta: NUNCA se elige la primera.
+     *
+     * 🔴 CON LETRAS NO SE BUSCAN SINÓNIMOS (hallazgo 2). Si la persona dio las dos columnas por letra («A» y «B») no hay encabezado que reconocer: ninguna
+     * fila se toma por encabezado ni se descarta, y la que no sirva queda afuera con su motivo. Una letra sólo vale como letra si ninguna fila tiene ese
+     * texto como encabezado.
      *
      * @param  array  $primeras  Las primeras filas con algo.
      * @param  mixed  $pedida_codigo
      * @param  mixed  $pedida_cantidad
-     * @return array  {codigo: idx, cantidad: idx, fila_del_encabezado: n, nombre_codigo, nombre_cantidad} o la respuesta de negocio.
+     * @return array  {codigo, cantidad, fila_del_encabezado, nombre_*, letra_*} o la respuesta de negocio.
      */
     protected static function reconocer_columnas(array $primeras, $pedida_codigo, $pedida_cantidad)
     {
-        $pedida_codigo = is_scalar($pedida_codigo) ? trim((string) $pedida_codigo) : '';
-        $pedida_cantidad = is_scalar($pedida_cantidad) ? trim((string) $pedida_cantidad) : '';
+        $pedidas = [
+            'codigo'   => is_scalar($pedida_codigo) ? trim((string) $pedida_codigo) : '',
+            'cantidad' => is_scalar($pedida_cantidad) ? trim((string) $pedida_cantidad) : '',
+        ];
 
-        $fila_encabezado = null;
-        $codigo = null;
-        $cantidad = null;
+        // Cómo se resuelve cada una: por letra, por el texto de un encabezado o por sinónimos.
+        $como = [];
+        $letras = [];
 
-        // 1. Lo que nombró la persona: por el texto de un encabezado o, si no, por la letra de la columna.
-        foreach (['codigo' => $pedida_codigo, 'cantidad' => $pedida_cantidad] as $cual => $pedida) {
+        foreach ($pedidas as $cual => $texto) {
 
-            if ($pedida === '') {
-                continue;
-            }
+            if ($texto === '') {
 
-            $ubicada = self::buscar_encabezado($primeras, $pedida);
+                $como[$cual] = 'sinonimo';
 
-            if (is_null($ubicada)) {
+            } elseif (!is_null(self::buscar_encabezado($primeras, $texto))) {
 
-                $letra = self::indice_de_letra($pedida);
+                $como[$cual] = 'nombre';
 
-                if (is_null($letra)) {
+            } elseif (!is_null(self::indice_de_letra($texto))) {
 
-                    return self::preguntar_columnas($primeras, $fila_encabezado, ['no encontré una columna que se llame «' . $pedida . '» (decime el encabezado tal cual o la letra de la columna)']);
-                }
+                $como[$cual] = 'letra';
+                $letras[$cual] = self::indice_de_letra($texto);
 
-                $ubicada = [$letra, null];
-            }
-
-            if ($cual === 'codigo') {
-                $codigo = $ubicada[0];
             } else {
-                $cantidad = $ubicada[0];
-            }
 
-            if (is_null($fila_encabezado) && !is_null($ubicada[1])) {
-                $fila_encabezado = $ubicada[1];
+                return self::preguntar_columnas($primeras, null, ['no encontré una columna que se llame «' . $texto . '» (decime el encabezado tal cual o la letra de la columna)']);
             }
         }
 
-        // 2. Lo que se reconoce por los sinónimos del encabezado: la primera fila donde aparece alguno.
-        if (is_null($fila_encabezado)) {
+        // Las dos por letra: no hay encabezado. Todas las filas son datos.
+        if ($como['codigo'] === 'letra' && $como['cantidad'] === 'letra') {
 
-            foreach ($primeras as $posicion => $fila) {
+            if ($letras['codigo'] === $letras['cantidad']) {
 
-                foreach ($fila[1] as $columna => $celda) {
-
-                    $texto = self::normalizar(self::texto_de_celda($celda));
-
-                    if (in_array($texto, self::sinonimos_de_codigo(), true) || in_array($texto, self::sinonimos_de_cantidad(), true)) {
-
-                        $fila_encabezado = $posicion;
-                        break 2;
-                    }
-                }
+                return self::preguntar_columnas($primeras, null, ['el código y la cantidad no pueden ser la misma columna']);
             }
+
+            return self::resultado_de_columnas($letras['codigo'], $letras['cantidad'], [], 0);
         }
 
-        if (!is_null($fila_encabezado)) {
+        $parcial = null;
 
-            $candidatas_codigo = [];
-            $candidatas_cantidad = [];
+        foreach ($primeras as $posicion => $fila) {
 
-            foreach ($primeras[$fila_encabezado][1] as $columna => $celda) {
+            $r = self::resolver_en_fila($fila[1], $pedidas, $como, $letras);
 
-                $texto = self::normalizar(self::texto_de_celda($celda));
+            if (!is_null($r['codigo']) && !is_null($r['cantidad']) && $r['codigo'] !== $r['cantidad']) {
 
-                if (in_array($texto, self::sinonimos_de_codigo(), true)) {
-                    $candidatas_codigo[] = $columna;
-                }
-
-                if (in_array($texto, self::sinonimos_de_cantidad(), true)) {
-                    $candidatas_cantidad[] = $columna;
-                }
+                return self::resultado_de_columnas($r['codigo'], $r['cantidad'], $fila[1], (int) $fila[0]);
             }
 
-            if (is_null($codigo) && count($candidatas_codigo) === 1) {
-                $codigo = $candidatas_codigo[0];
-            }
+            if (is_null($parcial) && $r['coincidencias'] > 0) {
 
-            if (is_null($cantidad) && count($candidatas_cantidad) === 1 && $candidatas_cantidad[0] !== $codigo) {
-                $cantidad = $candidatas_cantidad[0];
+                $parcial = [$posicion, $r];
             }
         }
 
         $faltan = [];
 
-        if (is_null($codigo)) {
-            $faltan[] = 'cuál columna tiene el código del artículo';
+        if (!is_null($parcial)) {
+
+            $r = $parcial[1];
+
+            foreach (['codigo' => 'el código del artículo', 'cantidad' => 'la cantidad contada'] as $cual => $que) {
+
+                if (in_array($cual, $r['ambiguas'], true)) {
+
+                    $faltan[] = 'cuál de las columnas con ' . $que . ' (hay más de una candidata)';
+
+                } elseif (is_null($r[$cual]) || $r['codigo'] === $r['cantidad']) {
+
+                    $faltan[] = 'cuál columna tiene ' . $que;
+                }
+            }
         }
 
-        if (is_null($cantidad)) {
-            $faltan[] = 'cuál columna tiene la cantidad contada';
+        if (!count($faltan)) {
+
+            $faltan = ['cuál columna tiene el código del artículo', 'cuál columna tiene la cantidad contada'];
         }
 
-        if (count($faltan)) {
+        return self::preguntar_columnas($primeras, is_null($parcial) ? null : $parcial[0], $faltan);
+    }
 
-            return self::preguntar_columnas($primeras, $fila_encabezado, $faltan);
+    /**
+     * Qué columna es el código y cuál la cantidad EN UNA FILA: {codigo, cantidad, ambiguas, coincidencias}. Una columna por letra siempre vale; por nombre o
+     * por sinónimo tiene que haber UNA sola candidata en la fila (con más, queda en `ambiguas`).
+     *
+     * @param  array  $celdas
+     * @param  array  $pedidas  Lo que pidió la persona (texto).
+     * @param  array  $como  letra | nombre | sinonimo, por cada una.
+     * @param  array  $letras  Los índices de las que se pidieron por letra.
+     * @return array
+     */
+    protected static function resolver_en_fila(array $celdas, array $pedidas, array $como, array $letras): array
+    {
+        $r = ['codigo' => null, 'cantidad' => null, 'ambiguas' => [], 'coincidencias' => 0];
+
+        foreach (['codigo', 'cantidad'] as $cual) {
+
+            if ($como[$cual] === 'letra') {
+
+                $r[$cual] = $letras[$cual];
+                continue;
+            }
+
+            $buscados = $como[$cual] === 'nombre'
+                ? [self::normalizar($pedidas[$cual])]
+                : ($cual === 'codigo' ? self::sinonimos_de_codigo() : self::sinonimos_de_cantidad());
+
+            $candidatas = [];
+
+            foreach ($celdas as $columna => $celda) {
+
+                if (in_array(self::normalizar(self::texto_de_celda($celda)), $buscados, true)) {
+                    $candidatas[] = $columna;
+                }
+            }
+
+            $r['coincidencias'] += count($candidatas);
+
+            if (count($candidatas) === 1) {
+
+                $r[$cual] = $candidatas[0];
+
+            } elseif (count($candidatas) > 1) {
+
+                $r['ambiguas'][] = $cual;
+            }
         }
 
-        if ($codigo === $cantidad) {
+        return $r;
+    }
 
-            return self::preguntar_columnas($primeras, $fila_encabezado, ['el código y la cantidad no pueden ser la misma columna']);
-        }
-
-        $encabezado = is_null($fila_encabezado) ? [] : $primeras[$fila_encabezado][1];
-
+    /**
+     * El resultado de reconocer las columnas, con cómo se llama cada una y su letra (la tarjeta lo muestra).
+     *
+     * @param  int  $codigo
+     * @param  int  $cantidad
+     * @param  array  $encabezado  Las celdas de la fila de encabezados (vacío si no hay).
+     * @param  int  $fila  Número de la fila de encabezados (0 = no hay).
+     * @return array
+     */
+    protected static function resultado_de_columnas($codigo, $cantidad, array $encabezado, $fila): array
+    {
         return [
             'codigo'              => $codigo,
             'cantidad'            => $cantidad,
             // 0 = sin encabezado: todas las filas son datos.
-            'fila_del_encabezado' => is_null($fila_encabezado) ? 0 : (int) $primeras[$fila_encabezado][0],
+            'fila_del_encabezado' => (int) $fila,
             'nombre_codigo'       => self::nombre_de_columna($encabezado, $codigo),
             'nombre_cantidad'     => self::nombre_de_columna($encabezado, $cantidad),
+            'letra_codigo'        => self::letra_de_indice($codigo),
+            'letra_cantidad'      => self::letra_de_indice($cantidad),
         ];
+    }
+
+    /**
+     * Un número como lo escribe una persona: sin ceros de más y con coma decimal («-10», «5», «2,5»).
+     *
+     * @param  mixed  $numero
+     * @return string
+     */
+    public static function texto_de_numero($numero): string
+    {
+        $texto = rtrim(rtrim(number_format((float) $numero, 2, ',', ''), '0'), ',');
+
+        return $texto === '' || $texto === '-0' ? '0' : $texto;
+    }
+
+    /**
+     * La letra de una columna desde su índice (0 = A, 26 = AA).
+     *
+     * @param  int  $indice
+     * @return string
+     */
+    public static function letra_de_indice($indice): string
+    {
+        $letra = '';
+        $n = (int) $indice + 1;
+
+        while ($n > 0) {
+            $resto = ($n - 1) % 26;
+            $letra = chr(65 + $resto) . $letra;
+            $n = intdiv($n - 1, 26);
+        }
+
+        return $letra;
     }
 
     /**
@@ -701,14 +786,7 @@ class PlanillaDeStockIaHelper
             return $texto;
         }
 
-        $letra = '';
-        $n = $indice + 1;
-
-        while ($n > 0) {
-            $resto = ($n - 1) % 26;
-            $letra = chr(65 + $resto) . $letra;
-            $n = intdiv($n - 1, 26);
-        }
+        $letra = self::letra_de_indice($indice);
 
         return 'columna ' . $letra;
     }
@@ -808,6 +886,8 @@ class PlanillaDeStockIaHelper
             'hoja'             => $hoja,
             'columna_codigo'   => $columnas['nombre_codigo'],
             'columna_cantidad' => $columnas['nombre_cantidad'],
+            'letra_codigo'     => $columnas['letra_codigo'],
+            'letra_cantidad'   => $columnas['letra_cantidad'],
             'filas'            => $filas,
         ];
     }
@@ -891,26 +971,22 @@ class PlanillaDeStockIaHelper
 
             fseek($flujo, $bom ? 3 : 0);
 
-            // El separador, mirando hasta 5 líneas con algo: una primera línea de título no tiene que engañar.
-            $cuentas = [';' => 0, ',' => 0, "\t" => 0];
-            $vistas = 0;
+            // El separador, con el mismo criterio que ArchivosAdjuntosIaHelper::texto_de_csv: el que más aparece en la PRIMERA línea (el encabezado).
+            // Las comas de una descripción de las filas de abajo no cuentan.
+            $primera = (string) fgets($flujo, 65536);
 
-            while ($vistas < 5 && ($linea = fgets($flujo, 65536)) !== false) {
+            $separador = ',';
+            $mas = -1;
 
-                if (trim($linea) === '') {
-                    continue;
-                }
+            foreach ([';', ',', "\t"] as $candidato) {
 
-                $vistas++;
+                $veces = substr_count($primera, $candidato);
 
-                foreach ($cuentas as $candidato => $veces) {
-                    $cuentas[$candidato] += substr_count($linea, $candidato);
+                if ($veces > $mas) {
+                    $mas = $veces;
+                    $separador = $candidato;
                 }
             }
-
-            arsort($cuentas);
-
-            $separador = (string) key($cuentas);
 
             fseek($flujo, $bom ? 3 : 0);
 
@@ -1067,6 +1143,12 @@ class PlanillaDeStockIaHelper
                 $valor = $celda->getCalculatedValue();
             }
 
+            // Una fecha viene como el número de serie de Excel (46.086): se devuelve como fecha, igual que en un .xlsx.
+            if ((is_int($valor) || is_float($valor)) && \PhpOffice\PhpSpreadsheet\Shared\Date::isDateTime($celda)) {
+
+                return \PhpOffice\PhpSpreadsheet\Shared\Date::excelToDateTimeObject($valor);
+            }
+
             if (is_int($valor) || is_float($valor)) {
 
                 return $valor;
@@ -1209,8 +1291,9 @@ class PlanillaDeStockIaHelper
             $texto = substr($texto, 1);
         }
 
-        // Un punto seguido de grupos de EXACTAMENTE tres cifras y nada más: ¿miles o decimales? No se adivina.
-        if (preg_match('/^\d{1,3}(\.\d{3})+$/', $texto)) {
+        // Un punto seguido de grupos de EXACTAMENTE tres cifras y nada más: ¿miles o decimales? No se adivina. Con coma, «1,500» o «2,250» (tres cifras
+        // que terminan en 0) se leerían callados como 1,5 o 2,25 cuando en un csv separado por coma pueden ser mil quinientos: tampoco.
+        if (preg_match('/^\d{1,3}(\.\d{3})+$/', $texto) || preg_match('/^[1-9]\d{0,2},\d{2}0$/', $texto)) {
 
             return [null, self::MOTIVO_AMBIGUA];
         }
@@ -1306,9 +1389,10 @@ class PlanillaDeStockIaHelper
      * @param  int  $owner_id
      * @param  string|null  $tipo_codigo
      * @param  int|null  $proveedor_id
+     * @param  array  $aproximados  (por referencia) clave del código => el código de la base con el que coincidió sin espacios ni guiones.
      * @return array<string, array<int, int>>
      */
-    public static function ubicar(array $codigos, $owner_id, $tipo_codigo = null, $proveedor_id = null): array
+    public static function ubicar(array $codigos, $owner_id, $tipo_codigo = null, $proveedor_id = null, &$aproximados = []): array
     {
         $por_clave = [];
 
@@ -1322,6 +1406,7 @@ class PlanillaDeStockIaHelper
         }
 
         $ubicados = [];
+        $aproximados = [];
 
         // 1. Exactos.
         foreach (array_chunk(array_values($por_clave), self::LOTE_EXACTO) as $lote) {
@@ -1363,7 +1448,12 @@ class PlanillaDeStockIaHelper
                 }
 
                 foreach ($pendientes[$sin] as $clave) {
+
                     $ubicados[$clave][(int) $fila->id] = (int) $fila->id;
+
+                    if (!isset($aproximados[$clave])) {
+                        $aproximados[$clave] = (string) $fila->codigo;
+                    }
                 }
             }
         }
@@ -1545,16 +1635,39 @@ class PlanillaDeStockIaHelper
             $codigos[] = $fila[1];
         }
 
-        $ubicados = self::ubicar($codigos, $owner_id, $tipo_codigo, $proveedor_id);
+        $aproximados = [];
+
+        $ubicados = self::ubicar($codigos, $owner_id, $tipo_codigo, $proveedor_id, $aproximados);
+
+        // Los artículos que alguna fila tomó por su código EXACTO: un código aproximado que cae en uno de ésos no se suma (hallazgo 5).
+        $tomados_exactos = [];
+
+        foreach ($validas as $fila) {
+
+            $clave = self::clave_de_codigo($fila[1]);
+
+            if (isset($ubicados[$clave]) && count($ubicados[$clave]) === 1 && !isset($aproximados[$clave])) {
+                $tomados_exactos[$ubicados[$clave][0]] = true;
+            }
+        }
 
         $por_articulo = [];
         $ids_candidatos = [];
+        $lista_de_aproximados = [];
 
         foreach ($validas as $fila) {
 
             list($numero, $codigo, $crudo, $cantidad) = $fila;
 
             $ids = isset($ubicados[self::clave_de_codigo($codigo)]) ? $ubicados[self::clave_de_codigo($codigo)] : [];
+
+            $es_aproximado = isset($aproximados[self::clave_de_codigo($codigo)]);
+
+            if ($es_aproximado && count($ids) === 1 && isset($tomados_exactos[$ids[0]])) {
+
+                $afuera[] = self::fila_afuera($numero, $codigo, $crudo, self::MOTIVO_APROXIMADO_REPETIDO);
+                continue;
+            }
 
             if (!count($ids)) {
 
@@ -1574,6 +1687,10 @@ class PlanillaDeStockIaHelper
                 continue;
             }
 
+            if ($es_aproximado) {
+                $lista_de_aproximados[] = ['fila' => (int) $numero, 'codigo' => (string) $codigo, 'encontrado' => $aproximados[self::clave_de_codigo($codigo)]];
+            }
+
             $por_articulo[$ids[0]][] = [$numero, $codigo, $crudo, $cantidad];
         }
 
@@ -1589,6 +1706,7 @@ class PlanillaDeStockIaHelper
         }
 
         $ajustes = [];
+        $juntadas_de = [];
 
         foreach ($por_articulo as $article_id => $renglones) {
 
@@ -1610,6 +1728,8 @@ class PlanillaDeStockIaHelper
             }
 
             // 4. Repetidos: el mismo artículo en más de una fila (el mismo código, o dos códigos del mismo artículo).
+            $juntadas_de[$article_id] = count($renglones) - 1;
+
             if (count($renglones) === 1) {
 
                 $ajustes[$article_id] = [$renglones[0][3], $renglones[0][0]];
@@ -1627,6 +1747,8 @@ class PlanillaDeStockIaHelper
                 $suma = round($suma, 2);
 
                 if ($suma > self::CANTIDAD_MAXIMA) {
+
+                    unset($juntadas_de[$article_id]);
 
                     foreach ($renglones as $renglon) {
                         $afuera[] = self::fila_afuera($renglon[0], $renglon[1], $renglon[2], self::MOTIVO_GRANDE);
@@ -1654,6 +1776,8 @@ class PlanillaDeStockIaHelper
                 continue;
             }
 
+            unset($juntadas_de[$article_id]);
+
             foreach ($renglones as $renglon) {
                 $afuera[] = self::fila_afuera($renglon[0], $renglon[1], $renglon[2], self::MOTIVO_REPETIDO);
             }
@@ -1669,6 +1793,9 @@ class PlanillaDeStockIaHelper
             'sin_cambio'       => 0,
             'unidades_antes'   => 0.0,
             'unidades_despues' => 0.0,
+            'articulos'        => 0,
+            'juntadas'         => 0,
+            'aproximados'      => $lista_de_aproximados,
             'afuera'           => [],
         ];
 
@@ -1678,6 +1805,21 @@ class PlanillaDeStockIaHelper
 
             $antes = $actuales[$article_id]['actual'];
             $despues = $modo === self::MODO_SUMAR ? round($antes + $cantidad, 2) : $cantidad;
+
+            // Sumar a un stock negativo que sigue negativo no se puede ejecutar (el sistema no deja negativos): queda afuera con el motivo real.
+            if ($modo === self::MODO_SUMAR && $despues < 0) {
+
+                $motivo = 'tiene ' . self::texto_de_numero($antes) . ' y sumando ' . self::texto_de_numero($cantidad) . ' sigue en negativo: corregilo aparte';
+
+                foreach ($por_articulo[$article_id] as $renglon) {
+                    $afuera[] = self::fila_afuera($renglon[0], $renglon[1], $renglon[2], $motivo, [], self::MOTIVO_NEGATIVO_AL_SUMAR);
+                }
+
+                continue;
+            }
+
+            $resultado['articulos']++;
+            $resultado['juntadas'] += isset($juntadas_de[$article_id]) ? $juntadas_de[$article_id] : 0;
 
             $resultado['unidades_antes'] += $antes;
             $resultado['unidades_despues'] += $despues;
@@ -1736,7 +1878,7 @@ class PlanillaDeStockIaHelper
      * @param  array  $candidatos  Ids de los artículos entre los que no se pudo elegir.
      * @return array
      */
-    protected static function fila_afuera($numero, $codigo, $crudo, $motivo, array $candidatos = []): array
+    protected static function fila_afuera($numero, $codigo, $crudo, $motivo, array $candidatos = [], $grupo = null): array
     {
         $lista = [];
 
@@ -1749,6 +1891,8 @@ class PlanillaDeStockIaHelper
             'codigo'     => (string) $codigo,
             'cantidad'   => self::texto_de_celda($crudo),
             'motivo'     => $motivo,
+            // Con qué se cuenta junto en el resumen (por defecto, el propio motivo).
+            'grupo'      => is_null($grupo) ? $motivo : $grupo,
             'candidatos' => $lista,
         ];
     }
@@ -1759,7 +1903,7 @@ class PlanillaDeStockIaHelper
      * @param  array  $ids
      * @return array<int, bool>
      */
-    protected static function con_variantes(array $ids): array
+    public static function con_variantes(array $ids): array
     {
         $con = [];
 
