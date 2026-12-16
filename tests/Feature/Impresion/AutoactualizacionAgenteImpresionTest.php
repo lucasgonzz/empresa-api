@@ -33,8 +33,9 @@ class AutoactualizacionAgenteImpresionTest extends TestCase
         file_put_contents($this->version_file, "4.4.5\n");
         config([
             'app.USER_ID' => 500, 'app.version_file' => $this->version_file,
-            'services.admin_api.url' => 'https://admin-pruebas.test', 'services.admin_api.inbound_key' => 'saliente-sintetica',
+            'services.admin_api.url' => 'http://admin-legado.test', 'services.admin_api.inbound_key' => 'clave-legada',
             'services.admin_api.print_agent_url' => self::ADMIN,
+            'services.admin_api.print_agent_key' => 'saliente-sintetica',
             'services.admin_api.client_front_id' => 237,
         ]);
         $this->assertNotNull(User::where('id', 500)->whereNull('owner_id')->first());
