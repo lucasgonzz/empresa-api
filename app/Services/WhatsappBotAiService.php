@@ -763,6 +763,9 @@ RULE;
             // R12: quien le dijo al comercio que le cotiza y después pide algo como un cliente: se le contesta lo que pide, sin ofrecerle productos por las suyas.
             $cotiza_note  = $chat->exists && WhatsappContactoSinVentaHelper::cotiza_al_comercio($chat) ? WhatsappContactoSinVentaHelper::NOTA_DEL_TURNO_DE_QUIEN_COTIZA : '';
             $turn_block   = $cotiza_note === '' ? $turn_block : ($turn_block === '' ? $cotiza_note : $turn_block . "\n\n" . $cotiza_note);
+            // T6 (asistente-diario-20261216, S13): la consulta ya prometida y todavía abierta no se repite turno tras turno.
+            $consulta_note = $chat->exists && $chat->follow_up === WhatsappChat::FOLLOW_UP_CONSULTA && $this->agent_already_promised_a_consulta($history) ? self::CONSULTA_YA_AVISADA_NOTE : '';
+            $turn_block   = $consulta_note === '' ? $turn_block : ($turn_block === '' ? $consulta_note : $turn_block . "\n\n" . $consulta_note);
             $messages = $this->build_messages_payload($history, $articles, $owner_user, $config, $carried_articles, $photo_urls, $turn_block, $strict_mode, $agreed_articles, $sold_out_articles);
 
             /*
@@ -2554,6 +2557,32 @@ RULE;
         }
 
         return $turns;
+    }
+
+    /**
+     * La nota del turno cuando el chat tiene una consulta abierta que el agente ya prometió (misión asistente-diario-20261216, T6, S13). Ferre Total, chat 154: «espuma base
+     * piletas de lona» → «Lo consulto con el equipo y te confirmo»; el cliente siguió y el agente repitió en cuatro mensajes que no estaba en el catálogo y pidió medidas que no
+     * le servían. El servidor decide CUÁNDO viaja (consulta abierta + promesa del agente); el efecto es consigna. No toca las marcas `[CONSULTA]` ni el estado del chat.
+     */
+    const CONSULTA_YA_AVISADA_NOTE = '[Nota interna del sistema, el cliente no la ve] Ya le avisaste que lo consultás y el equipo todavía no contestó. Si sigue con lo mismo, contestá en una línea que sumás el dato a la consulta: no repitas que no está en el catálogo, no pidas más datos y no vuelvas a prometer. Si pregunta otra cosa, atendelo normal.';
+
+    /**
+     * true si en el historial hay una respuesta del AGENTE (no de una persona del comercio ni del cliente) que prometió consultar y confirmar después.
+     *
+     * @param \Illuminate\Support\Collection<int, WhatsappChatMessage> $history_messages
+     *
+     * @return bool
+     */
+    private function agent_already_promised_a_consulta($history_messages): bool
+    {
+        foreach ($history_messages as $message) {
+            // Sólo cuenta lo que DIJO el agente (su texto promete), no una marca suelta ni lo que escribió una persona o el cliente.
+            if ($message->direction === 'out' && (string) $message->source === 'ia' && is_null($message->sent_by_user_id) && $this->promises_consulta((string) $message->body)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

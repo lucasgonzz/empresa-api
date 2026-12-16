@@ -250,11 +250,13 @@ class Test98_Consulta_ya_avisada_Test extends TestCase
         // Sólo da contexto: la consulta sigue abierta como estaba.
         $this->assertSame('consulta', $chat->fresh()->follow_up);
 
-        // El turno siguiente (el cliente sigue, el agente volvió a avisar): la nota sigue mientras la consulta esté abierta.
-        $this->mensaje($chat, 'out', 'Quedó anotado para confirmártelo por este chat. Lo consulto con el equipo y te confirmo.', 0);
-        $this->mensaje($chat, 'in', 'por base pileta', 0);
+        // El turno siguiente (el cliente sigue, el agente volvió a avisar): la nota sigue mientras la consulta esté abierta. Es otro chat con esa
+        // misma historia: el job del primero dejó su respuesta esperando y no vuelve a llamar al modelo hasta que alguien la resuelva.
+        $siguiente = $this->chat_de_la_espuma('consulta');
+        $this->mensaje($siguiente, 'out', 'Quedó anotado para confirmártelo por este chat. Lo consulto con el equipo y te confirmo.', 0);
+        $this->mensaje($siguiente, 'in', 'por base pileta', 0);
 
-        $this->assertStringContainsString(self::NOTA, $this->ultimo_turno($this->turnos_de($chat)), 'En el turno siguiente, con la consulta todavía abierta.');
+        $this->assertStringContainsString(self::NOTA, $this->ultimo_turno($this->turnos_de($siguiente)), 'En el turno siguiente, con la consulta todavía abierta.');
     }
 
     /**
