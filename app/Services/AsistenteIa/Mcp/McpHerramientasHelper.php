@@ -67,6 +67,11 @@ class McpHerramientasHelper
         'mostrar_foto_de_la_conversacion',
         'recortar_foto',
         'poner_marca_de_agua',
+        /*
+         * Misión asistente-diario-20261216 (tanda T1, S1): el stock desde una planilla trabaja sobre un adjunto de la charla (la planilla que la
+         * persona mandó desde el sistema o la app); por MCP no hay adjuntos y sólo podría contestar «no tengo ninguna planilla».
+         */
+        'proponer_ajuste_de_stock_por_planilla',
     ];
 
     /** Prefijos de las tools que solo leen: van con readOnlyHint = true. */
