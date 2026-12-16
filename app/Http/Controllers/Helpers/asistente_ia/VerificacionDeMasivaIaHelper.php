@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Helpers\asistente_ia;
 
+use App\Http\Controllers\Helpers\MasiveUpdateHelper;
 use App\Models\AiConversation;
 use App\Models\AiMessageAction;
 use App\Models\MasiveUpdate;
@@ -90,6 +91,14 @@ class VerificacionDeMasivaIaHelper
                 : 'La actualización todavía no terminó (o no se aplicó): no hay variaciones para contar. Decíselo a la persona y no afirmes cómo quedaron los artículos.';
 
             return $respuesta;
+        }
+
+        // Lo que la corrida salteó (mismos textos que el modal «Resultado»); sin avisos no va la clave.
+        $no_aplicado = MasiveUpdateHelper::parrafos_de_avisos($masiva);
+
+        if (count($no_aplicado)) {
+
+            $respuesta['no_aplicado'] = $no_aplicado;
         }
 
         $campos = self::comparar_campos($masiva, $ve_costo);

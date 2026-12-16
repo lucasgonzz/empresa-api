@@ -9,18 +9,15 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
- * EL STOCK POR SUCURSAL Y POR VARIANTE EN UNA ACTUALIZACIÓN MASIVA (misión stock-masivo-sucursales).
+ * El stock por sucursal y por variante en una actualización masiva (misión stock-masivo-sucursales).
  *
- * 🔴 EL CASO REAL (3DTisk): «poné en 0 los artículos con stock negativo» terminó «completada» sin
- * cambiar ninguno ni avisar, porque el motor de masivas salteaba todo artículo que reparte su stock.
+ * 🔴 Caso real (3DTisk): «poné en 0 los negativos» terminó «completada» sin cambiar nada ni avisar,
+ * porque el motor salteaba todo artículo que reparte su stock.
  *
- * Una "fila" es cada lugar donde vive stock de un artículo: la columna `articles.stock` (sin
- * sucursales ni variantes), `address_article` (por sucursal), `address_article_variant` (variante en
- * una sucursal) o `article_variants.stock` (variante que no reparte). Todo cambio de una fila va por
- * un movimiento de stock, nunca escribiendo la columna. Lo usan el motor de masivas
- * (MasiveUpdateHelper) y la tarjeta del asistente (PropuestaActualizacionMasivaIaHelper).
- *
- * PHP 7.4: sin match, str_contains, nullsafe, argumentos nombrados ni union types.
+ * Una "fila" es cada lugar donde vive stock: `articles.stock` (sin sucursales ni variantes),
+ * `address_article`, `address_article_variant` o `article_variants.stock` (variante que no reparte).
+ * Todo cambio va por un movimiento de stock, nunca escribiendo la columna. Lo usan el motor de masivas
+ * y la tarjeta del asistente. PHP 7.4.
  */
 class StockPorSucursalEnMasivaHelper
 {
@@ -30,32 +27,20 @@ class StockPorSucursalEnMasivaHelper
     /** Diferencia a partir de la cual una cantidad se considera distinta de 0. */
     const MARGEN = 0.0001;
 
-    /** Cuántos artículos se leen por tanda. */
-    const TANDA = 1000;
-
-    /**
-     * El ítem del formulario que arma el asistente.
-     *
-     * @return array
-     */
+    /** El ítem del update_form que arma el asistente. */
     public static function item_del_formulario()
     {
         return ['type' => self::TIPO, 'key' => self::TIPO, 'value' => 0, 'label' => 'Stock negativo → 0 (por sucursal)'];
     }
 
-    /**
-     * ¿El ítem del update_form es el de «negativos a cero»?
-     *
-     * @param  array  $form
-     * @return bool
-     */
+    /** ¿El ítem del update_form es el de «negativos a cero»? */
     public static function es_del_formulario(array $form)
     {
         return isset($form['type']) && $form['type'] === self::TIPO;
     }
 
     /**
-     * Las filas de stock de UN artículo, leídas de la base.
+     * Las filas de stock de un artículo.
      *
      * @param  Article  $article
      * @return array  Lista de ['address_id' => int|null, 'article_variant_id' => int|null, 'cantidad' => float].
@@ -68,88 +53,62 @@ class StockPorSucursalEnMasivaHelper
     }
 
     /**
-     * Las filas de stock de varios artículos (tres consultas por tanda).
-     *
-     * Sólo entran las sucursales vivas del dueño (nunca el domicilio de un comprador). `reparte` dice
-     * si el stock del artículo no es la columna suelta: tiene variantes o filas de sucursal.
+     * Las filas de stock de varios artículos (tres consultas cada 1000). Sólo entran las sucursales
+     * vivas del dueño (nunca el domicilio de un comprador).
      *
      * @param  int  $owner_id
      * @param  array  $ids
-     * @return array  [article_id => ['stock' => float|null, 'reparte' => bool, 'variantes' => bool, 'filas' => array]]
+     * @return array  [article_id => ['reparte' => bool, 'variantes' => bool, 'filas' => array]]; `reparte`
+     *                dice que el stock no es la columna suelta.
      */
     public static function filas_de_muchos($owner_id, array $ids)
     {
-        /** Ids de las sucursales vivas del dueño, como claves para buscarlas rápido. */
+        /* Sucursales del dueño, como claves. */
         $sucursales = array_flip(Address::sucursales_de($owner_id)->pluck('id')->all());
-
         $datos = [];
 
-        foreach (array_chunk($ids, self::TANDA) as $tanda) {
+        foreach (array_chunk($ids, 1000) as $tanda) {
 
-            foreach (DB::table('articles')->whereIn('id', $tanda)->get(['id', 'stock']) as $articulo) {
-                $datos[(int) $articulo->id] = [
-                    'stock'     => is_null($articulo->stock) ? null : (float) $articulo->stock,
-                    'reparte'   => false,
-                    'variantes' => false,
-                    'filas'     => [],
-                ];
+            /* La columna de cada artículo: es su única fila si no reparte. */
+            $columna = DB::table('articles')->whereIn('id', $tanda)->pluck('stock', 'id');
+
+            foreach ($columna as $id => $stock) {
+                $datos[$id] = ['reparte' => false, 'variantes' => false, 'filas' => []];
             }
 
-            /* Variantes: por sucursal si reparten; si no tienen ninguna fila, su columna `stock`. */
+            /* Variantes, una vuelta por variante y sucursal (address_id null: no reparte). */
             $de_variantes = DB::table('article_variants as v')
                 ->leftJoin('address_article_variant as av', 'av.article_variant_id', '=', 'v.id')
                 ->leftJoin('addresses as a', 'a.id', '=', 'av.address_id')
                 ->whereIn('v.article_id', $tanda)
                 ->groupBy('v.article_id', 'v.id', 'v.stock', 'a.id')
-                ->orderBy('v.id')
-                ->orderBy('a.id')
                 ->get(['v.article_id', 'v.id as variant_id', 'v.stock', 'a.id as address_id', DB::raw('SUM(av.amount) as cantidad')]);
 
-            /* Variantes que tienen alguna fila de sucursal: su columna suelta no es una fila aparte. */
-            $reparten = [];
+            /* Variantes con alguna sucursal: su columna `stock` no es una fila aparte. */
+            $reparten = $de_variantes->whereNotNull('address_id')->pluck('variant_id', 'variant_id');
 
             foreach ($de_variantes as $fila) {
-                if (!is_null($fila->address_id)) {
-                    $reparten[(int) $fila->variant_id] = true;
-                }
-            }
+                $id = $fila->article_id;
+                $datos[$id]['reparte'] = $datos[$id]['variantes'] = true;
 
-            foreach ($de_variantes as $fila) {
-
-                $id = (int) $fila->article_id;
-
-                if (!isset($datos[$id])) {
-                    continue;
-                }
-
-                $datos[$id]['reparte'] = true;
-                $datos[$id]['variantes'] = true;
-
-                if (isset($reparten[(int) $fila->variant_id])) {
-
-                    if (!is_null($fila->address_id) && isset($sucursales[$fila->address_id])) {
-                        $datos[$id]['filas'][] = self::fila($fila->address_id, $fila->variant_id, $fila->cantidad);
-                    }
-
-                } else {
+                if (!isset($reparten[$fila->variant_id])) {
                     $datos[$id]['filas'][] = self::fila(null, $fila->variant_id, $fila->stock);
+                } elseif (!is_null($fila->address_id) && isset($sucursales[$fila->address_id])) {
+                    $datos[$id]['filas'][] = self::fila($fila->address_id, $fila->variant_id, $fila->cantidad);
                 }
             }
 
-            /* Artículos sin variantes con filas de sucursal. */
             $de_sucursales = DB::table('address_article as aa')
                 ->join('addresses as a', 'a.id', '=', 'aa.address_id')
                 ->whereIn('aa.article_id', $tanda)
                 ->groupBy('aa.article_id', 'a.id')
-                ->orderBy('a.id')
                 ->get(['aa.article_id', 'a.id as address_id', DB::raw('SUM(aa.amount) as cantidad')]);
 
             foreach ($de_sucursales as $fila) {
-
-                $id = (int) $fila->article_id;
+                $id = $fila->article_id;
 
                 // Con variantes, las filas del artículo son la suma de las de sus variantes.
-                if (!isset($datos[$id]) || $datos[$id]['variantes']) {
+                if ($datos[$id]['variantes']) {
                     continue;
                 }
 
@@ -160,10 +119,9 @@ class StockPorSucursalEnMasivaHelper
                 }
             }
 
-            // Los que no reparten: una sola fila, la columna del artículo.
-            foreach ($tanda as $id) {
-                if (isset($datos[$id]) && !$datos[$id]['reparte']) {
-                    $datos[$id]['filas'][] = self::fila(null, null, $datos[$id]['stock']);
+            foreach ($columna as $id => $stock) {
+                if (!$datos[$id]['reparte']) {
+                    $datos[$id]['filas'][] = self::fila(null, null, $stock);
                 }
             }
         }
@@ -172,28 +130,19 @@ class StockPorSucursalEnMasivaHelper
     }
 
     /**
-     * ¿Hay filas en negativo y/o en positivo?
-     *
      * @param  array  $filas
      * @return array [bool hay_negativas, bool hay_positivas]
      */
     public static function signos(array $filas)
     {
-        $negativas = false;
-        $positivas = false;
+        $cantidades = array_column($filas, 'cantidad');
 
-        foreach ($filas as $fila) {
-            $negativas = $negativas || $fila['cantidad'] < -self::MARGEN;
-            $positivas = $positivas || $fila['cantidad'] > self::MARGEN;
-        }
-
-        return [$negativas, $positivas];
+        return count($cantidades) ? [min($cantidades) < -self::MARGEN, max($cantidades) > self::MARGEN] : [false, false];
     }
 
     /**
-     * Los ids de los artículos del query que tienen alguna fila en negativo, aunque el total no lo sea.
-     * El SQL descarta los que seguro no tienen; filas_de_muchos() decide, con la misma lectura de filas
-     * que usa el motor al aplicar.
+     * Los ids del query con alguna fila en negativo, aunque el total no lo sea. El SQL descarta los que
+     * seguro no tienen; filas_de_muchos() decide, con la misma lectura que usa el motor al aplicar.
      *
      * @param  \Illuminate\Database\Eloquent\Builder  $query  Artículos ya acotados (dueño y filtros).
      * @param  int  $owner_id
@@ -202,19 +151,16 @@ class StockPorSucursalEnMasivaHelper
     public static function con_algun_negativo($query, $owner_id)
     {
         $candidatos = (clone $query)->where(function ($condicion) {
-
             $condicion->where('articles.stock', '<', 0)
                 ->orWhereExists(function ($sub) {
-                    $sub->select(DB::raw(1))->from('address_article')
-                        ->whereColumn('address_article.article_id', 'articles.id')
-                        ->where('address_article.amount', '<', 0);
+                    $sub->from('address_article')->whereColumn('address_article.article_id', 'articles.id')->where('amount', '<', 0);
                 })
                 ->orWhereExists(function ($sub) {
-                    $sub->select(DB::raw(1))->from('article_variants')
-                        ->leftJoin('address_article_variant', 'address_article_variant.article_variant_id', '=', 'article_variants.id')
-                        ->whereColumn('article_variants.article_id', 'articles.id')
+                    $sub->from('article_variants as v')
+                        ->leftJoin('address_article_variant as av', 'av.article_variant_id', '=', 'v.id')
+                        ->whereColumn('v.article_id', 'articles.id')
                         ->where(function ($signo) {
-                            $signo->where('article_variants.stock', '<', 0)->orWhere('address_article_variant.amount', '<', 0);
+                            $signo->where('v.stock', '<', 0)->orWhere('av.amount', '<', 0);
                         });
                 });
         })->pluck('articles.id')->all();
@@ -222,10 +168,7 @@ class StockPorSucursalEnMasivaHelper
         $ids = [];
 
         foreach (self::filas_de_muchos($owner_id, $candidatos) as $id => $datos) {
-
-            list($negativas) = self::signos($datos['filas']);
-
-            if ($negativas) {
+            if (self::signos($datos['filas'])[0]) {
                 $ids[] = (int) $id;
             }
         }
@@ -234,8 +177,8 @@ class StockPorSucursalEnMasivaHelper
     }
 
     /**
-     * Antes de proponer un cambio de stock: cuántos artículos van a cambiar y cuántos no, y por qué.
-     * Espeja las reglas de MasiveUpdateHelper::aplicar_stock_por_movimiento().
+     * Antes de proponer un cambio de stock: cuántos van a cambiar y cuántos no. Espeja las reglas de
+     * MasiveUpdateHelper::aplicar_stock_por_movimiento().
      *
      * @param  int  $owner_id
      * @param  array  $ids
@@ -250,15 +193,11 @@ class StockPorSucursalEnMasivaHelper
         $una_sola = !is_null(Address::unica_sucursal_de($owner_id));
 
         foreach (self::filas_de_muchos($owner_id, $ids) as $datos) {
+            list($negativas, $positivas) = self::signos($datos['filas']);
 
             if (!$datos['reparte'] || ($una_sola && !$datos['variantes'])) {
                 $cuenta['cambian']++;
-                continue;
-            }
-
-            list($negativas, $positivas) = self::signos($datos['filas']);
-
-            if (is_null($valor) || abs((float) $valor) >= self::MARGEN) {
+            } elseif (is_null($valor) || abs((float) $valor) >= self::MARGEN) {
                 $cuenta['repartidos']++;
             } elseif ($positivas) {
                 $cuenta[$negativas ? 'mixtos' : 'repartidos']++;
@@ -288,16 +227,10 @@ class StockPorSucursalEnMasivaHelper
         }
 
         $antes = DB::table('articles')->where('id', $model->id)->value('stock');
-
         $filas = [];
 
         foreach (self::filas_de($model) as $fila) {
-
-            if ($fila['cantidad'] >= -self::MARGEN) {
-                continue;
-            }
-
-            if (self::mover($model->id, $fila, -$fila['cantidad'], $observacion, $owner, $employee_id)) {
+            if ($fila['cantidad'] < -self::MARGEN && self::mover($model->id, $fila, -$fila['cantidad'], $observacion, $owner, $employee_id)) {
                 $filas[] = [
                     'address_id'         => $fila['address_id'],
                     'article_variant_id' => $fila['article_variant_id'],
@@ -335,29 +268,26 @@ class StockPorSucursalEnMasivaHelper
      */
     public static function revertir_filas($model, array $filas, $owner = null, $employee_id = null)
     {
-        $actuales = self::filas_de($model);
+        $actuales = [];
         $movio = false;
 
+        foreach (self::filas_de($model) as $actual) {
+            $actuales[$actual['address_id'] . '-' . $actual['article_variant_id']] = $actual;
+        }
+
         foreach ($filas as $fila) {
-
-            $encontrada = null;
-
-            foreach ($actuales as $actual) {
-                if ($actual['address_id'] === self::entero($fila['address_id']) && $actual['article_variant_id'] === self::entero($fila['article_variant_id'])) {
-                    $encontrada = $actual;
-                }
-            }
+            $clave = $fila['address_id'] . '-' . $fila['article_variant_id'];
 
             // La fila dejó de existir (sucursal borrada, el artículo pasó a repartir): no se inventa.
-            if (is_null($encontrada)) {
+            if (!isset($actuales[$clave])) {
                 Log::info('Masiva de stock: la reversión del artículo ' . $model->id . ' no encuentra la fila, se saltea.', $fila);
                 continue;
             }
 
-            $delta = round((float) $fila['antes'] - $encontrada['cantidad'], 4);
+            $delta = round((float) $fila['antes'] - $actuales[$clave]['cantidad'], 4);
 
             if (abs($delta) >= self::MARGEN) {
-                $movio = self::mover($model->id, $encontrada, $delta, 'Actualizacion masiva del listado (revert)', $owner, $employee_id) || $movio;
+                $movio = self::mover($model->id, $actuales[$clave], $delta, 'Actualizacion masiva del listado (revert)', $owner, $employee_id) || $movio;
             }
         }
 
@@ -371,12 +301,6 @@ class StockPorSucursalEnMasivaHelper
     /**
      * Un movimiento "Ingreso manual" sobre una fila: `to` si entra, `from` si sale.
      *
-     * @param  int  $article_id
-     * @param  array  $fila
-     * @param  float  $delta
-     * @param  string  $observacion
-     * @param  \App\Models\User|null  $owner
-     * @param  int|null  $employee_id
      * @return bool  false si el motor de stock no lo hizo.
      */
     protected static function mover($article_id, array $fila, $delta, $observacion, $owner, $employee_id)
@@ -384,53 +308,33 @@ class StockPorSucursalEnMasivaHelper
         $datos = [
             'model_id'                     => $article_id,
             'amount'                       => $delta,
+            'article_variant_id'           => $fila['article_variant_id'],
             'concepto_stock_movement_name' => 'Ingreso manual',
             'observations'                 => $observacion,
             'sin_unidades_individuales'    => true,
         ];
 
-        if (!is_null($fila['article_variant_id'])) {
-            $datos['article_variant_id'] = $fila['article_variant_id'];
-        }
-
         if (!is_null($fila['address_id'])) {
             $datos[$delta < 0 ? 'from_address_id' : 'to_address_id'] = $fila['address_id'];
         }
 
-        $ct = new StockMovementController();
-
-        return !is_null($ct->crear($datos, false, $owner, $employee_id));
+        return !is_null((new StockMovementController())->crear($datos, false, $owner, $employee_id));
     }
 
-    /**
-     * Deja el stock del modelo en memoria al día (sigue en uso para precios y sincronización).
-     *
-     * @param  Article  $model
-     * @return void
-     */
+    /** Deja el stock del modelo en memoria al día (sigue en uso para precios y sincronización). */
     protected static function refrescar_stock($model)
     {
         $model->stock = DB::table('articles')->where('id', $model->id)->value('stock');
         $model->syncOriginalAttribute('stock');
     }
 
-    /**
-     * @param  int|null  $address_id
-     * @param  int|null  $variant_id
-     * @param  float|null  $cantidad
-     * @return array  Una fila de stock.
-     */
+    /** Arma una fila de stock con los tipos normalizados. */
     protected static function fila($address_id, $variant_id, $cantidad)
     {
-        return ['address_id' => self::entero($address_id), 'article_variant_id' => self::entero($variant_id), 'cantidad' => (float) $cantidad];
-    }
-
-    /**
-     * @param  mixed  $id
-     * @return int|null
-     */
-    protected static function entero($id)
-    {
-        return is_null($id) ? null : (int) $id;
+        return [
+            'address_id'         => is_null($address_id) ? null : (int) $address_id,
+            'article_variant_id' => is_null($variant_id) ? null : (int) $variant_id,
+            'cantidad'           => (float) $cantidad,
+        ];
     }
 }
