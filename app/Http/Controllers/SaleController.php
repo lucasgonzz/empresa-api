@@ -2072,6 +2072,15 @@ class SaleController extends Controller
         }
 
         /**
+         * Opción «nombres extendidos» (ticket 205, misión 76): si el dueño la prendió, el PDF de la venta
+         * (interno o fiscal) sale con cliente + tipo + número. Apagada, se sigue por el camino de siempre.
+         */
+        if (SalePdfFileNameHelper::extended_names_enabled($sale->user_id)) {
+            SalePdfFileNameHelper::emit_sale_pdf_with_extended_name($sale, $profile_id, $afip_ticket_id, $origin);
+            return;
+        }
+
+        /**
          * Nombre sugerido del PDF (ticket 205): null = el nombre de siempre (opción apagada, venta
          * fiscal o fuera de alcance); con texto, el PDF sale inline con «Cliente - Venta N.pdf».
          */
@@ -2118,6 +2127,14 @@ class SaleController extends Controller
         }
 
         $profile_id = $request->query('pdf_column_profile_id');
+
+        // Nombres extendidos (ticket 205, misión 76): factura con receptor + tipo + número, sin emitir de más.
+        if (!is_null($afip_ticket->sale) && SalePdfFileNameHelper::extended_names_enabled($afip_ticket->sale->user_id)) {
+            $pdf = new SaleAfipTicketPdf($afip_ticket, $profile_id, false);
+            SalePdfFileNameHelper::send_pdf($pdf->Output('S'), SalePdfFileNameHelper::fiscal_file_name($afip_ticket, $afip_ticket->sale));
+            return;
+        }
+
         $pdf = new SaleAfipTicketPdf($afip_ticket, $profile_id);
     }
 
@@ -2138,6 +2155,13 @@ class SaleController extends Controller
             abort(404);
         }
 
+        // Nombres extendidos (ticket 205, misión 76): «Cliente - Venta N.pdf» sin emitir de más.
+        if (SalePdfFileNameHelper::extended_names_enabled($sale->user_id)) {
+            $pdf = new SaleTicketPdf($sale, null, false);
+            SalePdfFileNameHelper::send_pdf($pdf->Output('S'), SalePdfFileNameHelper::internal_sale_file_name($sale));
+            return;
+        }
+
         $pdf = new SaleTicketPdf($sale);
     }
 
@@ -2146,6 +2170,13 @@ class SaleController extends Controller
 
         if (is_null($afip_ticket)) {
             abort(404);
+        }
+
+        // Nombres extendidos (ticket 205, misión 76): factura con receptor + tipo + número.
+        if (!is_null($afip_ticket->sale) && SalePdfFileNameHelper::extended_names_enabled($afip_ticket->sale->user_id)) {
+            $pdf = new SaleTicketPdf($afip_ticket->sale, $afip_ticket, false);
+            SalePdfFileNameHelper::send_pdf($pdf->Output('S'), SalePdfFileNameHelper::fiscal_file_name($afip_ticket, $afip_ticket->sale));
+            return;
         }
 
         $pdf = new SaleTicketPdf($afip_ticket->sale, $afip_ticket);

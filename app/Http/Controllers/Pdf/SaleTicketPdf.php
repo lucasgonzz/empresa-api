@@ -50,7 +50,8 @@ class SaleTicketPdf extends fpdf {
 	 */
 	public $puntos_renglones = null;
 
-	function __construct($sale, $afip_ticket = null) {
+	/** $emitir = false: arma el PDF sin emitirlo (lo emite quien llama, con nombre sugerido; ticket 205). */
+	function __construct($sale, $afip_ticket = null, $emitir = true) {
 		$this->line_height = 5;
 		$this->user = UserHelper::getFullModel();
 		$this->sale = $sale;
@@ -74,6 +75,9 @@ class SaleTicketPdf extends fpdf {
 
 		$this->AddPage();
 		$this->items();
+        if (! $emitir) {
+            return;
+        }
         $this->Output();
         exit;
 	}

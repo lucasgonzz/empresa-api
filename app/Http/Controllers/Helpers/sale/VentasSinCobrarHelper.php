@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Helpers\sale;
 
+use App\Models\Client;
 use App\Models\Sale;
 
 class VentasSinCobrarHelper {
@@ -110,6 +111,14 @@ class VentasSinCobrarHelper {
 	 *      escrito en ningun lado y es justo lo que se rompe en silencio el dia que cambie. Es el
 	 *      mismo scope que ya usan Rendimiento, performance y el resumen de ventas del asistente.
 	 *
+	 *   3. Clientes borrados (mision alertas-cobros-clientes-borrados, 15/12/2026, caso Servian).
+	 *      Un cliente con soft delete conserva la `current_acount` sin_pagar de sus ventas, y como
+	 *      `Sale::client()` usa `withTrashed()` la tarjeta de Alertas lo mostraba con nombre y
+	 *      saldo aunque el cliente activo tuviera saldo 0. Ahora la query deja afuera las ventas
+	 *      cuyo `client_id` apunta a un cliente borrado; las ventas SIN cliente (`client_id` null)
+	 *      siguen entrando. Se corrige ACA, sin tocar `Sale::client()`, para que pantalla,
+	 *      recordatorios y asistente compartan la misma definicion.
+	 *
 	 * ⚠️ LO QUE NO FILTRA, Y NO SE LE AGREGA: `sales.terminada`. La pantalla de ventas sin cobrar
 	 * tampoco lo filtra, y el valor de esta query es que el chat y la pantalla contesten IGUAL.
 	 * Agregarlo aca haria que el asistente conteste un numero que el comerciante no puede
@@ -155,6 +164,12 @@ class VentasSinCobrarHelper {
 		$sales = Sale::where('user_id', $owner_id)
 						->soloVentasReales()
 						->whereHas('current_acount', self::condicion_de_deuda())
+						// Sin clientes borrados: venta sin cliente (client_id null) o de un cliente NO borrado
+						// (el scope SoftDeletes de Client excluye los borrados del subselect de ids).
+						->where(function ($q) {
+							$q->whereNull('sales.client_id')
+								->orWhereIn('sales.client_id', Client::select('id'));
+						})
 						// ->whereHas('client', function ($query) {
 						//     $query->whereHas(function ($q) {
 						//         $q->whereHas('credit_account', function($q_c_a) {

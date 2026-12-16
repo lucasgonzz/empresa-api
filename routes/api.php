@@ -303,6 +303,10 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
     Route::get('devoluciones/search-sale/{num}', 'DevolucionesController@search_sale');
     Route::get('devoluciones/search-provider-order/{num}', 'DevolucionesController@search_provider_order');
     Route::post('devoluciones/', 'DevolucionesController@store');
+    // Historial de devoluciones de mercadería por cliente (misión historial-devoluciones-cliente).
+    Route::get('devoluciones/clients/{client_id}', 'DevolucionesDeVentaController@index_del_cliente');
+    Route::get('devoluciones/clients/{client_id}/{return_id}', 'DevolucionesDeVentaController@show_del_cliente');
+    Route::get('devoluciones/clients/{client_id}/{return_id}/sale', 'DevolucionesDeVentaController@sale_del_cliente');
 
 
     // Hojas de ruta
@@ -539,6 +543,8 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
     // Devoluciones de la venta (misión ventas-eliminadas-y-devoluciones): notas de crédito con artículos.
     Route::get('sale/{sale_id}/devoluciones', 'DevolucionesDeVentaController@index');
     Route::resource('sale-sender-info', 'SaleSenderInfoController')->except(['create', 'edit']);
+    // Previsualización fiscal de la Factura A mientras se carga en Vender (misión soporte-t205-m75): no guarda ni emite.
+    Route::post('sale-fiscal-preview', 'SaleFiscalPreviewController@preview')->middleware('throttle:180,1');
     Route::resource('sale', 'SaleController');
     Route::get('sale/from-date/{modulo}/{from_date?}/{until_date?}', 'SaleController@index');
     Route::put('sale/update-prices/{id}', 'SaleController@updatePrices');

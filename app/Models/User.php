@@ -67,6 +67,10 @@ class User extends Authenticatable
         'auto_afip_information_by_payment_method' => 'boolean',
         // Opción del negocio: incluir cliente y número de venta en el nombre sugerido del PDF de cuenta corriente (apagada por defecto).
         'current_acount_sale_pdf_name_with_client_and_num' => 'boolean',
+        // Opción del negocio: mostrar en Vender el IVA acumulado de la Factura A mientras se carga (apagada por defecto).
+        'vender_factura_a_iva_summary' => 'boolean',
+        // Opción del negocio: extender el nombre sugerido del PDF (cliente + tipo + número) a ventas, presupuestos y facturas (apagada por defecto).
+        'pdf_name_extended_with_client_and_num' => 'boolean',
         // Preferencia del negocio: con qué valor arranca «Total de las facturas» en una compra nueva.
         'provider_order_total_from_afip_tickets_default' => 'boolean',
         // Preferencia del negocio para buscar automáticamente después de escribir.
