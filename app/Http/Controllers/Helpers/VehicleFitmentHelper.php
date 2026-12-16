@@ -34,16 +34,18 @@ class VehicleFitmentHelper
      * @param string $alias Alias de la tabla article_vehicle_compatibilities.
      * @param int $owner_id
      * @param int $vehicle_model_id
-     * @param int $year
+     * @param int|null $year Null: todos los años.
      * @param int|null $vehicle_version_id Con versión: esa y las de «todas»; sin versión: todas.
      * @return void
      */
-    private static function constrain($query, string $alias, int $owner_id, int $vehicle_model_id, int $year, ?int $vehicle_version_id): void
+    private static function constrain($query, string $alias, int $owner_id, int $vehicle_model_id, ?int $year, ?int $vehicle_version_id): void
     {
         $query->where("{$alias}.user_id", $owner_id)
-            ->where("{$alias}.vehicle_model_id", $vehicle_model_id)
-            ->where("{$alias}.year_from", '<=', $year)
-            ->where("{$alias}.year_to", '>=', $year);
+            ->where("{$alias}.vehicle_model_id", $vehicle_model_id);
+        // Sin año (el asistente puede buscar por modelo en todos los años): sin condición de años. Con año, el SQL es el de siempre.
+        if ($year !== null) {
+            $query->where("{$alias}.year_from", '<=', $year)->where("{$alias}.year_to", '>=', $year);
+        }
         if ($vehicle_version_id !== null) {
             $query->whereIn("{$alias}.vehicle_version_id", [self::VERSION_ALL, $vehicle_version_id]);
         }
@@ -58,7 +60,7 @@ class VehicleFitmentHelper
      * @param int|null $vehicle_version_id
      * @return \Illuminate\Database\Query\Builder Filas de article_vehicle_compatibilities (alias f).
      */
-    public static function fitments_query(int $owner_id, int $vehicle_model_id, int $year, ?int $vehicle_version_id = null)
+    public static function fitments_query(int $owner_id, int $vehicle_model_id, ?int $year, ?int $vehicle_version_id = null)
     {
         $query = DB::table('article_vehicle_compatibilities as f')
             ->join('vehicle_models as m', function ($join) {
@@ -84,7 +86,7 @@ class VehicleFitmentHelper
      * @param bool|null $share null lee la configuración del comercio.
      * @return \Illuminate\Database\Eloquent\Builder|\Illuminate\Database\Query\Builder La misma consulta, filtrada.
      */
-    public static function apply_to_articles($articles, int $owner_id, int $vehicle_model_id, int $year, ?int $vehicle_version_id = null, ?bool $share = null)
+    public static function apply_to_articles($articles, int $owner_id, int $vehicle_model_id, ?int $year, ?int $vehicle_version_id = null, ?bool $share = null)
     {
         $share = $share === null ? self::shares_vehicles_by_equivalence($owner_id) : $share;
 
@@ -141,7 +143,7 @@ class VehicleFitmentHelper
      * @param bool|null $share
      * @return array
      */
-    public static function article_ids(int $owner_id, int $vehicle_model_id, int $year, ?int $vehicle_version_id = null, ?bool $share = null): array
+    public static function article_ids(int $owner_id, int $vehicle_model_id, ?int $year, ?int $vehicle_version_id = null, ?bool $share = null): array
     {
         $query = self::apply_to_articles(
             Article::query()->where('articles.user_id', $owner_id),

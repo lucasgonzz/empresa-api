@@ -110,6 +110,8 @@ class Acciones_service_y_job_Test extends TestCase
         'exportar_pedido_de_reposicion',
         // asistente-diario-20261215 (U1): el Excel de compras, una fila por renglón, al final de las de lectura.
         'exportar_compras_excel',
+        // asistente-diario-20261216 (T3): al final de las de lectura.
+        'consultar_equivalentes_y_vehiculos',
     ];
 
     /**

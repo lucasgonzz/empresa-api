@@ -8719,6 +8719,34 @@ CONFIRMACION;
                     );
                 },
             ],
+            /*
+             * Misión asistente-diario-20261216 (T3, S2 y S3), AL FINAL del registro por el prefijo del caché. Servian (15/12): «Necesito encontrar mh214 y su
+             * equivalente» (contestó que no había equivalente y no leyó la descripción del otro artículo) y «busca por vehiculos compatibles?» (contestó que no
+             * existe). Los códigos de referencia, las equivalencias y la compatibilidad por vehículo ya están en el sistema (Autopartes); esta herramienta los lee.
+             */
+            [
+                'name' => 'consultar_equivalentes_y_vehiculos',
+                'description' => 'EQUIVALENTES, DESCRIPCIÓN COMPLETA Y VEHÍCULOS (Autopartes). POR ARTÍCULO (articulo: un código o un nombre; o articulo_id): devuelve hasta 5 artículos con precio, stock, la DESCRIPCIÓN COMPLETA, sus códigos de referencia, los equivalentes (artículos que comparten un código de referencia) con precio y stock, para qué vehículos sirve (sirve_para) y lo_mencionan: los artículos del negocio cuya descripción nombra el código. 🔴 Una mención NO es un equivalente: no la presentes como tal; si la persona confirma que lo es, la respuesta trae como_vincular (la acción de pantalla exacta: pasala tal cual a proponer_accion_de_pantalla, que deja una tarjeta; siempre espera el sí). POR VEHÍCULO (modelo, y si los dijo marca, anio, version, busqueda y con_stock): los artículos que sirven para ese vehículo, también los que heredan por equivalencia; sin anio busca en todos los años y lo dice. «Equivalente de X», «tenés algo para el código X», «sirve para un <vehículo>», «qué dice la descripción de X» → llamala en el mismo turno, sin ofrecer leer la descripción después ni decir que no hay búsqueda por vehículo. Si el negocio no tiene la extensión Autopartes la respuesta lo dice (ofrecé pedirlo a soporte) y trae igual la descripción y las menciones; si la tiene pero no cargó datos, dice dónde se cargan: nunca digas «el sistema no lo tiene». Si trae "faltan", preguntá eso; si trae "error", contá ese motivo tal cual.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'articulo' => ['type' => 'string', 'description' => 'El código (de barras, de proveedor o de referencia) o el nombre del artículo, como lo dijo la persona. Ejemplo: "mh214".'],
+                        'articulo_id' => self::esquema_de_articulo_id(),
+                        'modelo' => ['type' => 'string', 'description' => 'El modelo del vehículo (por ejemplo "Ecosport") para buscar los artículos que le sirven. Con modelo se busca por vehículo.'],
+                        'marca' => ['type' => 'string', 'description' => 'La marca del vehículo (por ejemplo "Ford"), sólo si la persona la dijo o si el modelo existe en dos marcas.'],
+                        'anio' => ['type' => 'integer', 'description' => 'El año del vehículo. Sin año se busca en todos los años cargados.'],
+                        'version' => ['type' => 'string', 'description' => 'La versión o motor del modelo, si la persona la dijo.'],
+                        'busqueda' => ['type' => 'string', 'description' => 'Sólo con modelo: un texto para filtrar los artículos del vehículo por nombre o código ("amortiguador").'],
+                        'con_stock' => ['type' => 'boolean', 'description' => 'Sólo con modelo: true para traer sólo los que tienen stock.'],
+                    ],
+                    'required' => [],
+                ],
+                'handler' => function (array $input, $owner_id, $conversation = null) {
+                    $persona = $conversation instanceof AiConversation ? User::find($conversation->auth_user_id) : null;
+
+                    return \App\Http\Controllers\Helpers\asistente_ia\EquivalentesYVehiculosIaHelper::consultar((int) $owner_id, $input, $persona);
+                },
+            ],
         ];
     }
 

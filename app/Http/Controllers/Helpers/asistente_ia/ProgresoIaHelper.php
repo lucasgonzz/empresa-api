@@ -42,6 +42,7 @@ class ProgresoIaHelper
         'consultar_historial_de_articulo'           => 'Revisando el historial del artículo…',
         'consultar_movimientos_de_stock'            => 'Revisando los movimientos del stock…',
         'consultar_actualizacion_masiva'            => 'Revisando cómo quedó la actualización masiva…',
+        'consultar_equivalentes_y_vehiculos'        => 'Buscando equivalentes y vehículos…',
         'exportar_ventas_excel'                     => 'Armando el Excel de ventas…',
         'exportar_pedido_de_reposicion'             => 'Armando los pedidos por proveedor…',
         'exportar_compras_excel'                    => 'Armando el Excel de compras…',
