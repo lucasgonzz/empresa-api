@@ -115,4 +115,32 @@ class CobroAlVenderRegresionesTest extends PuntosPorMedioDePagoTestCase
         $this->assertEquals($deuda->id, $this->debito_de_la_venta($venta)->id);
         $this->assertEqualsWithDelta(1, $this->puntos_de_la_venta($venta), self::DELTA);
     }
+
+    public function test_borrar_y_reemplazar_el_programa_no_hace_sumar_un_saldo_financiado()
+    {
+        $this->dar_extencion();
+        $programa = $this->programa_de_masquito();
+        $cliente = $this->cliente_de_cuenta_corriente();
+        $venta = $this->vender_mixta();
+
+        $this->deleteJson('api/sistema-de-puntos/'.$programa->id)->assertStatus(200);
+        $this->crear_programa_por_el_abm(0, []);
+
+        $this->pagar($cliente, self::MITAD_VENTA)->assertStatus(201);
+        $this->assertEquals('pagado', $this->debito_de_la_venta($venta)->status);
+        $this->assertEqualsWithDelta(1, $this->puntos_de_la_venta($venta), self::DELTA);
+    }
+
+    public function test_el_cobro_confirmado_suma_aunque_la_entrega_este_programada()
+    {
+        $this->dar_extencion();
+        $this->dar_otra_extencion('ventas_con_fecha_de_entrega', 'Ventas con fecha de entrega');
+        $this->programa_de_masquito();
+        $fila = $this->cobro_al_vender(self::TRANSFERENCIA, self::MITAD_VENTA, $this->caja_abierta()->id);
+
+        $venta = $this->vender_a_cuenta_corriente([$fila], ['fecha_entrega' => Carbon::now()->addDay()->toDateString()]);
+
+        $this->assertFalse((bool) $venta->terminada);
+        $this->assertEqualsWithDelta(1, $this->puntos_de_la_venta($venta), self::DELTA);
+    }
 }

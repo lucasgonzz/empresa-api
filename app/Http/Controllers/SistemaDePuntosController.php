@@ -112,7 +112,9 @@ class SistemaDePuntosController extends Controller
 
             if ($filtro_disponible) {
                 $atributos['filtrar_por_medio_de_pago'] = $this->filtro_del_request($request, 0);
-                $atributos['filtro_medio_de_pago_desde'] = $atributos['filtrar_por_medio_de_pago'] ? Carbon::now() : null;
+                $atributos['filtro_medio_de_pago_desde'] = $atributos['filtrar_por_medio_de_pago']
+                    ? Carbon::now()
+                    : $this->fecha_de_regla_historica($user_id);
             }
 
             $model = SistemaDePuntos::create($atributos);
@@ -190,6 +192,8 @@ class SistemaDePuntosController extends Controller
                 $model->filtrar_por_medio_de_pago = $this->filtro_del_request($request, $estaba_prendido);
                 if ($model->filtrar_por_medio_de_pago && !$estaba_prendido) {
                     $model->filtro_medio_de_pago_desde = Carbon::now();
+                } elseif (!$model->filtro_medio_de_pago_desde) {
+                    $model->filtro_medio_de_pago_desde = $this->fecha_de_regla_historica($model->user_id);
                 }
             }
 
@@ -234,6 +238,12 @@ class SistemaDePuntosController extends Controller
             $model->price_types()->detach();
             if (SistemaDePuntos::soporta_filtro_por_medio_de_pago()) {
                 $model->current_acount_payment_methods()->detach();
+                if ($model->filtro_medio_de_pago_desde) {
+                    SistemaDePuntos::where('user_id', $model->user_id)
+                        ->where('id', '<>', $model->id)
+                        ->whereNull('filtro_medio_de_pago_desde')
+                        ->update(['filtro_medio_de_pago_desde' => $model->filtro_medio_de_pago_desde]);
+                }
             }
 
             $model->delete();
@@ -329,6 +339,15 @@ class SistemaDePuntosController extends Controller
         }
 
         return filter_var($request->input('filtrar_por_medio_de_pago'), FILTER_VALIDATE_BOOLEAN) ? 1 : 0;
+    }
+
+    /**
+     * Si se borró el programa original, su reemplazo todavía debe respetar las reglas de sus ventas.
+     * La búsqueda se hace al configurar el programa y queda guardada para los cobros posteriores.
+     */
+    private function fecha_de_regla_historica($user_id)
+    {
+        return DB::table('puntos_reglas_de_venta')->where('user_id', $user_id)->min('created_at');
     }
 
     /**

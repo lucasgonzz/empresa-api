@@ -250,9 +250,9 @@ class PuntosAcumulacionHelper {
             return false;
         }
 
-        // Con una regla congelada, el cálculo mira lo cobrado al vender y no el estado del saldo.
+        // Una venta confirmada puede tener un cobro inmediato y su entrega aún pendiente.
         if ($regla) {
-            return (bool) $sale->terminada;
+            return true;
         }
 
         if (SaleHelper::va_a_volver_a_la_cuenta_corriente($sale)) {

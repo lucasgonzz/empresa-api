@@ -262,7 +262,7 @@ class RestoreSaleFromPapeleraHelper {
      */
     public static function restaurar_cuenta_corriente_si_corresponde(Sale $sale) {
 
-        if (is_null($sale->client_id)) {
+        if (is_null($sale->client_id) || !SaleHelper::va_a_volver_a_la_cuenta_corriente($sale)) {
             return;
         }
 
@@ -271,15 +271,19 @@ class RestoreSaleFromPapeleraHelper {
             return;
         }
 
+        // En la baja, el pago quedó disponible para otras deudas. Al restaurar, se dirige
+        // de nuevo al débito de esta venta antes de revivir sus puntos, sin cobrar otra vez.
+        $cobro_al_vender = CobroAlVenderHelper::cobro_vigente($sale);
+        if ($cobro_al_vender) {
+            CobroAlVenderHelper::actualizar_debito($sale, $cobro_al_vender);
+            return;
+        }
+
         $existing = CurrentAcount::where('sale_id', $sale->id)
             ->whereNull('haber')
             ->first();
 
-        if (!is_null($existing)) {
-            return;
-        }
-
-        if ($sale->save_current_acount && !$sale->omitir_en_cuenta_corriente) {
+        if (is_null($existing)) {
             SaleHelper::create_current_acount($sale);
         }
     }
