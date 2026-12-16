@@ -15,12 +15,6 @@ class AddOnlineStoreSeoFields extends Migration
     public function up()
     {
         // Permite volver a correr la migración después de un rollback que conserva textos.
-        if (!Schema::hasColumn('online_configurations', 'home_seo_title')) {
-            Schema::table('online_configurations', function (Blueprint $table) {
-                $table->string('home_seo_title', 70)->nullable();
-            });
-        }
-
         $article_fields = ['online_store_seo_title' => 70, 'online_store_seo_description' => 160];
         foreach ($article_fields as $column => $length) {
             if (!Schema::hasColumn('articles', $column)) {
@@ -28,6 +22,14 @@ class AddOnlineStoreSeoFields extends Migration
                     $table->string($column, $length)->nullable();
                 });
             }
+        }
+
+        // El alta de artículos habilita su edición SEO al leer el soporte en la configuración de portada.
+        // La columna de portada se agrega al final para que ese soporte sólo aparezca con la ficha lista.
+        if (!Schema::hasColumn('online_configurations', 'home_seo_title')) {
+            Schema::table('online_configurations', function (Blueprint $table) {
+                $table->string('home_seo_title', 70)->nullable();
+            });
         }
     }
 
