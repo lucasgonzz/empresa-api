@@ -40,6 +40,7 @@ use App\Http\Controllers\Helpers\asistente_ia\PropuestaPromocionWhatsappIaHelper
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaRecordatoriosCobroIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaStockIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaAjusteDeStockPorLoteIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\PropuestaAjusteDeStockPorPlanillaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaRenombreMasivoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\FotoAMedidaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaTareaIaHelper;
@@ -294,6 +295,11 @@ class HerramientasDeCarga
          * lista (y lo que quedó afuera) y confirma ella.
          */
         AiMessageAction::TIPO_AJUSTE_STOCK_LOTE,
+        /*
+         * 🔴 El ajuste de stock desde una planilla (misión asistente-diario-20261216, tanda T1, S1): deja el stock de hasta 20.000 artículos de un
+         * saque y corre en segundo plano. La persona ve cuántos suben, bajan y quedan afuera, con el Excel de lo que no entró, y confirma ella una sola vez.
+         */
+        AiMessageAction::TIPO_AJUSTE_STOCK_PLANILLA,
         /*
          * 🔴 El renombre masivo (misión asistente-diario-20261119, rama C, A4): reescribe el nombre de hasta
          * 2000 artículos de un saque, que es lo que se ve en el ticket, en la tienda y en las búsquedas. La
@@ -2233,6 +2239,26 @@ class HerramientasDeCarga
             ], 'required' => []],
         ];
 
+        /*
+         * Misión asistente-diario-20261216 (tanda T1, S1), AL FINAL de las comunes por la regla del prefijo del caché: el stock de TODO el inventario desde una
+         * planilla adjunta. El servidor lee la planilla entera (hasta 20.000 filas): el modelo no manda renglones. Ver PropuestaAjusteDeStockPorPlanillaIaHelper.
+         */
+        $definiciones[] = [
+            'name'         => 'proponer_ajuste_de_stock_por_planilla',
+            'description'  => 'Arma UNA tarjeta para dejar el stock de TODO un inventario con una PLANILLA (xlsx, xls o csv) que la persona ADJUNTÓ en esta charla: una columna con el código del artículo y otra con la cantidad ("cargá el stock con este Excel", "este es el conteo", "sumale estas cantidades"). El servidor lee la planilla ENTERA (hasta 20.000 filas con datos), ubica cada artículo por su código (de barras, de proveedor o sku; «316 270» encuentra «316-270») y arma una sola tarjeta con cuántos artículos ajusta, cuántos suben, bajan o ya están bien y las unidades antes y después. Vos NO mandás renglones y NO copies filas de la planilla: usá esto en vez de proponer_ajuste_de_stock_por_lote cuando la lista viene en un archivo. El modo es OBLIGATORIO y lo decide la persona: fijar si la cantidad es lo que hay (el stock queda en ese número) o sumar si se suma a lo que hay; si no lo dijo, no lo mandes y la herramienta te dice que se lo preguntes. Lo que no se pudo ubicar o validar (código que no existe, que está en más de un artículo, sin cantidad, negativa, artículo con variantes, repetido con cantidades distintas) NO frena al resto: queda afuera con su motivo en quedaron_afuera, y el Excel con todo el detalle viene en quedaron_afuera.excel: pasale ese link TAL CUAL. Si la planilla tiene varias hojas o no se reconocen las columnas, la respuesta trae faltan con las opciones: preguntáselo a la persona y volvé a llamar con hoja, columna_codigo y columna_cantidad (el encabezado tal cual o la letra de la columna). Con varios depósitos mandá deposito si la persona lo dijo. Siempre espera el sí de la persona, UNA sola vez para todo: al confirmar corre en segundo plano y le aviso en la charla cuando termina; no digas que ya quedó hecho antes. Si no hay ninguna planilla en la charla, la respuesta dice que se manda desde el chat del sistema o la app: por WhatsApp los Excel no llegan; decíselo tal cual y no prometas leerlo. Si trae "faltan", preguntá eso; si trae "error", contá ese motivo tal cual: un error NO es un ajuste hecho.',
+            'input_schema' => ['type' => 'object', 'properties' => [
+                'modo'             => ['type' => 'string', 'enum' => ['fijar', 'sumar'], 'description' => 'fijar: la cantidad de la planilla es el stock final. sumar: se suma al stock que haya al confirmar. Lo dice la persona; sin eso no lo mandes.'],
+                'archivo'          => ['type' => 'string', 'description' => 'Opcional: el nombre de la planilla (o su número, 1 = la más nueva), si hay más de una en la charla. Por defecto, la más nueva.'],
+                'hoja'             => ['type' => 'string', 'description' => 'Opcional: el nombre de la hoja (o su número). Obligatoria sólo si la planilla tiene varias hojas con datos.'],
+                'columna_codigo'   => ['type' => 'string', 'description' => 'Opcional: el encabezado (o la letra) de la columna con el código. Si no, se reconoce por el encabezado.'],
+                'columna_cantidad' => ['type' => 'string', 'description' => 'Opcional: el encabezado (o la letra) de la columna con la cantidad. Si no, se reconoce por el encabezado.'],
+                'tipo_codigo'      => ['type' => 'string', 'enum' => ['codigo_de_barras', 'codigo_de_proveedor', 'sku'], 'description' => 'Opcional: buscar el código sólo en esa columna. Sin esto se busca en las tres (y en los códigos de proveedor de cada artículo).'],
+                'deposito'         => ['type' => 'string', 'description' => 'Depósito o sucursal del conteo, sólo si la persona lo dijo y el negocio tiene varios.'],
+                'proveedor'        => ['type' => 'string', 'description' => 'Opcional: limitar la búsqueda a los artículos de ese proveedor (útil cuando varios proveedores repiten un código).'],
+                'reemplaza_a'      => ['type' => 'integer'],
+            ], 'required' => []],
+        ];
+
         if ($con_whatsapp) {
 
             foreach (self::definiciones_de_whatsapp() as $definicion) {
@@ -2961,6 +2987,13 @@ class HerramientasDeCarga
              */
             case 'proponer_ajuste_de_stock_por_lote':
                 return self::resultado(PropuestaAjusteDeStockPorLoteIaHelper::proponer($contexto, $assistant_message, $input));
+
+            /*
+             * Misión asistente-diario-20261216 (tanda T1, S1): el stock de todo el inventario desde una planilla adjunta. 🔴 SIN la puerta de la
+             * auto-confirmación, a propósito: siempre espera el sí (ver NUNCA_AUTO_CONFIRMABLES).
+             */
+            case 'proponer_ajuste_de_stock_por_planilla':
+                return self::resultado(PropuestaAjusteDeStockPorPlanillaIaHelper::proponer($contexto, $assistant_message, $input));
 
             /*
              * Misión asistente-diario-20261119 (rama C, A4): el renombre masivo. 🔴 SIN la puerta de la

@@ -297,6 +297,14 @@ class AiMessageAction extends Model
      */
     const TIPO_PUBLICACION_VIDEO_META = 'publicacion_video_meta';
 
+    /**
+     * Misión asistente-diario-20261216 (tanda T1, S1): el ajuste de stock de TODO el inventario desde una planilla adjunta (xlsx, xls o csv),
+     * hasta 20.000 filas, en UNA sola tarjeta y con UNA sola confirmación. Lo arma PropuestaAjusteDeStockPorPlanillaIaHelper, que lee la
+     * planilla en el servidor; al confirmar se ejecuta en segundo plano (ProcessAjusteDeStockPorPlanillaJob), por tandas y con un cursor que
+     * se guarda junto con el stock. 🔴 Nunca se auto-confirma: cambia el stock de miles de artículos de un saque.
+     */
+    const TIPO_AJUSTE_STOCK_PLANILLA = 'ajuste_stock_planilla';
+
     protected $guarded = [];
 
     /**

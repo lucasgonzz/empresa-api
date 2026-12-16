@@ -96,6 +96,8 @@ class ProgresoIaHelper
         'ajustar_foto_a_medida'                     => 'Ajustando la foto…',
         // Misión asistente-diario-20261121 (M1): destacar un artículo en la tienda.
         'proponer_destacado_articulo'               => 'Armando el destacado…',
+        // Misión asistente-diario-20261216 (tanda T1, S1): el stock de todo el inventario desde una planilla.
+        'proponer_ajuste_de_stock_por_planilla'     => 'Leyendo la planilla…',
         // Misión meta-conexion-clientes (10/12/2026): publicar en redes, historial y rendimiento de anuncios.
         'proponer_publicacion_en_redes'             => 'Armando la publicación…',
         'consultar_publicaciones_en_redes'          => 'Mirando las publicaciones…',
