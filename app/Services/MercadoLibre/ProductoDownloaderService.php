@@ -111,6 +111,13 @@ class ProductoDownloaderService extends MercadoLibreService
                     'limit'  => $limit,
                 ]);
 
+                if (!is_array($items_response['results'] ?? null)) {
+                    throw new MercadoLibreOperacionException(
+                        'Mercado Libre no devolvió la lista de publicaciones. Volvé a intentar en unos minutos.',
+                        'La respuesta de items/search no contiene una lista de resultados.'
+                    );
+                }
+
                 if (empty($items_response['results'])) {
                     break;
                 }

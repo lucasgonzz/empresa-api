@@ -1372,7 +1372,7 @@ class ProductService extends MercadoLibreService
         if (preg_match('/^[[{]|SQLSTATE|Stack trace|Bearer\s+|access_token\s*[:=]|refresh_token\s*[:=]|cURL error/i', $texto)) {
             return '';
         }
-        $texto = mb_strcut($texto, 800, 'UTF-8');
+        $texto = mb_strcut($texto, 0, 800, 'UTF-8');
         // Solo una palabra entera en minúsculas pegada a otra que empieza en mayúscula: así no se
         // parten nombres como "WhatsApp", "iPhone" o "MercadoLibre" (revisión del 28/10/2026).
         $texto = preg_replace('/(?<!\p{L})(\p{Ll}{3,})(\p{Lu}\p{Ll}+\s)/u', '$1. $2', $texto);

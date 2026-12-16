@@ -293,9 +293,16 @@ class OrderDownloaderService extends MercadoLibreService
                 'offset'                       => $offset,
             ]);
 
-            $resultados = (is_array($respuesta) && isset($respuesta['results']) && is_array($respuesta['results']))
-                ? $respuesta['results']
-                : [];
+            // Un cuerpo inválido no confirma una consulta vacía. El próximo poll debe retomar desde
+            // la última consulta completa para no perder pedidos de esta ventana.
+            if (!is_array($respuesta['results'] ?? null)) {
+                throw new MercadoLibreOperacionException(
+                    'Mercado Libre no devolvió la lista de pedidos. Probá de nuevo en unos minutos.',
+                    'La respuesta de orders/search no contiene una lista de resultados.'
+                );
+            }
+
+            $resultados = $respuesta['results'];
 
             $total = (is_array($respuesta) && isset($respuesta['paging']['total']))
                 ? (int) $respuesta['paging']['total']

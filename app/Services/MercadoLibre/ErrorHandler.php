@@ -204,7 +204,7 @@ class ErrorHandler
      */
     public static function diagnostico_registrado(string $diagnostico): string
     {
-        return self::MARCA_MENSAJE.mb_strcut(mb_scrub($diagnostico, 'UTF-8'), 60000, 'UTF-8');
+        return self::MARCA_MENSAJE.mb_strcut(mb_scrub($diagnostico, 'UTF-8'), 0, 60000, 'UTF-8');
     }
 
     /** Marca avisos guardados en tablas que tienen un único campo de mensaje. */
