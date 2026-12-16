@@ -4,8 +4,11 @@ namespace App\Http\Controllers\Helpers;
 
 use App\Models\PruebaConfig;
 use App\Models\User;
+use App\Models\WelcomeTour;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 
@@ -42,7 +45,42 @@ class PrimerRecorridoHelper
             && !isset($partes['user']) && !isset($partes['pass']) && !isset($partes['port']);
     }
 
-    /** Solo la sesión real del dueño puede ver y registrar su recorrido de prueba. */
+    /** Inscribe exclusivamente al dueño creado durante la instalación, sin crear una prueba. */
+    public static function enroll_owner(User $owner): void
+    {
+        WelcomeTour::create([
+            'owner_id' => $owner->id,
+            'primer_recorrido_url' => 'https://videos.comerciocity.store/landing-prueba/' . self::VIDEO_ID . '.mp4',
+        ]);
+    }
+
+    /**
+     * Busca el recorrido para la sesión sin inscribir a clientes anteriores. En una prueba nunca
+     * se consulta la inscripción paga, aunque esté vencida o se haya omitido la URL del video.
+     *
+     * @return PruebaConfig|WelcomeTour|null
+     */
+    public static function enabled_tour(?User $user, Request $request): ?Model
+    {
+        if (!$user || !self::sesion_del_dueno($user, $request, (int) $user->id)) {
+            return null;
+        }
+
+        if (PruebaHelper::puede_haber_prueba()) {
+            $tour = PruebaHelper::en_periodo_vigente($user->id) ? PruebaHelper::config($user->id) : null;
+        } else {
+            // Una demo por enlace mágico no es el dueño de una instalación. Durante un despliegue
+            // parcial, la falta de la tabla nueva tampoco debe impedir iniciar sesión.
+            if ($request->session()->has('demo_ingreso_token_id') || !Schema::hasTable('welcome_tours')) {
+                return null;
+            }
+            $tour = WelcomeTour::where('owner_id', $user->id)->first();
+        }
+
+        return $tour && $tour->primer_recorrido_url ? $tour : null;
+    }
+
+    /** Solo la sesión real del dueño puede ver y registrar su recorrido. */
     public static function sesion_del_dueno(?User $usuario, Request $request, int $owner_id): bool
     {
         return $usuario !== null
@@ -51,8 +89,12 @@ class PrimerRecorridoHelper
             && !MostradorHelper::sesion_de_comerciocity($request);
     }
 
-    /** Arma el mismo resumen que recibe el dueño y que consulta el seguimiento del Admin. */
-    public static function resumen(?PruebaConfig $config): ?array
+    /**
+     * Arma el mismo resumen que recibe el dueño y que consulta el seguimiento del Admin.
+     *
+     * @param PruebaConfig|WelcomeTour|null $config
+     */
+    public static function resumen(?Model $config): ?array
     {
         if ($config === null || !$config->primer_recorrido_url) {
             return null;
@@ -74,6 +116,9 @@ class PrimerRecorridoHelper
             'observado_en_ms'  => $progreso['observado_en_ms'] ?? null,
             'porcentaje_visto' => $completo ? 100 : min(99.9, round(100 * $visto_ms / self::DURACION_MS, 1)),
             'completo'         => $completo,
+            'presentado'       => !empty($progreso['presentado']) || isset($progreso['posicion_ms']),
+            'quitado'          => !empty($progreso['quitado']),
+            'tour_visto'       => !empty($progreso['tour_visto']),
         ];
 
         if (!$completo && $resumen['posicion_ms'] >= self::DURACION_MS - self::TOLERANCIA_FINAL_MS) {
@@ -86,6 +131,17 @@ class PrimerRecorridoHelper
     /** Valida el lote de reproducción que envía el navegador antes de escribir en la base. */
     public static function validar_progreso(Request $request): array
     {
+        // Una acción cambia una bandera. Jamás debe adelantar el reloj del último lote reproducido.
+        if ($request->has('accion')) {
+            return Validator::make($request->all(), [
+                'video_id' => 'required|string|max:80',
+                'accion' => 'required|string|in:presentar,quitar,tour_visto',
+                'tramos' => 'prohibited',
+                'posicion_ms' => 'prohibited',
+                'observado_en_ms' => 'prohibited',
+            ])->validate();
+        }
+
         $datos = Validator::make($request->all(), [
             'video_id' => 'required|string|max:80',
             'posicion_ms' => 'required|integer|min:0|max:' . self::DURACION_MS,
@@ -109,16 +165,38 @@ class PrimerRecorridoHelper
     /**
      * Serializa las escrituras de todos los dispositivos del dueño. Un reintento de un lote
      * anterior conserva la posición más reciente y suma los tramos que todavía faltaban.
+     *
+     * @param PruebaConfig|WelcomeTour $tour Registro habilitado en la sesión del dueño.
      */
-    public static function registrar(int $owner_id, array $datos): ?array
+    public static function registrar(Model $tour, array $datos): ?array
     {
-        $resultado = DB::transaction(function () use ($owner_id, $datos) {
-            $config = PruebaConfig::where('owner_id', $owner_id)->lockForUpdate()->first();
+        $resultado = DB::transaction(function () use ($tour, $datos) {
+            $config = $tour->newQuery()->whereKey($tour->getKey())
+                ->where('owner_id', $tour->owner_id)->lockForUpdate()->first();
             if ($config === null || !$config->primer_recorrido_url) {
                 return null;
             }
 
             $progreso = $config->primer_recorrido_progreso ?? [];
+            if (isset($datos['accion'])) {
+                // Todas las transiciones son irreversibles, incluso con reintentos desde otra pestaña.
+                if ($datos['accion'] === 'tour_visto') {
+                    if (empty($progreso['quitado']) && !self::resumen($config)['completo']) {
+                        throw ValidationException::withMessages([
+                            'accion' => ['Primero terminá el video o quitalo de la barra.'],
+                        ]);
+                    }
+                    $progreso['tour_visto'] = true;
+                } elseif ($datos['accion'] === 'quitar') {
+                    $progreso['quitado'] = true;
+                }
+                $progreso['presentado'] = true;
+                $config->primer_recorrido_progreso = $progreso;
+                $config->save();
+
+                return self::resumen($config);
+            }
+
             $progreso['tramos'] = self::unir_tramos(array_merge($progreso['tramos'] ?? [], $datos['tramos']));
             if (count($progreso['tramos']) > self::MAX_TRAMOS_GUARDADOS) {
                 throw ValidationException::withMessages([
