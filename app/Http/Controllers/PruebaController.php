@@ -47,16 +47,13 @@ class PruebaController extends Controller
         ], 200);
     }
 
-    /** Guarda el avance del recorrido de la prueba desde la sesión web de su dueño. */
+    /** Registra reproducción o acciones de bienvenida desde la sesión web propia del dueño. */
     public function primer_recorrido_progreso(Request $request): JsonResponse
     {
-        $usuario = $request->user();
-        $owner_id = (int) $usuario->id;
+        $tour = PrimerRecorridoHelper::enabled_tour($request->user(), $request);
         $no_disponible = ['message' => 'El primer recorrido no está habilitado para esta sesión.'];
 
-        if (!PrimerRecorridoHelper::sesion_del_dueno($usuario, $request, $owner_id)
-            || !PruebaHelper::en_periodo_vigente($owner_id)
-            || !optional(PruebaHelper::config($owner_id))->primer_recorrido_url) {
+        if ($tour === null) {
             return response()->json($no_disponible, 403);
         }
 
@@ -65,7 +62,7 @@ class PruebaController extends Controller
             return response()->json(['message' => 'Actualizá la página para volver a abrir el primer recorrido.'], 409);
         }
 
-        $recorrido = PrimerRecorridoHelper::registrar($owner_id, $datos);
+        $recorrido = PrimerRecorridoHelper::registrar($tour, $datos);
 
         return $recorrido !== null
             ? response()->json(['primer_recorrido' => $recorrido])

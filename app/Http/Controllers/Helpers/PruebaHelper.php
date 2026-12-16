@@ -300,9 +300,10 @@ class PruebaHelper
      *
      * @param \App\Models\User $user Dueño recién creado.
      * @param array $prueba `{dias, vence_at, video_url, whatsapp_soporte, primer_recorrido_url}` (opcionales).
+     * @param bool $new_setup Alta de una instancia nueva, sin incorporar pruebas anteriores al recorrido.
      * @return \App\Models\PruebaConfig
      */
-    public static function activar_desde_payload(User $user, array $prueba)
+    public static function activar_desde_payload(User $user, array $prueba, bool $new_setup = false)
     {
         $dias = isset($prueba['dias']) && is_numeric($prueba['dias']) ? (int) $prueba['dias'] : null;
         $vence_at = isset($prueba['vence_at']) ? self::parsear_fecha($prueba['vence_at']) : null;
@@ -323,6 +324,8 @@ class PruebaHelper
         // El campo opcional se escribe solo para altas incorporadas al recorrido nuevo.
         if (isset($prueba['primer_recorrido_url'])) {
             $atributos['primer_recorrido_url'] = $prueba['primer_recorrido_url'];
+        } elseif ($new_setup && self::puede_haber_prueba()) {
+            $atributos['primer_recorrido_url'] = PrimerRecorridoHelper::VIDEO_URL;
         }
 
         $config = PruebaConfig::updateOrCreate(['owner_id' => (int) $user->id], $atributos);
@@ -647,7 +650,8 @@ class PruebaHelper
             'semilla_presente'   => SemillaRegistroHelper::semilla_presente($owner_id),
         ];
 
-        if ($vigente && $request !== null && PrimerRecorridoHelper::sesion_del_dueno($request->user(), $request, (int) $owner_id)) {
+        // El recorrido continúa sin vencimiento al contratar. Las funciones de prueba siguen usando $vigente.
+        if (!$resumen['vencida'] && $request !== null && PrimerRecorridoHelper::sesion_del_dueno($request->user(), $request, (int) $owner_id)) {
             $recorrido = PrimerRecorridoHelper::resumen($config);
             if ($recorrido !== null) {
                 $resumen['primer_recorrido'] = $recorrido;
