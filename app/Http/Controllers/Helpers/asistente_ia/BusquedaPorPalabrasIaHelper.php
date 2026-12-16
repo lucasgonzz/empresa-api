@@ -70,6 +70,11 @@ class BusquedaPorPalabrasIaHelper
         'metal'          => ['met'],
         'madera'         => ['mad'],
         'p/m'            => ['punta mecha'],
+        // T5 / S7 (asistente-diario-20261216): los calefones «eléctricos» se cargan «C/RES.» (con resistencia); con y sin tilde, en las dos formas.
+        'eléctrico'      => ['c/res', 'c/resist', 'c/resistencia'],
+        'electrico'      => ['c/res', 'c/resist', 'c/resistencia'],
+        'eléctrica'      => ['c/res', 'c/resist', 'c/resistencia'],
+        'electrica'      => ['c/res', 'c/resist', 'c/resistencia'],
     ];
 
     /** Lo más largo que puede ser un texto para buscarlo también como código compacto (P4 de asistente-diario-20261130). */

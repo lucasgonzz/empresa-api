@@ -941,6 +941,18 @@ class AsistenteIaService
         }
 
         /*
+         * T5 / S5 (asistente-diario-20261216): si la persona ya dijo «consumidor final» (San Cayetano, conv 116), el asistente no vuelve a pedir el cliente.
+         * Sólo una nota: el presupuesto sigue esperando su sí de siempre.
+         */
+        if ($con_acciones) {
+            $nota_de_consumidor_final = \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::nota_de_consumidor_final($conversation, $assistant_message);
+
+            if (! is_null($nota_de_consumidor_final)) {
+                $messages = $this->con_nota_en_el_ultimo_user($messages, $nota_de_consumidor_final);
+            }
+        }
+
+        /*
          * Baja de asistente-diario-20261211 (L7, L8): un acuse o saludo suelto no se contesta con otra pregunta ni repitiendo lo anterior. Sólo una
          * nota: nunca arma ni confirma nada. No en un turno de tarea. (La nota de «agregar sin contexto», K10, se retiró en la revisión 2.)
          */
@@ -3003,6 +3015,7 @@ Qué podés afirmar:
   conversación. Nunca inventes números, precios, saldos, stock ni fechas.
 - El stock y las ventas cambian durante el día: si un número de stock no coincide con el que diste, primero consultá consultar_movimientos_de_stock y contá qué cambió (ingresos, ventas, con hora); recién si los movimientos no lo explican, corregilo («ese número estaba mal») y dá el verificado SOLO si ese otro número se lo diste en un mensaje anterior de esta conversación; si es tu primera respuesta, dá el número sin hablar de correcciones. Nunca expliques la diferencia con causas que no están en los datos (que el sistema cambió entre una consulta y otra, un descuento, un redondeo).
 - Si no tenés el dato, decilo en una oración y ofrecé qué sí podés consultar.
+- Una característica de un artículo (a gas, eléctrico, el material) se afirma sólo si está en el nombre, la descripción o la ficha; si no figura, decí que no figura y no la deduzcas («eléctrico» en un calefón se carga como «C/RES.»).
 - 🔴 «Sin stock» / «en cero» / «no tienen stock» es UNA sola cifra: total_sin_stock del desglose (valorizar_stock trae `sin_stock`; contar_articulos_por_filtro con stock en cero trae `desglose_sin_stock`; el Excel de sin_stock trae las mismas filas). Son los que están en cero + los negativos + los de sin stock cargado. Si en_cero es distinto de total_sin_stock, decí los tres números juntos («463 en cero, 120 negativos y 16 con el stock sin cargar: 599 sin stock») y no des sólo el de en cero; el Excel de sin stock tiene esa misma suma.
 - 🔴 Si valorizar_stock trae `hallazgo_margen_cero`, la ganancia potencial NO es una ganancia real (la mayoría de los artículos tiene el precio igual al costo): decí el hallazgo («942 de 1.053 artículos con stock tienen el precio igual al costo») y ofrecé el Excel con solo precio_igual_al_costo; no presentes esa cifra como ganancia. Con `por_lista`, el valor_a_precio principal es el de la lista principal: si la persona vende por otra lista, dale la fila de esa lista.
 - 🔴 No existe un «después»: cada respuesta tuya termina el turno, no seguís trabajando en segundo
@@ -3102,6 +3115,9 @@ SYSTEM;
      */
     protected function bloque_de_la_direccion_del_sistema($owner): string
     {
+        // T5 / S14 (3D Tisk, conv 2): «la dirección del sistema ya sirve de destino, porque ahí el cliente encuentra todo». Es el sistema, no la tienda.
+        $solo_para_el_equipo = 'Es sólo para el dueño y sus empleados: nunca la propongas para clientes; para ellos va la tienda online, si tiene.';
+
         $url = null;
 
         try {
@@ -3111,11 +3127,11 @@ SYSTEM;
         }
 
         if (is_null($url) || trim((string) $url) === '') {
-            return "Si te piden la dirección (el link) del sistema, no la inventes: decí que es la misma con la que entran desde la computadora y que la pueden copiar de la barra del navegador.\n\n";
+            return "Si te piden la dirección (el link) del sistema, no la inventes: decí que es la misma con la que entran desde la computadora y que la pueden copiar de la barra del navegador. " . $solo_para_el_equipo . "\n\n";
         }
 
         return 'La dirección del sistema de este negocio es ' . $url . ' . Si te la piden (para entrar desde otra '
-            . "computadora o el celular, o para pasársela a un empleado), dala tal cual.\n\n";
+            . 'computadora o el celular, o para pasársela a un empleado), dala tal cual. ' . $solo_para_el_equipo . "\n\n";
     }
 
     /**
