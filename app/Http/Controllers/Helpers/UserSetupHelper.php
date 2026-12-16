@@ -237,7 +237,7 @@ class UserSetupHelper
          */
         $display_name = self::resolve_user_display_name_from_setup_data($data);
 
-        return User::create([
+        $owner = User::create([
             'id'                            => $data['user_id'] ?? null,
             // El /public lo decide ApiUrlHelper según VPS; hardcodearlo dejaba a los clientes en VPS con la columna api_url apuntando a una ruta inexistente.
             'api_url'                       => ApiUrlHelper::public_base(),
@@ -333,6 +333,11 @@ class UserSetupHelper
             'condicion_iva_precios'         => User::CONDICION_RRII,
             'usar_condicion_fiscal_en_costeo' => 1,
         ]);
+
+        // Solo esta alta de una instalación real inscribe al dueño. Nunca al entrar ni al actualizar.
+        PrimerRecorridoHelper::enroll_owner($owner);
+
+        return $owner;
     }
 
     /**

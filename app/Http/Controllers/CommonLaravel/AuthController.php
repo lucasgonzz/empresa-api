@@ -10,6 +10,7 @@ use App\Http\Controllers\Helpers\MostradorHelper;
 use App\Http\Controllers\Helpers\PriceTypeHelper;
 use App\Http\Controllers\Helpers\UserHelper;
 use App\Http\Controllers\Helpers\PruebaHelper;
+use App\Http\Controllers\Helpers\PrimerRecorridoHelper;
 use App\Http\Controllers\Helpers\PruebaHitosHelper;
 use App\Http\Controllers\Helpers\VersionSessionTransferHelper;
 use App\Models\User;
@@ -911,6 +912,13 @@ class AuthController extends Controller
     {
         $user->es_sesion_soporte = $this->es_sesion_de_soporte();
         PruebaHelper::adjuntar_resumen($user);
+        // Las pruebas conservan user.prueba.primer_recorrido. Un alta paga no activa ese modo.
+        if (!PruebaHelper::puede_haber_prueba()) {
+            $tour = PrimerRecorridoHelper::enabled_tour($user, request());
+            if ($tour !== null) {
+                $user->primer_recorrido = PrimerRecorridoHelper::resumen($tour);
+            }
+        }
         $user->robotito_soporte_habilitado = SupportTourService::sesion_web_propia(request(), $user, true);
     }
 

@@ -277,6 +277,240 @@ class PedidosCortosIaHelper
         return '';
     }
 
+    /** T5 / S5: hasta cuántos minutos atrás vale que la persona haya dicho «consumidor final». */
+    const MINUTOS_DEL_CONSUMIDOR_FINAL = 30;
+
+    /**
+     * La nota «ya dijo que va a Consumidor Final» (misión asistente-diario-20261216, T5, S5).
+     *
+     * 🔴 San Cayetano, conversación 116 (mensajes 311-316): «Presupuesto a nombre de consumidor final…» y dos mensajes después el asistente seguía pidiendo
+     * «el nombre del cliente»: Ernesto tuvo que repetir «Ponele consumidor final». Viaja si un mensaje de LA PERSONA de los últimos 30 minutos lo dice
+     * (no el asistente, ni una tarea programada, ni una pregunta; sin un «no» en las 3 palabras de antes ni en su cláusula), la última mención no lo niega,
+     * no nombró después a otro cliente («a nombre de Juan», «el cliente es…») y no se confirmó después un presupuesto ni una venta. Sólo da contexto: el
+     * presupuesto sigue esperando el sí de siempre.
+     *
+     * @param  \App\Models\AiConversation  $conversation
+     * @param  \App\Models\AiMessage  $assistant  El assistant que se está generando.
+     * @return string|null
+     */
+    public static function nota_de_consumidor_final(AiConversation $conversation, AiMessage $assistant)
+    {
+        try {
+            if (!$assistant->acciones_habilitadas) {
+                return null;
+            }
+
+            $mensajes = AiMessage::where('ai_conversation_id', $conversation->id)->where('rol', 'user')->where('id', '<', $assistant->id)
+                ->where('created_at', '>=', Carbon::now()->subMinutes(self::MINUTOS_DEL_CONSUMIDOR_FINAL))
+                ->where(function ($q) {
+                    $q->whereNull('tipo')->orWhere('tipo', '!=', AiMessage::TIPO_TAREA_PROGRAMADA);
+                })
+                ->orderBy('id', 'DESC')->limit(15)->get(['id', 'contenido']);
+
+            $dicho = null;
+
+            // La mención más reciente manda: si la niega, aunque antes lo hubiera dicho, no hay nota. Y sólo cuenta como DESTINATARIO de la carga (ronda 2, H9):
+            // «ventas de consumidor final» es una consulta, no el cliente de un presupuesto.
+            foreach ($mensajes as $mensaje) {
+                $dice = self::dice_consumidor_final($mensaje->contenido);
+
+                if ($dice === false) {
+                    return null;
+                }
+
+                if ($dice === 'otra_cosa' && self::contesta_el_cliente_que_preguntaron($conversation, $mensaje)) {
+                    $dice = 'destinatario';
+                }
+
+                if ($dice === 'destinatario') {
+                    $dicho = $mensaje;
+                    break;
+                }
+            }
+
+            if (is_null($dicho)) {
+                return null;
+            }
+
+            // Un mensaje posterior que nombra a otro cliente o empieza una carga nueva cierra lo del consumidor final.
+            foreach ($mensajes as $mensaje) {
+                if ($mensaje->id > $dicho->id && (self::nombra_a_otro_cliente($mensaje->contenido) || self::empieza_una_carga_nueva($mensaje->contenido))) {
+                    return null;
+                }
+            }
+
+            $cerrada = AiMessageAction::where('ai_conversation_id', $conversation->id)
+                ->whereIn('tipo', [AiMessageAction::TIPO_PRESUPUESTO, AiMessageAction::TIPO_VENTA])
+                ->where('estado', AiMessageAction::ESTADO_CONFIRMADA)->where('ai_message_id', '>', $dicho->id)->exists();
+
+            return $cerrada ? null : '[El sistema: la persona ya dijo que va a Consumidor Final: no vuelvas a pedir el cliente, salvo que después haya nombrado otro.]';
+
+        } catch (\Throwable $e) {
+            return null;
+        }
+    }
+
+    /**
+     * Qué dice un texto de la persona sobre «consumidor final»: false si lo niega («no es a consumidor final», «a consumidor final no»), 'destinatario' si lo
+     * dice como cliente de la carga («a nombre de», «ponele», «para», «a» consumidor final), 'otra_cosa' si lo nombra de otra forma («las ventas de consumidor
+     * final de hoy») y null si no lo menciona. Lo que está dentro de una pregunta no cuenta.
+     *
+     * @param  string|null  $texto
+     * @return bool|string|null
+     */
+    protected static function dice_consumidor_final($texto)
+    {
+        $sin_preguntas = (string) preg_replace(['/¿[^?]*\??/u', '/[^.!?¿\n]*\?/u'], ' ', (string) $texto);
+
+        $normalizado = self::normalizar($sin_preguntas);
+
+        if (!preg_match_all('/consumidor final/u', $normalizado, $menciones, PREG_OFFSET_CAPTURE)) {
+            return null;
+        }
+
+        $negacion = '/^(?:no|ni|sin|nunca|jamas|tampoco)$/';
+
+        foreach ($menciones[0] as $mencion) {
+            $antes = substr($normalizado, 0, $mencion[1]);
+            $despues = preg_split('/[^a-z0-9]+/', substr($normalizado, $mencion[1] + strlen($mencion[0])), -1, PREG_SPLIT_NO_EMPTY);
+
+            // Las 3 palabras de antes, o cualquiera de su misma cláusula (sin cortar en coma), o un «no» pegado detrás.
+            $palabras = preg_split('/[^a-z0-9]+/', $antes, -1, PREG_SPLIT_NO_EMPTY);
+            $clausula = preg_split('/[^a-z0-9]+/', (string) preg_replace('/^.*[,.;:]/s', '', $antes), -1, PREG_SPLIT_NO_EMPTY);
+
+            foreach (array_merge(array_slice($palabras, -3), $clausula, array_slice($despues, 0, 1)) as $palabra) {
+                if (preg_match($negacion, $palabra)) {
+                    return false;
+                }
+            }
+        }
+
+        $es_consulta = preg_match('/\b(?:ventas|vendimos|cuanto|cuantas|cuantos|listado|resumen|reporte|total)\b/u', $normalizado) === 1;
+
+        if (preg_match('/\b(?:a nombre de|ponele|poneme|ponelo|pone|dejalo|dejala)\b[^.,;]{0,20}consumidor final/u', $normalizado)
+            || (!$es_consulta && preg_match('/\b(?:para|a|al|cliente|es|sera)\s+consumidor final/u', $normalizado))) {
+            return 'destinatario';
+        }
+
+        return 'otra_cosa';
+    }
+
+    /**
+     * true si `$mensaje` es la respuesta corta a una pregunta del asistente por el cliente de la carga («¿A nombre de quién lo hago?» → «Consumidor final»).
+     *
+     * @param  \App\Models\AiConversation  $conversation
+     * @param  \App\Models\AiMessage  $mensaje  Un mensaje de la persona.
+     * @return bool
+     */
+    protected static function contesta_el_cliente_que_preguntaron(AiConversation $conversation, $mensaje)
+    {
+        $normalizado = self::normalizar((string) $mensaje->contenido);
+
+        if (count(preg_split('/[^a-z0-9]+/', $normalizado, -1, PREG_SPLIT_NO_EMPTY)) > 5) {
+            return false;
+        }
+
+        $pregunto = AiMessage::where('ai_conversation_id', $conversation->id)->where('rol', 'assistant')->where('id', '<', $mensaje->id)->orderBy('id', 'DESC')->value('contenido');
+
+        return preg_match('/nombre del cliente|a nombre de quien|cual es el cliente|que cliente|cliente es|para quien|a quien/u', self::normalizar((string) $pregunto)) === 1;
+    }
+
+    /**
+     * true si el texto empieza una carga nueva («ahora armame otro presupuesto», «registrame una venta»).
+     *
+     * @param  string|null  $texto
+     * @return bool
+     */
+    protected static function empieza_una_carga_nueva($texto)
+    {
+        $normalizado = self::normalizar((string) $texto);
+
+        return preg_match('/^(?:ahora|otro|otra|ademas|tambien)\b/u', $normalizado) === 1
+            || preg_match('/^(?:armame|arma|haceme|hace|registrame|cargame|carga|anotame|generame|pasame|dame)\b.*\b(?:presupuesto|venta|pedido|remito)\b/u', $normalizado) === 1;
+    }
+
+    /**
+     * true si el texto nombra a un cliente que no es «consumidor final»: «a nombre de Juan», «el cliente es Marcos Gomez».
+     *
+     * @param  string|null  $texto
+     * @return bool
+     */
+    protected static function nombra_a_otro_cliente($texto)
+    {
+        $normalizado = self::normalizar((string) $texto);
+
+        // «Mejor para Juan Perez», «Cambialo a Ferretería López»: un nombre propio (con mayúscula) como nuevo destinatario.
+        return preg_match('/\ba nombre de (?!consumidor final)[a-z]/u', $normalizado) === 1
+            || preg_match('/\bcliente (?:es |sera |seria )?(?!consumidor|final)[a-z]{3}/u', $normalizado) === 1
+            || preg_match('/\bpara\s+(?:el\s+|la\s+)?(?!Consumidor)[A-ZÁÉÍÓÚÑ]\p{L}+/u', (string) $texto) === 1
+            || preg_match('/\b(?i:cambial[oa]|cambiale|ponel[eo]|pasal[oa]|hacel[oa]|mejor)\s+a\s+(?!Consumidor)[A-ZÁÉÍÓÚÑ]/u', (string) $texto) === 1;
+    }
+
+    /**
+     * La nota con la(s) tarjeta(s) que SIGUEN esperando cuando la persona escribe algo que no las confirma (misión
+     * asistente-diario-20261216, T2, S9).
+     *
+     * 🔴 San Cayetano, conversación 127: con la venta del Éccole esperando, Ernesto dijo «Disculpa, tampoco registré eso.
+     * Registrame una zapatilla…». No había zapatilla, el asistente sólo lo dijo y la tarjeta quedó pendiente, sin darla de baja.
+     * El servidor decide el MOMENTO: la nota nombra la tarjeta y le dice al modelo que, si la persona la rechaza, llame a
+     * `cancelar_carga_pendiente` aunque no encuentre lo nuevo que pide. NUNCA cancela solo. Sale con un mensaje que no es una
+     * pregunta ni un «sí», en un canal que confirma por texto, y con las tarjetas vivas (< 30 minutos) del ÚLTIMO mensaje del
+     * asistente: en el turno siguiente no se repite. Sólo mira el texto de la persona. Nunca lanza.
+     *
+     * @param  \App\Models\AiConversation  $conversation
+     * @param  \App\Models\AiMessage  $assistant  El assistant que se está generando.
+     * @return string|null
+     */
+    public static function nota_de_tarjeta_que_sigue_esperando(AiConversation $conversation, AiMessage $assistant)
+    {
+        try {
+            $ultimo = self::ultimo_de_la_persona($conversation, $assistant);
+
+            if (!$assistant->acciones_habilitadas || !$assistant->confirma_por_texto() || is_null($ultimo)
+                || mb_strpos((string) $ultimo->contenido, '?') !== false || mb_strpos((string) $ultimo->contenido, '¿') !== false
+                || ConfirmacionDeterministaIaHelper::es_afirmacion($ultimo->contenido)) {
+
+                return null;
+            }
+
+            // Ronda 2 (H1): un rechazo solo («No, dejá») o una aceptación («Sí, registralo a Cutipa») no piden otra cosa: sin nota. Con otro pedido, sí.
+            $normalizado = self::normalizar($ultimo->contenido);
+            $cantidad_de_palabras = count(preg_split('/[^a-z0-9]+/', $normalizado, -1, PREG_SPLIT_NO_EMPTY));
+
+            if (($cantidad_de_palabras <= 5 && preg_match('/^(?:no|nop|nope|basta|cancela|cancelalo|deja|dejalo)\b/', $normalizado))
+                || preg_match('/^(?:si|sii|dale|ok|okey|esta bien|bueno|listo|perfecto|de una|claro|genial|joya)\b/', $normalizado)) {
+                return null;
+            }
+
+            $tarjetas = AiMessageAction::where('ai_conversation_id', $conversation->id)
+                ->where('ai_message_id', (int) AiMessage::where('ai_conversation_id', $conversation->id)->where('rol', 'assistant')->where('id', '<', $assistant->id)->max('id'))
+                ->where('estado', AiMessageAction::ESTADO_PROPUESTA)
+                ->where('created_at', '>=', Carbon::now()->subMinutes(ConfirmacionDeterministaIaHelper::MINUTOS_MAXIMOS))
+                ->orderBy('id')->limit(3)->get();
+
+            $nombres = [];
+
+            foreach ($tarjetas as $tarjeta) {
+                $presentacion = is_array($tarjeta->presentacion) ? $tarjeta->presentacion : [];
+
+                $primer_renglon = isset($presentacion['renglones'][0]['valor']) ? ' (' . $presentacion['renglones'][0]['valor'] . ')' : '';
+
+                $nombres[] = 'la tarjeta N° ' . $tarjeta->id . ' «' . (isset($presentacion['titulo']) ? $presentacion['titulo'] : $tarjeta->tipo) . '»' . $primer_renglon;
+            }
+
+            if (!count($nombres)) {
+                return null;
+            }
+
+            return '[El sistema: ' . implode(' y ', $nombres) . ' ' . (count($nombres) > 1 ? 'siguen esperando' : 'sigue esperando') . ' la decisión de la persona. '
+                . 'Si este mensaje la rechaza («tampoco registré eso», «no, dejá»), llamá a cancelar_carga_pendiente con esa tarjeta aunque no encuentres lo nuevo que pide, y decile que la diste de baja; '
+                . 'si la corrige, reemplazala con la herramienta que corresponda; si habla de otra cosa, no la toques.]';
+
+        } catch (\Throwable $e) {
+            return null;
+        }
+    }
+
     /**
      * La nota para el pedido de cambiar la FOTO DE PERFIL de WhatsApp del asistente (misión asistente-diario-20261215, U6, R8).
      *
@@ -354,7 +588,7 @@ class PedidosCortosIaHelper
                                  ->first(['id', 'contenido']);
 
             // Sin respuesta anterior es un saludo de apertura: se contesta normal.
-            if (is_null($anterior) || trim((string) $anterior->contenido) === '' || TarjetaPrometidaIaHelper::termina_preguntando((string) $anterior->contenido, true)) {
+            if (is_null($anterior) || trim((string) $anterior->contenido) === '' || TarjetaPrometidaIaHelper::termina_preguntando((string) $anterior->contenido, false)) {
 
                 return null;
             }
@@ -366,6 +600,19 @@ class PedidosCortosIaHelper
             if ($hay_tarjetas_vivas) {
 
                 return null;
+            }
+
+            /*
+             * T5 / S12 (asistente-diario-20261216; San Cayetano, mensajes 357-358): la respuesta terminó OFRECIENDO sin preguntar («Si querés, te armo el
+             * presupuesto…») y la persona contestó sólo «👌»: el modelo repitió precio y stock. Con un ofrecimiento sólo un emoji tiene nota propia; un
+             * agradecimiento con letras se contesta como siempre.
+             */
+            if (TarjetaPrometidaIaHelper::termina_preguntando((string) $anterior->contenido, true)) {
+
+                return preg_match('/[\p{L}\p{N}]/u', (string) $ultimo->contenido) === 1
+                    ? null
+                    : '[El sistema: la persona contestó sólo con un emoji y tu respuesta anterior terminó ofreciendo algo sin preguntar: puede ser un sí o un acuse; si aceptó tu ofrecimiento y no falta ningún dato, hacelo; '
+                        . 'si falta, pedí sólo el dato que falta (por ejemplo la cantidad); si es un acuse, contestá en una línea, sin repetir precio ni stock.]';
             }
 
             return '[El sistema: la persona sólo saluda, agradece o hace un acuse. Contestá en una línea cordial; no repitas tu respuesta anterior, '

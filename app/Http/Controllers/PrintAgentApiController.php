@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\PrintAgent;
 use App\Models\PrintJob;
+use App\Services\PrintAgentUpgradeService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -97,7 +98,14 @@ class PrintAgentApiController extends Controller
             $print_agent->save();
         }
 
-        return response()->json(['ok' => true], 200);
+        // La oferta se adjunta al heartbeat sin cambiar su respuesta JSON histórica.
+        $response = response()->json(['ok' => true], 200);
+        $upgrade_uuid = app(PrintAgentUpgradeService::class)->offer($request, $print_agent);
+        if ($upgrade_uuid !== null) {
+            $response->header(PrintAgentUpgradeService::UPDATE_HEADER, $upgrade_uuid);
+        }
+
+        return $response;
     }
 
     /**
@@ -113,7 +121,14 @@ class PrintAgentApiController extends Controller
         $print_agent = $request->attributes->get('print_agent');
 
         $this->marcar_presencia($print_agent);
-        $this->rescatar_trabajos_colgados($print_agent);
+
+        // Usamos el mismo corte para comprobar disponibilidad y para rescatar un trabajo.
+        $rescue_before = Carbon::now()->subMinutes(10);
+        if (! $this->has_available_jobs($print_agent, $rescue_before)) {
+            return response()->json(['jobs' => []], 200);
+        }
+
+        $this->rescatar_trabajos_colgados($print_agent, $rescue_before);
 
         /*
          * 🔴 La lectura y el marcado van en UNA transaccion con lockForUpdate, no en un select
@@ -218,6 +233,29 @@ class PrintAgentApiController extends Controller
     }
 
     /**
+     * Comprueba si la cola del equipo tiene trabajos pendientes o tomados ya vencidos.
+     *
+     * La consulta sólo comprueba existencia. El reclamo sigue bajo el bloqueo de jobs()
+     * porque otro sondeo puede adelantarse o aparecer un trabajo después de esta lectura.
+     *
+     * @param PrintAgent $print_agent
+     * @param Carbon $rescue_before Límite de antigüedad para rescatar un trabajo tomado.
+     * @return bool
+     */
+    private function has_available_jobs(PrintAgent $print_agent, Carbon $rescue_before): bool
+    {
+        return PrintJob::where('print_agent_id', $print_agent->id)
+            ->where(function ($jobs) use ($rescue_before) {
+                $jobs->where('status', PrintJob::STATUS_PENDIENTE)
+                    ->orWhere(function ($claimed_jobs) use ($rescue_before) {
+                        $claimed_jobs->where('status', PrintJob::STATUS_TOMADO)
+                            ->where('tomado_at', '<', $rescue_before);
+                    });
+            })
+            ->exists();
+    }
+
+    /**
      * Devuelve a la cola los trabajos que quedaron tomados y nunca se cerraron.
      *
      * 🔴 Sin esto se pierden en silencio, que es justo lo que este modulo vino a eliminar. Pasa de
@@ -235,13 +273,14 @@ class PrintAgentApiController extends Controller
      * perdido (corte de luz) tarda hasta diez minutos en volver a salir, que es preferible a que
      * uno que salio bien se imprima dos veces.
      *
-     * @param  \App\Models\PrintAgent  $print_agent
+     * @param PrintAgent $print_agent
+     * @param Carbon $rescue_before Límite de antigüedad para rescatar un trabajo tomado.
      * @return void
      */
-    private function rescatar_trabajos_colgados($print_agent) {
+    private function rescatar_trabajos_colgados(PrintAgent $print_agent, Carbon $rescue_before): void {
         PrintJob::where('print_agent_id', $print_agent->id)
             ->where('status', PrintJob::STATUS_TOMADO)
-            ->where('tomado_at', '<', Carbon::now()->subMinutes(10))
+            ->where('tomado_at', '<', $rescue_before)
             ->update([
                 'status'    => PrintJob::STATUS_PENDIENTE,
                 'tomado_at' => null,

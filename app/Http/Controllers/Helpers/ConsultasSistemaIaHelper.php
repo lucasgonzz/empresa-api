@@ -291,9 +291,40 @@ class ConsultasSistemaIaHelper
                 : '';
 
             $filas[$indice]['unidad_medida'] = $unidad !== '' ? $unidad : null;
+
+            $nota_del_precio = self::nota_del_precio_por_largo((string) $articulo->name, $unidad);
+
+            if (!is_null($nota_del_precio)) {
+                $filas[$indice]['nota_del_precio'] = $nota_del_precio;
+            }
         }
 
         return $filas;
+    }
+
+    /**
+     * La nota de un artículo que lleva un largo en el nombre («X50M», «x 50 mts», mayor que 1) cuya unidad cargada no es el metro (misión
+     * asistente-diario-20261216, T5, S6).
+     *
+     * 🔴 San Cayetano, conversación 119: «el precio del metro» del «AGROPOL NEGRO 4/400X50M CONER» → «$10.983 por unidad, que es el rollo de 50 m (unos
+     * $220 el metro)»: dividió por el «50M» del nombre. La ficha no dice si el precio es por el rollo o por metro, y esa cuenta es plata inventada.
+     *
+     * @param  string  $nombre
+     * @param  string  $unidad  La unidad de medida cargada, o ''.
+     * @return string|null
+     */
+    protected static function nota_del_precio_por_largo(string $nombre, string $unidad)
+    {
+        if (!preg_match_all('/(?<![\p{L}])x\s*(\d+(?:[.,]\d+)?)\s*(?:m|mt|mts|metros?)(?![\p{L}\p{N}])/iu', $nombre, $largos)
+            || max(array_map(function ($largo) {
+                return (float) str_replace(',', '.', $largo);
+            }, $largos[1])) <= 1
+            || preg_match('/^(?:metro|metros|mt|mts|m|ml)\b/iu', trim($unidad))) {
+
+            return null;
+        }
+
+        return 'la ficha no dice si el precio es por el rollo o por metro: decí el precio cargado y preguntá; no lo dividas.';
     }
 
     /**
@@ -2627,7 +2658,7 @@ class ConsultasSistemaIaHelper
 
         $saldos = self::saldos_en_pesos_de_clientes($owner_id, [(int) $cliente->id]);
 
-        return [
+        $respuesta = [
             'cliente'                       => (string) $cliente->name,
             'cliente_id'                    => (int) $cliente->id,
             'orden'                         => $direccion === 'ASC' ? 'mas_viejas' : 'mas_nuevas',
@@ -2654,6 +2685,13 @@ class ConsultasSistemaIaHelper
             'venta_impaga_mas_vieja'        => $fila_mas_vieja,
             'ventas'                        => $lista,
         ];
+
+        // T5 / S11 (San Blas, conv 164): «te listé 20» sin ninguna lista; el modelo leyó 20 de 24 y no las escribió.
+        if (count($lista) < $encontradas) {
+            $respuesta['nota'] = 'Ojo: la persona no ve esta lista: no digas "te listé"; escribila o decí sólo la cantidad y el total. Hay ' . (int) $encontradas . ' ventas impagas y acá vienen ' . count($lista) . '.';
+        }
+
+        return $respuesta;
     }
 
     /**

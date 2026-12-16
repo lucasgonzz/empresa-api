@@ -7,6 +7,7 @@ use App\Models\PrintJob;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 /**
@@ -260,6 +261,97 @@ class Agente_De_Impresion_Test extends TestCase
         $this->withHeaders(['X-Print-Agent-Token' => 'un-token-inventado'])
             ->getJson('api/print-agent/jobs')
             ->assertStatus(401);
+    }
+
+    /**
+     * Revisa sólo existencia de trabajo y mantiene presencia cuando la cola está vacía.
+     * @group impresion
+     * @test
+     * @return void
+     */
+    public function un_sondeo_vacio_no_rescata_ni_bloquea_trabajos()
+    {
+        // Equipo real de la prueba, con la presencia vencida para comprobar que aún se actualiza.
+        $user = $this->usuario_de_testing();
+        $this->assertNotNull($user);
+        list($print_agent, $token) = $this->vincular_un_equipo($user);
+        $print_agent->last_seen_at = Carbon::now()->subMinutes(2);
+        $print_agent->save();
+
+        $this->assert_sondeo_sin_trabajos_liviano($token);
+
+        $this->assertLessThan(10, $print_agent->fresh()->last_seen_at->diffInSeconds(Carbon::now()));
+    }
+
+    /**
+     * Un tomado reciente y una cola ajena no activan el rescate ni la selección con bloqueo.
+     * @group impresion
+     * @test
+     * @return void
+     */
+    public function un_sondeo_ignora_trabajos_tomados_recientes_y_de_otro_equipo()
+    {
+        // Dos equipos del mismo comercio mantienen colas independientes.
+        $user = $this->usuario_de_testing();
+        $this->assertNotNull($user);
+        list($print_agent, $token) = $this->vincular_un_equipo($user);
+        list($otro_equipo) = $this->vincular_un_equipo($user);
+
+        // El trabajo de esta caja sigue dentro de su ventana para informar el resultado.
+        $tomado = PrintJob::create([
+            'print_agent_id' => $print_agent->id,
+            'user_id'        => $user->id,
+            'printer_name'   => 'XP-80',
+            'payload_base64' => base64_encode('ticket en curso'),
+            'status'         => PrintJob::STATUS_TOMADO,
+            'tomado_at'      => Carbon::now()->subMinute(),
+        ]);
+
+        // El pendiente de otra caja no habilita el camino con bloqueo para ésta.
+        $pendiente_ajeno = PrintJob::create([
+            'print_agent_id' => $otro_equipo->id,
+            'user_id'        => $user->id,
+            'printer_name'   => 'XP-80',
+            'payload_base64' => base64_encode('ticket de otra caja'),
+            'status'         => PrintJob::STATUS_PENDIENTE,
+        ]);
+
+        $this->assert_sondeo_sin_trabajos_liviano($token);
+
+        $this->assertSame(PrintJob::STATUS_TOMADO, $tomado->fresh()->status);
+        $this->assertSame(PrintJob::STATUS_PENDIENTE, $pendiente_ajeno->fresh()->status);
+    }
+
+    /**
+     * Verifica el camino SQL del endpoint real para una cola sin trabajos elegibles.
+     * @param string $token Token del equipo que realiza la consulta.
+     * @return void
+     */
+    private function assert_sondeo_sin_trabajos_liviano(string $token): void
+    {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+
+        try {
+            // El registro se limita al sondeo: no incluye la vinculación ni los datos de prueba.
+            $sondeo = $this->withHeaders(['X-Print-Agent-Token' => $token])
+                ->getJson('api/print-agent/jobs');
+
+            // Se separan las consultas de la cola de las necesarias para autenticación y presencia.
+            $consultas_cola = array_values(array_filter(array_map(function ($consulta) {
+                return strtolower($consulta['query']);
+            }, DB::getQueryLog()), function ($sql) {
+                return preg_match('/\bprint_jobs\b/', $sql) === 1;
+            }));
+        } finally {
+            DB::disableQueryLog();
+            DB::flushQueryLog();
+        }
+
+        $sondeo->assertOk()->assertExactJson(['jobs' => []]);
+        $this->assertCount(1, $consultas_cola, 'Un sondeo sin trabajo sólo consulta si hay algo disponible.');
+        $this->assertStringContainsString('select exists', $consultas_cola[0]);
+        $this->assertStringNotContainsString('for update', $consultas_cola[0]);
     }
 
     /**

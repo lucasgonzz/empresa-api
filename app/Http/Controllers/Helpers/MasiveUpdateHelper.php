@@ -10,6 +10,7 @@ use App\Http\Controllers\Helpers\CatalogoPorListaHelper;
 use App\Http\Controllers\Helpers\article\ArticlePricesHelper;
 use App\Http\Controllers\Helpers\article\ArticleProviderDiscountHelper;
 use App\Http\Controllers\Helpers\article\StockMinimoMaximoEnMasivaHelper;
+use App\Http\Controllers\Helpers\article\StockPorSucursalEnMasivaHelper;
 use App\Http\Controllers\Helpers\article\precios\PrecioFinalEnMasivaHelper;
 use App\Http\Controllers\Helpers\article\precios\PrecioPorListaEnMasivaHelper;
 use App\Http\Controllers\Helpers\article\precios\RecalculoDePreciosEnLote;
@@ -765,8 +766,17 @@ class MasiveUpdateHelper
          * Avisos de la corrida: cuantos articulos tuvieron un Precio manual que no persistio
          * (`precio_manual_descartado`) y cuantos lo conservaron pero el comercio trabaja con listas de
          * precio que ese precio no mueve (`precio_manual_sin_efecto_en_listas`).
+         *
+         * Y los de stock: artículos con «Stock → 0» y stock en los dos signos (`stock_sucursales_mixtas`)
+         * o que reparten y recibieron un número que no se puede repartir (`stock_repartido`).
          */
-        $avisos = ['precio_manual_descartado' => 0, 'precio_manual_sin_efecto_en_listas' => 0];
+        $avisos = [
+            'precio_manual_descartado' => 0,
+            'precio_manual_sin_efecto_en_listas' => 0,
+            'stock_sucursales_mixtas' => 0,
+            'stock_repartido' => 0,
+            'stock_sin_permiso' => 0,
+        ];
 
         $tamanio_de_tanda = RecalculoDePreciosEnLote::tamanio_de_lote();
 
@@ -818,6 +828,10 @@ class MasiveUpdateHelper
                     if (array_key_exists('margen_anterior', $change)) {
                         $change_payload['margen_anterior'] = $change['margen_anterior'];
                     }
+                    // Stock por sucursal o variante: qué filas se movieron, para la reversión.
+                    if (isset($change['filas'])) {
+                        $change_payload['filas'] = $change['filas'];
+                    }
                     if ($model_name == 'article') {
                         $article_changes[$change['prop_key']] = $change_payload;
 
@@ -829,6 +843,14 @@ class MasiveUpdateHelper
                         $model_changes[$change['prop_key']] = $change_payload;
                     }
                 }
+            }
+
+            // Lo que el stock salteó en este artículo: una vez por artículo y motivo.
+            if (isset($memoria_de_la_corrida['stock_salteado'])) {
+                foreach (array_keys($memoria_de_la_corrida['stock_salteado']) as $motivo) {
+                    $avisos[$motivo]++;
+                }
+                unset($memoria_de_la_corrida['stock_salteado']);
             }
 
             if ($model_had_changes) {
@@ -1238,10 +1260,11 @@ class MasiveUpdateHelper
      *    la diferencia, con la observacion que dice de donde salio. La cantidad ya esta en
      *    unidades (`sin_unidades_individuales`), porque la masiva escribe el stock final que el
      *    usuario ve en el listado, no bultos.
-     *  - Un articulo con depositos o variantes NO se toca: su stock es la suma de esas partes y un
-     *    numero global no dice a cual deposito o variante va. Se saltea y se deja constancia en el
-     *    log; el articulo no cuenta como modificado. EXCEPCIÓN (misión sucursal-siempre, D15): con
-     *    UNA sola sucursal y sin variantes, el número va a esa sucursal (aplicar_stock_en_la_unica_sucursal()).
+     *  - Un articulo con depositos o variantes no recibe un numero global: su stock es la suma de esas
+     *    partes y el numero no dice a cual deposito o variante va. EXCEPCIONES: con UNA sola sucursal
+     *    y sin variantes va a esa sucursal (misión sucursal-siempre, D15); y «fijar 0» sin ninguna
+     *    fila en positivo lleva a 0 cada fila en negativo (misión stock-masivo-sucursales). Lo que se
+     *    saltea se anota en la memoria de la corrida para avisarlo (ver aplicar_stock_repartido()).
      *
      * @param  \App\Models\Article    $model
      * @param  float                  $nuevo        Stock final que pide la masiva.
@@ -1249,9 +1272,10 @@ class MasiveUpdateHelper
      * @param  string                 $form_key
      * @param  \App\Models\User|null  $owner        Dueño del comercio (la masiva corre en cola, sin sesion).
      * @param  int|null               $employee_id  Quien disparo la masiva.
+     * @param  \ArrayObject|null      $memoria      Memoria de la corrida, donde se anota lo salteado.
      * @return array|null  El cambio aplicado, con la misma forma que devuelve apply_form_change().
      */
-    protected static function aplicar_stock_por_movimiento($model, $nuevo, $operation, $form_key, $owner = null, $employee_id = null)
+    protected static function aplicar_stock_por_movimiento($model, $nuevo, $operation, $form_key, $owner = null, $employee_id = null, $memoria = null)
     {
         // De la fila, no del modelo: un item anterior de la misma masiva pudo haberlo movido.
         $old_value = DB::table('articles')->where('id', $model->id)->value('stock');
@@ -1274,8 +1298,7 @@ class MasiveUpdateHelper
         }
 
         if (count($model->addresses) >= 1 || count($model->article_variants) >= 1) {
-            Log::info('Masiva de stock: el articulo '.$model->id.' reparte por depositos o variantes, no se le puede fijar un stock global. Se saltea.');
-            return null;
+            return self::aplicar_stock_repartido($model, $nuevo, $operation, $form_key, $owner, $employee_id, $memoria);
         }
 
         /*
@@ -1329,6 +1352,52 @@ class MasiveUpdateHelper
             'operation' => $operation,
             'form_key' => $form_key,
         ];
+    }
+
+    /**
+     * El stock que pide la masiva sobre un artículo que reparte por sucursales o variantes. Sólo «fijar
+     * 0» sin ninguna fila en positivo se puede cumplir sin borrar stock: cada fila negativa va a 0. El
+     * resto se saltea y se anota el motivo en la memoria de la corrida. Una reversión sin `filas` se
+     * saltea sin aviso.
+     *
+     * @param  \App\Models\Article    $model
+     * @param  float                  $nuevo
+     * @param  string                 $operation
+     * @param  string                 $form_key
+     * @param  \App\Models\User|null  $owner
+     * @param  int|null               $employee_id
+     * @param  \ArrayObject|null      $memoria
+     * @return array|null
+     */
+    protected static function aplicar_stock_repartido($model, $nuevo, $operation, $form_key, $owner, $employee_id, $memoria)
+    {
+        if ($operation === 'revert') {
+            Log::info('Masiva de stock: el articulo '.$model->id.' reparte por depositos o variantes, no se revierte un stock global. Se saltea.');
+            return null;
+        }
+
+        $motivo = 'stock_repartido';
+
+        if ($operation === 'set' && abs((float) $nuevo) < StockPorSucursalEnMasivaHelper::MARGEN) {
+
+            list($negativas, $positivas) = StockPorSucursalEnMasivaHelper::signos(StockPorSucursalEnMasivaHelper::filas_de($model));
+
+            if (!$positivas) {
+                return $negativas
+                    ? StockPorSucursalEnMasivaHelper::poner_negativos_en_cero($model, 'Actualizacion masiva del listado (set)', $form_key, $owner, $employee_id, $memoria)
+                    : null;
+            }
+
+            if ($negativas) {
+                $motivo = 'stock_sucursales_mixtas';
+            }
+        }
+
+        Log::info('Masiva de stock: el articulo '.$model->id.' reparte por depositos o variantes, se saltea ('.$motivo.').');
+
+        StockPorSucursalEnMasivaHelper::anotar_salteado($memoria, $motivo);
+
+        return null;
     }
 
     /**
@@ -1617,6 +1686,14 @@ class MasiveUpdateHelper
             return \App\Http\Controllers\Helpers\article\CodigoDeProveedorEnMasivaHelper::aplicar($model, $form, $owner, $memoria_de_la_corrida);
         }
 
+        /*
+         * «Negativos a cero» (misión stock-masivo-sucursales): sólo lo manda el asistente. Cada sucursal o
+         * variante en negativo va a 0 con su movimiento; el stock positivo no se toca.
+         */
+        if (StockPorSucursalEnMasivaHelper::es_del_formulario($form)) {
+            return StockPorSucursalEnMasivaHelper::poner_negativos_en_cero($model, 'Actualizacion masiva del listado (negativos a cero)', $form['key'], $owner, $employee_id, $memoria_de_la_corrida);
+        }
+
         if ($form['type'] == 'number' && strpos($form['key'], 'decrement') !== false && self::form_scalar_value_is_filled($form['value'])) {
             $prop_key = substr($form['key'], 10);
             $old_value = $model->{$prop_key};
@@ -1642,7 +1719,7 @@ class MasiveUpdateHelper
             }
 
             if (self::es_stock_de_articulo($model, $prop_key)) {
-                return self::aplicar_stock_por_movimiento($model, $nuevo, 'decrement', $form['key'], $owner, $employee_id);
+                return self::aplicar_stock_por_movimiento($model, $nuevo, 'decrement', $form['key'], $owner, $employee_id, $memoria_de_la_corrida);
             }
 
             $model->{$prop_key} = $nuevo;
@@ -1680,7 +1757,7 @@ class MasiveUpdateHelper
             }
 
             if (self::es_stock_de_articulo($model, $prop_key)) {
-                return self::aplicar_stock_por_movimiento($model, $nuevo, 'increment', $form['key'], $owner, $employee_id);
+                return self::aplicar_stock_por_movimiento($model, $nuevo, 'increment', $form['key'], $owner, $employee_id, $memoria_de_la_corrida);
             }
 
             $model->{$prop_key} = $nuevo;
@@ -1723,7 +1800,7 @@ class MasiveUpdateHelper
             $old_value = $model->{$prop_key};
 
             if (self::es_stock_de_articulo($model, $prop_key)) {
-                return self::aplicar_stock_por_movimiento($model, (float) $form['value'], 'set', $form['key'], $owner, $employee_id);
+                return self::aplicar_stock_por_movimiento($model, (float) $form['value'], 'set', $form['key'], $owner, $employee_id, $memoria_de_la_corrida);
             }
 
             /*
@@ -1991,6 +2068,25 @@ class MasiveUpdateHelper
                     la columna. Si el articulo paso a repartir por depositos entre la masiva y su
                     reversion, aplicar_stock_por_movimiento() lo saltea y lo deja en el log.
                 */
+                // Stock movido fila por fila (sucursal o variante): cada una vuelve a lo que tenía.
+                if (self::es_stock_de_articulo($model, $prop_key) && !empty($change['filas'])) {
+                    list($movio, $sin_permiso) = StockPorSucursalEnMasivaHelper::revertir_filas($model, $change['filas'], $user_del_comercio, $revert_masive_update->employee_id, $memoria_de_la_corrida);
+
+                    if ($movio || $sin_permiso) {
+                        $revert_changes[$prop_key] = [
+                            'old' => $old_before_revert,
+                            'new' => $model->stock,
+                            'operation' => 'revert',
+                        ];
+
+                        // Queda en el historial de la reversión, de donde lo cuenta notify_result().
+                        if ($sin_permiso) {
+                            $revert_changes[$prop_key]['sin_permiso'] = true;
+                        }
+                    }
+                    continue;
+                }
+
                 if (self::es_stock_de_articulo($model, $prop_key)) {
                     $aplicado = self::aplicar_stock_por_movimiento($model, is_null($change['old']) ? 0 : (float) $change['old'], 'revert', 'revert_stock', $user_del_comercio, $revert_masive_update->employee_id);
 
@@ -2443,6 +2539,17 @@ class MasiveUpdateHelper
                 }
             }
 
+            // En una reversión, lo que quedó sin revertir porque quien la pidió no puede tocar esa sucursal.
+            if ($is_revert) {
+                $sin_revertir = DB::table('masive_update_article')->where('masive_update_id', $masive_update->id)
+                    ->where('changes_json', 'like', '%"sin_permiso":true%')->count();
+
+                if ($sin_revertir > 0) {
+                    $parrafos[] = 'En ' . $sin_revertir . ($sin_revertir === 1 ? ' artículo' : ' artículos')
+                        . ' no se revirtió todo el stock: tu usuario no puede tocar el de alguna de sus sucursales.';
+                }
+            }
+
             $parrafos[] = 'Registros afectados: ' . (int) $masive_update->affected_count;
             $parrafos[] = 'Cambios aplicados: ' . (int) $masive_update->changes_count;
 
@@ -2573,7 +2680,7 @@ class MasiveUpdateHelper
      * @param \App\Models\MasiveUpdate $masive_update
      * @return array Lista de textos (vacía si no hubo avisos).
      */
-    protected static function parrafos_de_avisos(MasiveUpdate $masive_update)
+    public static function parrafos_de_avisos(MasiveUpdate $masive_update)
     {
         $criteria = json_decode($masive_update->criteria_json, true);
 
@@ -2597,6 +2704,27 @@ class MasiveUpdateHelper
             $parrafos[] = 'En ' . $sin_efecto . ($sin_efecto === 1 ? ' artículo' : ' artículos')
                 . ' se guardó el Precio manual, pero tu comercio trabaja con listas de precio y ese precio no modifica ninguna lista: '
                 . 'las listas siguen con los mismos valores. Para cambiar lo que cobrás en cada lista, ajustá el costo o el porcentaje de la lista desde el Listado.';
+        }
+
+        $mixtos = isset($avisos['stock_sucursales_mixtas']) ? (int) $avisos['stock_sucursales_mixtas'] : 0;
+        $repartidos = isset($avisos['stock_repartido']) ? (int) $avisos['stock_repartido'] : 0;
+
+        if ($mixtos > 0) {
+            $parrafos[] = 'Stock → 0 no se aplicó a ' . $mixtos . ($mixtos === 1 ? ' artículo: tiene' : ' artículos: tienen')
+                . ' stock en una sucursal y negativo en otra, y ' . ($mixtos === 1 ? 'llevarlo' : 'llevarlos') . ' a 0 borraría el stock que hay. '
+                . 'Para dejar en 0 sólo la sucursal en negativo, corregila desde el stock por sucursal del Listado o pedíselo al asistente («poné en 0 los negativos»).';
+        }
+
+        $sin_permiso = isset($avisos['stock_sin_permiso']) ? (int) $avisos['stock_sin_permiso'] : 0;
+
+        if ($sin_permiso > 0) {
+            $parrafos[] = 'En ' . $sin_permiso . ($sin_permiso === 1 ? ' artículo' : ' artículos')
+                . ' quedó stock negativo sin cambiar: tu usuario no puede tocar el stock de esas sucursales. Pedile a alguien con permiso que lo corrija.';
+        }
+
+        if ($repartidos > 0) {
+            $parrafos[] = 'El stock no se cambió en ' . $repartidos . ($repartidos === 1 ? ' artículo: reparte' : ' artículos: reparten')
+                . ' el stock entre sucursales o variantes y un número total no dice cuánto va a cada una. Cambialo por sucursal desde el Listado.';
         }
 
         return $parrafos;

@@ -109,6 +109,8 @@ class AccionesHechasPorElAsistenteIaHelper
         AiMessageAction::TIPO_RENOMBRE_MASIVO      => 'renombre masivo',
         // Misión asistente-diario-20261121 (M1).
         AiMessageAction::TIPO_DESTACADO_ARTICULO   => 'destacado de artículo',
+        // Misión asistente-diario-20261216 (tanda T1, S1).
+        AiMessageAction::TIPO_AJUSTE_STOCK_PLANILLA => 'ajuste de stock desde una planilla',
         // Misión meta-conexion-clientes (10/12/2026).
         AiMessageAction::TIPO_PUBLICACION_META     => 'publicación en redes',
         // Misión meta-campanas-agente (14/12/2026).

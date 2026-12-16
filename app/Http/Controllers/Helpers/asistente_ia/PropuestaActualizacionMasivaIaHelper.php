@@ -9,6 +9,7 @@ use App\Http\Controllers\Helpers\PriceTypeHelper;
 use App\Http\Controllers\Helpers\article\CodigoDeProveedorEnMasivaHelper;
 use App\Http\Controllers\Helpers\article\PermisoStockPorSucursalHelper;
 use App\Http\Controllers\Helpers\article\StockMinimoMaximoEnMasivaHelper;
+use App\Http\Controllers\Helpers\article\StockPorSucursalEnMasivaHelper;
 use App\Http\Controllers\Helpers\article\precios\PrecioFinalEnMasivaHelper;
 use App\Http\Controllers\Helpers\masivas\EjecucionPorTandasHelper;
 use App\Models\Address;
@@ -260,6 +261,14 @@ class PropuestaActualizacionMasivaIaHelper
             return RespuestaDeCargaIa::faltan(['qué cambio hay que aplicarles a esos artículos']);
         }
 
+        // «Stock → 0» sobre «stock menor 0» es «negativos a cero por sucursal»: tiene su propia tarjeta.
+        $sin_el_filtro_de_negativos = self::filtros_sin_el_de_negativos($filtros, $cambios);
+
+        if (!is_null($sin_el_filtro_de_negativos)) {
+
+            return self::proponer_negativos_a_cero($contexto, $mensaje, $input, $filtros, $sin_el_filtro_de_negativos);
+        }
+
         // Misión asistente-diario-20261213-b (N1): el margen y el precio fijo de una lista también valen para la masiva.
         $traducido = FiltroDeArticulosIaHelper::traducir($filtros, $contexto->owner_id, true);
 
@@ -491,6 +500,20 @@ class PropuestaActualizacionMasivaIaHelper
 
             $renglones[] = $renglon;
             $avisos[] = $renglon['valor'];
+        }
+
+        // Stock sobre artículos que reparten: se avisa ANTES a cuántos no se les va a poder cambiar.
+        $de_stock = self::avisos_de_stock_repartido($contexto, $traducido, $cambios_traducidos['update_form']);
+
+        if (RespuestaDeCargaIa::es_negativa($de_stock)) {
+
+            return $de_stock;
+        }
+
+        foreach ($de_stock as $aviso_de_stock) {
+
+            $renglones[] = ['etiqueta' => 'Atención', 'valor' => $aviso_de_stock];
+            $avisos[] = $aviso_de_stock;
         }
 
         // Sacar el proveedor: se avisa cuántos usan el margen del proveedor (misión asistente-diario-20261206, U3).
@@ -1145,6 +1168,243 @@ class PropuestaActualizacionMasivaIaHelper
     }
 
     /**
+     * ¿El pedido es «dejá en 0 los negativos»? (un solo cambio, stock setear 0, con un filtro stock menor 0).
+     *
+     * @param  array  $filtros
+     * @param  array  $cambios
+     * @return array|null  Los demás filtros; null si no es ese pedido.
+     */
+    protected static function filtros_sin_el_de_negativos(array $filtros, array $cambios)
+    {
+        $es_cero = function ($item) {
+
+            $valor = EntradaDeCargaIa::valor($item, 'valor');
+
+            return is_numeric($valor) && (float) $valor == 0.0;
+        };
+
+        if (count($cambios) !== 1 || !is_array($cambios[0]) || mb_strtolower(EntradaDeCargaIa::texto($cambios[0], 'campo')) !== 'stock'
+            || mb_strtolower(EntradaDeCargaIa::texto($cambios[0], 'operacion')) !== 'setear' || !$es_cero($cambios[0])) {
+
+            return null;
+        }
+
+        $demas = [];
+
+        foreach ($filtros as $filtro) {
+
+            $es_el_de_negativos = is_array($filtro) && mb_strtolower(EntradaDeCargaIa::texto($filtro, 'campo')) === 'stock'
+                && mb_strtolower(EntradaDeCargaIa::texto($filtro, 'operador')) === 'menor' && $es_cero($filtro);
+
+            if (!$es_el_de_negativos) {
+
+                $demas[] = $filtro;
+            }
+        }
+
+        return count($demas) < count($filtros) ? $demas : null;
+    }
+
+    /**
+     * La tarjeta de «negativos a cero por sucursal»: alcanza a los que tienen algún negativo (aunque el
+     * total no lo sea) y cumplen los demás filtros. Guarda los ids que vio la persona.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  \App\Models\AiMessage  $mensaje
+     * @param  array  $input
+     * @param  array  $filtros  Los que mandó el modelo.
+     * @param  array  $demas  Sin el de stock negativo.
+     * @return array
+     */
+    protected static function proponer_negativos_a_cero(ContextoDeCargaIa $contexto, AiMessage $mensaje, array $input, array $filtros, array $demas)
+    {
+        $traducido = FiltroDeArticulosIaHelper::traducir($demas, $contexto->owner_id, true);
+
+        if (RespuestaDeCargaIa::es_negativa($traducido)) {
+
+            return $traducido;
+        }
+
+        // Igual que en la masiva común: con un filtro por lista no se cambia el stock.
+        if (!empty($traducido['por_lista'])) {
+
+            return RespuestaDeCargaIa::error('Con un filtro por el margen o el precio fijo de una lista la masiva no cambia el stock: usá otro filtro.');
+        }
+
+        $query = FiltroDeArticulosIaHelper::query($contexto->owner_id, $traducido['filter_form'], $traducido['imagen']);
+
+        $ids = StockPorSucursalEnMasivaHelper::con_algun_negativo($query, $contexto->owner_id);
+
+        if (!count($ids)) {
+
+            return RespuestaDeCargaIa::error('Ningún artículo tiene stock negativo (ni en el total ni en una sucursal o variante) con ese filtro. Decíselo a la persona.');
+        }
+
+        // Sólo lo que esta persona puede editar (mismo criterio que la pantalla).
+        $permiso = StockPorSucursalEnMasivaHelper::separar_por_permiso($contexto->owner_id, $ids, $contexto->persona);
+
+        $ids = $permiso['ids'];
+        $total = count($ids);
+        $donde = self::nombres_de_sucursales_de_stock($contexto->owner_id, $permiso['sucursales']);
+
+        if ($total === 0) {
+
+            return RespuestaDeCargaIa::error('Tu usuario no puede tocar el stock donde está en negativo (' . $donde . '): no se puede cambiar nada. Decíselo a la persona.');
+        }
+
+        if ($total > self::TOPE) {
+
+            return RespuestaDeCargaIa::error(self::texto_de_tope_excedido($total));
+        }
+
+        $cambio = 'Stock negativo → 0 en cada sucursal o variante en negativo (el stock positivo no se toca)';
+
+        $legibles = array_merge($traducido['legibles'], ['Stock: algún negativo (total, sucursal o variante)']);
+
+        $renglones = array_merge(
+            [['etiqueta' => 'Artículos alcanzados', 'valor' => (string) $total]],
+            $traducido['renglones'],
+            [['etiqueta' => 'Cambio', 'valor' => $cambio]]
+        );
+
+        $avisos = [];
+
+        // Los que el filtro por total no habría traído: se dice, para que la cantidad no sorprenda.
+        $sin_total_negativo = 0;
+
+        foreach (array_chunk($ids, 1000) as $tanda) {
+
+            $sin_total_negativo += count($tanda) - DB::table('articles')->whereIn('id', $tanda)->where('stock', '<', 0)->count();
+        }
+
+        if ($sin_total_negativo > 0) {
+
+            $avisos[] = 'Incluye ' . self::cantidad_de_articulos($sin_total_negativo) . ' con stock negativo en una sucursal aunque el total no da negativo';
+            $renglones[] = ['etiqueta' => 'Atención', 'valor' => $avisos[0]];
+        }
+
+        if ($permiso['bloqueados'] > 0) {
+
+            $aviso_de_permiso = 'Tu usuario no puede tocar el stock en ' . $donde . ': en ' . self::cantidad_de_articulos($permiso['bloqueados'])
+                . ' ese negativo queda sin cambiar';
+
+            $avisos[] = $aviso_de_permiso;
+            $renglones[] = ['etiqueta' => 'Atención', 'valor' => $aviso_de_permiso];
+        }
+
+        $creada = AccionesIaHelper::crear(
+            $contexto,
+            $mensaje,
+            AiMessageAction::TIPO_ACTUALIZACION_MASIVA,
+            self::clave($filtros, [StockPorSucursalEnMasivaHelper::item_del_formulario()]),
+            [
+                'filtros'          => $filtros,
+                'filter_form'      => $traducido['filter_form'],
+                'imagen'           => $traducido['imagen'],
+                'update_form'      => [StockPorSucursalEnMasivaHelper::item_del_formulario()],
+                'cambios_legibles' => [$cambio],
+                'total_estimado'   => $total,
+                'articulo_ids'     => $ids,
+                'stock_negativo'   => true,
+            ],
+            ['titulo' => self::TITULO, 'renglones' => $renglones, 'aviso' => self::AVISO],
+            EntradaDeCargaIa::valor($input, 'reemplaza_a')
+        );
+
+        $extra = ['articulos_alcanzados' => $total, 'filtros_legibles' => $legibles, 'cambios_legibles' => [$cambio]];
+
+        if (count($avisos)) {
+
+            $extra['avisos'] = $avisos;
+        }
+
+        return AccionesIaHelper::respuesta_de_propuesta($creada, 'Actualización masiva de ' . $total . ' artículos: ' . $cambio, $extra);
+    }
+
+    /**
+     * Los nombres de las sucursales que la persona no puede tocar, para contárselo.
+     *
+     * @param  int  $owner_id
+     * @param  array  $address_ids  null = stock que no está en ninguna sucursal.
+     * @return string
+     */
+    protected static function nombres_de_sucursales_de_stock($owner_id, array $address_ids)
+    {
+        $nombres = [];
+
+        foreach (Address::sucursales_de($owner_id)->whereIn('id', array_filter($address_ids))->get() as $deposito) {
+
+            $nombres[] = PropuestaStockIaHelper::nombre_de_deposito($deposito);
+        }
+
+        if (in_array(null, $address_ids, true)) {
+
+            $nombres[] = 'el stock sin sucursal';
+        }
+
+        return self::enumerar($nombres);
+    }
+
+    /**
+     * Con un cambio de stock, a cuántos de los alcanzados no se les va a poder aplicar (reparten entre
+     * sucursales o variantes). Si el stock es el único cambio y no cambia ninguno, no hay tarjeta.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  array  $traducido  Filtros traducidos.
+     * @param  array  $update_form
+     * @return array  Textos de atención (vacía sin cambio de stock o sin salteados), o la respuesta negativa.
+     */
+    protected static function avisos_de_stock_repartido(ContextoDeCargaIa $contexto, array $traducido, array $update_form)
+    {
+        $de_stock = null;
+
+        foreach ($update_form as $item) {
+
+            if (in_array($item['key'], ['set_stock', 'increment_stock', 'decrement_stock'], true)) {
+
+                $de_stock = $item;
+            }
+        }
+
+        if (is_null($de_stock)) {
+
+            return [];
+        }
+
+        $ids = FiltroDeArticulosIaHelper::ids($contexto->owner_id, $traducido['filter_form'], $traducido['imagen']);
+
+        $cuenta = StockPorSucursalEnMasivaHelper::clasificar($contexto->owner_id, $ids, $de_stock['key'] === 'set_stock' ? $de_stock['value'] : null, $contexto->persona);
+
+        $textos = [];
+
+        if ($cuenta['mixtos'] > 0) {
+
+            $textos[] = 'A ' . self::cantidad_de_articulos($cuenta['mixtos']) . ' Stock → 0 no se ' . ($cuenta['mixtos'] === 1 ? 'le' : 'les')
+                . ' va a cambiar: hay stock en una sucursal y negativo en otra, y llevarlo a 0 borraría el stock que hay.';
+        }
+
+        if ($cuenta['repartidos'] > 0) {
+
+            $textos[] = 'A ' . self::cantidad_de_articulos($cuenta['repartidos']) . ' no se ' . ($cuenta['repartidos'] === 1 ? 'le' : 'les')
+                . ' va a cambiar el stock: está repartido entre sucursales o variantes y un número total no dice cuánto va a cada una. Se cambia por sucursal desde el Listado.';
+        }
+
+        if ($cuenta['sin_permiso'] > 0) {
+
+            $textos[] = 'En ' . self::cantidad_de_articulos($cuenta['sin_permiso']) . ' hay sucursales en negativo que tu usuario no puede tocar: ahí el stock no se cambia.';
+        }
+
+        if ($cuenta['cambian'] === 0 && count($update_form) === 1) {
+
+            return RespuestaDeCargaIa::error(count($textos)
+                ? implode(' ', $textos) . ' No hay ningún artículo para cambiar entre sucursales o variantes: contáselo a la persona.'
+                : 'Ningún artículo cambia: su stock por sucursales o variantes ya está en 0.');
+        }
+
+        return $textos;
+    }
+
+    /**
      * Identidad de la carga para el reemplazo: los mismos filtros con los mismos cambios son la
      * misma masiva (una corrección reemplaza la tarjeta anterior); otro filtro u otro cambio, no.
      *
@@ -1218,13 +1478,28 @@ class PropuestaActualizacionMasivaIaHelper
 
         if ($va_por_ids) {
 
-            $ids_de_la_tarjeta = FiltroDeArticulosIaHelper::query($contexto->owner_id, $filter_form, $imagen, $por_lista)
-                ->whereIn('articles.id', array_map('intval', $datos['articulo_ids']))
-                ->pluck('articles.id')
-                ->map(function ($id) {
+            $de_la_tarjeta = FiltroDeArticulosIaHelper::query($contexto->owner_id, $filter_form, $imagen, $por_lista)
+                ->whereIn('articles.id', array_map('intval', $datos['articulo_ids']));
+
+            // «Negativos a cero»: los que ya no tienen ningún negativo salen.
+            if (!empty($datos['stock_negativo'])) {
+
+                $con_negativo = StockPorSucursalEnMasivaHelper::con_algun_negativo($de_la_tarjeta, $contexto->owner_id);
+
+                // El permiso es el de QUIEN CONFIRMA.
+                $ids_de_la_tarjeta = StockPorSucursalEnMasivaHelper::separar_por_permiso($contexto->owner_id, $con_negativo, $persona)['ids'];
+
+                if (count($con_negativo) && !count($ids_de_la_tarjeta)) {
+
+                    throw new AccionIaException(422, 'Tu usuario no puede tocar el stock de las sucursales en negativo de esta tarjeta.');
+                }
+
+            } else {
+
+                $ids_de_la_tarjeta = $de_la_tarjeta->pluck('articles.id')->map(function ($id) {
                     return (int) $id;
-                })
-                ->all();
+                })->all();
+            }
 
             // Ronda 2: el que tiene precio fijo en una lista cuyo margen se setea no se pisa, tampoco si lo fijaron después de la tarjeta.
             $ids_de_la_tarjeta = array_values(array_diff($ids_de_la_tarjeta, self::ids_con_precio_fijo_en_listas($ids_de_la_tarjeta, self::listas_con_margen_a_setear($update_form))));
@@ -1262,7 +1537,10 @@ class PropuestaActualizacionMasivaIaHelper
                 $contexto->owner_id,
                 $auth_user_id,
                 null,
-                self::criterio_de_filtro_por_lista($filter_form, $imagen, $por_lista)
+                array_merge(
+                    self::criterio_de_filtro_por_lista($filter_form, $imagen, $por_lista),
+                    !empty($datos['stock_negativo']) ? [['key' => 'Stock negativo (total, sucursal o variante)']] : []
+                )
             );
 
         } elseif (!count($filter_form) && !is_null($imagen)) {
