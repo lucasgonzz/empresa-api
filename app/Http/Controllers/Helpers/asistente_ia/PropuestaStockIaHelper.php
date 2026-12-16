@@ -10,6 +10,7 @@ use App\Models\Address;
 use App\Models\AiMessage;
 use App\Models\AiMessageAction;
 use App\Models\Article;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -145,6 +146,12 @@ class PropuestaStockIaHelper
 
     /** Tope de candidatos que se ofrecen cuando un nombre es ambiguo. */
     const TOPE_CANDIDATOS = 10;
+
+    /** T2, S4 (asistente-diario-20261216): hasta cuántos minutos atrás tiene que estar lo que dijo la persona para respaldar un negativo. */
+    const MINUTOS_DEL_RESPALDO_DEL_NEGATIVO = 30;
+
+    /** Lo que el modelo tiene que hacer cuando un stock quedaría en negativo y nadie lo pidió: preguntar. */
+    const QUE_HACER_CON_EL_NEGATIVO = 'Si la persona quiere dejarlo en negativo, preguntáselo y, si lo confirma con sus palabras, volvé a llamar con permitir_negativo true; si no, decile cuánto hay y cuánto puede quitar.';
 
     /** Columnas del artículo que hacen falta: las mismas que usa PropuestaFotoArticuloIaHelper, más el stock. */
     const COLUMNAS = ['id', 'user_id', 'name', 'bar_code', 'provider_code', 'stock'];
@@ -530,7 +537,8 @@ class PropuestaStockIaHelper
             return self::proponer_stock_consolidado($contexto, $mensaje, $input, $articulo, $deposito);
         }
 
-        $modo_y_cantidad = self::modo_y_cantidad($input, 'el stock de un depósito no puede quedar en un número negativo.');
+        // T2 (S4): un número negativo no se rechaza acá: lo resuelve negativo_pedido() con lo que ya se sabe del final.
+        $modo_y_cantidad = self::modo_y_cantidad($input, '', true);
 
         if (RespuestaDeCargaIa::es_negativa($modo_y_cantidad)) {
 
@@ -566,12 +574,12 @@ class PropuestaStockIaHelper
 
         $final = round($final, 2);
 
-        if ($final < 0) {
+        // T2 (S4): el negativo se arma sólo si la persona lo pidió con sus palabras; si no, se dice la verdad y se pregunta.
+        $negativo = self::negativo_pedido($contexto, $mensaje, $input, $modo, $cantidad, $actual, $final, 'el stock de ' . self::nombre_de_deposito($deposito));
 
-            return RespuestaDeCargaIa::error(
-                'En ' . self::nombre_de_deposito($deposito) . ' hay ' . self::numero($actual) . ': restando ' . self::numero($cantidad)
-                . ' quedaría en ' . self::numero($final) . ', y el stock de un depósito no puede quedar negativo.'
-            );
+        if (RespuestaDeCargaIa::es_negativa($negativo)) {
+
+            return $negativo;
         }
 
         $abre_deposito = !array_key_exists((int) $deposito->id, $pivots);
@@ -599,19 +607,19 @@ class PropuestaStockIaHelper
              * que se vuelve a resolver al confirmar. `final` queda como lo que la tarjeta PROMETIÓ,
              * para poder contar la diferencia si el stock se movió en el medio.
              */
-            ['payload' => $payload, 'esperado' => [
+            ['payload' => $payload, 'esperado' => array_merge([
                 'article_id' => (int) $articulo->id,
                 'address_id' => (int) $deposito->id,
                 'modo'       => $modo,
                 'cantidad'   => $cantidad,
                 'final'      => $final,
-            ]],
+            ], $negativo['esperado'])],
             [
                 'titulo'    => 'Stock en un depósito',
                 'renglones' => $renglones,
-                'aviso'     => self::juntar_avisos($abre_deposito
+                'aviso'     => self::juntar_avisos(self::juntar_avisos($negativo['aviso'], $abre_deposito
                     ? 'Este artículo todavía no tenía stock en ' . self::nombre_de_deposito($deposito) . ': el depósito se le abre con esta carga.'
-                    : null, $aviso_de_cajas),
+                    : null), $aviso_de_cajas),
             ],
             EntradaDeCargaIa::valor($input, 'reemplaza_a')
         );
@@ -619,7 +627,7 @@ class PropuestaStockIaHelper
         $resumen = self::nombre_de_articulo($articulo) . ' en ' . self::nombre_de_deposito($deposito)
             . ': ' . self::numero($actual) . ' → ' . self::numero($final) . self::en_cajas($final, $caja_de);
 
-        return AccionesIaHelper::respuesta_de_propuesta($creada, $resumen, self::extra_de_la_eleccion(self::extra_de_otros_depositos($depositos, $pivots, $deposito)));
+        return AccionesIaHelper::respuesta_de_propuesta($creada, $resumen, self::extra_de_la_eleccion(array_merge(self::extra_de_otros_depositos($depositos, $pivots, $deposito), $negativo['extra'])));
     }
 
     // =====================================================================================
@@ -920,9 +928,10 @@ class PropuestaStockIaHelper
      *
      * @param  array  $input
      * @param  string  $motivo_si_negativo  El texto cuando "fijar" viene con un número negativo.
+     * @param  bool  $deja_pasar_el_negativo  true (T2, S4): "fijar" con un negativo no se rechaza acá; lo resuelve negativo_pedido().
      * @return array
      */
-    protected static function modo_y_cantidad(array $input, $motivo_si_negativo)
+    protected static function modo_y_cantidad(array $input, $motivo_si_negativo, $deja_pasar_el_negativo = false)
     {
         $modo = EntradaDeCargaIa::texto($input, 'modo');
 
@@ -960,12 +969,189 @@ class PropuestaStockIaHelper
             return self::rechazo('la cantidad a ' . $modo . ' tiene que ser un número mayor a 0.');
         }
 
-        if ($modo === self::MODO_FIJAR && $cantidad < 0) {
+        if ($modo === self::MODO_FIJAR && $cantidad < 0 && !$deja_pasar_el_negativo) {
 
             return self::rechazo($motivo_si_negativo);
         }
 
         return [$modo, $cantidad];
+    }
+
+    // =====================================================================================
+    // (b ter) Un stock que queda en NEGATIVO, sólo si la persona lo pidió (asistente-diario-20261216, T2, S4)
+    // =====================================================================================
+
+    /**
+     * true si el modelo mandó `permitir_negativo` (el booleano, o «true», «1», «si», «sí» como texto).
+     *
+     * @param  array  $input
+     * @return bool
+     */
+    protected static function pide_negativo(array $input): bool
+    {
+        $valor = EntradaDeCargaIa::valor($input, 'permitir_negativo');
+
+        return $valor === true || in_array(strtolower(trim((string) $valor)), ['true', '1', 'si', 'sí'], true);
+    }
+
+    /**
+     * Decide qué pasa cuando el stock FINAL (de un depósito o el total) queda por debajo de cero.
+     *
+     * 🔴 San Cayetano, conversación 118: Ernesto pidió «que queden en negativo 13» y el asistente se negó cinco veces diciendo
+     * que «el sistema no lo permite». Es falso: es una regla del asistente (las ventas y el movimiento de la pantalla sí dejan
+     * negativos). Sin `permitir_negativo` se rechaza diciendo cuánto quedaría; con él pero sin respaldo en las palabras de la
+     * persona (respaldo_del_negativo()) es `faltan`, sin tarjeta; con respaldo, la tarjeta lleva el aviso, `permite_negativo`
+     * (al confirmar no se corta) y `requiere_confirmacion` (espera el sí en todos los modos de confianza).
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  \App\Models\AiMessage  $mensaje  El assistant que propone.
+     * @param  array  $input
+     * @param  string  $modo  sumar | restar | fijar
+     * @param  float  $cantidad
+     * @param  float  $actual  Lo que hay ahora.
+     * @param  float  $final  Lo que quedaría.
+     * @param  string  $donde  «el stock de Pje. Carmen Frías» / «el stock del artículo».
+     * @return array  La respuesta negativa, o ['aviso' => ?string, 'esperado' => array, 'extra' => array] (vacíos si el final no es negativo).
+     */
+    protected static function negativo_pedido(ContextoDeCargaIa $contexto, AiMessage $mensaje, array $input, $modo, $cantidad, $actual, $final, $donde): array
+    {
+        if ($final >= 0) {
+            return ['aviso' => null, 'esperado' => [], 'extra' => []];
+        }
+
+        if (!self::pide_negativo($input)) {
+            return self::rechazo(
+                $modo === self::MODO_RESTAR
+                    ? ucfirst($donde) . ' está en ' . self::numero($actual) . ': restando ' . self::numero($cantidad) . ' quedaría en ' . self::numero($final) . ' (negativo). ' . self::QUE_HACER_CON_EL_NEGATIVO
+                    : 'Dejar ' . $donde . ' en ' . self::numero($final) . ' es dejarlo en negativo. ' . self::QUE_HACER_CON_EL_NEGATIVO
+            );
+        }
+
+        if (!self::respaldo_del_negativo($contexto, $mensaje, $final)) {
+            return RespuestaDeCargaIa::faltan([
+                'que la persona confirme con sus palabras que quiere dejar ' . $donde . ' en ' . self::numero($final) . ' (en negativo): preguntale si lo quiere en negativo y esperá su respuesta, sin volver a llamar antes',
+            ]);
+        }
+
+        return [
+            'aviso'    => '⚠ Queda en NEGATIVO: ' . self::numero($final) . '. Lo pediste así; confirmalo sólo si es lo que querés.',
+            'esperado' => ['permite_negativo' => true],
+            'extra'    => ['requiere_confirmacion' => true],
+        ];
+    }
+
+    /**
+     * true si LA PERSONA (nunca el asistente) respaldó el negativo en esta conversación en los últimos
+     * MINUTOS_DEL_RESPALDO_DEL_NEGATIVO minutos: un mensaje suyo que lo pide (dice_el_negativo()) o un «sí» corto, que sea su
+     * ÚLTIMO mensaje, a una pregunta del asistente sobre dejarlo en negativo (pregunta_por_el_negativo()). En la duda es false.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  \App\Models\AiMessage  $mensaje  El assistant del turno: sólo cuentan los mensajes anteriores.
+     * @param  float  $final
+     * @return bool
+     */
+    protected static function respaldo_del_negativo(ContextoDeCargaIa $contexto, AiMessage $mensaje, $final): bool
+    {
+        if (is_null($contexto->conversation) || empty($mensaje->id)) {
+            return false;
+        }
+
+        try {
+            $desde = Carbon::now()->subMinutes(self::MINUTOS_DEL_RESPALDO_DEL_NEGATIVO);
+
+            $de_la_persona = AiMessage::where('ai_conversation_id', (int) $contexto->conversation->id)
+                ->where('rol', 'user')->where('id', '<', (int) $mensaje->id)
+                ->orderBy('id', 'DESC')->limit(10)->get(['id', 'contenido', 'created_at']);
+
+            foreach ($de_la_persona as $dicho) {
+                if ($dicho->created_at >= $desde && self::dice_el_negativo($dicho->contenido, $final)) {
+                    return true;
+                }
+            }
+
+            $ultimo = $de_la_persona->first();
+
+            if (is_null($ultimo) || $ultimo->created_at < $desde || !\App\Http\Controllers\Helpers\asistente_ia\ConfirmacionDeterministaIaHelper::es_afirmacion($ultimo->contenido)) {
+                return false;
+            }
+
+            return self::pregunta_por_el_negativo(AiMessage::where('ai_conversation_id', (int) $contexto->conversation->id)
+                ->where('rol', 'assistant')->where('id', '<', (int) $ultimo->id)->orderBy('id', 'DESC')->value('contenido'));
+
+        } catch (\Throwable $e) {
+            return false;
+        }
+    }
+
+    /**
+     * true si el texto de la persona pide el negativo: «negativ…» en una cláusula sin negación («no quiero que quede en
+     * negativo» no lo pide), o «menos N» / «-N» con N igual al final. No cuenta lo que está dentro de una pregunta. Un «-13»
+     * pegado a una letra o a un dígito (PERF-13, 2026-12-13, A-0001-13) es un código o una fecha, no un número negativo.
+     *
+     * @param  string|null  $texto
+     * @param  float  $final
+     * @return bool
+     */
+    protected static function dice_el_negativo($texto, $final): bool
+    {
+        $texto = str_replace(['−', '–', '—'], '-', (string) $texto);
+
+        // Lo que está entre ¿…? o termina en «?» pregunta: no es un pedido.
+        $sin_preguntas = (string) preg_replace(['/¿[^?]*\??/u', '/[^.!?¿\n]*\?/u'], ' ', $texto);
+
+        $normalizado = \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::normalizar($sin_preguntas);
+
+        foreach (preg_split('/[,.;:!\n]+/u', $normalizado) as $clausula) {
+
+            if (strpos($clausula, 'negativ') !== false
+                && !preg_match('/\b(no|nunca|jamas|sin|ni|tampoco|evita|evites|evitar|ningun|ninguno)\b|nada de/u', $clausula)) {
+
+                return true;
+            }
+        }
+
+        preg_match_all('/\bmenos\s+(\d+(?:[.,]\d+)?)(?!\d)/u', $normalizado, $con_menos);
+        preg_match_all('/(?<![\w\-\/.,])-(\d+(?:[.,]\d+)?)(?![\w\-\/]|[.,]\d)/u', $normalizado, $con_signo);
+
+        foreach (array_merge($con_menos[1], $con_signo[1]) as $dicho) {
+            $numero = self::cantidad_de_stock($dicho);
+
+            if (!is_null($numero) && abs(abs((float) $final) - $numero) < 0.01) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * true si el mensaje del asistente TERMINA con UNA pregunta que ofrece el negativo (sin alternativas «o», sin negación):
+     * sólo entonces un «sí» es el permiso. «¿Querés que lo deje en 0 o que revise con soporte?» no lo es, aunque el mensaje
+     * explique que no se puede dejar en negativo.
+     *
+     * @param  string|null  $texto
+     * @return bool
+     */
+    protected static function pregunta_por_el_negativo($texto): bool
+    {
+        $texto = trim((string) $texto);
+
+        if (!preg_match_all('/¿([^?]*)\?/u', $texto, $preguntas, PREG_OFFSET_CAPTURE) || !count($preguntas[1])) {
+
+            return false;
+        }
+
+        $ultima = end($preguntas[0]);
+
+        // Lo que hay después de la última pregunta tiene que ser, a lo sumo, un cierre corto.
+        if (mb_strlen(trim(substr($texto, $ultima[1] + strlen($ultima[0])))) > 3) {
+
+            return false;
+        }
+
+        $pregunta = \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::normalizar(end($preguntas[1])[0]);
+
+        return strpos($pregunta, 'negativ') !== false && !preg_match('/\b(o|u|no|sin|nunca|ni)\b/u', $pregunta);
     }
 
     // =====================================================================================
@@ -1023,7 +1209,7 @@ class PropuestaStockIaHelper
             return self::rechazo($motivo);
         }
 
-        $modo_y_cantidad = self::modo_y_cantidad($input, 'el stock de un artículo no puede quedar en un número negativo.');
+        $modo_y_cantidad = self::modo_y_cantidad($input, '', true);
 
         if (RespuestaDeCargaIa::es_negativa($modo_y_cantidad)) {
 
@@ -1054,12 +1240,12 @@ class PropuestaStockIaHelper
 
         $final = round($final, 2);
 
-        if ($final < 0) {
+        // T2 (S4): igual que en un depósito, el negativo sólo si la persona lo pidió con sus palabras.
+        $negativo = self::negativo_pedido($contexto, $mensaje, $input, $modo, $cantidad, $actual, $final, 'el stock del artículo');
 
-            return self::rechazo(
-                'el artículo tiene ' . self::numero($actual) . ': restando ' . self::numero($cantidad)
-                . ' quedaría en ' . self::numero($final) . ', y el stock no puede quedar negativo.'
-            );
+        if (RespuestaDeCargaIa::es_negativa($negativo)) {
+
+            return $negativo;
         }
 
         /*
@@ -1094,27 +1280,27 @@ class PropuestaStockIaHelper
              * que con sumar o restar es un delta que se vuelve a resolver al confirmar, y `final` es
              * lo que la tarjeta prometió. Ver el 🔴 de ejecutar_stock_en_deposito().
              */
-            ['esperado' => [
+            ['esperado' => array_merge([
                 'article_id'    => (int) $articulo->id,
                 'address_id'    => 0,
                 'sin_depositos' => true,
                 'modo'          => $modo,
                 'cantidad'      => $cantidad,
                 'final'         => $final,
-            ]],
+            ], $negativo['esperado'])],
             [
                 'titulo'    => 'Stock del artículo',
                 'renglones' => $renglones,
-                'aviso'     => self::juntar_avisos(is_null(Address::unica_sucursal_de($contexto->owner_id))
+                'aviso'     => self::juntar_avisos(self::juntar_avisos($negativo['aviso'], is_null(Address::unica_sucursal_de($contexto->owner_id))
                     ? 'Este negocio no tiene sucursales: el stock se carga sobre el total del artículo.'
-                    : null, $aviso_de_cajas),
+                    : null), $aviso_de_cajas),
             ],
             EntradaDeCargaIa::valor($input, 'reemplaza_a')
         );
 
         $resumen = self::nombre_de_articulo($articulo) . ', stock total: ' . self::numero($actual) . ' → ' . self::texto_de_cantidad($final, $unidades_individuales) . self::en_cajas($final, $caja_de);
 
-        return AccionesIaHelper::respuesta_de_propuesta($creada, $resumen, self::extra_de_la_eleccion());
+        return AccionesIaHelper::respuesta_de_propuesta($creada, $resumen, self::extra_de_la_eleccion($negativo['extra']));
     }
 
     /**
@@ -2043,7 +2229,8 @@ class PropuestaStockIaHelper
          * pudo bajar, y restar sobre ese número nuevo puede dejarlo negativo. Se corta con el
          * motivo en vez de escribir un stock imposible.
          */
-        if ($final < 0) {
+        // T2 (S4): una tarjeta que la persona pidió en negativo (con sus palabras, al proponer) no se corta acá.
+        if ($final < 0 && empty($esperado['permite_negativo'])) {
 
             throw new AccionIaException(
                 422,

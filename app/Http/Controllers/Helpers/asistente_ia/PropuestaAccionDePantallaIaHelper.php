@@ -705,6 +705,48 @@ class PropuestaAccionDePantallaIaHelper
     }
 
     /**
+     * El freno de guardar una compra INCOMPLETA por la pantalla (asistente-diario-20261216, T2, S10).
+     *
+     * 🔴 Ferre Total, conversación 189: el asistente ofreció «activarle la cuenta corriente» a una compra, y la única forma que
+     * tiene es `PUT api/provider-order/{id}`, que guarda el FORMULARIO ENTERO: sin `provider_id` deja la compra sin proveedor y
+     * sin `articles` corre `sync([])`, que le saca TODOS los artículos. Se frena un PUT sin `provider_id` válido, o sin `articles`
+     * (ausente, null, vacío o que no es una lista) cuando la compra tiene artículos. Lo mira proponer() y otra vez ejecutar(): una
+     * tarjeta vieja no daña. El id se lee de lo que el router LIGÓ, venga como venga escrito.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  array  $parametros_ligados  Los {param} que ligó el router (el id de la compra).
+     * @param  array  $cuerpo
+     * @return array|null  La respuesta negativa si hay que frenar; null si sigue.
+     */
+    public static function compra_incompleta(ContextoDeCargaIa $contexto, array $parametros_ligados, array $cuerpo)
+    {
+        $ligado = reset($parametros_ligados);
+
+        // Una compra que no es del dueño o no existe no se frena acá: lo dicen la tenencia y el router.
+        $compra = ProviderOrder::where('user_id', $contexto->owner_id)->where('id', is_object($ligado) ? (int) $ligado->id : (int) $ligado)->first();
+
+        if (is_null($compra)) {
+
+            return null;
+        }
+
+        $sin_proveedor = !isset($cuerpo['provider_id']) || !is_numeric($cuerpo['provider_id']) || (int) $cuerpo['provider_id'] <= 0;
+
+        $sin_articulos = $compra->articles()->count() > 0
+            && (!isset($cuerpo['articles']) || !is_array($cuerpo['articles']) || !count($cuerpo['articles']));
+
+        if (!$sin_proveedor && !$sin_articulos) {
+
+            return null;
+        }
+
+        return RespuestaDeCargaIa::error(
+            'No cambié nada: esa edición guardaría la compra N° ' . $compra->num . ' incompleta (sin proveedor o sin sus artículos). '
+            . 'Se hace desde Compras: abrir la compra, cambiar el dato y Guardar.'
+        );
+    }
+
+    /**
      * La venta del dueño a la que apunta el primer parámetro ligado del router (id o modelo), o null.
      *
      * @param  ContextoDeCargaIa  $contexto
@@ -894,6 +936,13 @@ class PropuestaAccionDePantallaIaHelper
 
             if (RespuestaDeCargaIa::es_negativa($compra_vacia)) {
                 return $compra_vacia;
+            }
+
+            // T2 (S10): ni una compra con artículos se guarda sin proveedor o sin sus artículos.
+            $compra_incompleta = self::compra_incompleta($contexto, $resuelta['parametros'], $cuerpo);
+
+            if (!is_null($compra_incompleta)) {
+                return $compra_incompleta;
             }
         }
 

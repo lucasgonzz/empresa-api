@@ -278,6 +278,62 @@ class PedidosCortosIaHelper
     }
 
     /**
+     * La nota con la(s) tarjeta(s) que SIGUEN esperando cuando la persona escribe algo que no las confirma (misión
+     * asistente-diario-20261216, T2, S9).
+     *
+     * 🔴 San Cayetano, conversación 127: con la venta del Éccole esperando, Ernesto dijo «Disculpa, tampoco registré eso.
+     * Registrame una zapatilla…». No había zapatilla, el asistente sólo lo dijo y la tarjeta quedó pendiente, sin darla de baja.
+     * El servidor decide el MOMENTO: la nota nombra la tarjeta y le dice al modelo que, si la persona la rechaza, llame a
+     * `cancelar_carga_pendiente` aunque no encuentre lo nuevo que pide. NUNCA cancela solo. Sale con un mensaje que no es una
+     * pregunta ni un «sí», en un canal que confirma por texto, y con las tarjetas vivas (< 30 minutos) del ÚLTIMO mensaje del
+     * asistente: en el turno siguiente no se repite. Sólo mira el texto de la persona. Nunca lanza.
+     *
+     * @param  \App\Models\AiConversation  $conversation
+     * @param  \App\Models\AiMessage  $assistant  El assistant que se está generando.
+     * @return string|null
+     */
+    public static function nota_de_tarjeta_que_sigue_esperando(AiConversation $conversation, AiMessage $assistant)
+    {
+        try {
+            $ultimo = self::ultimo_de_la_persona($conversation, $assistant);
+
+            if (!$assistant->acciones_habilitadas || !$assistant->confirma_por_texto() || is_null($ultimo)
+                || mb_strpos((string) $ultimo->contenido, '?') !== false || mb_strpos((string) $ultimo->contenido, '¿') !== false
+                || ConfirmacionDeterministaIaHelper::es_afirmacion($ultimo->contenido)) {
+
+                return null;
+            }
+
+            $tarjetas = AiMessageAction::where('ai_conversation_id', $conversation->id)
+                ->where('ai_message_id', (int) AiMessage::where('ai_conversation_id', $conversation->id)->where('rol', 'assistant')->where('id', '<', $assistant->id)->max('id'))
+                ->where('estado', AiMessageAction::ESTADO_PROPUESTA)
+                ->where('created_at', '>=', Carbon::now()->subMinutes(ConfirmacionDeterministaIaHelper::MINUTOS_MAXIMOS))
+                ->orderBy('id')->limit(3)->get();
+
+            $nombres = [];
+
+            foreach ($tarjetas as $tarjeta) {
+                $presentacion = is_array($tarjeta->presentacion) ? $tarjeta->presentacion : [];
+
+                $primer_renglon = isset($presentacion['renglones'][0]['valor']) ? ' (' . $presentacion['renglones'][0]['valor'] . ')' : '';
+
+                $nombres[] = 'la tarjeta N° ' . $tarjeta->id . ' «' . (isset($presentacion['titulo']) ? $presentacion['titulo'] : $tarjeta->tipo) . '»' . $primer_renglon;
+            }
+
+            if (!count($nombres)) {
+                return null;
+            }
+
+            return '[El sistema: ' . implode(' y ', $nombres) . ' ' . (count($nombres) > 1 ? 'siguen esperando' : 'sigue esperando') . ' la decisión de la persona. '
+                . 'Si este mensaje la rechaza («tampoco registré eso», «no, dejá»), llamá a cancelar_carga_pendiente con esa tarjeta aunque no encuentres lo nuevo que pide, y decile que la diste de baja; '
+                . 'si la corrige, reemplazala con la herramienta que corresponda; si habla de otra cosa, no la toques.]';
+
+        } catch (\Throwable $e) {
+            return null;
+        }
+    }
+
+    /**
      * La nota para el pedido de cambiar la FOTO DE PERFIL de WhatsApp del asistente (misión asistente-diario-20261215, U6, R8).
      *
      * 🔴 EL CASO REAL (Truvari, conv 164, msgs 1246–1247, con 👎): «Ponete esta imagen en foto de perfil de WhatsApp». El asistente contestó «No puedo… Ajustes → tu foto de

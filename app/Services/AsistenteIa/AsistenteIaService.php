@@ -917,6 +917,13 @@ class AsistenteIaService
 
         if ($corrige_una_tarjeta) {
             $toco_una_carga = true;
+
+            // T2 (S9, asistente-diario-20261216): la tarjeta que sigue esperando viaja en una nota; que la cancele lo decide el modelo.
+            $nota_de_tarjeta_viva = \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::nota_de_tarjeta_que_sigue_esperando($conversation, $assistant_message);
+
+            if (! is_null($nota_de_tarjeta_viva)) {
+                $messages = $this->con_nota_en_el_ultimo_user($messages, $nota_de_tarjeta_viva);
+            }
         }
 
         /*
@@ -3820,6 +3827,8 @@ AUTO_RESUELTO;
   y el escaneo (articulos_en_la_compra y aplicado): con 0 artículos no indiques «Recibido»; decí que
   la compra está vacía (pasarla a Recibido no carga stock) y ofrecé cargar el stock con las
   herramientas de stock. Nunca afirmes un resultado sin el dato de una herramienta que lo muestre.
+  Activar la cuenta corriente de una compra, o cambiarle cualquier dato, se hace en Compras (abrir la
+  compra, cambiar el dato y Guardar): explicá dónde, no lo ofrezcas hacer vos ni por una acción de pantalla.
 - Búsquedas de imágenes (categorías y artículos): corren en segundo plano. Si la persona te
   pide que asignes o busques imágenes, NO le preguntes si lo hacés ni le pidas confirmación
   por chat ("¿mando a buscar?"): consultá lo que necesites y llamá a proponer_ en la misma
