@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * La configuración del programa de puntos de un comercio.
@@ -24,6 +25,16 @@ class SistemaDePuntos extends Model
 
     function scopeWithAll($q) {
         $q->with('price_types');
+
+        if (self::soporta_filtro_por_medio_de_pago()) {
+            $q->with('current_acount_payment_methods');
+        }
+    }
+
+    public static function soporta_filtro_por_medio_de_pago(): bool
+    {
+        // El código puede llegar antes de que el despliegue ejecute las migraciones.
+        return Schema::hasTable('puntos_reglas_de_venta');
     }
 
     function price_types() {
@@ -37,5 +48,23 @@ class SistemaDePuntos extends Model
             'sistema_de_puntos_id',
             'price_type_id'
         )->withPivot('multiplicador');
+    }
+
+    /**
+     * Los medios de pago elegidos por el programa (filtro por medio de pago).
+     *
+     * El pivot trae `puntos_por_tramo`: la tasa propia del medio en puntos por tramo absolutos,
+     * o null para "la tasa del programa". Los tres argumentos van a mano porque la tabla pivot
+     * no sigue el nombre que derivaría Laravel.
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\BelongsToMany
+     */
+    function current_acount_payment_methods() {
+        return $this->belongsToMany(
+            CurrentAcountPaymentMethod::class,
+            'current_acount_payment_method_sistema_de_puntos',
+            'sistema_de_puntos_id',
+            'current_acount_payment_method_id'
+        )->withPivot('puntos_por_tramo');
     }
 }
