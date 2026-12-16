@@ -135,6 +135,52 @@ class FlashCargasSimplesTest extends EmpresaTestCase
         $this->assertSame([self::FLASH, self::FLASH, self::FLASH], $models);
     }
 
+    /** @return array Pedidos que no usan la búsqueda general de artículos. */
+    public function direct_sale_candidates(): array
+    {
+        return [
+            'otra medida' => ['CABLE TALLER 2 X 2,5 NEGRO', self::FLASH],
+            'misma medida' => ['CABLE TALLER 2 X 1,5 BLANCO', self::PRO],
+        ];
+    }
+
+    /**
+     * La medida de una venta directa tiene que distinguir un único artículo del dueño.
+     *
+     * @dataProvider direct_sale_candidates
+     */
+    public function test_direct_sale_uses_flash_only_if_the_spoken_measure_is_unique(string $other_product, string $expected_model): void
+    {
+        $request = 'Poneme en cuenta corriente de Ferretería Cliente de Prueba 3 m de cable taller 2x1,5 mm, de la sucursal Pje. Carmen Fría.';
+        $article = $this->article('CABLE TALLER 2 X 1,5 NEGRO');
+        $this->article($other_product);
+        $models = [];
+        $this->fake_turns($models, [[$this->tool('proponer_venta', 'venta', $this->input($article, 'venta', 3))]]);
+        list($conversation, $reply) = $this->vuelta($request);
+        (new ResponderMensajeChatIaJob($reply->id))->handle();
+        $this->assertSame('listo', $reply->fresh()->estado);
+        $action = AiMessageAction::where('ai_conversation_id', $conversation->id)->sole();
+        $this->assertSame($article->id, (int) $action->datos['payload']['items'][0]['id']);
+        $this->assertSame([self::FLASH, $expected_model], $models);
+    }
+
+    /** Una consulta por depósito acredita el artículo, aunque enumere varias sucursales. */
+    public function test_stock_by_branch_suffices_for_a_simple_transfer(): void
+    {
+        $article = $this->article('LAVANDINA MAS BRILLO BIDON X 5 L');
+        $models = [];
+        $this->fake_turns($models, [
+            [$this->tool('consultar_stock_por_deposito', 'depositos', ['busqueda' => 'Lavandina Más Brillo'])],
+            [$this->tool('proponer_movimiento_de_stock', 'traslado', $this->input($article, 'movimiento_stock', 4))],
+        ]);
+        list($conversation, $reply) = $this->vuelta('Pasá cuatro lavandinas Más Brillo de San Carlos a Pasaje Carmen Frías.');
+        (new ResponderMensajeChatIaJob($reply->id))->handle();
+        $this->assertSame('listo', $reply->fresh()->estado);
+        $action = AiMessageAction::where('ai_conversation_id', $conversation->id)->sole();
+        $this->assertSame($article->id, (int) $action->datos['esperado']['article_id']);
+        $this->assertSame([self::FLASH, self::FLASH, self::FLASH], $models);
+    }
+
     /** @return array Fallas de resolución con y sin tarjeta devuelta por la herramienta. */
     public function ambiguous_requests(): array
     {
