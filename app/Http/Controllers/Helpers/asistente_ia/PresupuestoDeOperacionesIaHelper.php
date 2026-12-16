@@ -62,6 +62,10 @@ class PresupuestoDeOperacionesIaHelper
         if ($accion->tipo === AiMessageAction::TIPO_DESTACADO_ARTICULO) {
             return true;
         }
+        // Misión asistente-diario-20261216 (tanda T1, S1): el stock de miles de artículos desde una planilla.
+        if ($accion->tipo === AiMessageAction::TIPO_AJUSTE_STOCK_PLANILLA) {
+            return true;
+        }
         $datos = is_array($accion->datos) ? $accion->datos : [];
         if (in_array($accion->tipo, [AiMessageAction::TIPO_ALTA, AiMessageAction::TIPO_EDICION, AiMessageAction::TIPO_BAJA], true)) {
             $declaracion = CatalogoDeEscrituraIaHelper::declaracion((string) ($datos['entidad'] ?? ''));

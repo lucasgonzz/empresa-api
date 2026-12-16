@@ -2,9 +2,20 @@
 
 namespace App\Http\Controllers\Helpers\asistente_ia;
 
+use App\Http\Controllers\Helpers\BackgroundProcessHelper;
+use App\Jobs\ProcessAjusteDeStockPorPlanillaJob;
+use App\Models\AiConversation;
 use App\Models\AiMessage;
 use App\Models\AiMessageAction;
+use App\Models\BackgroundProcess;
+use App\Models\User;
+use Carbon\Carbon;
+use Illuminate\Queue\NullQueue;
+use Illuminate\Queue\SyncQueue;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Queue;
 
 /**
  * AJUSTE DE STOCK DESDE UNA PLANILLA: el conteo de TODO el inventario en una planilla adjunta (xlsx, xls o csv) con un código y una cantidad por fila,
@@ -36,6 +47,20 @@ class PropuestaAjusteDeStockPorPlanillaIaHelper extends PropuestaAjusteDeStockPo
 
     /** Cuántos ejemplos de lo que quedó afuera se muestran en la tarjeta y en la respuesta (el resto va en el Excel). */
     const EJEMPLOS = 5;
+
+    /** Artículos que se ajustan por sub-lote: UNA transacción por sub-lote, con el stock y el cursor adentro. */
+    const SUBLOTE = 100;
+
+    /** Segundos que espera la continuación antes de correr (deja respirar a la cola y a los demás clientes del servidor). */
+    const DEMORA_ENTRE_TURNOS = 5;
+
+    /**
+     * Segundos que trabaja un job antes de volver a encolarse con el cursor nuevo (el techo del job es de 120). Es público a propósito: los tests lo bajan a 0 para
+     * medir qué pasa cuando el tiempo se agota en el primer sub-lote.
+     *
+     * @var int
+     */
+    public static $segundos_por_turno = 40;
 
     /** Lo que se le dice al modelo cuando no hay ninguna planilla en la charla. */
     const SIN_PLANILLA = 'No tengo ninguna planilla en esta charla. Mandala desde el chat del sistema o la app ComercioCity IA: por WhatsApp los Excel no me llegan.';
@@ -479,5 +504,762 @@ class PropuestaAjusteDeStockPorPlanillaIaHelper extends PropuestaAjusteDeStockPo
 
         return 'Quedan afuera ' . number_format($quedan_afuera['total'], 0, ',', '.') . ' filas de la planilla: no se tocan.'
             . (empty($quedan_afuera['excel']) ? '' : ' Están en este Excel, con el motivo de cada una: ' . $quedan_afuera['excel']);
+    }
+
+    // =====================================================================
+    // Confirmar: el sí abre el proceso y encola el job. NO cambia stock.
+    // =====================================================================
+
+    /**
+     * Confirma la tarjeta: revisa permiso, depósito y que haya un worker de cola, abre el proceso en segundo plano y encola el job con el cursor en 0. Es
+     * todo lo que pasa «en el acto»: el stock lo cambia el job (correr_tanda).
+     *
+     * Corre adentro de la transacción del ejecutor (el candado contra el segundo clic): si algo falla, la tarjeta sigue esperando y no queda ni proceso
+     * ni job. El job sale con `afterCommit()` EXPLÍCITO: aunque la conexión no lo traiga en su configuración, jamás llega antes de que la tarjeta esté
+     * confirmada (si llegara, la vería sin confirmar y saldría sin hacer nada: el ajuste no arrancaría nunca).
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  \App\Models\AiMessageAction  $accion
+     * @return array  resultado {texto, ruta, planilla}
+     *
+     * @throws AccionIaException
+     */
+    public static function ejecutar(ContextoDeCargaIa $contexto, AiMessageAction $accion): array
+    {
+        $datos = is_array($accion->datos) ? $accion->datos : [];
+
+        $filas = isset($datos['filas']) && is_array($datos['filas']) ? $datos['filas'] : [];
+
+        if (!count($filas)) {
+
+            throw new AccionIaException(422, 'La tarjeta del ajuste está vacía. Pedímela de nuevo.');
+        }
+
+        $persona = self::persona_autenticada($contexto, 'El ajuste de stock');
+
+        $deposito_id = isset($datos['deposito_id']) ? (int) $datos['deposito_id'] : 0;
+
+        // Permiso y depósito, revisados de nuevo: entre la tarjeta y el sí pudo cambiar cualquiera de los dos.
+        if ($deposito_id > 0) {
+
+            self::verificar_depositos($contexto, [$deposito_id]);
+            self::verificar_permiso_de_ejecucion($contexto, [$deposito_id]);
+
+        } elseif (!self::puede_tocar_el_total($contexto)) {
+
+            throw new AccionIaException(422, self::NO_SE_CARGO . 'tu usuario no tiene permiso para editar el stock de los artículos.');
+        }
+
+        self::verificar_cola();
+
+        $total = count($filas);
+
+        $archivo = isset($datos['planilla']['archivo']) ? (string) $datos['planilla']['archivo'] : 'la planilla';
+
+        // El proceso que ve la persona en la píldora de procesos: nace «pendiente» y pasa a «en proceso» con el primer avance del job.
+        BackgroundProcessHelper::iniciar($contexto->owner_id, self::TIPO_DEL_PROCESO, self::TITULO, [
+            'auth_user_id' => (int) $persona->id,
+            'detalle'      => $archivo,
+            'total'        => $total,
+            'procesados'   => 0,
+            'unidad'       => 'artículos',
+            'etapa'        => 'En cola',
+            'referencia'   => $accion,
+            'status'       => BackgroundProcess::STATUS_PENDIENTE,
+        ]);
+
+        dispatch(new ProcessAjusteDeStockPorPlanillaJob((int) $accion->id, 0))->afterCommit();
+
+        return [
+            'texto'    => 'Arrancó el ajuste de ' . number_format($total, 0, ',', '.') . ($total === 1 ? ' artículo' : ' artículos')
+                . ' desde «' . $archivo . '». Te aviso en esta charla cuando termine.',
+            'ruta'     => [
+                'name'   => self::RUTA_LISTADO,
+                'params' => new \stdClass(),
+                'texto'  => 'Ver en el Listado',
+            ],
+            /*
+             * El progreso, chico a propósito: este `resultado` viaja entero a la pantalla en cada carga de la charla. Lo que no cabe acá (el detalle de
+             * lo que no se pudo hacer) se guarda en `datos`, que la pantalla no ve.
+             */
+            'planilla' => [
+                'cursor'     => 0,
+                'total'      => $total,
+                'hechos'     => 0,
+                'no_hechos'  => 0,
+                'terminada'  => false,
+                'fallo'      => false,
+                'ultimo_job' => null,
+            ],
+        ];
+    }
+
+    /**
+     * Sin un worker de cola asíncrono (`sync` o `null`) el ajuste no puede correr: `sync` haría los miles de artículos adentro del pedido del clic. Se avisa
+     * ANTES de cambiar nada y la tarjeta sigue esperando.
+     *
+     * @return void
+     *
+     * @throws AccionIaException
+     */
+    protected static function verificar_cola()
+    {
+        try {
+
+            $conexion = Queue::connection();
+
+            $sin_worker = $conexion instanceof SyncQueue || $conexion instanceof NullQueue;
+
+        } catch (\Throwable $e) {
+
+            $sin_worker = true;
+        }
+
+        if ($sin_worker) {
+
+            throw new AccionIaException(
+                422,
+                'No se puede procesar ahora: este sistema no tiene activo el proceso en segundo plano que hace falta para ajustar tantos artículos. '
+                . 'No se cambió ningún stock. Avisá a soporte de ComercioCity para que lo activen.'
+            );
+        }
+    }
+
+    // =====================================================================
+    // El job: por sub-lotes, con el cursor guardado junto con el stock
+    // =====================================================================
+
+    /**
+     * Trabaja un turno del ajuste: sub-lotes de SUBLOTE artículos hasta que se acaba la planilla o el tiempo del turno, y en ese caso deja la continuación encolada.
+     *
+     * 🔴 LO QUE GARANTIZA, que es lo que el revisor aprieta:
+     *   - UNA TRANSACCIÓN POR SUB-LOTE, y adentro todo junto: el stock de sus artículos, el cursor, los contadores y, en el último, el aviso final. O queda
+     *     el sub-lote entero con su cursor, o no queda nada. Reintentar nunca duplica ni deja un sub-lote a medias.
+     *   - EL CANDADO Y EL CURSOR. Cada sub-lote bloquea la fila de la tarjeta y exige `confirmada` y `cursor == cursor esperado`: una entrega repetida del mismo
+     *     job, o un despacho que se adelantó, ven otro cursor y salen sin hacer nada. Dos workers a la vez se turnan por el candado.
+     *   - LA CONTINUACIÓN SALE ADENTRO de la transacción del último sub-lote del turno y con `beforeCommit()`: `config/queue.php` trae `after_commit`, y con eso un corte
+     *     entre el commit y el despacho dejaría el ajuste a medias para siempre. Si la transacción no llega a comitear, la continuación (que ya salió) ve el cursor
+     *     de antes, no coincide con el suyo y sale.
+     *   - SI EL ERROR LLEGA DESPUÉS DE UN SUB-LOTE YA GUARDADO, el reintento de la cola traería el cursor de antes y saldría sin hacer nada: acá se deja encolada la
+     *     continuación con el cursor actual. Un error en el PRIMER sub-lote del turno se relanza (la cola reintenta con el mismo cursor y, agotados los reintentos,
+     *     `failed()` cierra el proceso diciendo cuántos alcanzó).
+     *   - UN REINTENTO DE LA COLA (el worker murió y no dejó continuación) SIGUE DESDE EL CURSOR GUARDADO de la tarjeta, en vez de salir por el cursor viejo.
+     *
+     * @param  int  $accion_id
+     * @param  int  $cursor_esperado  El cursor con el que se encoló este job.
+     * @param  bool  $es_reintento  true si la cola ya lo entregó antes (el intento anterior murió).
+     * @param  string|null  $token  La identidad de este job (para que failed() sepa si todavía es el de la punta).
+     * @return void
+     *
+     * @throws \Throwable  Un error del primer sub-lote del turno, para que la cola lo reintente.
+     */
+    public static function correr_tanda($accion_id, $cursor_esperado, $es_reintento = false, $token = null)
+    {
+        $accion_id = (int) $accion_id;
+        $cursor = (int) $cursor_esperado;
+
+        // Cuándo empezó este turno: la continuación sale cuando se acaba el tiempo.
+        $inicio = microtime(true);
+
+        // true cuando este turno ya guardó algún sub-lote.
+        $avanzo = false;
+
+        while (true) {
+
+            $adoptar = $es_reintento && !$avanzo;
+
+            try {
+
+                $paso = DB::transaction(function () use ($accion_id, $cursor, $adoptar, $inicio, $token) {
+
+                    return static::correr_sublote($accion_id, $cursor, $adoptar, $inicio, $token);
+                });
+
+            } catch (\Throwable $e) {
+
+                if (!$avanzo) {
+
+                    throw $e;
+                }
+
+                // Ya hay un sub-lote guardado en este turno: se deja la continuación desde ahí y se sigue por otro job.
+                Log::warning('Ajuste de stock desde una planilla: falló un sub-lote; sigue la continuación', [
+                    'ai_message_action_id' => $accion_id,
+                    'cursor'               => $cursor,
+                    'error'                => $e->getMessage(),
+                ]);
+
+                try {
+
+                    static::ceder_a_una_continuacion($accion_id, $cursor);
+
+                } catch (\Throwable $sin_continuacion) {
+
+                    // Sin poder encolarla no hay quien siga: se relanza el error original y la cola decide.
+                    throw $e;
+                }
+
+                return;
+            }
+
+            if ($paso['estado'] !== 'sigue') {
+
+                return;
+            }
+
+            $cursor = (int) $paso['cursor'];
+
+            $avanzo = true;
+        }
+    }
+
+    /**
+     * UN sub-lote, adentro de la transacción de correr_tanda().
+     *
+     * @param  int  $accion_id
+     * @param  int  $cursor_esperado
+     * @param  bool  $adoptar  true para seguir desde el cursor guardado aunque sea mayor que el esperado (el primer sub-lote de un reintento).
+     * @param  float  $inicio  microtime del comienzo del turno.
+     * @param  string|null  $token
+     * @return array  {estado: saltado | sigue | encolada | terminada, cursor}
+     */
+    protected static function correr_sublote($accion_id, $cursor_esperado, $adoptar, $inicio, $token): array
+    {
+        $accion = AiMessageAction::where('id', (int) $accion_id)->lockForUpdate()->first();
+
+        if (is_null($accion)
+            || $accion->tipo !== AiMessageAction::TIPO_AJUSTE_STOCK_PLANILLA
+            || $accion->estado_guardado() !== AiMessageAction::ESTADO_CONFIRMADA) {
+
+            // Una tarjeta que nadie confirmó (propuesta, cancelada, reemplazada…) nunca se ejecuta.
+            return ['estado' => 'saltado', 'cursor' => (int) $cursor_esperado];
+        }
+
+        $resultado = is_object($accion->resultado) ? $accion->resultado : null;
+
+        if (is_null($resultado) || !isset($resultado->planilla) || !is_object($resultado->planilla) || !empty($resultado->planilla->terminada)) {
+
+            return ['estado' => 'saltado', 'cursor' => (int) $cursor_esperado];
+        }
+
+        $plan = $resultado->planilla;
+
+        $cursor_guardado = (int) $plan->cursor;
+
+        if ($cursor_guardado !== (int) $cursor_esperado) {
+
+            // Otro job ya avanzó (entrega repetida, o uno que se adelantó): este sale sin tocar nada. Salvo un reintento, que sigue desde donde quedó.
+            if (!($adoptar && $cursor_guardado > (int) $cursor_esperado)) {
+
+                return ['estado' => 'saltado', 'cursor' => $cursor_guardado];
+            }
+        }
+
+        $cursor = $cursor_guardado;
+
+        $datos = is_array($accion->datos) ? $accion->datos : [];
+
+        $filas = isset($datos['filas']) && is_array($datos['filas']) ? $datos['filas'] : [];
+
+        $total = count($filas);
+
+        $conversation = AiConversation::find($accion->ai_conversation_id);
+
+        $persona = User::find($accion->auth_user_id);
+
+        if (is_null($conversation) || is_null($persona) || (int) $conversation->user_id !== (int) $accion->user_id) {
+
+            return static::frenar($accion, $resultado, $datos, $conversation, 'la persona o la conversación de la tarjeta ya no existen');
+        }
+
+        $contexto = ContextoDeCargaIa::de_la_conversacion($conversation, $persona);
+
+        $deposito_id = isset($datos['deposito_id']) ? (int) $datos['deposito_id'] : 0;
+
+        // El permiso se mira en CADA sub-lote: si se lo sacaron mientras corría, se frena sin tocar más stock.
+        if (!static::puede_ejecutar($contexto, $deposito_id)) {
+
+            return static::frenar($accion, $resultado, $datos, $conversation, 'tu usuario ya no tiene permiso para editar el stock de ese depósito');
+        }
+
+        $modo = isset($datos['modo']) && $datos['modo'] === PlanillaDeStockIaHelper::MODO_SUMAR ? self::MODO_SUMAR : self::MODO_FIJAR;
+
+        $lote = array_slice($filas, $cursor, self::SUBLOTE);
+
+        $hechos = 0;
+        $no_hechos = [];
+
+        self::con_la_persona($persona, function () use ($contexto, $lote, $modo, $deposito_id, &$hechos, &$no_hechos) {
+
+            foreach ($lote as $fila) {
+
+                $article_id = (int) $fila[0];
+
+                $una = new AiMessageAction();
+                $una->tipo = AiMessageAction::TIPO_STOCK_DEPOSITO;
+                $una->datos = ['esperado' => self::esperado_de_la_fila($article_id, $fila[1], $modo, $deposito_id)];
+
+                /* El nivel de transacción ANTES del renglón: ver el 🔴 del catch. */
+                $nivel = DB::transactionLevel();
+
+                try {
+
+                    /* UN punto de guardado por renglón: si falla después de escribir, se revierte SOLO ése y el resto del sub-lote sigue. */
+                    DB::transaction(function () use ($contexto, $una) {
+
+                        /* `static::` y no `self::`: deja que un test reemplace el renglón por un doble. */
+                        static::ejecutar_stock_en_deposito($contexto, $una);
+                    });
+
+                    $hechos++;
+
+                } catch (\Exception $e) {
+
+                    /*
+                     * 🔴 Seguir con el próximo renglón sólo es seguro si la transacción del sub-lote sigue entera. Si el nivel bajó (un deadlock adentro de una
+                     * transacción anidada hace que Laravel la descuente y relance) o el error es de concurrencia, el sub-lote entero se revierte y la cola lo reintenta.
+                     */
+                    if (DB::transactionLevel() < $nivel || self::es_de_concurrencia($e)) {
+
+                        throw $e;
+                    }
+
+                    if ($e instanceof AccionIaException) {
+
+                        $motivo = trim((string) preg_replace('/^' . preg_quote(self::NO_SE_CARGO, '/') . '/u', '', $e->getMessage()));
+
+                    } else {
+
+                        // Un error técnico de UN artículo no voltea al resto: se registra y se cuenta como no hecho.
+                        Log::warning('Ajuste de stock desde una planilla: falló un artículo', ['article_id' => $article_id, 'error' => $e->getMessage()]);
+
+                        $motivo = 'falló al guardarlo; probá de nuevo con ese artículo solo';
+                    }
+
+                    $no_hechos[] = [$article_id, (int) $fila[2], $motivo];
+                }
+            }
+        });
+
+        // El cursor, los contadores y el detalle de lo que no se pudo: en la MISMA transacción que el stock.
+        $nuevo_cursor = $cursor + count($lote);
+
+        $plan->cursor = $nuevo_cursor;
+        $plan->hechos = (int) $plan->hechos + $hechos;
+        $plan->no_hechos = (int) $plan->no_hechos + count($no_hechos);
+        $plan->ultimo_job = is_null($token) ? null : (string) $token;
+
+        if (count($no_hechos)) {
+
+            $datos['no_hechos'] = array_merge(isset($datos['no_hechos']) && is_array($datos['no_hechos']) ? $datos['no_hechos'] : [], $no_hechos);
+
+            $accion->datos = $datos;
+        }
+
+        $proceso = BackgroundProcessHelper::por_referencia($accion);
+
+        if ($nuevo_cursor >= $total) {
+
+            static::terminar($accion, $resultado, $datos, $conversation, $contexto, $proceso);
+
+            return ['estado' => 'terminada', 'cursor' => $nuevo_cursor];
+        }
+
+        $sin_tiempo = (microtime(true) - $inicio) >= static::$segundos_por_turno;
+
+        if ($sin_tiempo) {
+
+            // Se le entrega el relevo a la continuación: este job ya no es el de la punta.
+            $plan->ultimo_job = null;
+        }
+
+        $accion->resultado = $resultado;
+        $accion->save();
+
+        BackgroundProcessHelper::avanzar($proceso, $nuevo_cursor, [
+            'etapa'     => 'Ajustando el stock',
+            'resultado' => ['hechos' => (int) $plan->hechos, 'no_hechos' => (int) $plan->no_hechos],
+        ]);
+
+        if ($sin_tiempo) {
+
+            static::encolar_continuacion($accion_id, $nuevo_cursor);
+
+            return ['estado' => 'encolada', 'cursor' => $nuevo_cursor];
+        }
+
+        return ['estado' => 'sigue', 'cursor' => $nuevo_cursor];
+    }
+
+    /**
+     * Encola la continuación con el cursor nuevo: `beforeCommit()` (sale AHORA, adentro de la transacción en curso, no cuando comitee: ver correr_tanda()) y con unos
+     * segundos de demora.
+     *
+     * @param  int  $accion_id
+     * @param  int  $cursor
+     * @return void
+     */
+    protected static function encolar_continuacion($accion_id, $cursor)
+    {
+        dispatch(new ProcessAjusteDeStockPorPlanillaJob((int) $accion_id, (int) $cursor))
+            ->delay(self::DEMORA_ENTRE_TURNOS)
+            ->beforeCommit();
+    }
+
+    /**
+     * Después de un error con un sub-lote ya guardado: deja la continuación encolada desde el cursor actual y suelta la punta (el job que falló ya no es el vigente).
+     *
+     * @param  int  $accion_id
+     * @param  int  $cursor  Hasta donde está guardado.
+     * @return void
+     */
+    protected static function ceder_a_una_continuacion($accion_id, $cursor)
+    {
+        DB::transaction(function () use ($accion_id, $cursor) {
+
+            $accion = AiMessageAction::where('id', (int) $accion_id)->lockForUpdate()->first();
+
+            if (is_null($accion) || !is_object($accion->resultado) || !isset($accion->resultado->planilla)) {
+
+                return;
+            }
+
+            $resultado = $accion->resultado;
+
+            if (!empty($resultado->planilla->terminada) || (int) $resultado->planilla->cursor !== (int) $cursor) {
+
+                return;
+            }
+
+            $resultado->planilla->ultimo_job = null;
+
+            $accion->resultado = $resultado;
+            $accion->save();
+
+            static::encolar_continuacion($accion_id, $cursor);
+        });
+    }
+
+    /**
+     * El `esperado` de un renglón, con la forma de la tarjeta de un solo artículo: lo que recibe ejecutar_stock_en_deposito(). En «sumar» el final se
+     * calcula ahí, sobre el stock del momento; en «fijar» es la cantidad.
+     *
+     * @param  int  $article_id
+     * @param  mixed  $cantidad
+     * @param  string  $modo
+     * @param  int  $deposito_id  0 = el total del artículo.
+     * @return array
+     */
+    protected static function esperado_de_la_fila($article_id, $cantidad, $modo, $deposito_id): array
+    {
+        $esperado = [
+            'article_id' => (int) $article_id,
+            'address_id' => (int) $deposito_id,
+            'modo'       => $modo,
+            'cantidad'   => (float) $cantidad,
+            'final'      => (float) $cantidad,
+        ];
+
+        if ((int) $deposito_id === 0) {
+
+            $esperado['sin_depositos'] = true;
+        }
+
+        return $esperado;
+    }
+
+    /**
+     * ¿La persona puede ajustar ese depósito (o el total, con 0)? Las mismas reglas que al proponer y que al ejecutar cada renglón.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  int  $deposito_id
+     * @return bool
+     */
+    protected static function puede_ejecutar(ContextoDeCargaIa $contexto, $deposito_id): bool
+    {
+        if ((int) $deposito_id > 0) {
+
+            return self::puede_en_deposito($contexto->persona, (int) $deposito_id);
+        }
+
+        return self::puede_tocar_el_total($contexto);
+    }
+
+    /**
+     * Corre la carga con la persona autenticada y deja la autenticación como estaba. Un worker es compartido: el usuario de este dueño no se puede quedar
+     * puesto para el próximo job (ver ConfirmacionPorTextoIaHelper::autenticado_como()).
+     *
+     * @param  \App\Models\User  $persona
+     * @param  callable  $accion
+     * @return mixed
+     */
+    protected static function con_la_persona($persona, $accion)
+    {
+        $previo = null;
+
+        try {
+
+            $previo = Auth::user();
+
+        } catch (\Throwable $e) {
+
+            // Sin sesión de la que leer (el caso normal en un worker): no había nadie.
+            $previo = null;
+        }
+
+        Auth::setUser($persona);
+
+        try {
+
+            return call_user_func($accion);
+
+        } finally {
+
+            if (is_null($previo)) {
+
+                Auth::forgetGuards();
+
+            } else {
+
+                Auth::setUser($previo);
+            }
+        }
+    }
+
+    // =====================================================================
+    // El final: terminar, frenar o fallar. Siempre adentro de la transacción, una sola vez.
+    // =====================================================================
+
+    /**
+     * Cierra el ajuste que llegó al final: texto final en el resultado, proceso completado, el Excel de lo que no se pudo hacer (si hubo) y UN mensaje del
+     * asistente en la charla. Todo en la transacción del último sub-lote: o queda con el último stock, o no queda nada y el reintento lo vuelve a hacer.
+     *
+     * @param  \App\Models\AiMessageAction  $accion
+     * @param  \stdClass  $resultado
+     * @param  array  $datos
+     * @param  \App\Models\AiConversation  $conversation
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  \App\Models\BackgroundProcess|null  $proceso
+     * @return void
+     */
+    protected static function terminar(AiMessageAction $accion, $resultado, array $datos, $conversation, ContextoDeCargaIa $contexto, $proceso)
+    {
+        $plan = $resultado->planilla;
+
+        $archivo = isset($datos['planilla']['archivo']) ? (string) $datos['planilla']['archivo'] : 'la planilla';
+
+        $texto = 'Terminó el ajuste de stock desde «' . $archivo . '»: se ajustaron ' . number_format((int) $plan->hechos, 0, ',', '.')
+            . ' de ' . number_format((int) $plan->total, 0, ',', '.') . ($plan->total === 1 ? ' artículo' : ' artículos') . '.';
+
+        $texto .= static::frase_de_lo_que_no_se_hizo($contexto, $datos);
+
+        if (!empty($datos['excel_afuera']) && !empty($datos['afuera_total'])) {
+
+            $texto .= ' Las ' . number_format((int) $datos['afuera_total'], 0, ',', '.') . ' filas de la planilla que habían quedado afuera de la tarjeta, con su motivo: ' . $datos['excel_afuera'];
+        }
+
+        $plan->terminada = true;
+        $plan->ultimo_job = null;
+
+        $resultado->texto = $texto;
+
+        $accion->resultado = $resultado;
+        $accion->save();
+
+        BackgroundProcessHelper::completar($proceso, ['hechos' => (int) $plan->hechos, 'no_hechos' => (int) $plan->no_hechos]);
+
+        static::avisar_en_la_charla($accion, $conversation, $texto);
+    }
+
+    /**
+     * La frase de lo que NO se ajustó (y el Excel con el detalle): '' si se hizo todo.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  array  $datos
+     * @return string
+     */
+    protected static function frase_de_lo_que_no_se_hizo(ContextoDeCargaIa $contexto, array $datos): string
+    {
+        $no_hechos = isset($datos['no_hechos']) && is_array($datos['no_hechos']) ? $datos['no_hechos'] : [];
+
+        if (!count($no_hechos)) {
+
+            return '';
+        }
+
+        $ids = [];
+
+        foreach ($no_hechos as $fila) {
+            $ids[] = (int) $fila[0];
+        }
+
+        $nombres = [];
+
+        foreach (DB::table('articles')->whereIn('id', array_values(array_unique($ids)))->get(['id', 'name']) as $articulo) {
+            $nombres[(int) $articulo->id] = (string) $articulo->name;
+        }
+
+        $por_motivo = [];
+        $filas = [];
+
+        foreach ($no_hechos as $fila) {
+
+            $por_motivo[$fila[2]] = (isset($por_motivo[$fila[2]]) ? $por_motivo[$fila[2]] : 0) + 1;
+
+            $filas[] = [
+                'fila'     => (int) $fila[1],
+                'articulo' => isset($nombres[(int) $fila[0]]) ? $nombres[(int) $fila[0]] : 'artículo id ' . (int) $fila[0],
+                'motivo'   => (string) $fila[2],
+            ];
+        }
+
+        $partes = [];
+
+        foreach (array_slice($por_motivo, 0, 3, true) as $motivo => $cantidad) {
+            $partes[] = $motivo . ' (' . $cantidad . ')';
+        }
+
+        $link = static::guardar_excel($contexto, null, [
+            'titulo'   => 'Artículos que no se ajustaron',
+            'columnas' => [
+                ['clave' => 'fila', 'etiqueta' => 'Fila de la planilla', 'formato' => 'numero'],
+                ['clave' => 'articulo', 'etiqueta' => 'Artículo', 'formato' => 'texto'],
+                ['clave' => 'motivo', 'etiqueta' => 'Motivo', 'formato' => 'texto'],
+            ],
+            'filas'    => $filas,
+        ], 'planilla-articulos-que-no-se-ajustaron');
+
+        return ' NO se ajustaron ' . count($no_hechos) . ': ' . implode('; ', $partes) . '.'
+            . (is_null($link) ? '' : ' El detalle, en este Excel: ' . $link);
+    }
+
+    /**
+     * Frena el ajuste en el medio (la persona ya no puede, o ya no existe): no se toca más stock, el proceso queda fallido y se avisa en la charla cuántos se
+     * alcanzaron a ajustar. Se confirma (no es una excepción): el stock de los sub-lotes anteriores ya está guardado y tiene que quedar dicho.
+     *
+     * @param  \App\Models\AiMessageAction  $accion
+     * @param  \stdClass  $resultado
+     * @param  array  $datos
+     * @param  \App\Models\AiConversation|null  $conversation
+     * @param  string  $motivo
+     * @return array
+     */
+    protected static function frenar(AiMessageAction $accion, $resultado, array $datos, $conversation, $motivo): array
+    {
+        static::cerrar_con_fallo($accion, $resultado, $conversation, 'El ajuste se frenó: ' . $motivo . '.');
+
+        return ['estado' => 'terminada', 'cursor' => (int) $resultado->planilla->cursor];
+    }
+
+    /**
+     * Cierra el ajuste como fallido: el texto dice cuántos artículos se alcanzaron a ajustar, el proceso queda `fallo` y la charla recibe UN aviso. Idempotente.
+     *
+     * @param  \App\Models\AiMessageAction  $accion
+     * @param  \stdClass  $resultado
+     * @param  \App\Models\AiConversation|null  $conversation
+     * @param  string  $encabezado  Por qué se corta («El ajuste se interrumpió: …»).
+     * @return void
+     */
+    protected static function cerrar_con_fallo(AiMessageAction $accion, $resultado, $conversation, $encabezado)
+    {
+        $plan = $resultado->planilla;
+
+        if (!empty($plan->terminada)) {
+
+            return;
+        }
+
+        $texto = $encabezado . ' Se ajustaron ' . number_format((int) $plan->hechos, 0, ',', '.') . ' de ' . number_format((int) $plan->total, 0, ',', '.')
+            . ' artículos antes del corte (los primeros ' . number_format((int) $plan->cursor, 0, ',', '.') . ' renglones de la tarjeta ya se aplicaron); el resto no se tocó. '
+            . 'No repitas el mismo pedido sin avisarme: si era «sumar», se volverían a sumar los primeros.';
+
+        $plan->terminada = true;
+        $plan->fallo = true;
+        $plan->ultimo_job = null;
+
+        $resultado->texto = $texto;
+
+        $accion->resultado = $resultado;
+        $accion->save();
+
+        BackgroundProcessHelper::fallar(BackgroundProcessHelper::por_referencia($accion), $texto, ['hechos' => (int) $plan->hechos, 'no_hechos' => (int) $plan->no_hechos]);
+
+        if (!is_null($conversation)) {
+
+            static::avisar_en_la_charla($accion, $conversation, $texto);
+        }
+    }
+
+    /**
+     * Cierra como fallido el ajuste de un job que se quedó sin reintentos (failed()), pero SÓLO si ese job sigue siendo el de la punta: el cursor de la tarjeta es el suyo
+     * o fue el último en avanzarla. Si la cola ya siguió con otro job (la continuación), no se cierra nada.
+     *
+     * @param  int  $accion_id
+     * @param  int  $cursor_esperado
+     * @param  string|null  $token
+     * @param  string  $motivo
+     * @return void
+     */
+    public static function fallar_si_vigente($accion_id, $cursor_esperado, $token, $motivo)
+    {
+        DB::transaction(function () use ($accion_id, $cursor_esperado, $token, $motivo) {
+
+            $accion = AiMessageAction::where('id', (int) $accion_id)->lockForUpdate()->first();
+
+            if (is_null($accion) || $accion->tipo !== AiMessageAction::TIPO_AJUSTE_STOCK_PLANILLA || !is_object($accion->resultado) || !isset($accion->resultado->planilla)) {
+
+                return;
+            }
+
+            $resultado = $accion->resultado;
+
+            $plan = $resultado->planilla;
+
+            if (!empty($plan->terminada)) {
+
+                return;
+            }
+
+            $es_de_la_punta = (int) $plan->cursor === (int) $cursor_esperado
+                || (!is_null($token) && isset($plan->ultimo_job) && (string) $plan->ultimo_job === (string) $token);
+
+            if (!$es_de_la_punta) {
+
+                return;
+            }
+
+            $motivo = trim((string) $motivo);
+
+            static::cerrar_con_fallo(
+                $accion,
+                $resultado,
+                AiConversation::find($accion->ai_conversation_id),
+                'El ajuste se interrumpió' . ($motivo === '' ? '' : ' (' . mb_substr($motivo, 0, 200) . ')') . '.'
+            );
+        });
+    }
+
+    /**
+     * UN mensaje del asistente en la charla (el mismo canal en que se propuso) y la conversación sube a lo último.
+     *
+     * @param  \App\Models\AiMessageAction  $accion
+     * @param  \App\Models\AiConversation  $conversation
+     * @param  string  $texto
+     * @return void
+     */
+    protected static function avisar_en_la_charla(AiMessageAction $accion, $conversation, $texto)
+    {
+        $propuso = AiMessage::find($accion->ai_message_id);
+
+        AiMessage::create([
+            'ai_conversation_id' => (int) $conversation->id,
+            'rol'                => 'assistant',
+            'contenido'          => $texto,
+            'estado'             => 'listo',
+            'canal'              => is_null($propuso) || (string) $propuso->canal === '' ? AiMessage::CANAL_SISTEMA : (string) $propuso->canal,
+        ]);
+
+        $conversation->last_message_at = Carbon::now();
+        $conversation->save();
     }
 }

@@ -842,6 +842,13 @@ class EjecutorAccionesIaHelper {
                 return PropuestaAjusteDeStockPorLoteIaHelper::ejecutar($contexto, $accion);
 
             /*
+             * Misión asistente-diario-20261216 (tanda T1, S1): el ajuste de stock desde una planilla. Acá NO cambia stock: abre el proceso y encola el job que
+             * lo hace por sub-lotes, con el cursor guardado junto con el stock. Ver PropuestaAjusteDeStockPorPlanillaIaHelper.
+             */
+            case AiMessageAction::TIPO_AJUSTE_STOCK_PLANILLA:
+                return PropuestaAjusteDeStockPorPlanillaIaHelper::ejecutar($contexto, $accion);
+
+            /*
              * Misión asistente-diario-20261119 (rama C, A4): el renombre masivo. Se encola por el camino de
              * la actualización masiva, con los ids que vio la persona. Ver PropuestaRenombreMasivoIaHelper.
              */
