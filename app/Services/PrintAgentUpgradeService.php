@@ -42,8 +42,8 @@ class PrintAgentUpgradeService
         }
 
         try {
-            // Admin y la credencial saliente se configuran en el servidor, fuera del agente.
-            $admin_url = $this->https_base((string) config('services.admin_api.url'));
+            // El despliegue configura la base canónica de impresión, incluido el prefijo compartido.
+            $admin_url = $this->https_base((string) config('services.admin_api.print_agent_url'));
             $admin_key = trim((string) config('services.admin_api.inbound_key'));
             if ($admin_url === null || $admin_key === '') {
                 return null;
