@@ -238,6 +238,8 @@ class BudgetHelper {
 	        	BudgetCobroHelper::adjuntar_cobro_a_la_venta($sale, $budget);
 	        }
 
+	        \App\Http\Controllers\Helpers\puntos\PuntosReglaDeVentaHelper::capturar($sale);
+
 	        if (!$sale->to_check) {
 	        	SaleHelper::create_current_acount($sale);
 

@@ -49,6 +49,12 @@ class PuntosConfigHelper {
      */
     private static $memo_listas = [];
 
+    /** @var array  sistema_de_puntos_id => mapa de tasas efectivas por medio */
+    private static $memo_medios = [];
+
+    /** @var array  user_id => el comercio activó el filtro en algún programa conservado */
+    private static $memo_uso_filtro = [];
+
     /**
      * Tira la memoria. Sin argumento tira todo; con user_id, solo lo de ese comercio.
      *
@@ -64,6 +70,8 @@ class PuntosConfigHelper {
             self::$memo_extencion = [];
             self::$memo_programa  = [];
             self::$memo_listas    = [];
+            self::$memo_medios    = [];
+            self::$memo_uso_filtro = [];
             return;
         }
 
@@ -71,6 +79,7 @@ class PuntosConfigHelper {
 
         unset(self::$memo_extencion[$user_id]);
         unset(self::$memo_programa[$user_id]);
+        unset(self::$memo_uso_filtro[$user_id]);
 
         /*
          * Las listas se memoizan por id de programa, no por comercio: se tira todo el mapa
@@ -78,6 +87,7 @@ class PuntosConfigHelper {
          * al guardar el ABM.
          */
         self::$memo_listas = [];
+        self::$memo_medios = [];
     }
 
     /**
@@ -157,12 +167,13 @@ class PuntosConfigHelper {
             return null;
         }
 
-        $sistema = SistemaDePuntos::where('user_id', $user_id)
-                                    ->where('activo', 1)
-                                    ->orderBy('id', 'ASC')
-                                    ->first();
+        $programas = SistemaDePuntos::where('user_id', $user_id)->orderBy('id', 'ASC')->get();
+        $sistema = $programas->firstWhere('activo', 1);
 
         self::$memo_programa[$user_id] = $sistema;
+        self::$memo_uso_filtro[$user_id] = $programas->contains(function ($programa) {
+            return !is_null($programa->filtro_medio_de_pago_desde);
+        });
 
         return $sistema;
     }
@@ -229,5 +240,33 @@ class PuntosConfigHelper {
      */
     static function tiene_filtro_de_listas($sistema) {
         return count(self::listas_habilitadas($sistema)) > 0;
+    }
+
+    static function filtra_por_medio($sistema) {
+        return $sistema && (int) $sistema->filtrar_por_medio_de_pago === 1;
+    }
+
+    static function uso_el_filtro($sistema) {
+        return $sistema && (!is_null($sistema->filtro_medio_de_pago_desde)
+            || !empty(self::$memo_uso_filtro[(int) $sistema->user_id]));
+    }
+
+    /** Mapa de tasas efectivas. Con filtro activo, una lista vacía excluye todos los medios. */
+    static function medios_habilitados($sistema) {
+        if (!self::filtra_por_medio($sistema)) {
+            return [];
+        }
+
+        $sistema_id = (int) $sistema->id;
+
+        if (!array_key_exists($sistema_id, self::$memo_medios)) {
+            $tasas = [];
+            foreach ($sistema->current_acount_payment_methods as $medio) {
+                $tasas[(int) $medio->id] = (float) ($medio->pivot->puntos_por_tramo ?? $sistema->puntos_por_tramo);
+            }
+            self::$memo_medios[$sistema_id] = $tasas;
+        }
+
+        return self::$memo_medios[$sistema_id];
     }
 }
