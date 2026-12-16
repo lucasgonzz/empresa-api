@@ -62,6 +62,9 @@ class PropuestaAjusteDeStockPorPlanillaIaHelper extends PropuestaAjusteDeStockPo
      */
     public static $segundos_por_turno = 40;
 
+    /** Minutos sin avance a partir de los cuales un ajuste sin terminar se da por abandonado y deja de bloquear a los demás (cada sub-lote renueva `updated_at`). */
+    const MINUTOS_SIN_AVANCE = 120;
+
     /** Lo que se le dice al modelo cuando no hay ninguna planilla en la charla. */
     const SIN_PLANILLA = 'No tengo ninguna planilla en esta charla. Mandala desde el chat del sistema o la app ComercioCity IA: por WhatsApp los Excel no me llegan.';
 
@@ -231,6 +234,19 @@ class PropuestaAjusteDeStockPorPlanillaIaHelper extends PropuestaAjusteDeStockPo
                 'filas_leidas'     => count($lectura['filas']),
                 'columna_codigo'   => $lectura['columna_codigo'],
                 'columna_cantidad' => $lectura['columna_cantidad'],
+                'letra_codigo'     => $lectura['letra_codigo'],
+                'letra_cantidad'   => $lectura['letra_cantidad'],
+            ],
+            // La cuenta cierra: filas leídas = artículos + repetidas que se juntaron + filas que quedaron afuera.
+            'cuenta'              => [
+                'filas_leidas' => count($lectura['filas']),
+                'articulos'    => $clasificado['articulos'],
+                'juntadas'     => $clasificado['juntadas'],
+                'afuera'       => count($clasificado['afuera']),
+            ],
+            'aproximados'         => [
+                'total'    => count($clasificado['aproximados']),
+                'ejemplos' => array_slice($clasificado['aproximados'], 0, self::EJEMPLOS),
             ],
             'modo'                => $modo,
             'deposito'            => is_null($deposito) ? null : self::nombre_de_deposito($deposito),
@@ -309,7 +325,7 @@ class PropuestaAjusteDeStockPorPlanillaIaHelper extends PropuestaAjusteDeStockPo
 
         foreach ($afuera as $fila) {
 
-            $por_motivo[$fila['motivo']] = (isset($por_motivo[$fila['motivo']]) ? $por_motivo[$fila['motivo']] : 0) + 1;
+            $por_motivo[$fila['grupo']] = (isset($por_motivo[$fila['grupo']]) ? $por_motivo[$fila['grupo']] : 0) + 1;
         }
 
         arsort($por_motivo);
@@ -444,6 +460,12 @@ class PropuestaAjusteDeStockPorPlanillaIaHelper extends PropuestaAjusteDeStockPo
         }
 
         $renglones[] = [
+            'etiqueta' => 'Columnas',
+            'valor'    => 'Código: «' . $lectura['columna_codigo'] . '» (columna ' . $lectura['letra_codigo'] . ') · Cantidad: «' . $lectura['columna_cantidad']
+                . '» (columna ' . $lectura['letra_cantidad'] . ')',
+        ];
+
+        $renglones[] = [
             'etiqueta' => 'Modo',
             'valor'    => $modo === PlanillaDeStockIaHelper::MODO_SUMAR
                 ? 'La cantidad de la planilla se SUMA al stock que hay'
@@ -462,6 +484,19 @@ class PropuestaAjusteDeStockPorPlanillaIaHelper extends PropuestaAjusteDeStockPo
 
         if ($clasificado['sin_cambio']) {
             $renglones[] = ['etiqueta' => 'Ya estaban en ese número', 'valor' => number_format($clasificado['sin_cambio'], 0, ',', '.') . ' (no se tocan)'];
+        }
+
+        if ($clasificado['juntadas']) {
+            $renglones[] = ['etiqueta' => 'Repetidas juntadas', 'valor' => number_format($clasificado['juntadas'], 0, ',', '.') . ' (el mismo artículo en más de una fila)'];
+        }
+
+        if (count($clasificado['aproximados'])) {
+
+            $renglones[] = ['etiqueta' => 'Ubicados por aproximación', 'valor' => (string) count($clasificado['aproximados'])];
+
+            foreach (array_slice($clasificado['aproximados'], 0, self::EJEMPLOS) as $aprox) {
+                $renglones[] = ['etiqueta' => 'Aproximado', 'valor' => 'fila ' . $aprox['fila'] . ' · ' . $aprox['codigo'] . ' → ' . $aprox['encontrado']];
+            }
         }
 
         $renglones[] = ['etiqueta' => 'Unidades antes', 'valor' => self::numero($clasificado['unidades_antes'])];
@@ -552,6 +587,8 @@ class PropuestaAjusteDeStockPorPlanillaIaHelper extends PropuestaAjusteDeStockPo
 
         self::verificar_cola();
 
+        self::verificar_que_no_haya_otro_en_curso($contexto, $accion);
+
         $total = count($filas);
 
         $archivo = isset($datos['planilla']['archivo']) ? (string) $datos['planilla']['archivo'] : 'la planilla';
@@ -592,6 +629,44 @@ class PropuestaAjusteDeStockPorPlanillaIaHelper extends PropuestaAjusteDeStockPo
                 'ultimo_job' => null,
             ],
         ];
+    }
+
+    /**
+     * 🔴 UN AJUSTE DE PLANILLA A LA VEZ POR DUEÑO (ronda 2, hallazgo 6). Dos ajustes corriendo juntos se intercalan sub-lote por sub-lote y el más viejo
+     * pisa lo del nuevo. Mientras haya otro del mismo dueño sin terminar (confirmado, `terminada` en falso y con avance en los últimos
+     * MINUTOS_SIN_AVANCE minutos) la confirmación da un 422 y la tarjeta sigue pendiente, para confirmarla después. Uno terminado, fallido o abandonado no
+     * cuenta: un ajuste muerto no puede bloquear para siempre.
+     *
+     * El candado es la fila del dueño en `users` (`lockForUpdate`, igual que EjecucionPorTandasHelper::encolar): esta comprobación corre adentro de la transacción del
+     * ejecutor, así que dos confirmaciones simultáneas se turnan: la segunda espera el commit de la primera y ya la ve en curso.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  \App\Models\AiMessageAction  $accion  La que se está confirmando.
+     * @return void
+     *
+     * @throws AccionIaException
+     */
+    protected static function verificar_que_no_haya_otro_en_curso(ContextoDeCargaIa $contexto, AiMessageAction $accion)
+    {
+        DB::table('users')->where('id', (int) $contexto->owner_id)->lockForUpdate()->first(['id']);
+
+        $en_curso = AiMessageAction::where('user_id', (int) $contexto->owner_id)
+            ->where('tipo', AiMessageAction::TIPO_AJUSTE_STOCK_PLANILLA)
+            ->where('estado', AiMessageAction::ESTADO_CONFIRMADA)
+            ->where('id', '!=', (int) $accion->id)
+            ->where('resultado', 'like', '%"terminada":false%')
+            ->where('updated_at', '>=', Carbon::now()->subMinutes(self::MINUTOS_SIN_AVANCE))
+            ->orderBy('id')
+            ->first(['id']);
+
+        if (!is_null($en_curso)) {
+
+            throw new AccionIaException(
+                422,
+                'Ya hay un ajuste de stock desde una planilla en curso (tarjeta ' . (int) $en_curso->id . '): esperá a que termine para confirmar éste, así no se pisan. '
+                . 'Esta tarjeta sigue pendiente y no se cambió ningún stock.'
+            );
+        }
     }
 
     /**
@@ -677,6 +752,26 @@ class PropuestaAjusteDeStockPorPlanillaIaHelper extends PropuestaAjusteDeStockPo
 
             } catch (\Throwable $e) {
 
+                /*
+                 * 🔴 La excepción pudo llegar DESPUÉS del commit del sub-lote (un listener de after_commit): lo que importa es lo que quedó guardado, no el
+                 * cursor con el que se entró. Se vuelve a leer: si avanzó, ese avance cuenta y la continuación sale desde ahí; si la tarjeta ya terminó, no hay nada
+                 * más que hacer.
+                 */
+                list($guardado, $terminada) = static::progreso_guardado($accion_id);
+
+                if ($terminada) {
+
+                    Log::warning('Ajuste de stock desde una planilla: falló algo después de terminar', ['ai_message_action_id' => $accion_id, 'error' => $e->getMessage()]);
+
+                    return;
+                }
+
+                if (!is_null($guardado) && $guardado > $cursor) {
+
+                    $cursor = $guardado;
+                    $avanzo = true;
+                }
+
                 if (!$avanzo) {
 
                     throw $e;
@@ -710,6 +805,31 @@ class PropuestaAjusteDeStockPorPlanillaIaHelper extends PropuestaAjusteDeStockPo
             $cursor = (int) $paso['cursor'];
 
             $avanzo = true;
+        }
+    }
+
+    /**
+     * Hasta dónde está guardado el ajuste y si terminó, leído sin candado (null si no se puede leer).
+     *
+     * @param  int  $accion_id
+     * @return array  [cursor|null, terminada]
+     */
+    protected static function progreso_guardado($accion_id): array
+    {
+        try {
+
+            $accion = AiMessageAction::where('id', (int) $accion_id)->first(['id', 'resultado']);
+
+            if (is_null($accion) || !is_object($accion->resultado) || !isset($accion->resultado->planilla)) {
+
+                return [null, false];
+            }
+
+            return [(int) $accion->resultado->planilla->cursor, !empty($accion->resultado->planilla->terminada)];
+
+        } catch (\Throwable $e) {
+
+            return [null, false];
         }
     }
 
@@ -789,11 +909,43 @@ class PropuestaAjusteDeStockPorPlanillaIaHelper extends PropuestaAjusteDeStockPo
         $hechos = 0;
         $no_hechos = [];
 
-        self::con_la_persona($persona, function () use ($contexto, $lote, $modo, $deposito_id, &$hechos, &$no_hechos) {
+        // 🔴 Los artículos que recibieron variantes entre la tarjeta y ahora: no se ajustan (por depósito quedarían incoherentes).
+        $ids_del_lote = [];
+
+        foreach ($lote as $fila) {
+            $ids_del_lote[] = (int) $fila[0];
+        }
+
+        $con_variantes = PlanillaDeStockIaHelper::con_variantes($ids_del_lote);
+
+        self::con_la_persona($persona, function () use ($contexto, $lote, $modo, $deposito_id, $con_variantes, &$hechos, &$no_hechos) {
 
             foreach ($lote as $fila) {
 
                 $article_id = (int) $fila[0];
+
+                if (isset($con_variantes[$article_id])) {
+
+                    $no_hechos[] = [$article_id, (int) $fila[2], PlanillaDeStockIaHelper::MOTIVO_VARIANTES];
+                    continue;
+                }
+
+                // 🔴 «Sumar» sobre un stock que SIGUE negativo: el sistema lo rechazaría con un motivo de «restar»; se dice el real.
+                if ($modo === self::MODO_SUMAR) {
+
+                    $ahora = $deposito_id > 0 ? self::amount_de(self::pivots_del_articulo($article_id), $deposito_id) : self::stock_total($article_id);
+
+                    if ($ahora + (float) $fila[1] < 0) {
+
+                        $no_hechos[] = [
+                            $article_id,
+                            (int) $fila[2],
+                            'tiene ' . PlanillaDeStockIaHelper::texto_de_numero($ahora) . ' y sumando ' . PlanillaDeStockIaHelper::texto_de_numero($fila[1]) . ' sigue en negativo: corregilo aparte',
+                        ];
+
+                        continue;
+                    }
+                }
 
                 $una = new AiMessageAction();
                 $una->tipo = AiMessageAction::TIPO_STOCK_DEPOSITO;
