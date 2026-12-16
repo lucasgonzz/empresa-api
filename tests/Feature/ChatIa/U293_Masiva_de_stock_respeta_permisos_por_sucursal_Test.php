@@ -306,8 +306,8 @@ class U293_Masiva_de_stock_respeta_permisos_por_sucursal_Test extends TestCase
         Notification::fake();
         Carbon::setTestNow(Carbon::parse('2026-12-01 10:00:00'));
 
-        $this->postJson('api/ai-conversations/' . $conversation->id . '/acciones/' . $respuesta['tarjeta_id'] . '/confirmar')
-            ->assertStatus(200);
+        // El chat por HTTP es sólo del dueño (SoloElDuenoIa): la confirmación del empleado va por el helper.
+        PropuestaActualizacionMasivaIaHelper::ejecutar(ContextoDeCargaIa::de_la_conversacion($conversation), AiMessageAction::find($respuesta['tarjeta_id']));
 
         $masiva = MasiveUpdate::where('user_id', $this->comercio->id)->orderBy('id', 'DESC')->first();
 
