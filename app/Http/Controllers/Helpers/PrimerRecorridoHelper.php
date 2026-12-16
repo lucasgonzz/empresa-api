@@ -17,6 +17,8 @@ class PrimerRecorridoHelper
 {
     const VIDEO_ID = 'comerciocity-primer-recorrido-v1';
 
+    const VIDEO_URL = 'https://videos.comerciocity.store/landing-prueba/' . self::VIDEO_ID . '.mp4';
+
     /** Duración del MP4 versionado medida con ffprobe. */
     const DURACION_MS = 3457833;
     const MAX_TRAMOS_POR_ENVIO = 120;
@@ -50,7 +52,7 @@ class PrimerRecorridoHelper
     {
         WelcomeTour::create([
             'owner_id' => $owner->id,
-            'primer_recorrido_url' => 'https://videos.comerciocity.store/landing-prueba/' . self::VIDEO_ID . '.mp4',
+            'primer_recorrido_url' => self::VIDEO_URL,
         ]);
     }
 
@@ -67,7 +69,9 @@ class PrimerRecorridoHelper
         }
 
         if (PruebaHelper::puede_haber_prueba()) {
-            $tour = PruebaHelper::en_periodo_vigente($user->id) ? PruebaHelper::config($user->id) : null;
+            // Cuando contrata, el dueño conserva la configuración y el avance sin fecha de vencimiento.
+            $tour = PruebaHelper::activa($user->id) && !PruebaHelper::vencida($user->id)
+                ? PruebaHelper::config($user->id) : null;
         } else {
             // Una demo por enlace mágico no es el dueño de una instalación. Durante un despliegue
             // parcial, la falta de la tabla nueva tampoco debe impedir iniciar sesión.
