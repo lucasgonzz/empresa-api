@@ -283,8 +283,13 @@ class ConfirmacionesWhatsAppSinModeloTest extends EmpresaTestCase
         $this->assertStringNotContainsString('/sale/pdf/' . $action->fresh()->resultado->venta_id, $answer->contenido);
     }
 
-    /** Un presupuesto pasa a venta y conserva la factura pendiente del pedido original. */
-    public function test_whatsapp_si_a_la_conversion_del_presupuesto_sigue_la_factura_pedida(): void
+    /**
+     * Un presupuesto pasa a venta y conserva la factura pendiente del pedido original.
+     *
+     * @param  string  $invoice_request  Cómo pidió la persona seguir con la factura.
+     * @dataProvider invoiceRequests
+     */
+    public function test_whatsapp_si_a_la_conversion_del_presupuesto_sigue_la_factura_pedida(string $invoice_request): void
     {
         // El presupuesto que está por pasar a venta tiene una cuenta corriente para registrar esa venta.
         $client = Client::where('user_id', $this->dueno->id)->where('name', 'Consumidor Final')->firstOrFail();
@@ -296,7 +301,7 @@ class ConfirmacionesWhatsAppSinModeloTest extends EmpresaTestCase
 
         // El sí de este nuevo turno confirma la conversión, y el pedido de facturación sigue pendiente.
         $budget = Budget::findOrFail($budget_action->fresh()->resultado->presupuesto_id);
-        list($conversation, $proposal) = $this->vuelta('Confirmá el presupuesto ' . $budget->num . ' y facturalo.');
+        list($conversation, $proposal) = $this->vuelta('Confirmá el presupuesto ' . $budget->num . ' y ' . $invoice_request . '.');
         $tool_result = $this->herramienta($conversation, $proposal, 'proponer_accion_de_pantalla', [
             'metodo' => 'POST',
             'ruta' => 'api/budget/{id}/confirmar',
@@ -313,6 +318,16 @@ class ConfirmacionesWhatsAppSinModeloTest extends EmpresaTestCase
         Http::assertSent(static function ($http_request) {
             return strpos($http_request->url(), 'api.deepseek.com') !== false;
         });
+    }
+
+    /** @return array Variantes del mismo pedido de facturar después de convertir el presupuesto. */
+    public function invoiceRequests(): array
+    {
+        return [
+            'facturalo' => ['facturalo'],
+            'haceme_la_factura_a' => ['haceme la factura A'],
+            'generame_la_factura' => ['generame la factura'],
+        ];
     }
 
     /** Un pedido de PDF retirado durante la aclaración no reaparece por confirmar el presupuesto. */

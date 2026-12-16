@@ -402,7 +402,7 @@ class ConfirmacionDeterministaIaHelper
 
             $pedido = self::normalizar((string) $mensaje->contenido);
 
-            if ($puede_quedar_factura && preg_match('/\b(?:y|despues|tambien)(?: (?:y|despues|tambien))* (?:factural[oa]|facturar(?:l[oa])?|emiti(?:le|me)? (?:la |una )?factura)\b/', $pedido)) {
+            if ($puede_quedar_factura && preg_match('/\b(?:y|despues|tambien)(?: (?:y|despues|tambien))* (?:factural[oa]|facturar(?:l[oa])?|(?:emiti(?:le|me)?|haceme|generame) (?:la |una )?factura)\b/', $pedido)) {
                 return 'modelo';
             }
 
