@@ -85,21 +85,23 @@ class ProductoDownloaderService extends MercadoLibreService
         $this->syncRecord = SyncFromMeliArticle::find($sync_from_meli_article_id);
 
         if (!$this->syncRecord) {
-            throw new \RuntimeException('No se encontró el registro de sincronización.');
+            throw new MercadoLibreOperacionException('No se encontró el registro de sincronización.');
         }
 
         if (empty($this->platform_connector->platform_user_id)) {
-            throw new \RuntimeException('No hay cuenta de Mercado Libre conectada para este usuario.');
+            throw new MercadoLibreOperacionException('No hay cuenta de Mercado Libre conectada. Entrá a Mercado Libre → Cuenta y elegí Conectar.');
         }
 
         if (!$this->price_type_ml) {
-            throw new \RuntimeException('Configurá una lista de precios con "se usa en Mercado Libre" antes de importar.');
+            throw new MercadoLibreOperacionException('Configurá una lista de precios con "se usa en Mercado Libre" antes de importar.');
         }
 
         $this->reset_summary_counters();
         $this->mark_sync_in_progress();
 
         DB::beginTransaction();
+        $notificaciones_previas = $this->notify_on_api_error;
+        $this->notify_on_api_error = false;
 
         try {
             do {
@@ -131,14 +133,16 @@ class ProductoDownloaderService extends MercadoLibreService
                 'message' => 'Productos importados correctamente',
                 'sync'    => $this->syncRecord->fresh(),
             ];
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             DB::rollBack();
             Log::error('Error en sincronización desde Mercado Libre: '.$e->getMessage());
 
-            $this->persist_sync_error($e->getMessage());
+            $this->persist_sync_error($e);
             $this->notificacion_error();
 
             throw $e;
+        } finally {
+            $this->notify_on_api_error = $notificaciones_previas;
         }
     }
 
@@ -194,10 +198,10 @@ class ProductoDownloaderService extends MercadoLibreService
     /**
      * Persiste error fatal de la corrida completa.
      *
-     * @param string $message Mensaje de error.
+     * @param \Throwable $error Fallo original, conservado solo para diagnóstico.
      * @return void
      */
-    protected function persist_sync_error(string $message): void
+    protected function persist_sync_error(\Throwable $error): void
     {
         $this->syncRecord->meli_items_total = $this->meli_items_total;
         $this->syncRecord->articles_created_count = $this->articles_created_count;
@@ -205,8 +209,8 @@ class ProductoDownloaderService extends MercadoLibreService
         $this->syncRecord->articles_error_count = $this->articles_error_count;
         $this->syncRecord->articles_linked_total_count = $this->articles_created_count + $this->articles_skipped_count;
         $this->syncRecord->status = SyncFromMeliArticle::STATUS_ERROR;
-        $this->syncRecord->error_message_crudo = $message;
-        $this->syncRecord->error_message = $message;
+        $this->syncRecord->error_message_crudo = ErrorHandler::diagnostico_registrado($error->getMessage());
+        $this->syncRecord->error_message = ErrorHandler::mensaje_de_excepcion($error);
         $this->syncRecord->save();
     }
 
@@ -277,7 +281,7 @@ class ProductoDownloaderService extends MercadoLibreService
         } catch (\Exception $e) {
             $this->articles_error_count++;
             Log::error('Error procesando item '.$item_id.': '.$e->getMessage());
-            $this->attachSyncPivot(null, 'error', $e->getMessage() ?: 'EXCEPTION');
+            $this->attachSyncPivot(null, 'error', ErrorHandler::marcar_mensaje_seguro(ErrorHandler::mensaje_de_excepcion($e)));
         }
     }
 
@@ -726,7 +730,7 @@ class ProductoDownloaderService extends MercadoLibreService
             [
                 'title'    => 'Error al importar desde Mercado Libre',
                 'parrafos' => [
-                    $this->syncRecord->error_message_crudo,
+                    $this->syncRecord->error_message,
                 ],
             ],
         ];

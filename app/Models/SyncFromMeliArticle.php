@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Services\MercadoLibre\ErrorHandler;
+
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
@@ -29,6 +31,16 @@ class SyncFromMeliArticle extends Model
     public const STATUS_ERROR = 'error';
 
     protected $guarded = [];
+
+    /** El diagnóstico interno se conserva para soporte y no se serializa a la interfaz. */
+    protected $hidden = ['error_message_crudo'];
+
+    /** Expone las indicaciones preparadas por ComercioCity, también en registros históricos. */
+    public function getErrorMessageAttribute($value): ?string
+    {
+        return ErrorHandler::mensaje_del_historial($value, $this->attributes['error_message_crudo'] ?? null);
+    }
+
 
     /**
      * Casts de columnas de resumen y fechas.
@@ -64,6 +76,6 @@ class SyncFromMeliArticle extends Model
     public function articles()
     {
         return $this->belongsToMany(Article::class, 'sync_from_meli_article_article')
-            ->withPivot('status', 'error_code');
+            ->using(MercadoLibreSyncPivot::class)->withPivot('status', 'error_code');
     }
 }

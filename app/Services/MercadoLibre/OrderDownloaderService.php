@@ -191,6 +191,10 @@ class OrderDownloaderService extends MercadoLibreService
         $orders = $this->make_request('GET', 'orders/search', [
             'seller' => $this->meli_seller_id(),
         ]);
+        if (!is_array($orders) || !is_array($orders['results'] ?? null)) {
+            throw new MercadoLibreOperacionException('No se pudo obtener la lista de pedidos. Revisá la cuenta conectada y volvé a intentar.');
+        }
+
 
         // Solo la cantidad: el JSON de los pedidos trae datos de los compradores.
         Log::info('get_all_orders: '.(isset($orders['results']) && is_array($orders['results']) ? count($orders['results']) : 0).' pedidos');
@@ -427,7 +431,7 @@ class OrderDownloaderService extends MercadoLibreService
             [
                 'title' => 'Error al sincronizar pedidos con Mercado Libre',
                 'parrafos' => [
-                    $this->syncRecord->error_message_crudo,
+                    $this->syncRecord->error_message,
                 ],
             ],
         ];
@@ -486,24 +490,24 @@ class OrderDownloaderService extends MercadoLibreService
             Log::error('Error al crear/actualizar orden desde MercadoLibre: '.$e->getMessage());
             Log::info($e->getTraceAsString());
 
-            $para_mostrar = ($e instanceof QueryException)
-                ? new \Exception('No se pudo guardar el pedido '.(isset($order_data['id']) ? $order_data['id'] : '').' en el sistema. El detalle quedó en el log del servidor.')
+            $falla = $e instanceof QueryException
+                ? new MercadoLibreOperacionException('No se pudo guardar el pedido en ComercioCity. Volvé a intentar. Si el problema sigue, contactá a soporte.')
                 : $e;
 
             if ($this->syncRecord) {
-                // `notificacion_error()` muestra el crudo: con una QueryException va el texto
-                // legible (el SQL quedó en el log de arriba).
-                $this->syncRecord->error_message_crudo = ($e instanceof QueryException) ? $para_mostrar->getMessage() : $e->__toString();
-                $this->syncRecord->error_message = $para_mostrar->getMessage();
+                $para_mostrar = ErrorHandler::mensaje_de_excepcion($falla);
+                $this->syncRecord->status = 'error';
+                $this->syncRecord->error_message_crudo = ErrorHandler::diagnostico_registrado($e->getMessage());
+                $this->syncRecord->error_message = $para_mostrar;
                 $this->syncRecord->save();
 
-                $this->attachSyncPivot('error', $para_mostrar->getMessage());
+                $this->attachSyncPivot('error', ErrorHandler::marcar_mensaje_seguro($para_mostrar));
 
                 $this->notificacion_error();
             } else {
                 Log::error('OrderDownloaderService sin syncRecord: '.$e->getMessage());
                 $this->notify_meli_exception(
-                    $para_mostrar,
+                    $falla,
                     'Error al procesar pedido de Mercado Libre'
                 );
             }

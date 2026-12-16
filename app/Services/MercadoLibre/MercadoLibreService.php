@@ -82,7 +82,11 @@ class MercadoLibreService
                 'Mercado Libre no conectado',
                 'Conectá tu cuenta en Integraciones → Conector de plataforma antes de usar esta función.'
             );
-            throw new \Exception("No existe conector de Mercado Libre conectado para el usuario {$this->user_id}");
+            throw new MercadoLibreOperacionException(
+                'No hay cuenta de Mercado Libre conectada. Entrá a Mercado Libre → Cuenta y elegí Conectar con la cuenta titular.',
+                "No existe conector de Mercado Libre conectado para el usuario {$this->user_id}",
+                true
+            );
         }
 
         if ($this->necesita_refresh()) {
@@ -313,7 +317,7 @@ class MercadoLibreService
             if ($this->notify_on_api_error) {
                 ErrorHandler::send_notification($response, $this->user_id);
             }
-            throw new \Exception('Mercado Libre API error: '.$response->body());
+            throw ErrorHandler::excepcion_de_respuesta($response, $this->notify_on_api_error);
         }
 
         return $response->json();
@@ -422,7 +426,7 @@ class MercadoLibreService
 
                 $this->marcar_conexion_cortada();
 
-                throw new \RuntimeException(self::MENSAJE_CONEXION_CORTADA);
+                throw new MercadoLibreOperacionException(self::MENSAJE_CONEXION_CORTADA, null, $this->notify_on_api_error);
             }
 
             if ($response->status() === 429 || $response->status() >= 500) {
@@ -431,12 +435,18 @@ class MercadoLibreService
 
             // Solo el status: el cuerpo de un error de OAuth no trae tokens, pero no hace falta.
             Log::warning('MercadoLibreService: refresh rechazado para platform_connector '.$this->platform_connector->id.'. Status: '.$response->status().' error='.$error);
-            ErrorHandler::send_notification(
-                $response,
-                $this->user_id,
-                'No se pudo renovar la sesión de Mercado Libre'
+            if ($this->notify_on_api_error) {
+                ErrorHandler::send_notification(
+                    $response,
+                    $this->user_id,
+                    'No se pudo renovar la sesión de Mercado Libre'
+                );
+            }
+            throw new MercadoLibreOperacionException(
+                ErrorHandler::detalle_de_respuesta($body, $response->status()),
+                'Mercado Libre rechazó la renovación de sesión. HTTP '.$response->status(),
+                $this->notify_on_api_error
             );
-            throw new \RuntimeException('No se pudo renovar la sesión de Mercado Libre (HTTP '.$response->status().').');
         }
 
         $data = $response->json();
@@ -511,7 +521,7 @@ class MercadoLibreService
 
         Log::warning('MercadoLibreService: refresh con invalid_grant, conector '.$this->platform_connector->id.' marcado en error.');
 
-        if (!$ya_avisado) {
+        if (!$ya_avisado && $this->notify_on_api_error) {
             ErrorHandler::notify_plain_message(
                 $this->user_id,
                 'Mercado Libre se desconectó',
@@ -553,7 +563,8 @@ class MercadoLibreService
                 $this->platform_connector->id.': '.$e->getMessage()
             );
 
-            throw new \RuntimeException(
+            throw new MercadoLibreOperacionException(
+                'No se pudo leer la conexión con Mercado Libre. En Mercado Libre → Cuenta elegí Reconectar.',
                 'No se pudo leer la credencial de Mercado Libre del conector '.$this->platform_connector->id.'. '.
                 'Puede estar guardada sin cifrar (falta correr la migracion '.
                 'encrypt_platform_connector_tokens) o cifrada con otra APP_KEY. Reconectar la '.
