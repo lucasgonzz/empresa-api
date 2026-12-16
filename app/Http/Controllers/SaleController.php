@@ -555,13 +555,21 @@ class SaleController extends Controller
              * ESA, con la misma forma y el mismo 201 que el alta de abajo: para la SPA es "la venta
              * quedó guardada", que es la verdad. Sin uuid utilizable, la búsqueda no corre.
              */
-            $venta_ya_subida = VentaOfflineHelper::buscar_venta_ya_subida($this->userId(), $offline_uuid);
+            $user_id = $this->userId();
+            $venta_ya_subida = VentaOfflineHelper::buscar_venta_ya_subida($user_id, $offline_uuid);
 
             if (!is_null($venta_ya_subida)) {
                 VentaOfflineHelper::log_venta_ya_subida($venta_ya_subida, $offline_uuid, 'busqueda previa');
                 DB::rollBack();
                 // `venta_ya_existia`: clave nueva y opcional para que la SPA sepa que no se creó una venta nueva (no se duplicó).
                 return response()->json(['model' => $this->fullModel('Sale', $venta_ya_subida->id), 'venta_ya_existia' => true], 201);
+            }
+
+            // En un reintento de la misma venta no se valida ni se registra otra vez el cobro.
+            $error_cobro_al_vender = \App\Http\Controllers\Helpers\sale\CobroAlVenderHelper::validar($request, $user_id);
+            if ($error_cobro_al_vender !== null) {
+                DB::rollBack();
+                return response()->json($error_cobro_al_vender, 422);
             }
 
             /*
@@ -854,7 +862,11 @@ class SaleController extends Controller
             if ($e instanceof \Illuminate\Validation\ValidationException) {
                 $errores = $e->errors();
                 $primero = reset($errores);
-                return response()->json(['message' => $primero[0], 'errors' => $errores], 422);
+                $payload = ['message' => $primero[0], 'errors' => $errores];
+                if (isset($errores['cobro_al_vender'])) {
+                    $payload['cobro_al_vender_invalido'] = true;
+                }
+                return response()->json($payload, 422);
             }
 
             /*
@@ -1125,6 +1137,15 @@ class SaleController extends Controller
              */
             CuentaCorrienteLock::bloquear('client', [$model->client_id, $request->client_id]);
 
+            // Usar la sucursal que efectivamente quedará en la venta para proteger el cobro registrado.
+            $address_id_nuevo = \App\Http\Controllers\Helpers\address\SucursalVigenteHelper::resolver_al_editar($request->address_id, $model->address_id, $this->userId(), $this->userId(false), 'SaleController@update');
+            \App\Http\Controllers\Helpers\sale\CobroAlVenderHelper::validar_edicion(
+                $model,
+                $request,
+                $moneda_y_cotizacion['actualizar'] ? $moneda_y_cotizacion['moneda_id'] : $model->moneda_id,
+                $address_id_nuevo
+            );
+
             if ($account_as_payment) {
                 // El PUT puede omitir la decisión. Se toma la de la venta bloqueada y se revisan
                 // las imputaciones que hayan quedado antes de tomar el candado de la cuenta.
@@ -1197,7 +1218,7 @@ class SaleController extends Controller
 
             // Una sucursal borrada se reemplaza solo si el request trae una DISTINTA de la guardada: la
             // venta vieja conserva la suya (D2) y el motor redirige el stock (D12). Ver resolver_al_editar().
-            $model->address_id                          = \App\Http\Controllers\Helpers\address\SucursalVigenteHelper::resolver_al_editar($request->address_id, $model->address_id, $this->userId(), $this->userId(false), 'SaleController@update');
+            $model->address_id                          = $address_id_nuevo;
 
             $model->sale_type_id                        = $request->sale_type_id;
             
@@ -1550,6 +1571,7 @@ class SaleController extends Controller
              * cubre la venta de mostrador editada y la que dejó de corresponder (se le sacó el
              * cliente, se la pasó a to_check, se le devolvió todo). El reconciliador decide.
              */
+            \App\Http\Controllers\Helpers\puntos\PuntosReglaDeVentaHelper::refrescar_porciones_de_la_venta($model);
             PuntosAcumulacionHelper::reconciliar_venta($model);
 
 
@@ -1602,8 +1624,12 @@ class SaleController extends Controller
 
             $errores = $e->errors();
             $primero = reset($errores);
+            $payload = ['message' => $primero[0], 'errors' => $errores];
+            if (isset($errores['cobro_al_vender'])) {
+                $payload['cobro_al_vender_invalido'] = true;
+            }
 
-            return response()->json(['message' => $primero[0], 'errors' => $errores], 422);
+            return response()->json($payload, 422);
 
         } catch(\Throwable $e) {
             DB::rollBack();
@@ -1969,6 +1995,15 @@ class SaleController extends Controller
         } catch (\Throwable $e) {
 
             DB::rollBack();
+
+            if ($e instanceof \Illuminate\Validation\ValidationException && isset($e->errors()['cobro_al_vender'])) {
+                $errores = $e->errors();
+                return response()->json([
+                    'message' => $errores['cobro_al_vender'][0],
+                    'errors' => $errores,
+                    'cobro_al_vender_invalido' => true,
+                ], 422);
+            }
 
             if ($e instanceof \Illuminate\Validation\ValidationException && isset($e->errors()['cuenta_corriente'])) { throw $e; }
 

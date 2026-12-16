@@ -185,12 +185,13 @@ class PuntoController extends Controller
 
         if (is_null($sistema)) {
             return response()->json([
-                'saldo'              => 0,
-                'valor_punto'        => 0,
-                'minimo_canje'       => 0,
-                'tope_porcentaje'    => 0,
-                'equivalencia_pesos' => 0,
-                'puede_canjear'      => false,
+                'saldo'                    => 0,
+                'valor_punto'              => 0,
+                'minimo_canje'             => 0,
+                'tope_porcentaje'          => 0,
+                'equivalencia_pesos'       => 0,
+                'puede_canjear'            => false,
+                'filtra_por_medio_de_pago' => false,
             ], 200);
         }
 
@@ -199,16 +200,17 @@ class PuntoController extends Controller
         $minimo_canje = (float) $sistema->minimo_canje;
 
         return response()->json([
-            'saldo'              => $saldo,
-            'valor_punto'        => (float) $sistema->valor_punto,
-            'minimo_canje'       => $minimo_canje,
-            'tope_porcentaje'    => (float) $sistema->tope_porcentaje,
-            'equivalencia_pesos' => round($saldo * (float) $sistema->valor_punto, 2),
+            'saldo'                    => $saldo,
+            'valor_punto'              => (float) $sistema->valor_punto,
+            'minimo_canje'             => $minimo_canje,
+            'tope_porcentaje'          => (float) $sistema->tope_porcentaje,
+            'equivalencia_pesos'       => round($saldo * (float) $sistema->valor_punto, 2),
             /*
              * La API decide si el cliente puede canjear y la SPA no repite la cuenta: es el
              * mismo invariante y no puede estar escrito en dos lados.
              */
-            'puede_canjear'      => $saldo > 0 && $saldo >= $minimo_canje,
+            'puede_canjear'            => $saldo > 0 && $saldo >= $minimo_canje,
+            'filtra_por_medio_de_pago' => PuntosConfigHelper::filtra_por_medio($sistema),
         ], 200);
     }
 

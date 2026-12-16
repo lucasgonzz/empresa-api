@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Http\Controllers\CommonLaravel\Helpers\GeneralHelper;
 use App\Http\Controllers\Helpers\puntos\PuntosConfigHelper;
 use App\Models\SistemaDePuntos;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -64,7 +65,10 @@ class SistemaDePuntosController extends Controller
                                     ->withAll()
                                     ->get();
 
-        return response()->json(['models' => $models], 200);
+        return response()->json([
+            'models' => $models,
+            'filtrado_por_medio_de_pago_disponible' => SistemaDePuntos::soporta_filtro_por_medio_de_pago(),
+        ], 200);
     }
 
     public function store(Request $request)
@@ -75,7 +79,15 @@ class SistemaDePuntosController extends Controller
             return response()->json($error, 422);
         }
 
+        // La configuración del filtro por medio de pago se valida entera antes de escribir nada.
+        $error_de_medios = $this->validar_medios_de_pago($request);
+
+        if (!is_null($error_de_medios)) {
+            return response()->json($error_de_medios, 422);
+        }
+
         $user_id = $this->userId();
+        $filtro_disponible = SistemaDePuntos::soporta_filtro_por_medio_de_pago();
 
         $model = null;
 
@@ -84,9 +96,9 @@ class SistemaDePuntosController extends Controller
          * quedara afuera de la transacción, un error en el medio dejaría dos programas activos
          * y `programa_activo()` empezaría a devolver el que no es.
          */
-        DB::transaction(function () use ($request, $user_id, &$model) {
+        DB::transaction(function () use ($request, $user_id, $filtro_disponible, &$model) {
 
-            $model = SistemaDePuntos::create([
+            $atributos = [
                 'user_id'           => $user_id,
                 'nombre'            => $this->nombre_del_request($request),
                 'activo'            => $this->activo_del_request($request),
@@ -96,9 +108,20 @@ class SistemaDePuntosController extends Controller
                 'vencimiento_meses' => $this->vencimiento_del_request($request),
                 'minimo_canje'      => $this->decimal_del_request($request, 'minimo_canje', 500),
                 'tope_porcentaje'   => $this->decimal_del_request($request, 'tope_porcentaje', 20),
-            ]);
+            ];
+
+            if ($filtro_disponible) {
+                $atributos['filtrar_por_medio_de_pago'] = $this->filtro_del_request($request, 0);
+                $atributos['filtro_medio_de_pago_desde'] = $atributos['filtrar_por_medio_de_pago']
+                    ? Carbon::now()
+                    : $this->fecha_de_regla_historica($user_id);
+            }
+
+            $model = SistemaDePuntos::create($atributos);
 
             $this->sincronizar_price_types($model, $request);
+
+            $this->sincronizar_medios_de_pago($model, $request);
 
             $this->apagar_los_demas($model);
         });
@@ -133,9 +156,22 @@ class SistemaDePuntosController extends Controller
             return response()->json($error, 422);
         }
 
+        // La configuración del filtro por medio de pago se valida entera antes de escribir nada.
+        $error_de_medios = $this->validar_medios_de_pago($request);
+
+        if (!is_null($error_de_medios)) {
+            return response()->json($error_de_medios, 422);
+        }
+
         $user_id = $this->userId();
 
-        DB::transaction(function () use ($request, $model) {
+        $filtro_disponible = SistemaDePuntos::soporta_filtro_por_medio_de_pago();
+        $actualizado = DB::transaction(function () use ($request, $model, $filtro_disponible) {
+            // Una edición que omite el filtro conserva los valores confirmados por la edición anterior.
+            $model = SistemaDePuntos::whereKey($model->id)->lockForUpdate()->first();
+            if ($model === null) {
+                return false;
+            }
 
             $model->nombre            = $this->nombre_del_request($request);
             $model->activo            = $this->activo_del_request($request);
@@ -146,12 +182,34 @@ class SistemaDePuntosController extends Controller
             $model->minimo_canje      = $this->decimal_del_request($request, 'minimo_canje', 500);
             $model->tope_porcentaje   = $this->decimal_del_request($request, 'tope_porcentaje', 20);
 
+            /*
+             * Filtro por medio de pago: sin la clave se conserva lo guardado (la SPA anterior postea
+             * el modelo entero sin ella). `filtro_medio_de_pago_desde` se reescribe sólo cuando el
+             * filtro pasa de apagado a prendido y nunca se borra al apagarlo.
+             */
+            if ($filtro_disponible) {
+                $estaba_prendido = (int) $model->filtrar_por_medio_de_pago;
+                $model->filtrar_por_medio_de_pago = $this->filtro_del_request($request, $estaba_prendido);
+                if ($model->filtrar_por_medio_de_pago && !$estaba_prendido) {
+                    $model->filtro_medio_de_pago_desde = Carbon::now();
+                } elseif (!$model->filtro_medio_de_pago_desde) {
+                    $model->filtro_medio_de_pago_desde = $this->fecha_de_regla_historica($model->user_id);
+                }
+            }
+
             $model->save();
 
             $this->sincronizar_price_types($model, $request);
 
+            $this->sincronizar_medios_de_pago($model, $request);
+
             $this->apagar_los_demas($model);
+            return true;
         });
+
+        if (!$actualizado) {
+            return response()->json(['message' => self::MENSAJE_NO_ENCONTRADO], 404);
+        }
 
         PuntosConfigHelper::limpiar_memo($user_id);
 
@@ -178,6 +236,15 @@ class SistemaDePuntosController extends Controller
              * exactamente lo que se quiere: el histórico dice con qué configuración se otorgó.
              */
             $model->price_types()->detach();
+            if (SistemaDePuntos::soporta_filtro_por_medio_de_pago()) {
+                $model->current_acount_payment_methods()->detach();
+                if ($model->filtro_medio_de_pago_desde) {
+                    SistemaDePuntos::where('user_id', $model->user_id)
+                        ->where('id', '<>', $model->id)
+                        ->whereNull('filtro_medio_de_pago_desde')
+                        ->update(['filtro_medio_de_pago_desde' => $model->filtro_medio_de_pago_desde]);
+                }
+            }
 
             $model->delete();
         });
@@ -253,6 +320,178 @@ class SistemaDePuntosController extends Controller
         }
 
         GeneralHelper::attachModels($model, 'price_types', $price_types, ['multiplicador']);
+    }
+
+    /**
+     * El valor del interruptor `filtrar_por_medio_de_pago` del request, normalizado a 1 o 0.
+     *
+     * Es opcional: si la clave no viene se devuelve `$default` (0 en el alta; lo guardado en la
+     * edición), de modo que una SPA anterior que no conoce el filtro no lo apague ni lo prenda.
+     *
+     * @param  \Illuminate\Http\Request  $request
+     * @param  int                        $default  Valor cuando la clave no viene.
+     * @return int
+     */
+    private function filtro_del_request(Request $request, $default)
+    {
+        if (!$request->has('filtrar_por_medio_de_pago')) {
+            return (int) $default;
+        }
+
+        return filter_var($request->input('filtrar_por_medio_de_pago'), FILTER_VALIDATE_BOOLEAN) ? 1 : 0;
+    }
+
+    /**
+     * Si se borró el programa original, su reemplazo todavía debe respetar las reglas de sus ventas.
+     * La búsqueda se hace al configurar el programa y queda guardada para los cobros posteriores.
+     */
+    private function fecha_de_regla_historica($user_id)
+    {
+        return DB::table('puntos_reglas_de_venta')->where('user_id', $user_id)->min('created_at');
+    }
+
+    /**
+     * La lista de medios del request si vino como array, o null si la clave no vino.
+     *
+     * Un array vacío reemplaza la lista guardada. Una clave ausente conserva los medios.
+     *
+     * @param  \Illuminate\Http\Request  $request
+     * @return array|null
+     */
+    private function medios_del_request(Request $request)
+    {
+        if (!$request->has('current_acount_payment_methods')) {
+            return null;
+        }
+
+        $medios = $request->input('current_acount_payment_methods');
+
+        return is_array($medios) ? $medios : null;
+    }
+
+    /**
+     * La tasa propia de una fila de medio: `pivot.puntos_por_tramo`, o null si va vacía ("la tasa
+     * del programa"). No valida: eso lo hace validar_medios_de_pago().
+     *
+     * @param  mixed  $fila  Una fila de `current_acount_payment_methods` del request.
+     * @return mixed  Lo que vino (número, cadena) o null si no hay tasa propia.
+     */
+    private function tasa_de_la_fila($fila)
+    {
+        if (!is_array($fila) || !isset($fila['pivot']) || !is_array($fila['pivot'])) {
+            return null;
+        }
+
+        $tasa = array_key_exists('puntos_por_tramo', $fila['pivot']) ? $fila['pivot']['puntos_por_tramo'] : null;
+
+        return (is_null($tasa) || $tasa === '') ? null : $tasa;
+    }
+
+    /**
+     * Valida la lista de medios del filtro por medio de pago. Devuelve null si está todo bien o el
+     * cuerpo del 422 `{message, medios_de_pago_invalidos: true}`.
+     *
+     * 🔴 RAZÓN FUERTE PARA VALIDAR EN EL SERVIDOR (el repo prefiere validar en el front): esta
+     * lista decide cuántos puntos —o sea plata— se regalan, y la puede llamar cualquier cliente del
+     * endpoint, no sólo el ABM. Un id inexistente o repetido o una tasa en cero o no numérica
+     * dejaría un programa que emite puntos de más, de menos o ninguno sin error visible. Con la
+     * lista inválida no se escribe NADA (ni la fila del programa ni el pivot).
+     *
+     * Con la clave ausente no hay nada que validar. Un array vacío es válido (el filtro prendido
+     * sin ningún medio no acumula para nadie).
+     *
+     * @param  \Illuminate\Http\Request  $request
+     * @return array|null
+     */
+    private function validar_medios_de_pago(Request $request)
+    {
+        if (!$request->hasAny(['filtrar_por_medio_de_pago', 'current_acount_payment_methods'])) {
+            return null;
+        }
+
+        if (!SistemaDePuntos::soporta_filtro_por_medio_de_pago()) {
+            return $this->error_de_medios('La configuración de puntos por medio de pago aún no está disponible.');
+        }
+
+        $medios = $this->medios_del_request($request);
+
+        if (is_null($medios)) {
+            return $request->has('current_acount_payment_methods')
+                ? $this->error_de_medios('Los medios de pago elegidos tienen que enviarse como una lista.')
+                : null;
+        }
+
+        // Ids ya vistos, para detectar repetidos.
+        $vistos = [];
+
+        foreach ($medios as $fila) {
+
+            $id = is_array($fila) ? filter_var($fila['id'] ?? null, FILTER_VALIDATE_INT) : false;
+            if ($id === false || $id <= 0) {
+                return $this->error_de_medios('Hay un medio de pago sin identificar en la configuración de puntos.');
+            }
+
+            if (in_array($id, $vistos, true)) {
+                return $this->error_de_medios('Un medio de pago no puede estar dos veces en la configuración de puntos.');
+            }
+
+            $vistos[] = $id;
+
+            $tasa = $this->tasa_de_la_fila($fila);
+
+            if ($tasa !== null && (!is_numeric($tasa) || round((float) $tasa, 2) <= 0 || (float) $tasa >= 1e18)) {
+                return $this->error_de_medios('Ingresá una cantidad de puntos por tramo válida, de al menos 0,01, o dejala vacía para usar la del programa.');
+            }
+        }
+
+        if (count($vistos)) {
+
+            $existentes = DB::table('current_acount_payment_methods')->whereIn('id', $vistos)->count();
+
+            if ($existentes !== count($vistos)) {
+                return $this->error_de_medios('Alguno de los medios de pago elegidos no existe.');
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * El cuerpo del 422 de la configuración de medios de pago.
+     *
+     * @param  string  $mensaje
+     * @return array
+     */
+    private function error_de_medios($mensaje)
+    {
+        return ['message' => $mensaje, 'medios_de_pago_invalidos' => true];
+    }
+
+    /**
+     * Reemplaza los medios elegidos del programa por los del request (detach + attach con la tasa
+     * propia). Sin la clave en el request no toca nada. Ya validada por validar_medios_de_pago().
+     *
+     * @param  \App\Models\SistemaDePuntos  $model
+     * @param  \Illuminate\Http\Request     $request
+     * @return void
+     */
+    private function sincronizar_medios_de_pago($model, Request $request)
+    {
+        $medios = $this->medios_del_request($request);
+
+        if (is_null($medios)) {
+            return;
+        }
+
+        $tasas_por_medio = [];
+        foreach ($medios as $fila) {
+            $tasa = $this->tasa_de_la_fila($fila);
+            $tasas_por_medio[(int) $fila['id']] = [
+                'puntos_por_tramo' => is_null($tasa) ? null : round((float) $tasa, 2),
+            ];
+        }
+
+        $model->current_acount_payment_methods()->sync($tasas_por_medio);
     }
 
     /**

@@ -509,6 +509,10 @@ class SaleHelper extends Controller {
         Self::attachServices($model, $request->items);
 
         Self::attachSelectedPaymentMethods($model, $request);
+        if ($from_store) {
+            // La regla queda definida al crear la venta. La fecha del comprobante se puede editar.
+            \App\Http\Controllers\Helpers\puntos\PuntosReglaDeVentaHelper::capturar($model);
+        }
         
         Log::info('2');
         if (!$from_store) {
@@ -546,8 +550,17 @@ class SaleHelper extends Controller {
 
         Log::info('4');
         if ($from_store && !$model->to_check && !$model->checked) {
-            
+
             Self::create_current_acount($model);
+
+            if ($request->cobro_al_vender ?? false) {
+                $cobro = \App\Http\Controllers\Helpers\sale\CobroAlVenderHelper::registrar($model, $request);
+                \App\Http\Controllers\Helpers\puntos\PuntosReglaDeVentaHelper::registrar_cobro_al_vender(
+                    $model,
+                    $cobro['pago'],
+                    $cobro['filas']
+                );
+            }
 
             Self::crear_comision($model);
 
@@ -558,13 +571,8 @@ class SaleHelper extends Controller {
              * pasa por la cuenta corriente y por lo tanto nunca dispara checkPagos(): sin esta
              * línea, un comercio que no usa cuenta corriente no acumularía un solo punto.
              *
-             * Para la venta de cuenta corriente esto es un no-op barato: create_current_acount()
-             * ya llamó a CurrentAcountFromSaleHelper, que llama a checkPagos(), que ya
-             * reconcilió esta misma venta. Correrlo dos veces no duplica nada — el
-             * reconciliador compara contra lo que ya escribió y no toca la base si no cambió.
-             *
-             * Va DESPUÉS de check_caja() y no antes, para que si algo del cobro en el acto
-             * revienta, la venta no quede con puntos otorgados por una venta que no se guardó.
+             * La venta mixta reconcilia después de registrar el cobro inmediato y conservar
+             * sus medios en la regla de puntos. Los cobros posteriores no cambian esa parte.
              */
             PuntosAcumulacionHelper::reconciliar_venta($model);
 
@@ -2398,7 +2406,9 @@ class SaleHelper extends Controller {
             }
         }
 
-        $credit_account_id_anterior = $conservar_cuenta ? null : Self::deleteCurrentAcountFromSale($sale);
+        // El cobro al vender pertenece a esta venta y no se debe soltar para imputarlo por FIFO.
+        $cobro_al_vender = $conservar_cuenta ? null : \App\Http\Controllers\Helpers\sale\CobroAlVenderHelper::cobro_vigente($sale);
+        $credit_account_id_anterior = $conservar_cuenta || $cobro_al_vender ? null : Self::deleteCurrentAcountFromSale($sale);
         if (!$conservar_comisiones) {
             Self::deleteSellerCommissionsFromSale($sale);
         }
@@ -2412,7 +2422,10 @@ class SaleHelper extends Controller {
             dos checkPagos de ~10 s cada uno por guardado—, y cuando el helper decidía mal que la venta
             era "la última" (comparaba por día) la única que corría era ésta.
         */
-        $credit_account_id_nuevo = $conservar_cuenta ? null : Self::create_current_acount($sale);
+        $credit_account_id_nuevo = $conservar_cuenta || $cobro_al_vender ? null : Self::create_current_acount($sale);
+        if ($cobro_al_vender) {
+            \App\Http\Controllers\Helpers\sale\CobroAlVenderHelper::actualizar_debito($sale, $cobro_al_vender);
+        }
 
         if (!$conservar_comisiones) {
             Self::crear_comision($sale);
