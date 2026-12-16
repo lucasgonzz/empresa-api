@@ -436,7 +436,8 @@ class DemoSetupHelper
          * con el dueño recién creado y las tablas recién migradas. Sin `prueba`, es la demo de siempre.
          */
         if (isset($data['prueba']) && is_array($data['prueba'])) {
-            PruebaHelper::activar_desde_payload($user, $data['prueba']);
+            // Solo en esta alta con dueño recién creado se completa el recorrido que Admin puede omitir.
+            PruebaHelper::activar_desde_payload($user, $data['prueba'], true);
         }
 
         // Extensiones y seeders se arman dinámicamente según los flags del form
