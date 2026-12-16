@@ -50,7 +50,7 @@ class SyncFromMeliOrderJob implements ShouldQueue
             ]);
 
             $sync_record->refresh();
-            if ($sync_record->status !== 'error') {
+            if (!in_array($sync_record->status, ['error', 'exitosa'], true)) {
                 $sync_record->status = 'error';
                 $sync_record->error_message = ErrorHandler::mensaje_de_excepcion($e);
                 $sync_record->error_message_crudo = ErrorHandler::diagnostico_registrado($e->getMessage());
