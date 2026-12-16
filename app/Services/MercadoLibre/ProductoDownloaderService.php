@@ -234,7 +234,9 @@ class ProductoDownloaderService extends MercadoLibreService
             .'Se crearon '.$this->articles_created_count.' artículos nuevos en el sistema. '
             .'Se omitieron '.$this->articles_skipped_count.' que ya estaban vinculados. '
             .($this->articles_error_count > 0
-                ? 'Hubo '.$this->articles_error_count.' con error. '
+                ? 'No se pudieron importar '.$this->articles_error_count.' publicaciones. '
+                    .'Revisá que las publicaciones faltantes sigan disponibles en la cuenta de Mercado Libre conectada. '
+                    .'Volvé a importar después de revisarlas. Si alguna sigue faltando, contactá a soporte con el enlace de la publicación. '
                 : '')
             .'Total vinculados en el sistema: '.$linked_total.'.';
     }
