@@ -2,8 +2,10 @@
 
 namespace App\Services\AsistenteIa;
 
+use App\Http\Controllers\Helpers\asistente_ia\BusquedaPorPalabrasIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\CobroDichoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaVentaIaHelper;
+use App\Http\Controllers\Helpers\ConsultasSistemaIaHelper;
 use App\Models\Address;
 use App\Models\AiConversation;
 use App\Models\AiMessage;
@@ -22,6 +24,11 @@ final class SimpleWriteRouting
         'proponer_movimiento_de_stock' => AiMessageAction::TIPO_MOVIMIENTO_STOCK,
         'proponer_stock_en_deposito' => AiMessageAction::TIPO_STOCK_DEPOSITO,
     ];
+
+    private const FAMILY_QUERY_LIMIT = 20;
+
+    private const COMPOUND_MEASURE = '/\b\d+(?:[.,]\d+)?\s*x\s*\d+(?:[.,]\d+)?\b/i';
+    private const SINGLE_MEASURE = '/\b(\d+(?:[.,]\d+)?)\s*(mm|cm|m(?:ts?|etros?)?|l(?:ts?|itros?)?)\b/i';
 
     /** Formas habituales de introducir cantidades pequeñas en voz. */
     private const NUMBER_WORDS = [
@@ -121,7 +128,7 @@ final class SimpleWriteRouting
                 if (!empty($result['is_error']) || !$this->simple_proposal($name, $input, $data, $conversation, $message)) {
                     return true;
                 }
-            } elseif ($this->is_supported_request() && $this->has_ambiguous_read($name, $input, $result, $data)) {
+            } elseif ($this->is_supported_request() && $this->has_ambiguous_read($name, $input, $result, $data, (int) $conversation->user_id)) {
                 return true;
             }
         }
@@ -147,9 +154,10 @@ final class SimpleWriteRouting
      * @param array $input Argumentos que envió el modelo.
      * @param array $result Respuesta de la herramienta con su estado técnico.
      * @param mixed $data Datos de negocio, si hubo JSON.
+     * @param int $owner_id Negocio dueño.
      * @return bool
      */
-    private function has_ambiguous_read(string $name, array $input, array $result, $data): bool
+    private function has_ambiguous_read(string $name, array $input, array $result, $data, int $owner_id): bool
     {
         if (!in_array($name, ['consultar_stock_de_articulos', 'consultar_clientes', 'consultar_stock_por_deposito'], true)) {
             return false;
@@ -166,28 +174,88 @@ final class SimpleWriteRouting
             return count($matches) !== 1;
         }
 
-        // Dos artículos que encajan con lo dicho siguen siendo ambiguos; otra medida no cuenta.
         if ($name === 'consultar_stock_de_articulos') {
-            $compatible_id = null;
-            foreach (($data['articulos'] ?? $data ?? []) as $item) {
-                if (!is_array($item) || empty($item['id'])
-                    || !$this->mentions_article($item['nombre'] ?? '', $item['codigo'] ?? null, $item['codigo_proveedor'] ?? null)) {
-                    continue;
-                }
-                if ($compatible_id !== null) {
-                    return true;
-                }
-                $compatible_id = (int) $item['id'];
-            }
-            // Un ID pedido por el propio modelo no demuestra por sí mismo que encontró lo que se dictó.
-            if ($compatible_id !== null && !empty($input['busqueda']) && empty($input['articulo_id']) && empty($data['hay_mas'])) {
-                $this->verified_articles[$compatible_id] = true;
+            return $this->record_article_candidates($data['articulos'] ?? $data ?? [], $input, empty($data['hay_mas']) && (int) ($input['pagina'] ?? 1) === 1, $owner_id);
+        }
+
+        if ($name === 'consultar_stock_por_deposito' && !empty($data['articulo_id'])) {
+            $alternatives = $data['otros_que_coinciden'] ?? [];
+            if (!empty($data['estado_del_articulo']) || !empty($data['aviso'])
+                || count($alternatives) >= ConsultasSistemaIaHelper::MAX_OPCIONES_DE_ARTICULOS) {
+                return true;
             }
 
-            return count($this->verified_articles) > 1;
+            $candidates = [['id' => $data['articulo_id'], 'nombre' => $data['articulo'] ?? '']];
+            foreach ($alternatives as $option) {
+                $candidates[] = ['id' => $option['articulo_id'], 'nombre' => $option['nombre']];
+            }
+
+            return $this->record_article_candidates($candidates, $input, true, $owner_id, true);
         }
 
         return false;
+    }
+
+    /**
+     * Guarda evidencia del artículo cuando una búsqueda por texto trae un solo candidato compatible.
+     *
+     * @param array $candidates Renglones de artículos de la herramienta.
+     * @param array $input Argumentos de la búsqueda.
+     * @param bool $complete Si la lista está completa.
+     * @param int $owner_id Negocio dueño.
+     * @param bool $verify_family Si la herramienta pudo devolver primero un único nombre exacto.
+     * @return bool Si el turno tiene varios artículos compatibles.
+     */
+    private function record_article_candidates(array $candidates, array $input, bool $complete, int $owner_id, bool $verify_family = false): bool
+    {
+        $compatible = [];
+        foreach ($candidates as $item) {
+            if (is_array($item) && !empty($item['id'])
+                && $this->mentions_article($item['nombre'] ?? '', $item['codigo'] ?? null, $item['codigo_proveedor'] ?? null)) {
+                $compatible[(int) $item['id']] = $item['nombre'];
+            }
+        }
+        if (count($compatible) > 1) {
+            return true;
+        }
+
+        $search = trim((string) ($input['busqueda'] ?? ''));
+        if (!$complete || $search === '' || !empty($input['articulo_id']) || !$compatible) {
+            return false;
+        }
+
+        $id = array_key_first($compatible);
+        // Una búsqueda por nombre exacto o con detalles agregados puede ocultar otros artículos.
+        if (($verify_family || !$this->search_comes_from_request($search))
+            && !$this->has_unique_article_in_family($owner_id, $id, $compatible[$id])) {
+            return true;
+        }
+
+        $this->verified_articles[$id] = true;
+
+        return count($this->verified_articles) > 1;
+    }
+
+    /**
+     * Comprueba los términos de una búsqueda que de otro modo podrían reducir artificialmente la lista.
+     *
+     * @param string $search Texto que buscó el modelo.
+     * @return bool
+     */
+    private function search_comes_from_request(string $search): bool
+    {
+        $normalized = CobroDichoIaHelper::normalizar($search);
+        $normalized = preg_replace('/\bc(\d+)\b/', 'calibre $1', $normalized);
+        foreach (explode(' ', $normalized) as $word) {
+            if ($word === '' || in_array($word, BusquedaPorPalabrasIaHelper::PALABRAS_VACIAS, true)) {
+                continue;
+            }
+            if (!preg_match('/\b' . preg_quote($word, '/') . '(?:s|es)?\b/', $this->request)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -259,7 +327,7 @@ final class SimpleWriteRouting
             return false;
         }
 
-        // Se reutilizan nombre y códigos del renglón resultante, sin volver a buscar candidatos.
+        // Se coteja el cliente de la tarjeta con el nombre o identificador que dio la persona.
         $contact = Client::query()->where('user_id', $action->user_id)
             ->find((int) $payload['client_id'], ['id', 'name', 'cuit']);
         if ($contact === null || !$this->mentions_customer($contact, (int) $action->user_id)) {
@@ -276,8 +344,13 @@ final class SimpleWriteRouting
             $provider_code = $product->provider_code ?? null;
         }
 
-        return $this->valid_article_selection($item['id'] ?? 0, $item['name'] ?? '', $barcode, $provider_code)
-            && $this->mentions_quantity($item['amount'] ?? null, $item['name'] ?? '', false, $barcode, $provider_code)
+        $article_id = (int) ($item['id'] ?? 0);
+        $article_name = $item['name'] ?? '';
+        return ($this->valid_article_selection($article_id, $article_name, $barcode, $provider_code)
+                || ($is_sale && $this->matches_measure($article_name) === true
+                    && $this->mentions_article($article_name, null, null)
+                    && $this->has_unique_article_in_family((int) $action->user_id, $article_id, $article_name)))
+            && $this->mentions_quantity($item['amount'] ?? null, $article_name, false, $barcode, $provider_code)
             && $this->mentions_branches((int) $action->user_id, [(int) ($payload['address_id'] ?? 0)]);
     }
 
@@ -385,6 +458,37 @@ final class SimpleWriteRouting
     }
 
     /**
+     * Distingue un artículo en una lista acotada de su familia, filtrada sólo con lo que figura en el pedido.
+     *
+     * @param int $owner_id Negocio dueño.
+     * @param int $id ID elegido por la propuesta.
+     * @param string $name Nombre elegido por la propuesta.
+     * @return bool
+     */
+    private function has_unique_article_in_family(int $owner_id, int $id, string $name): bool
+    {
+        $normalized = CobroDichoIaHelper::normalizar($name);
+        $words = preg_split('/ +/', $normalized, 3);
+        $family = $words[0];
+        if (isset($words[1]) && strlen($words[1]) >= 3 && ctype_alpha($words[1])
+            && preg_match('/\b' . preg_quote($family, '/') . '(?:s|es)? ' . preg_quote($words[1], '/') . '\b/', $this->request)) {
+            $family .= ' ' . $words[1];
+        }
+        $query = Article::query()->where('user_id', $owner_id)->where('status', 'active');
+        $candidates = BusquedaPorPalabrasIaHelper::filtrar($query, $family, ['name'])
+            ->limit(self::FAMILY_QUERY_LIMIT + 1)->get(['id', 'name']);
+        if ($candidates->count() > self::FAMILY_QUERY_LIMIT) {
+            return false;
+        }
+
+        $compatible = $candidates->filter(function (Article $candidate) {
+            return $this->mentions_article($candidate->name, null, null);
+        });
+
+        return $compatible->count() === 1 && (int) $compatible->first()->id === $id;
+    }
+
+    /**
      * Exige que el verbo confirme la operación pedida y no confunda un delta con stock final.
      *
      * @param string $mode Modo guardado por el servidor.
@@ -439,17 +543,29 @@ final class SimpleWriteRouting
      */
     private function compatible_measures(string $name): bool
     {
+        return $this->matches_measure($name) !== false;
+    }
+
+    /**
+     * Compara medidas explícitas. Devuelve null cuando alguno de los textos no trae una comparable.
+     *
+     * @param string $name Nombre real del artículo o texto buscado.
+     * @return bool|null
+     */
+    private function matches_measure(string $name): ?bool
+    {
         // En una dimensión compuesta se compara la expresión completa (2x1,5 contra 2x2,5).
-        $dimension = '/\b\d+(?:[.,]\d+)?\s*x\s*\d+(?:[.,]\d+)?\b/i';
         $name = Str::lower(Str::ascii($name));
-        if (preg_match($dimension, $this->original, $requested) && preg_match($dimension, $name, $stored)) {
-            return CobroDichoIaHelper::normalizar(preg_replace('/\s+/', '', $requested[0]))
-                === CobroDichoIaHelper::normalizar(preg_replace('/\s+/', '', $stored[0]));
+        if (preg_match(self::COMPOUND_MEASURE, $this->original, $requested)) {
+            if (!preg_match(self::COMPOUND_MEASURE, $name, $stored)) {
+                return null;
+            }
+            return preg_replace('/\s+/', '', str_replace(',', '.', $requested[0]))
+                === preg_replace('/\s+/', '', str_replace(',', '.', $stored[0]));
         }
 
         // Una medida suelta con unidad alcanza para descartar el artículo de otra medida.
-        $measure = '/\b(\d+(?:[.,]\d+)?)\s*(mm|cm|m(?:ts?|etros?)?)\b/i';
-        if (preg_match_all($measure, $this->original, $requested, PREG_SET_ORDER) && preg_match_all($measure, $name, $stored, PREG_SET_ORDER)) {
+        if (preg_match_all(self::SINGLE_MEASURE, $this->original, $requested, PREG_SET_ORDER) && preg_match_all(self::SINGLE_MEASURE, $name, $stored, PREG_SET_ORDER)) {
             foreach ($requested as $left) {
                 foreach ($stored as $right) {
                     if (rtrim($left[2], 's') === rtrim($right[2], 's')
@@ -461,7 +577,7 @@ final class SimpleWriteRouting
             return false;
         }
 
-        return true;
+        return null;
     }
 
     /**

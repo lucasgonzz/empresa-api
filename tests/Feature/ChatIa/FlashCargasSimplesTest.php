@@ -181,6 +181,36 @@ class FlashCargasSimplesTest extends EmpresaTestCase
         $this->assertSame([self::FLASH, self::FLASH, self::FLASH], $models);
     }
 
+    /** @return array Consultas que esconden otras medidas del mismo producto. */
+    public function narrowed_stock_lookups(): array
+    {
+        return [
+            'depósitos por nombre exacto' => ['consultar_stock_por_deposito', ['busqueda' => 'CHAPA C27 DE 6 M'], [self::FLASH, self::PRO, self::PRO]],
+            'filtro agregado por el modelo' => ['consultar_stock_de_articulos', ['busqueda' => 'CHAPA C27'], [self::FLASH, self::PRO, self::PRO]],
+            'página posterior' => ['consultar_stock_de_articulos', ['busqueda' => 'CHAPA', 'pagina' => 2, 'limite' => 1], [self::FLASH, self::FLASH, self::PRO]],
+        ];
+    }
+
+    /**
+     * Los filtros y las páginas posteriores no resuelven una variante que faltó en el pedido.
+     *
+     * @dataProvider narrowed_stock_lookups
+     */
+    public function test_narrowed_stock_lookup_keeps_pro_for_unspecified_variant(string $tool, array $args, array $expected_models): void
+    {
+        $article = $this->article('CHAPA C27 DE 6 M');
+        $this->article('CHAPA C25 DE 3,50 M');
+        $models = [];
+        $this->fake_turns($models, [
+            [$this->tool($tool, 'lectura', $args)],
+            [$this->tool('proponer_presupuesto', 'presupuesto', $this->input($article, 'presupuesto', 7))],
+        ]);
+        list(, $reply) = $this->vuelta('Presupuestame siete chapas a consumidor final en Pasaje Carmen Frías.');
+        (new ResponderMensajeChatIaJob($reply->id))->handle();
+        $this->assertSame('listo', $reply->fresh()->estado);
+        $this->assertSame($expected_models, $models);
+    }
+
     /** @return array Fallas de resolución con y sin tarjeta devuelta por la herramienta. */
     public function ambiguous_requests(): array
     {
