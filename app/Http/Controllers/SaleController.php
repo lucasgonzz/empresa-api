@@ -564,6 +564,13 @@ class SaleController extends Controller
                 return response()->json(['model' => $this->fullModel('Sale', $venta_ya_subida->id), 'venta_ya_existia' => true], 201);
             }
 
+            // En un reintento de la misma venta no se valida ni se registra otra vez el cobro.
+            $error_cobro_al_vender = \App\Http\Controllers\Helpers\sale\CobroAlVenderHelper::validar($request, $this->userId());
+            if ($error_cobro_al_vender !== null) {
+                DB::rollBack();
+                return response()->json($error_cobro_al_vender, 422);
+            }
+
             /*
              * La guarda anti doble clic de 5 segundos se SALTEA solo en la subida de una venta
              * offline con uuid (`venta_offline` verdadero): ahí el uuid ya frenó los reintentos, y
@@ -854,7 +861,11 @@ class SaleController extends Controller
             if ($e instanceof \Illuminate\Validation\ValidationException) {
                 $errores = $e->errors();
                 $primero = reset($errores);
-                return response()->json(['message' => $primero[0], 'errors' => $errores], 422);
+                $payload = ['message' => $primero[0], 'errors' => $errores];
+                if (isset($errores['cobro_al_vender'])) {
+                    $payload['cobro_al_vender_invalido'] = true;
+                }
+                return response()->json($payload, 422);
             }
 
             /*
@@ -1550,6 +1561,7 @@ class SaleController extends Controller
              * cubre la venta de mostrador editada y la que dejó de corresponder (se le sacó el
              * cliente, se la pasó a to_check, se le devolvió todo). El reconciliador decide.
              */
+            \App\Http\Controllers\Helpers\puntos\PuntosReglaDeVentaHelper::refrescar_porciones_de_la_venta($model);
             PuntosAcumulacionHelper::reconciliar_venta($model);
 
 

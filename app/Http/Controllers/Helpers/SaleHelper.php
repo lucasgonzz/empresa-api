@@ -546,8 +546,18 @@ class SaleHelper extends Controller {
 
         Log::info('4');
         if ($from_store && !$model->to_check && !$model->checked) {
-            
+
+            \App\Http\Controllers\Helpers\puntos\PuntosReglaDeVentaHelper::capturar($model);
             Self::create_current_acount($model);
+
+            if ($request->cobro_al_vender ?? false) {
+                $cobro = \App\Http\Controllers\Helpers\sale\CobroAlVenderHelper::registrar($model, $request);
+                \App\Http\Controllers\Helpers\puntos\PuntosReglaDeVentaHelper::registrar_cobro_al_vender(
+                    $model,
+                    $cobro['pago'],
+                    $cobro['filas']
+                );
+            }
 
             Self::crear_comision($model);
 
@@ -558,13 +568,8 @@ class SaleHelper extends Controller {
              * pasa por la cuenta corriente y por lo tanto nunca dispara checkPagos(): sin esta
              * línea, un comercio que no usa cuenta corriente no acumularía un solo punto.
              *
-             * Para la venta de cuenta corriente esto es un no-op barato: create_current_acount()
-             * ya llamó a CurrentAcountFromSaleHelper, que llama a checkPagos(), que ya
-             * reconcilió esta misma venta. Correrlo dos veces no duplica nada — el
-             * reconciliador compara contra lo que ya escribió y no toca la base si no cambió.
-             *
-             * Va DESPUÉS de check_caja() y no antes, para que si algo del cobro en el acto
-             * revienta, la venta no quede con puntos otorgados por una venta que no se guardó.
+             * La venta mixta reconcilia después de registrar el cobro inmediato y conservar
+             * sus medios en la regla de puntos. Los cobros posteriores no cambian esa parte.
              */
             PuntosAcumulacionHelper::reconciliar_venta($model);
 

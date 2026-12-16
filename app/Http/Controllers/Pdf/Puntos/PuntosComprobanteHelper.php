@@ -6,6 +6,7 @@ use App\Http\Controllers\Helpers\Numbers;
 use App\Http\Controllers\Helpers\SaleHelper;
 use App\Http\Controllers\Helpers\UserHelper;
 use App\Http\Controllers\Helpers\puntos\PuntosConfigHelper;
+use App\Http\Controllers\Helpers\puntos\PuntosReglaDeVentaHelper;
 use App\Http\Controllers\Helpers\puntos\PuntosSaldoHelper;
 use App\Models\MovimientoPunto;
 
@@ -218,7 +219,8 @@ class PuntosComprobanteHelper {
 
             $renglones[] = 'Sumaste '.self::formato_puntos($ganados).' puntos con esta compra';
 
-        } else if (SaleHelper::va_a_volver_a_la_cuenta_corriente($sale)) {
+        } else if (SaleHelper::va_a_volver_a_la_cuenta_corriente($sale)
+            && (!PuntosConfigHelper::uso_el_filtro($sistema) || !PuntosReglaDeVentaHelper::regla_de($sale))) {
 
             $renglones[] = 'Los puntos de esta compra se acreditan cuando quede paga';
         }

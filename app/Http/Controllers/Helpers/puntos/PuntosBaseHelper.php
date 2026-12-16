@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Helpers\puntos;
 
+use App\Http\Controllers\Helpers\SaleHelper;
 use App\Models\CurrentAcount;
 use Illuminate\Support\Facades\DB;
 
@@ -69,7 +70,7 @@ class PuntosBaseHelper {
      *                otorga nada", que es lo que el reconciliador necesita para saber que tiene
      *                que revertir lo que hubiera de antes.
      */
-    static function calcular_grupos($sale, $sistema, $factor_nc = null) {
+    static function calcular_grupos($sale, $sistema, $factor_nc = null, $regla = null, $cobro_vigente = null) {
 
         if (is_null($sale) || is_null($sistema)) {
             return [];
@@ -77,6 +78,13 @@ class PuntosBaseHelper {
 
         $listas       = PuntosConfigHelper::listas_habilitadas($sistema);
         $tiene_filtro = count($listas) > 0;
+        $proporciones = [];
+        if ($regla) {
+            $proporciones = self::proporciones_por_tasa($sale, $regla, $cobro_vigente);
+            if (!count($proporciones)) {
+                return [];
+            }
+        }
 
         /*
          * Dos acumuladores por grupo, no uno. `bruta` es la base sin descontar devoluciones y
@@ -159,7 +167,12 @@ class PuntosBaseHelper {
                 continue;
             }
 
-            $puntos = self::puntos_de_la_base($base_final, $sistema, self::multiplicador_efectivo($clave, $listas));
+            $multiplicador = self::multiplicador_efectivo($clave, $listas);
+            if ($regla) {
+                [$puntos, $base_final] = self::puntos_por_tasas($base_final, $regla, $proporciones, $multiplicador);
+            } else {
+                $puntos = self::puntos_de_la_base($base_final, $sistema, $multiplicador);
+            }
 
             if ($puntos <= 0) {
                 continue;
@@ -173,6 +186,61 @@ class PuntosBaseHelper {
         }
 
         return $grupos;
+    }
+
+    /** Se agrupan las porciones de igual tasa antes de aplicar el redondeo del tramo. */
+    private static function proporciones_por_tasa($sale, $regla, $cobro_vigente)
+    {
+        $tasas = array_column($regla->medios ?? [], 'puntos_por_tramo', 'current_acount_payment_method_id');
+        if (!count($tasas)) {
+            return [];
+        }
+
+        if ($cobro_vigente === null && $regla->cobro_current_acount_id) {
+            $cobro_vigente = isset(PuntosReglaDeVentaHelper::cobros_vigentes([$regla->cobro_current_acount_id])[$regla->cobro_current_acount_id]);
+        }
+
+        $importes_por_tasa = [];
+        $cobrado = 0;
+        foreach ($regla->porciones ?? [] as $porcion) {
+            if ($porcion['origen'] === 'cobro_al_vender' && !$cobro_vigente) {
+                continue;
+            }
+
+            $importe = (float) $porcion['importe'];
+            $medio_id = $porcion['current_acount_payment_method_id'];
+            $cobrado += $importe;
+            if (isset($tasas[$medio_id])) {
+                $tasa = (string) $tasas[$medio_id];
+                $importes_por_tasa[$tasa] = ($importes_por_tasa[$tasa] ?? 0) + $importe;
+            }
+        }
+
+        // En cuenta corriente el saldo financiado pesa en el total, pero nunca suma puntos.
+        $total = SaleHelper::va_a_volver_a_la_cuenta_corriente($sale)
+            ? max($cobrado, (float) $sale->total)
+            : $cobrado;
+        if ($total <= self::DELTA) {
+            return [];
+        }
+
+        return array_map(function ($importe) use ($total) {
+            return $importe / $total;
+        }, $importes_por_tasa);
+    }
+
+    private static function puntos_por_tasas($base, $regla, $proporciones, $multiplicador)
+    {
+        $base_elegible = 0;
+        $puntos = 0;
+        foreach ($proporciones as $tasa => $proporcion) {
+            $base_por_tasa = $base * $proporcion;
+            $base_elegible += $base_por_tasa;
+            $tramos = self::tramos_de_la_base($base_por_tasa, (float) $regla->puntos_cada);
+            $puntos += $tramos * (float) $tasa;
+        }
+
+        return [round($puntos * (float) $multiplicador, 2), $base_elegible];
     }
 
     /**
@@ -653,8 +721,18 @@ class PuntosBaseHelper {
      */
     static function puntos_de_la_base($base, $sistema, $multiplicador = 1) {
 
-        $puntos_cada = (float) $sistema->puntos_cada;
+        $tramos = self::tramos_de_la_base($base, (float) $sistema->puntos_cada);
 
+        if ($tramos <= 0) {
+            return 0;
+        }
+
+        $puntos = $tramos * (float) $sistema->puntos_por_tramo * (float) $multiplicador;
+
+        return round($puntos, 2);
+    }
+
+    private static function tramos_de_la_base($base, $puntos_cada) {
         /*
          * Guard de división por cero: la columna tiene default 1000.00, pero el ABM la deja
          * escribir y un 0 acá tiraría el guardado de la venta entera, que es el camino más
@@ -664,15 +742,7 @@ class PuntosBaseHelper {
             return 0;
         }
 
-        $tramos = floor(($base + self::DELTA) / $puntos_cada);
-
-        if ($tramos <= 0) {
-            return 0;
-        }
-
-        $puntos = $tramos * (float) $sistema->puntos_por_tramo * (float) $multiplicador;
-
-        return round($puntos, 2);
+        return floor(($base + self::DELTA) / $puntos_cada);
     }
 
     /**
