@@ -2,9 +2,11 @@
 
 namespace App\Exceptions;
 
+use App\Services\MercadoLibre\ErrorHandler as MercadoLibreErrorHandler;
 use Illuminate\Foundation\Exceptions\Handler as ExceptionHandler;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Throwable;
 
 class Handler extends ExceptionHandler
@@ -16,7 +18,44 @@ class Handler extends ExceptionHandler
         if ($request->attributes->get('diagnostico_conexion_activo') === true) {
             $request->attributes->set('diagnostico_conexion_clase', get_class($error));
         }
-        return parent::render($request, $error);
+
+        $respuesta = parent::render($request, $error);
+        if ($respuesta->getStatusCode() < 500) {
+            return $respuesta;
+        }
+
+        // Solo son rutas de Mercado Libre. Se respeta la respuesta de las demás integraciones
+        // y los errores de permisos, sesión o validación que ya tienen un contrato HTTP propio.
+        if ($request->is(
+            'api/mercado-libre/*',
+            'api/integraciones/mercadolibre/*',
+            'api/meli-*',
+            'api/article-meli-attribute',
+            'api/article-meli-attribute/*',
+            'api/sync-to-meli-article/*',
+            'api/sync-from-meli-article',
+            'api/sync-from-meli-article/*',
+            'api/sync-from-meli-order',
+            'api/sync-from-meli-order/*'
+        )) {
+            $cabeceras = $error instanceof HttpExceptionInterface ? $error->getHeaders() : [];
+
+            return response()->json([
+                'message' => MercadoLibreErrorHandler::mensaje_de_excepcion($error),
+            ], $respuesta->getStatusCode(), $cabeceras);
+        }
+
+        if ($request->is('platform-connector/mercadolibre/callback')) {
+            $mensaje = e(MercadoLibreErrorHandler::mensaje_de_excepcion($error));
+
+            return response(
+                '<html><body><h1>No se pudo conectar con Mercado Libre</h1><p>'.$mensaje.'</p></body></html>',
+                $respuesta->getStatusCode(),
+                ['Content-Type' => 'text/html; charset=UTF-8', 'Cache-Control' => 'no-store']
+            );
+        }
+
+        return $respuesta;
     }
 
     /**

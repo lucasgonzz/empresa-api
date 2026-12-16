@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Services\MercadoLibre\MercadoLibreConexionService;
+use App\Services\MercadoLibre\MercadoLibreService;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -238,6 +240,49 @@ class PlatformConnector extends Model
         $platform = $this->platform;
 
         return $platform && $platform->slug === Platform::SLUG_MERCADO_LIBRE;
+    }
+
+    /**
+     * Lee el motivo de conexión para la interfaz. Las filas anteriores pueden contener detalles
+     * técnicos o valores ajenos a la causa, por lo que solo mostramos textos propios conocidos.
+     */
+    public function mensaje_publico_de_error_mercado_libre(): string
+    {
+        $mensaje_guardado = $this->attributes['error_message'] ?? '';
+        $mensajes_publicos = [
+            MercadoLibreService::MENSAJE_CONEXION_CORTADA,
+            MercadoLibreConexionService::MENSAJE_REAUTORIZAR,
+            MercadoLibreConexionService::MENSAJE_CONEXION_TEMPORAL,
+            MercadoLibreConexionService::MENSAJE_CONEXION_FALLIDA,
+            MercadoLibreConexionService::MENSAJE_SIN_CREDENCIALES,
+        ];
+
+        if (in_array($mensaje_guardado, $mensajes_publicos, true)) {
+            return $mensaje_guardado;
+        }
+
+        // El callback anterior guardaba el código de OAuth entre paréntesis.
+        if (preg_match('/^Mercado Libre rechazó la conexión \((?:invalid_client|unauthorized_application)\)/', $mensaje_guardado)) {
+            return MercadoLibreConexionService::MENSAJE_SIN_CREDENCIALES;
+        }
+
+        return 'La conexión con Mercado Libre falló. Volvé a conectar la cuenta titular desde Mercado Libre → Cuenta.';
+    }
+
+    /**
+     * Conserva el contrato de integraciones y el diagnóstico en la base. El listado ya carga
+     * platform de una vez; auth_url también la carga al serializar un conector individual.
+     *
+     * @return array
+     */
+    public function attributesToArray()
+    {
+        $atributos = parent::attributesToArray();
+        if (isset($atributos['error_message']) && $atributos['error_message'] !== '' && $this->es_de_mercado_libre()) {
+            $atributos['error_message'] = $this->mensaje_publico_de_error_mercado_libre();
+        }
+
+        return $atributos;
     }
 
     /**
