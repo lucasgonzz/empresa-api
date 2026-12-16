@@ -706,6 +706,65 @@ class U285_Stock_negativo_pedido_Test extends EmpresaTestCase
         }
     }
 
+    /**
+     * CA10 (f) — agregado en la implementación, sólo suma casos: un «sí» a una pregunta que ofrece alternativas
+     * («¿lo dejo en 0 o…?») o que cierra un rechazo que nombra el negativo (mensaje 336 del caso real) no es el permiso.
+     *
+     * @test
+     */
+    public function un_si_a_un_rechazo_con_alternativas_no_es_un_permiso()
+    {
+        $articulo = $this->perfil();
+
+        $asistentes = [
+            'rechazo del 336'     => 'No se puede: el sistema no permite dejar el stock de un depósito en negativo. ¿Querés que lo deje en 0 o que revise con soporte por qué quedó mal cargado?',
+            'con alternativa o'   => 'Quedaría en -13. ¿Lo dejo en negativo o en cero?',
+            'pregunta negada'     => 'Quedaría en -13. ¿No querés dejarlo en negativo?',
+            'la pregunta no cierra' => 'Quedaría en -13. ¿Querés que lo deje en negativo? Mientras tanto te cuento que en San Carlos hay 6 y que el resto de los perfiles C está en cero, sin movimientos.',
+        ];
+
+        foreach ($asistentes as $descripcion => $texto) {
+
+            list($conversation, $assistant) = $this->conversacion([
+                ['user', 'Quitá 24 del perfil C de Carmen Fría.'],
+                ['assistant', $texto],
+                ['user', 'Sí'],
+            ]);
+
+            $respuesta = $this->proponer($conversation, $assistant, $this->quitar_24(true));
+
+            $this->assertQuedaPreguntando($respuesta, $conversation, $articulo, 'Caso «' . $descripcion . '»');
+        }
+    }
+
+    /**
+     * CA10 (g) — agregado en la implementación: las formas de pedirlo que SÍ valen (con el número igual al final), incluso
+     * con una pregunta en otra oración, con el signo menos tipográfico o con coma decimal.
+     *
+     * @test
+     */
+    public function las_formas_de_pedirlo_que_si_valen()
+    {
+        $this->perfil();
+
+        $textos = [
+            'con una pregunta aparte' => 'Quitá 24 del perfil C. Necesito que queden en negativo 13. ¿Se puede?',
+            'menos 13'                => 'Quitá 24 y dejalo en menos 13.',
+            'signo -13'               => 'Dejalo en -13 por favor.',
+            'signo tipográfico'       => 'Dejalo en −13 por favor.',
+            'negación en otra frase'  => 'No te pedí un cero, quiero que quede en negativo.',
+        ];
+
+        foreach ($textos as $descripcion => $texto) {
+
+            list($conversation, $assistant) = $this->conversacion([['user', $texto]]);
+
+            $respuesta = $this->proponer($conversation, $assistant, $this->quitar_24(true));
+
+            $this->assertTrue(!empty($respuesta['ok']), 'Caso «' . $descripcion . '» (' . $texto . ') tiene que valer: ' . json_encode($respuesta));
+        }
+    }
+
     // =====================================================================
     // Lo que NO cambia
     // =====================================================================
