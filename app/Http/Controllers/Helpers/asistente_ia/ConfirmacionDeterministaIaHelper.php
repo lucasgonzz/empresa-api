@@ -24,8 +24,8 @@ use Illuminate\Support\Facades\Log;
  * Cuando el pedido es inequívoco —una afirmación corta, sin foto, contestándole a UNA tarjeta que
  * el asistente acaba de proponer— la confirmación se hace ACÁ, en código, antes de llamar al
  * modelo, por el MISMO camino que confirmar_carga_pendiente (ConfirmacionPorTextoIaHelper::
- * confirmar(): las mismas guardas, la persona autenticada, el mismo ejecutor). El modelo recibe
- * después una nota con el resultado real y lo único que hace es contarlo. Si alguien viene a
+ * confirmar(): las mismas guardas, la persona autenticada, el mismo ejecutor). En WhatsApp el
+ * sistema contesta con el resultado; en los demás canales se lo pasa al modelo. Si alguien viene a
  * "simplificarlo" devolviéndoselo al modelo, vuelve el "quedó asignada" sin que nada se asigne.
  *
  * Desde las correcciones del 24/9/2026 vale también en el panel del chat (canal 'sistema'), donde
@@ -249,6 +249,179 @@ class ConfirmacionDeterministaIaHelper
             : '';
 
         return $aviso === '' ? '' : ' Aviso de esta carga, para vos: ' . $aviso;
+    }
+
+    /**
+     * Contesta el sí inequívoco de WhatsApp con el resultado real de cada tarjeta intentada.
+     *
+     * @param  AiConversation  $conversation
+     * @param  AiMessage  $assistant_message  Turno que se está contestando.
+     * @param  array  $confirmacion  Resultado de quizas_confirmar(), con una tarjeta o una cadena.
+     * @return string|null  Null si quedó un pedido previo que tiene que seguir por el modelo.
+     */
+    public static function respuesta_para_whatsapp(AiConversation $conversation, AiMessage $assistant_message, array $confirmacion): ?string
+    {
+        // La cadena ya está ordenada y termina en el primer rechazo, si hubo alguno.
+        if (isset($confirmacion['cadena'])) {
+            $textos = array_map(static function (array $eslabon): string {
+                return self::texto_del_resultado_whatsapp($eslabon['resultado']);
+            }, $confirmacion['cadena']);
+
+            if (! empty($confirmacion['cadena_sin_intentar'])) {
+                $textos[] = 'Las cargas siguientes quedaron pendientes.';
+            }
+
+            return implode("\n", $textos);
+        }
+
+        // Si la ejecución fue rechazada, lo único que queda es contar el motivo.
+        $resultado = $confirmacion['resultado'];
+        $texto = self::texto_del_resultado_whatsapp($resultado);
+        if (empty($resultado['ok'])) {
+            return $texto;
+        }
+
+        // Sólo se toma el pedido que acompañaba a esta tarjeta.
+        $action_id = (int) $confirmacion['tarjeta_id'];
+        $action = AiMessageAction::where('ai_conversation_id', $conversation->id)->find($action_id);
+        if (is_null($action)) {
+            return $texto;
+        }
+
+        // La facturación posterior a una venta o la conversión de un presupuesto tiene otra tarjeta.
+        $puede_quedar_factura = $action->tipo === AiMessageAction::TIPO_VENTA
+            || ($action->tipo === AiMessageAction::TIPO_ACCION_PANTALLA && ($action->datos['ruta'] ?? null) === 'api/budget/{id}/confirmar');
+        $puede_quedar_pdf_propio = in_array($action->tipo, [AiMessageAction::TIPO_VENTA, AiMessageAction::TIPO_PRESUPUESTO], true);
+        if (! $puede_quedar_factura && ! $puede_quedar_pdf_propio && $action->tipo !== AiMessageAction::TIPO_PAGO) {
+            return $texto;
+        }
+
+        // Se resuelve el PDF propio por código. Para otro comprobante o una factura pendiente sigue el modelo.
+        $pendiente = self::pedido_pendiente_en_whatsapp($conversation, $assistant_message, $action, $puede_quedar_factura);
+        if ($pendiente === 'modelo' || ($pendiente === 'pdf' && (! $puede_quedar_pdf_propio || empty($resultado['detalle']['numero'])))) {
+            return null;
+        }
+
+        if ($pendiente !== 'pdf') {
+            return $texto;
+        }
+
+        // Un fallo al preparar un enlace no invalida una operación que ya se registró.
+        try {
+            $link = LinkDePdfIaHelper::link((int) $conversation->user_id, $conversation, $action->tipo, (int) $resultado['detalle']['numero']);
+
+            return ! empty($link['ok'])
+                ? $texto . "\nTe dejo el PDF.\n" . $link['link']
+                : $texto . "\n" . $link['error'];
+        } catch (\Throwable $error) {
+            Log::warning('ConfirmacionDeterministaIaHelper: no se pudo preparar el PDF de la confirmación.', [
+                'ai_message_id' => (int) $assistant_message->id,
+                'tarjeta_id'    => $action_id,
+            ]);
+
+            return $texto . "\nNo pude preparar el enlace al PDF.";
+        }
+    }
+
+    /**
+     * Presenta el resultado del ejecutor, con el importe y los avisos que quedaron guardados.
+     *
+     * @param  array  $resultado  Resultado de confirmar una tarjeta.
+     * @return string
+     */
+    protected static function texto_del_resultado_whatsapp(array $resultado): string
+    {
+        if (empty($resultado['ok'])) {
+            // El ejecutor devuelve el rechazo de negocio, que se conserva tal como salió.
+            $error = trim((string) ($resultado['error'] ?? ''));
+            return $error === '' ? EjecutorAccionesIaHelper::MENSAJE_ERROR_GENERICO : $error;
+        }
+
+        // El respaldo conserva el texto fiscal exacto cuando hay un resultado de facturación.
+        $texto = self::texto_de_respaldo(['resultado' => $resultado]);
+        $detalle = $resultado['detalle'] ?? [];
+
+        foreach (['total' => 'Total ', 'precio_de_venta_texto' => ''] as $campo => $etiqueta) {
+            if (isset($detalle[$campo]) && is_string($detalle[$campo]) && strpos($texto, $detalle[$campo]) === false) {
+                $texto .= "\n" . $etiqueta . rtrim($detalle[$campo], '. ') . '.';
+            }
+        }
+
+        // Las ediciones pueden guardar sólo algunos campos y tienen que explicarlo.
+        foreach ($detalle['campos_que_no_quedaron'] ?? [] as $campo) {
+            $texto .= "\n" . 'No se aplicó el cambio en ' . $campo['etiqueta'] . '. Quedó ' . $campo['quedo'] . '.';
+        }
+
+        if (! empty($detalle['aviso'])) {
+            $texto .= "\n" . $detalle['aviso'];
+        }
+
+        return $texto;
+    }
+
+    /**
+     * Identifica el pedido de comprobante que quedó ligado a la propuesta confirmada.
+     *
+     * @param  AiConversation  $conversation
+     * @param  AiMessage  $assistant_message
+     * @param  AiMessageAction  $action  Tarjeta que acaba de quedar confirmada.
+     * @param  bool  $puede_quedar_factura  La operación pudo crear una venta.
+     * @return string|null  'pdf' propio, 'modelo' si queda por interpretar, null si no hay pendiente.
+     */
+    protected static function pedido_pendiente_en_whatsapp(AiConversation $conversation, AiMessage $assistant_message, AiMessageAction $action, bool $puede_quedar_factura): ?string
+    {
+        // Una tarjeta anterior da por terminado otro pedido. El tramo de esta propuesta puede incluir aclaraciones.
+        $previous_proposal_id = AiMessageAction::where('ai_conversation_id', $conversation->id)
+            ->where('ai_message_id', '<', $action->ai_message_id)
+            ->max('ai_message_id');
+
+        // Se mira hacia atrás para que una entrega previa al pedido no lo cancele.
+        $mensajes = AiMessage::where('ai_conversation_id', $conversation->id)
+            ->where('canal', AiMessage::CANAL_WHATSAPP)
+            ->where('id', '>', (int) $previous_proposal_id)
+            ->where('id', '<', $assistant_message->id)
+            ->where('created_at', '>=', $action->created_at->copy()->subMinutes(self::MINUTOS_MAXIMOS))
+            ->orderByDesc('id')
+            ->limit(12)
+            ->get(['rol', 'contenido']);
+
+        // Sólo el enlace del comprobante de esta tarjeta puede dejar su entrega saldada.
+        $pdf_id = (int) ($action->tipo === AiMessageAction::TIPO_VENTA
+            ? ($action->resultado->venta_id ?? 0) : ($action->resultado->presupuesto_id ?? 0));
+        $pdf_route = $action->tipo === AiMessageAction::TIPO_VENTA ? 'sale' : 'budget';
+
+        // Facturar tiene prioridad sobre entregar un PDF de la venta sin factura.
+        $quedo_pdf = null;
+        foreach ($mensajes as $mensaje) {
+            if ($mensaje->rol !== 'user') {
+                if ($quedo_pdf === null && $pdf_id > 0 && preg_match('~/' . $pdf_route . '/pdf/' . $pdf_id . '(?![0-9])~', (string) $mensaje->contenido)) {
+                    $quedo_pdf = '';
+                }
+                continue;
+            }
+
+            $pedido = self::normalizar((string) $mensaje->contenido);
+
+            if ($puede_quedar_factura && preg_match('/\b(?:y|despues|tambien)(?: (?:y|despues|tambien))* (?:factural[oa]|facturar(?:l[oa])?|emiti(?:le|me)? (?:la |una )?factura)\b/', $pedido)) {
+                return 'modelo';
+            }
+
+            // No revivir un pedido de PDF que la persona retiró en una aclaración posterior.
+            if ($quedo_pdf === null && preg_match('/\b(?:sin|(?:no|tampoco|ni) (?:me )?(?:pases|envies|mandes|compartas|quiero|necesito|hace falta))(?: (?:el|un|en|link|del|enlace|comprobante)){0,4} (?:pdf|comprobante|link|enlace)\b/', $pedido)) {
+                $quedo_pdf = '';
+            }
+
+            // El enlace propio sólo sale ante una petición directa, sin identificar otro comprobante.
+            if ($quedo_pdf === null && preg_match('/\b(?:pasame|pasamelo|mandame|mandamelo|enviame|enviamelo|dame|compartime)(?: (?:el|un|en|link|del|enlace|comprobante)){0,4} (?:pdf|comprobante|link|enlace)\b/', $pedido, $entrega, PREG_OFFSET_CAPTURE)) {
+                $frase = $entrega[0][0];
+                $referencia = substr($pedido, $entrega[0][1] + strlen($frase));
+                $otro = preg_match('/\b(?:anterior|viejo|vieja|otra|otro|del primero|de la primera)\b/', $pedido)
+                    || ! preg_match('/^(?: (?:por favor|porfa|gracias))*$/', $referencia);
+                $quedo_pdf = $otro ? 'modelo' : 'pdf';
+            }
+        }
+
+        return $quedo_pdf === '' ? null : $quedo_pdf;
     }
 
     /**
@@ -1133,6 +1306,7 @@ class ConfirmacionDeterministaIaHelper
                 'nota'       => ConfirmacionPorTextoIaHelper::NOTA_EJECUTADA,
             ],
             'cadena'     => $cadena,
+            'cadena_sin_intentar' => count($acciones) - count($cadena),
         ];
     }
 

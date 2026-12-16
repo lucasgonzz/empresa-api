@@ -14,6 +14,7 @@ use App\Models\AiTokenUsage;
 use App\Models\Article;
 use App\Models\Budget;
 use App\Models\Client;
+use App\Models\CreditAccount;
 use App\Models\CurrentAcount;
 use App\Models\Sale;
 use App\Models\User;
@@ -251,6 +252,82 @@ class ConfirmacionesWhatsAppSinModeloTest extends EmpresaTestCase
         $this->assertSame(AiMessageAction::ESTADO_CONFIRMADA, $action->estado);
         $this->assertSame(3, $step);
         $this->assertStringContainsString('/budget/pdf/' . $action->resultado->presupuesto_id . '/1/0', $answer->contenido);
+    }
+
+    /** Si se pidió una factura junto con la venta, el modelo conserva ese pendiente aunque el sí sea corto. */
+    public function test_whatsapp_si_con_factura_pedida_en_el_turno_anterior(): void
+    {
+        // El documento fiscal se prepara después de tener la venta registrada.
+        list($conversation, $action) = $this->propose('venta', 'Registrame tres cables a cuenta corriente y facturalo.');
+        $answer = $this->confirm($conversation, 'Sí');
+
+        $this->assertSame('listo', $answer->estado);
+        $this->assertSame(AiMessageAction::ESTADO_CONFIRMADA, $action->fresh()->estado);
+        Http::assertSent(static function ($http_request) {
+            return strpos($http_request->url(), 'api.deepseek.com') !== false;
+        });
+    }
+
+    /** Un PDF de la operación anterior no se reemplaza por el PDF de la venta recién hecha. */
+    public function test_whatsapp_pdf_de_otra_operacion_se_interpreta_con_el_modelo(): void
+    {
+        // Los dos pedidos son distintos aunque llegaron en un mismo mensaje.
+        list($conversation, $action) = $this->propose('venta', 'Registrame tres cables a cuenta corriente. Sobre la anterior, pasame el PDF.');
+        $answer = $this->confirm($conversation, 'Sí');
+
+        $this->assertSame('listo', $answer->estado);
+        $this->assertSame(AiMessageAction::ESTADO_CONFIRMADA, $action->fresh()->estado);
+        Http::assertSent(static function ($http_request) {
+            return strpos($http_request->url(), 'api.deepseek.com') !== false;
+        });
+        $this->assertStringNotContainsString('/sale/pdf/' . $action->fresh()->resultado->venta_id, $answer->contenido);
+    }
+
+    /** Un presupuesto pasa a venta y conserva la factura pendiente del pedido original. */
+    public function test_whatsapp_si_a_la_conversion_del_presupuesto_sigue_la_factura_pedida(): void
+    {
+        // El presupuesto que está por pasar a venta tiene una cuenta corriente para registrar esa venta.
+        $client = Client::where('user_id', $this->dueno->id)->where('name', 'Consumidor Final')->firstOrFail();
+        CreditAccount::create([
+            'user_id' => $this->dueno->id, 'model_name' => 'client', 'model_id' => $client->id, 'moneda_id' => 1, 'saldo' => 0,
+        ]);
+        list($budget_conversation, $budget_action) = $this->propose('presupuesto', 'Presupuesto a consumidor final.');
+        $this->confirm($budget_conversation, 'Sí');
+
+        // El sí de este nuevo turno confirma la conversión, y el pedido de facturación sigue pendiente.
+        $budget = Budget::findOrFail($budget_action->fresh()->resultado->presupuesto_id);
+        list($conversation, $proposal) = $this->vuelta('Confirmá el presupuesto ' . $budget->num . ' y facturalo.');
+        $tool_result = $this->herramienta($conversation, $proposal, 'proponer_accion_de_pantalla', [
+            'metodo' => 'POST',
+            'ruta' => 'api/budget/{id}/confirmar',
+            'parametros' => ['id' => $budget->id],
+            'descripcion' => 'Confirmar el presupuesto',
+        ]);
+        $this->assertTrue($tool_result['ok'], json_encode($tool_result));
+        $proposal->forceFill(['estado' => 'listo', 'contenido' => '¿Confirmo ese presupuesto?'])->save();
+        $answer = $this->confirm($conversation, 'Sí');
+
+        $this->assertSame('listo', $answer->estado);
+        $this->assertSame(1, Sale::where('budget_id', $budget->id)->count());
+        $this->assertSame(AiMessageAction::ESTADO_CONFIRMADA, AiMessageAction::findOrFail($tool_result['tarjeta_id'])->estado);
+        Http::assertSent(static function ($http_request) {
+            return strpos($http_request->url(), 'api.deepseek.com') !== false;
+        });
+    }
+
+    /** Un pedido de PDF retirado durante la aclaración no reaparece por confirmar el presupuesto. */
+    public function test_whatsapp_el_si_no_entrega_un_pdf_que_se_revoco(): void
+    {
+        // El pedido original incluye el PDF y la persona lo retira antes de ver la propuesta.
+        list($conversation, $clarification) = $this->vuelta('Presupuesto a consumidor final y pasame el PDF.');
+        $clarification->forceFill(['estado' => 'listo', 'contenido' => '¿Querés el cable reforzado o normal?'])->save();
+        list(, $action) = $this->propose('presupuesto', 'Normal. No hace falta el PDF.', AiMessage::CANAL_WHATSAPP, $conversation);
+        $answer = $this->confirm($conversation, 'Sí');
+
+        $this->assertSame('listo', $answer->estado);
+        $this->assertSame(AiMessageAction::ESTADO_CONFIRMADA, $action->fresh()->estado);
+        Http::assertNothingSent();
+        $this->assertStringNotContainsString('/budget/pdf/', $answer->contenido);
     }
 
     /** Si la carga se rechaza después del sí, la respuesta conserva el motivo sin llamar al modelo. */

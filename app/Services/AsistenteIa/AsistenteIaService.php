@@ -725,6 +725,17 @@ class AsistenteIaService
          * carga — y se duplicaba. En ese caso la respuesta es el resultado de la carga, tal cual.
          */
         try {
+            /*
+             * En WhatsApp se responde desde el resultado de la ejecución. El job lo guarda y lo
+             * entrega igual que cualquier otro turno. Los pedidos pendientes conservan el modelo.
+             */
+            if ($es_whatsapp && ! is_null($confirmacion_determinista)) {
+                $respuesta = ConfirmacionDeterministaIaHelper::respuesta_para_whatsapp($conversation, $assistant_message, $confirmacion_determinista);
+                if (! is_null($respuesta)) {
+                    return $respuesta;
+                }
+            }
+
             return $this->responder_con_el_modelo($conversation, $assistant_message, $owner, $con_acciones, $es_whatsapp, $confirmacion_determinista, $es_app);
         } catch (\Throwable $e) {
             $respaldo = is_null($confirmacion_determinista)
@@ -735,7 +746,7 @@ class AsistenteIaService
                 throw $e;
             }
 
-            Log::warning('AsistenteIaService: el modelo falló después de una confirmación determinista; se contesta con el resultado.', [
+            Log::warning('AsistenteIaService: falló la respuesta después de una confirmación determinista; se contesta con el resultado.', [
                 'ai_conversation_id' => $conversation->id,
                 'tarjeta_id'         => $confirmacion_determinista['tarjeta_id'],
                 'error'              => $e->getMessage(),
