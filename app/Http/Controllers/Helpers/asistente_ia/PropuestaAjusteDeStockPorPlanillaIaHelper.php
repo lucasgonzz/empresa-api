@@ -62,9 +62,6 @@ class PropuestaAjusteDeStockPorPlanillaIaHelper extends PropuestaAjusteDeStockPo
      */
     public static $segundos_por_turno = 40;
 
-    /** Minutos sin avance a partir de los cuales un ajuste sin terminar se da por abandonado y deja de bloquear a los demás (cada sub-lote renueva `updated_at`). */
-    const MINUTOS_SIN_AVANCE = 120;
-
     /** Lo que se le dice al modelo cuando no hay ninguna planilla en la charla. */
     const SIN_PLANILLA = 'No tengo ninguna planilla en esta charla. Mandala desde el chat del sistema o la app ComercioCity IA: por WhatsApp los Excel no me llegan.';
 
@@ -633,9 +630,10 @@ class PropuestaAjusteDeStockPorPlanillaIaHelper extends PropuestaAjusteDeStockPo
 
     /**
      * 🔴 UN AJUSTE DE PLANILLA A LA VEZ POR DUEÑO (ronda 2, hallazgo 6). Dos ajustes corriendo juntos se intercalan sub-lote por sub-lote y el más viejo
-     * pisa lo del nuevo. Mientras haya otro del mismo dueño sin terminar (confirmado, `terminada` en falso y con avance en los últimos
-     * MINUTOS_SIN_AVANCE minutos) la confirmación da un 422 y la tarjeta sigue pendiente, para confirmarla después. Uno terminado, fallido o abandonado no
-     * cuenta: un ajuste muerto no puede bloquear para siempre.
+     * pisa lo del nuevo. Mientras haya otro del mismo dueño sin terminar (confirmado y con `terminada` en falso, sin vencimiento por
+     * tiempo) la confirmación da un 422 (con cuántos van y el aviso a soporte) y la tarjeta sigue pendiente, para confirmarla después. Uno
+     * terminado o fallido no cuenta. Un vencimiento a los N minutos se retiró en la ronda 3: la tarjeta vieja dejaba de bloquear y después revivía y pisaba a la
+     * nueva.
      *
      * El candado es la fila del dueño en `users` (`lockForUpdate`, igual que EjecucionPorTandasHelper::encolar): esta comprobación corre adentro de la transacción del
      * ejecutor, así que dos confirmaciones simultáneas se turnan: la segunda espera el commit de la primera y ya la ve en curso.
@@ -655,16 +653,19 @@ class PropuestaAjusteDeStockPorPlanillaIaHelper extends PropuestaAjusteDeStockPo
             ->where('estado', AiMessageAction::ESTADO_CONFIRMADA)
             ->where('id', '!=', (int) $accion->id)
             ->where('resultado', 'like', '%"terminada":false%')
-            ->where('updated_at', '>=', Carbon::now()->subMinutes(self::MINUTOS_SIN_AVANCE))
             ->orderBy('id')
-            ->first(['id']);
+            ->first(['id', 'resultado']);
 
         if (!is_null($en_curso)) {
 
+            $van = is_object($en_curso->resultado) && isset($en_curso->resultado->planilla)
+                ? 'van ' . (int) $en_curso->resultado->planilla->hechos . ' de ' . (int) $en_curso->resultado->planilla->total . ' artículos'
+                : 'todavía no se sabe cuántos van';
+
             throw new AccionIaException(
                 422,
-                'Ya hay un ajuste de stock desde una planilla en curso (tarjeta ' . (int) $en_curso->id . '): esperá a que termine para confirmar éste, así no se pisan. '
-                . 'Esta tarjeta sigue pendiente y no se cambió ningún stock.'
+                'Ya hay un ajuste de stock desde una planilla en curso (tarjeta ' . (int) $en_curso->id . ': ' . $van . '): esperá a que termine para confirmar éste, así no se pisan. '
+                . 'Esta tarjeta sigue pendiente y no se cambió ningún stock. Si el ajuste en curso no avanza, avisale a soporte de ComercioCity.'
             );
         }
     }

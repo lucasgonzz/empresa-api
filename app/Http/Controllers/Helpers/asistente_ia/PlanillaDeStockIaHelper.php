@@ -513,6 +513,17 @@ class PlanillaDeStockIaHelper
             }
         }
 
+        // 🔴 Las columnas se piden las DOS por letra o NINGUNA (ronda 3): con una sola letra, venga o no la otra por nombre, se pregunta por las dos
+        // letras (mezclar una letra con un encabezado cargaba la columna equivocada). La pregunta muestra las candidatas reales, no el título.
+        if (count($letras) === 1) {
+
+            return self::preguntar_columnas(
+                $primeras,
+                self::fila_de_candidatas($primeras),
+                ['las dos columnas por letra juntas (la del código y la de la cantidad, por ejemplo «B» y «D»), o ninguna por letra para que las reconozca por su encabezado']
+            );
+        }
+
         // Las dos por letra: no hay encabezado. Todas las filas son datos.
         if ($como['codigo'] === 'letra' && $como['cantidad'] === 'letra') {
 
@@ -535,7 +546,8 @@ class PlanillaDeStockIaHelper
                 return self::resultado_de_columnas($r['codigo'], $r['cantidad'], $fila[1], (int) $fila[0]);
             }
 
-            if (is_null($parcial) && $r['coincidencias'] > 0) {
+            // Para preguntar se muestra la fila con MÁS candidatas (el encabezado real), no la primera con alguna (un título «STOCK»).
+            if ($r['coincidencias'] > 0 && (is_null($parcial) || $r['coincidencias'] > $parcial[1]['coincidencias'])) {
 
                 $parcial = [$posicion, $r];
             }
@@ -566,6 +578,39 @@ class PlanillaDeStockIaHelper
         }
 
         return self::preguntar_columnas($primeras, is_null($parcial) ? null : $parcial[0], $faltan);
+    }
+
+    /**
+     * La posición de la fila con más celdas que parecen encabezados de código o de cantidad (la primera si empatan), o null si ninguna.
+     *
+     * @param  array  $primeras
+     * @return int|null
+     */
+    protected static function fila_de_candidatas(array $primeras)
+    {
+        $mejor = null;
+        $max = 0;
+
+        foreach ($primeras as $posicion => $fila) {
+
+            $cuantas = 0;
+
+            foreach ($fila[1] as $celda) {
+
+                $texto = self::normalizar(self::texto_de_celda($celda));
+
+                if (in_array($texto, self::sinonimos_de_codigo(), true) || in_array($texto, self::sinonimos_de_cantidad(), true)) {
+                    $cuantas++;
+                }
+            }
+
+            if ($cuantas > $max) {
+                $max = $cuantas;
+                $mejor = $posicion;
+            }
+        }
+
+        return $mejor;
     }
 
     /**
@@ -694,7 +739,13 @@ class PlanillaDeStockIaHelper
             $muestra[] = self::celdas_como_texto($fila[1]);
         }
 
-        return RespuestaDeCargaIa::faltan($faltan, ['encabezados' => $encabezados, 'muestra' => $muestra]);
+        $letras = [];
+
+        foreach (array_keys($encabezados) as $indice) {
+            $letras[] = self::letra_de_indice($indice);
+        }
+
+        return RespuestaDeCargaIa::faltan($faltan, ['encabezados' => $encabezados, 'letras' => $letras, 'muestra' => $muestra]);
     }
 
     /**
