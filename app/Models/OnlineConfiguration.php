@@ -48,7 +48,24 @@ class OnlineConfiguration extends Model
      * mp_connected / zippin_connected (prompt 597): estado de conexion derivado, para que la UI
      * sepa si el comercio ya conecto su cuenta de Mercado Pago / Zippin sin exponer el token.
      */
-    protected $appends = ['has_mail_password', 'mp_connected', 'zippin_connected', 'has_meta_capi_token', 'has_meta_capi_test_event_code'];
+    protected $appends = [
+        'has_mail_password',
+        'mp_connected',
+        'zippin_connected',
+        'has_meta_capi_token',
+        'has_meta_capi_test_event_code',
+        'online_store_seo_editable',
+    ];
+
+    /**
+     * Distingue el soporte explícito de edición de la presencia de una columna ya migrada.
+     *
+     * @return bool
+     */
+    public function getOnlineStoreSeoEditableAttribute()
+    {
+        return array_key_exists('home_seo_title', $this->attributes);
+    }
 
     protected $casts = [
         'auto_scroll_home' => 'integer',

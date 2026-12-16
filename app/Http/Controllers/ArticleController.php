@@ -19,6 +19,7 @@ use App\Http\Controllers\Helpers\CriterioDePrecioHelper;
 use App\Http\Controllers\Helpers\DesglosePrecioHelper;
 use App\Http\Controllers\Helpers\InventoryLinkageHelper;
 use App\Http\Controllers\Helpers\Numbers;
+use App\Http\Controllers\Helpers\OnlineStoreSeoHelper;
 use App\Http\Controllers\Helpers\UserHelper;
 use App\Http\Controllers\Helpers\VehicleCompatibilityHelper;
 use App\Http\Controllers\Helpers\article\ArticlePriceTypeHelper;
@@ -421,6 +422,7 @@ class ArticleController extends Controller
         // (`descripcion`, `meli_descripcion`): sólo se tocan las claves que vienen en el request, una clave
         // omitida no limpia el valor guardado (misión descripcion-articulo-por-canal).
         ArticleChannelDescriptionHelper::apply_request($model, $request);
+        OnlineStoreSeoHelper::apply_request($model, $request, OnlineStoreSeoHelper::ARTICLE_FIELDS);
         $model->contenido                       = $request->contenido;
         $model->cm3                             = $request->cm3;
         $model->calipers                        = $request->calipers;
@@ -593,13 +595,15 @@ class ArticleController extends Controller
 
     function update_sin_historial(Request $request) {
         // Log::info('Se esta usando la bbdd = '.config('database.connections.mysql.database'));
-        // El contrato anterior de ficha usa el ID del cuerpo. La nueva escritura además
-        // confirma la ruta y la pertenencia antes de afectar el catálogo de un comercio.
+        // Las escrituras nuevas verifican que la ficha de la ruta pertenezca al comercio.
         $vehicle_rows = VehicleCompatibilityHelper::submitted_rows($request, 'article.update');
-        if ($vehicle_rows !== null) {
+        $has_seo_fields = !empty(OnlineStoreSeoHelper::submitted_changes($request, OnlineStoreSeoHelper::ARTICLE_FIELDS));
+        if ($vehicle_rows !== null || $has_seo_fields) {
             abort_unless((string) $request->route('article') === (string) $request->id, 404);
             $model = VehicleCompatibilityHelper::owned_article((int) $request->id, $this->userId(), true);
-            VehicleCompatibilityHelper::check_revision($model, $request);
+            if ($vehicle_rows !== null) {
+                VehicleCompatibilityHelper::check_revision($model, $request);
+            }
         } else {
             $model = Article::find($request->id);
         }
@@ -688,6 +692,7 @@ class ArticleController extends Controller
         // (`descripcion`, `meli_descripcion`): sólo se tocan las claves que vienen en el request, una clave
         // omitida no limpia el valor guardado (misión descripcion-articulo-por-canal).
         ArticleChannelDescriptionHelper::apply_request($model, $request);
+        OnlineStoreSeoHelper::apply_request($model, $request, OnlineStoreSeoHelper::ARTICLE_FIELDS);
         $model->contenido                       = $request->contenido;
         $model->cm3                             = $request->cm3;
         $model->calipers                        = $request->calipers;
