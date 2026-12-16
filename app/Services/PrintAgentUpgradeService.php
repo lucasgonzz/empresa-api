@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use App\Http\Controllers\Helpers\ActualizacionDelSistemaHelper;
-use App\Http\Controllers\Helpers\ApiUrlHelper;
 use App\Http\Controllers\Helpers\InstalledVersionHelper;
 use App\Models\PrintAgent;
 use Illuminate\Http\Request;
@@ -20,8 +19,11 @@ class PrintAgentUpgradeService
     /** Encabezado de la respuesta, opcional y exclusivo del heartbeat. */
     public const UPDATE_HEADER = 'X-ComercioCity-Print-Update';
 
-    /** Intervalo de caché local, incluyendo una ausencia de oferta o una falla temporal. */
-    private const CACHE_SECONDS = 90;
+    /** Los resultados negativos frenan reintentos de cajas simultáneas ante un fallo temporal. */
+    private const NEGATIVE_CACHE_SECONDS = 90;
+
+    /** La oferta vence pronto para releer el estado si el despliegue siguiente falló o sigue abierto. */
+    private const OFFER_CACHE_SECONDS = 10;
 
     /**
      * Obtiene el identificador opaco de un cierre confirmado para el equipo autenticado.
@@ -47,18 +49,18 @@ class PrintAgentUpgradeService
                 return null;
             }
 
-            // La URL canónica del runtime cubre aliases que llegan al mismo frente. La raíz del request
-            // permite que funcionen instalaciones sin una dirección pública HTTPS en la configuración.
-            $api_url = $this->https_base(ApiUrlHelper::public_base()) ?: $this->https_base($request->root());
+            // El deployment escribe el identificador de su destino, aunque tenga aliases o una
+            // APP_URL idéntica a la de otro frente. El agente no declara este dato.
+            $front_id = filter_var(config('services.admin_api.client_front_id'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
             $version = InstalledVersionHelper::code_version();
-            if ($api_url === null || $version === null) {
+            if ($front_id === false || $version === null) {
                 return null;
             }
 
             // El dueño configurado distingue instalaciones que comparten una sola base de datos.
             $owner_id = (int) config('app.USER_ID');
             if ($owner_id <= 0) {
-                $owner_id = Cache::remember('print-agent:owner:' . hash('sha256', $api_url), self::CACHE_SECONDS, function () {
+                $owner_id = Cache::remember('print-agent:owner:' . $front_id, self::NEGATIVE_CACHE_SECONDS, function () {
                     return (int) InstalledVersionHelper::owner_id_de_la_instancia();
                 });
             }
@@ -68,14 +70,19 @@ class PrintAgentUpgradeService
 
             // Las cajas del mismo negocio y frente comparten la consulta. Si rota la clave saliente,
             // el hash cambia y la respuesta anterior deja de usarse, sin guardar la credencial en caché.
-            $cache_key = 'print-agent:upgrade:' . hash('sha256', implode('|', [$owner_id, $admin_url, $admin_key, $api_url, $version]));
+            $cache_key = 'print-agent:upgrade:' . hash('sha256', implode('|', [$owner_id, $admin_url, $admin_key, $front_id, $version]));
             $upgrade_uuid = Cache::get($cache_key);
             if ($upgrade_uuid === null) {
                 // Con cajas simultáneas, sólo la que toma el lock no bloqueante llama al Admin.
-                $upgrade_uuid = Cache::lock($cache_key . ':refresh', 4)->get(function () use ($cache_key, $admin_url, $admin_key, $api_url, $version) {
-                    return Cache::remember($cache_key, self::CACHE_SECONDS, function () use ($admin_url, $admin_key, $api_url, $version) {
-                        return $this->confirmed_upgrade($admin_url, $admin_key, $api_url, $version);
-                    });
+                $upgrade_uuid = Cache::lock($cache_key . ':refresh', 4)->get(function () use ($cache_key, $admin_url, $admin_key, $front_id, $version) {
+                    // Una caja que haya terminado justo antes de tomar el lock puede completar la caché.
+                    $confirmed = Cache::get($cache_key);
+                    if ($confirmed === null) {
+                        $confirmed = $this->confirmed_upgrade($admin_url, $admin_key, $front_id, $version);
+                        Cache::put($cache_key, $confirmed, $confirmed === '' ? self::NEGATIVE_CACHE_SECONDS : self::OFFER_CACHE_SECONDS);
+                    }
+
+                    return $confirmed;
                 });
             }
 
@@ -89,17 +96,17 @@ class PrintAgentUpgradeService
      * Lee el cierre en Admin sin seguir redirecciones ni reenviar el token de impresión.
      * @param string $admin_url Base HTTPS del Admin configurado.
      * @param string $admin_key Credencial saliente exclusiva del servidor ERP.
-     * @param string $api_url Frente local al que apunta ese ERP.
+     * @param int $front_id Frente real de este ERP según el despliegue.
      * @param string $version Versión realmente instalada.
      * @return string UUID confirmado o cadena vacía para cachear un resultado negativo.
      */
-    private function confirmed_upgrade(string $admin_url, string $admin_key, string $api_url, string $version): string
+    private function confirmed_upgrade(string $admin_url, string $admin_key, int $front_id, string $version): string
     {
         try {
             // El siguiente heartbeat retoma la consulta si éste falla.
             $response = Http::withHeaders(['X-Admin-Api-Key' => $admin_key])->acceptJson()
-                ->connectTimeout(1)->timeout(2)->withOptions(['allow_redirects' => false])
-                ->get($admin_url . '/api/inbound/print-agent/upgrade', ['api_url' => $api_url, 'version' => $version]);
+                ->timeout(2)->withOptions(['connect_timeout' => 1, 'allow_redirects' => false])
+                ->get($admin_url . '/api/inbound/print-agent/upgrade', ['front_id' => $front_id, 'version' => $version]);
 
             // Sólo una respuesta final con el UUID esperado acredita un cierre.
             $upgrade_uuid = $response->status() === 200 ? $response->json('upgrade_id') : null;
@@ -112,7 +119,7 @@ class PrintAgentUpgradeService
 
     /**
      * Valida una base HTTPS sin credenciales, parámetros ni segmentos que cambien el destino.
-     * @param string $url Base recibida de la configuración o del framework.
+     * @param string $url Base recibida de la configuración del servidor.
      * @return string|null
      */
     private function https_base(string $url): ?string

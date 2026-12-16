@@ -67,6 +67,7 @@ return [
         'api_key'           => env('ADMIN_API_INBOUND_KEY'),
         'inbound_key'       => env('ADMIN_API_OUTBOUND_KEY'),
         'client_uuid'       => env('ADMIN_API_CLIENT_UUID'),
+        'client_front_id'   => env('ADMIN_API_CLIENT_FRONT_ID'),
         'require_api_key'   => (env('ADMIN_SYNC_REQUIRE_API_KEY') === null || (is_string(env('ADMIN_SYNC_REQUIRE_API_KEY')) && trim(env('ADMIN_SYNC_REQUIRE_API_KEY')) === '')) ? null : filter_var(env('ADMIN_SYNC_REQUIRE_API_KEY'), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE),
         /**
          * Exige X-Admin-Api-Key SOLO en admin-sync/user-setup (middleware ClaveDeAdminEnSetup).
