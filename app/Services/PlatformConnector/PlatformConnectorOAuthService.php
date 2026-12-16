@@ -5,9 +5,13 @@ namespace App\Services\PlatformConnector;
 use App\Models\OauthState;
 use App\Models\Platform;
 use App\Models\PlatformConnector;
+use App\Services\MercadoLibre\ErrorHandler;
 use App\Services\MercadoLibre\MercadoLibreAppCredentials;
+use App\Services\MercadoLibre\MercadoLibreConexionService;
+use App\Services\MercadoLibre\MercadoLibreOperacionException;
 use App\Services\MercadoLibre\MercadoLibreService;
 use Carbon\Carbon;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -21,6 +25,9 @@ use Illuminate\Support\Facades\Log;
  */
 class PlatformConnectorOAuthService
 {
+    /** La URL del callback de Mercado Libre debe abrirse desde una conexión iniciada en el sistema. */
+    private const MENSAJE_SOLICITUD_ML = 'No se pudo validar la solicitud de conexión. Volvé a Mercado Libre → Cuenta y elegí Conectar o Reconectar.';
+
     /**
      * True si el `state` del callback en curso salió de `oauth_states` (el formato nuevo, aleatorio
      * y de un solo uso) y false si fue el id numérico del conector (el formato viejo). Lo setea
@@ -48,11 +55,17 @@ class PlatformConnectorOAuthService
      */
     public function handle_mercado_libre_callback(Request $request)
     {
-        // El comerciante canceló en la pantalla de Mercado Libre (ML vuelve con `error`, y el relay
-        // del admin lo reenvía): página amable, sin canjear nada ni tocar el conector (si ya estaba
-        // conectado, sigue conectado). El state NO se consume: no hace falta.
-        if (!empty($request->query('error'))) {
-            Log::info('PlatformConnector OAuth ML: el comerciante canceló la autorización ('.(string) $request->query('error').').');
+        // El relay reenvía `error` cuando la autorización no termina. No hubo canje ni se consume
+        // el state. Si el comercio ya estaba conectado, su conexión no se toca.
+        $error_de_autorizacion = $request->query('error');
+        if (!empty($error_de_autorizacion)) {
+            if ($error_de_autorizacion !== 'access_denied') {
+                return $this->pagina(
+                    'No se pudo completar la conexión',
+                    $this->mensaje_de_canje_rechazado($error_de_autorizacion),
+                    200
+                );
+            }
 
             return $this->pagina(
                 'Conexión cancelada',
@@ -70,7 +83,10 @@ class PlatformConnectorOAuthService
                     : MercadoLibreAppCredentials::redirect_uri_legacy();
 
                 if (empty($redirect_uri)) {
-                    throw new \RuntimeException('Falta la redirect_uri de Mercado Libre en la configuración (MERCADO_LIBRE_OAUTH_RELAY_URL o MERCADO_LIBRE_REDIRECT_URI).');
+                    throw new MercadoLibreOperacionException(
+                        MercadoLibreConexionService::MENSAJE_SIN_CREDENCIALES,
+                        'Falta la URL de retorno del canje de Mercado Libre.'
+                    );
                 }
 
                 list($client_id, $client_secret) = MercadoLibreAppCredentials::credenciales();
@@ -86,16 +102,18 @@ class PlatformConnectorOAuthService
                     'redirect_uri'  => $redirect_uri,
                 ]);
                 if (!$response->successful()) {
-                    $body = $response->json();
-                    $error = is_array($body) && isset($body['error']) ? (string) $body['error'] : '';
-                    Log::warning('PlatformConnector OAuth ML: canje rechazado. Status: '.$response->status().' error='.$error);
-
-                    throw new \RuntimeException(
-                        'Mercado Libre rechazó la conexión ('.($error !== '' ? $error : 'HTTP '.$response->status()).'). '.
-                        'Volvé a intentarlo desde ComercioCity con la cuenta TITULAR de Mercado Libre (no la de un colaborador).'
+                    throw new MercadoLibreOperacionException(
+                        $this->mensaje_de_canje_rechazado($response->json('error'), $response->status()),
+                        'Mercado Libre no aceptó el canje OAuth. HTTP '.$response->status()
                     );
                 }
                 $data = $response->json();
+                if (!is_array($data) || !is_string($data['access_token'] ?? null) || $data['access_token'] === '') {
+                    throw new MercadoLibreOperacionException(
+                        MercadoLibreConexionService::MENSAJE_CONEXION_TEMPORAL,
+                        'Respuesta OAuth de Mercado Libre sin credencial válida.'
+                    );
+                }
 
                 // La cuenta de ML que tenía el conector ANTES de esta conexión (para saber si es
                 // una reconexión de la misma cuenta).
@@ -116,6 +134,25 @@ class PlatformConnectorOAuthService
                 $connector->save();
             }
         );
+    }
+
+    /**
+     * Explica un rechazo del canje sin mostrar ni registrar el cuerpo de OAuth o la URL de retorno.
+     *
+     * @param mixed $codigo Motivo informado por Mercado Libre.
+     * @param int|null $status Estado HTTP, si llegó desde el canje.
+     */
+    protected function mensaje_de_canje_rechazado($codigo, ?int $status = null): string
+    {
+        if ($status === 429 || $status >= 500 || in_array($codigo, ['temporarily_unavailable', 'server_error'], true)) {
+            return MercadoLibreConexionService::MENSAJE_CONEXION_TEMPORAL;
+        }
+
+        if (in_array($codigo, ['invalid_client', 'unauthorized_client', 'unauthorized_application', 'invalid_scope'], true)) {
+            return MercadoLibreConexionService::MENSAJE_SIN_CREDENCIALES;
+        }
+
+        return MercadoLibreConexionService::MENSAJE_REAUTORIZAR;
     }
 
     /**
@@ -225,25 +262,35 @@ class PlatformConnectorOAuthService
      */
     protected function handle_callback_internal(Request $request, string $expected_platform_slug, callable $exchange)
     {
+        $es_mercado_libre = $expected_platform_slug === Platform::SLUG_MERCADO_LIBRE;
         $code = $request->query('code');
         $state = $request->query('state');
-        if (!$code || !$state) {
+        if (!$code || !$state || ($es_mercado_libre && (!is_string($code) || !is_string($state)))) {
+            if ($es_mercado_libre) {
+                return $this->pagina('No se pudo completar la conexión', self::MENSAJE_SOLICITUD_ML, 400);
+            }
             return response('Faltan parámetros code o state en la URL de retorno.', 400);
         }
         $connector = $this->resolver_conector_del_state((string) $state);
         if (!$connector) {
+            if ($es_mercado_libre) {
+                return $this->pagina('No se encontró una solicitud de conexión activa', self::MENSAJE_SOLICITUD_ML, 404);
+            }
             return response('Conector no encontrado.', 404);
         }
         if (!$connector->platform || $connector->platform->slug !== $expected_platform_slug) {
+            if ($es_mercado_libre) {
+                return $this->pagina('La solicitud de conexión no es válida', self::MENSAJE_SOLICITUD_ML, 400);
+            }
             return response('La plataforma del conector no coincide con esta URL de callback.', 400);
         }
 
         // Mercado Libre resuelve sus credenciales con `MercadoLibreAppCredentials` (fila de
         // `platforms` o `.env`, misión mercado-libre-integracion): no se le exige que estén en el
         // catálogo. Tienda Nube sigue igual que siempre.
-        if ($expected_platform_slug === Platform::SLUG_MERCADO_LIBRE) {
+        if ($es_mercado_libre) {
             if (!MercadoLibreAppCredentials::configurada()) {
-                return response('Mercado Libre no está configurado en este sistema (faltan las credenciales de la app). Avisale a ComercioCity.', 400);
+                return $this->pagina('Mercado Libre sin configurar', MercadoLibreConexionService::MENSAJE_SIN_CREDENCIALES, 400);
             }
         } else {
             // `client_secret` tiene cast `encrypted` desde la mision de ABM -> Integraciones, asi que
@@ -275,15 +322,24 @@ class PlatformConnectorOAuthService
         try {
             $exchange($connector, $code);
         } catch (\Throwable $e) {
-            Log::error('PlatformConnector OAuth error: ' . $e->getMessage());
-
-            // `error_message` se serializa en `GET /api/platform-connector`: un mensaje de
-            // QueryException trae el SQL con sus bindings (el code y los tokens), así que ese caso
-            // va con un texto fijo. Las RuntimeException que tiran los canjes ya son textos
-            // armados acá, sin el cuerpo de la respuesta.
-            $mensaje = ($e instanceof \RuntimeException && !($e instanceof \PDOException))
-                ? $e->getMessage()
-                : 'No se pudo completar la conexión. El detalle quedó en el log del servidor.';
+            if ($es_mercado_libre) {
+                // Una excepción inesperada puede contener la consulta con los tokens o el code.
+                Log::error('PlatformConnector OAuth ML: falló el canje.', [
+                    'clase' => get_class($e),
+                    'diagnostico' => $e instanceof MercadoLibreOperacionException ? $e->getMessage() : null,
+                ]);
+                $mensaje = MercadoLibreConexionService::MENSAJE_CONEXION_FALLIDA;
+                if ($e instanceof MercadoLibreOperacionException) {
+                    $mensaje = ErrorHandler::mensaje_de_excepcion($e);
+                } elseif ($e instanceof ConnectionException) {
+                    $mensaje = MercadoLibreConexionService::MENSAJE_CONEXION_TEMPORAL;
+                }
+            } else {
+                Log::error('PlatformConnector OAuth error: ' . $e->getMessage());
+                $mensaje = ($e instanceof \RuntimeException && !($e instanceof \PDOException))
+                    ? $e->getMessage()
+                    : 'No se pudo completar la conexión. El detalle quedó en el log del servidor.';
+            }
 
             // El callback es PÚBLICO (revisión de la misión, 27/10/2026): cualquiera puede pegarle
             // con un `code` basura y el state viejo (el id del conector, que es adivinable). Si la
@@ -299,6 +355,10 @@ class PlatformConnectorOAuthService
             $connector->status = PlatformConnector::STATUS_ERROR;
             $connector->error_message = mb_substr($mensaje, 0, 500);
             $connector->save();
+
+            if ($es_mercado_libre) {
+                return $this->pagina('No se pudo completar la conexión', $mensaje, 500);
+            }
 
             return response('Error al completar la conexión: ' . $mensaje, 500);
         }
