@@ -80,6 +80,8 @@ class McpServidor
         AiMessageAction::TIPO_RENOMBRE_MASIVO      => 'cambiar el nombre de muchos artículos a la vez',
         // Misión asistente-diario-20261121 (M1): destacar un artículo en la tienda.
         AiMessageAction::TIPO_DESTACADO_ARTICULO   => 'destacar un artículo en la tienda',
+        // Misión asistente-diario-20261216 (tanda T1, S1): el stock de todo el inventario desde una planilla.
+        AiMessageAction::TIPO_AJUSTE_STOCK_PLANILLA => 'cargar el stock de muchos artículos desde una planilla',
     ];
 
     /**

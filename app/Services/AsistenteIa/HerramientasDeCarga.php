@@ -40,6 +40,7 @@ use App\Http\Controllers\Helpers\asistente_ia\PropuestaPromocionWhatsappIaHelper
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaRecordatoriosCobroIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaStockIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaAjusteDeStockPorLoteIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\PropuestaAjusteDeStockPorPlanillaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaRenombreMasivoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\FotoAMedidaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaTareaIaHelper;
@@ -294,6 +295,11 @@ class HerramientasDeCarga
          * lista (y lo que quedó afuera) y confirma ella.
          */
         AiMessageAction::TIPO_AJUSTE_STOCK_LOTE,
+        /*
+         * 🔴 El ajuste de stock desde una planilla (misión asistente-diario-20261216, tanda T1, S1): deja el stock de hasta 20.000 artículos de un
+         * saque y corre en segundo plano. La persona ve cuántos suben, bajan y quedan afuera, con el Excel de lo que no entró, y confirma ella una sola vez.
+         */
+        AiMessageAction::TIPO_AJUSTE_STOCK_PLANILLA,
         /*
          * 🔴 El renombre masivo (misión asistente-diario-20261119, rama C, A4): reescribe el nombre de hasta
          * 2000 artículos de un saque, que es lo que se ve en el ticket, en la tienda y en las búsquedas. La
@@ -1399,7 +1405,7 @@ class HerramientasDeCarga
             ],
             [
                 'name'         => 'proponer_stock_en_deposito',
-                'description'  => 'Arma la tarjeta para dejar el stock de un artículo en UN depósito puntual, por el mismo camino que la edición de stock por sucursal del Listado. 🔴 El `modo` es obligatorio de entender bien: "sumar" le agrega esa cantidad a lo que ya hay, "restar" se la saca, y "fijar" lo deja exactamente en ese número. "Sumale 10 en el depósito" es modo sumar con cantidad 10, NO fijar 10. Es la única forma de ABRIRLE un depósito a un artículo que todavía no tiene stock ahí. Si el negocio no tiene depósitos o tiene una sola sucursal, no mandes deposito ni preguntes a cuál va: la tarjeta deja el stock TOTAL del artículo con el mismo modo. Nunca inventes el nombre de un depósito: van solo los que devuelve consultar_stock_por_deposito. 🔴 «Dejá todo en X», «que quede sólo en X», «todo a X», «pasá el stock de A a B dejando A en cero» → los_demas_en_cero true (todos los demás depósitos del artículo quedan en 0 en la MISMA tarjeta), o modo "juntar" si no dice cuánto (el depósito queda con la suma de todos). Si hacés una sola parte, decí qué depósitos quedaron como estaban (la respuesta trae otros_depositos). Si la respuesta trae "faltan", preguntá eso; si trae "error", contá ese motivo tal cual: un error NO es una carga hecha.',
+                'description'  => 'Arma la tarjeta para dejar el stock de un artículo en UN depósito puntual, por el mismo camino que la edición de stock por sucursal del Listado. 🔴 El `modo` es obligatorio de entender bien: "sumar" le agrega esa cantidad a lo que ya hay, "restar" se la saca, y "fijar" lo deja exactamente en ese número. "Sumale 10 en el depósito" es modo sumar con cantidad 10, NO fijar 10. Es la única forma de ABRIRLE un depósito a un artículo que todavía no tiene stock ahí. Si el negocio no tiene depósitos o tiene una sola sucursal, no mandes deposito ni preguntes a cuál va: la tarjeta deja el stock TOTAL del artículo con el mismo modo. Nunca inventes el nombre de un depósito: van solo los que devuelve consultar_stock_por_deposito. 🔴 «Dejá todo en X», «que quede sólo en X», «todo a X», «pasá el stock de A a B dejando A en cero» → los_demas_en_cero true (todos los demás depósitos del artículo quedan en 0 en la MISMA tarjeta), o modo "juntar" si no dice cuánto (el depósito queda con la suma de todos). Si hacés una sola parte, decí qué depósitos quedaron como estaban (la respuesta trae otros_depositos). 🔴 Un stock que queda en NEGATIVO no es imposible: es lo que la persona puede querer cuando debe mercadería que no llegó. Si el resultado da menos de cero, la respuesta te dice cuánto quedaría: preguntale a la persona si lo quiere en negativo; sólo si lo dice con sus palabras llamá de nuevo con permitir_negativo true (la tarjeta lleva el aviso y espera su sí). Nunca lo mandes por tu cuenta ni porque lo dijiste vos, y nunca digas que el sistema no lo permite. Si la respuesta trae "faltan", preguntá eso; si trae "error", contá ese motivo tal cual: un error NO es una carga hecha.',
                 'input_schema' => [
                     'type'       => 'object',
                     'properties' => [
@@ -1427,6 +1433,10 @@ class HerramientasDeCarga
                             'type'        => 'string',
                             'enum'        => ['sumar', 'restar', 'fijar', 'juntar'],
                             'description' => 'Qué hacer con la cantidad. Si no lo mandás se toma "fijar". "juntar" no lleva cantidad: el depósito queda con la suma de todos los depósitos del artículo y los demás en 0.',
+                        ],
+                        'permitir_negativo' => [
+                            'type'        => 'boolean',
+                            'description' => 'true SOLO si la persona pidió con sus palabras dejar el stock en negativo («que queden en negativo 13», o un «sí» a tu pregunta de dejarlo en negativo). Sin eso el servidor pregunta y no arma nada. Un solo depósito o el stock total; no vale para «dejá todo en X».',
                         ],
                         'reemplaza_a' => self::esquema_de_reemplazo(),
                     ],
@@ -1669,14 +1679,23 @@ class HerramientasDeCarga
              */
             [
                 'name'         => 'proponer_envio_de_comprobante',
-                'description'  => 'Prepara el ENVÍO de un comprobante (una venta, un presupuesto o un recibo de pago) al CLIENTE de ese comprobante, por el WhatsApp del negocio y/o por mail. Usala cuando te piden "mandáselo", "pasáselo por WhatsApp", "mandale el presupuesto por mail": no le des el link a la persona en su lugar. El comprobante va por el número que ve la persona (el N° de la venta, del presupuesto o del pago). Por WhatsApp sale como mensaje con el PDF si el cliente escribió en las últimas 24 horas, y si no como plantilla (la venta con el PDF; el presupuesto y el recibo con el link al PDF en el texto); por mail, con el detalle y el link al PDF. Si no dicen por dónde, va por todos los que se pueda y la respuesta dice por qué no por los otros. 🔴 SIEMPRE espera el sí explícito de la persona, en cualquier modo y aunque te pidan que lo hagas sin preguntar: un mensaje que salió no se desmanda. A quién, por dónde y el texto exacto los muestra el sistema solo (la tarjeta, o un bloque al final de tu mensaje por WhatsApp): vos decí en una frase qué vas a mandar. Si la respuesta trae "faltan", preguntá eso; si trae "error", contá ese motivo tal cual.',
+                'description'  => 'Prepara el ENVÍO de un comprobante (una venta, un presupuesto, un recibo de pago o la CUENTA CORRIENTE del cliente) al CLIENTE de ese comprobante, por el WhatsApp del negocio y/o por mail. Usala cuando te piden "mandáselo", "pasáselo por WhatsApp", "mandale el presupuesto por mail": no le des el link a la persona en su lugar. El comprobante va por el número que ve la persona (el N° de la venta, del presupuesto o del pago). Por WhatsApp sale como mensaje con el PDF si el cliente escribió en las últimas 24 horas, y si no como plantilla (la venta con el PDF; el presupuesto y el recibo con el link al PDF en el texto); por mail, con el detalle y el link al PDF. Si no dicen por dónde, va por todos los que se pueda y la respuesta dice por qué no por los otros. 🔴 SIEMPRE espera el sí explícito de la persona, en cualquier modo y aunque te pidan que lo hagas sin preguntar: un mensaje que salió no se desmanda. A quién, por dónde y el texto exacto los muestra el sistema solo (la tarjeta, o un bloque al final de tu mensaje por WhatsApp): vos decí en una frase qué vas a mandar. Si la respuesta trae "faltan", preguntá eso; si trae "error", contá ese motivo tal cual.',
                 'input_schema' => [
                     'type'       => 'object',
                     'properties' => [
                         'tipo'        => [
                             'type' => 'string',
-                            'enum' => ['venta', 'presupuesto', 'recibo'],
-                            'description' => 'Qué comprobante. "recibo" es el comprobante de un PAGO que hizo el cliente a su cuenta corriente.',
+                            'enum' => ['venta', 'presupuesto', 'recibo', 'cuenta_corriente'],
+                            'description' => 'Qué comprobante. "recibo" es el comprobante de un PAGO que hizo el cliente a su cuenta corriente; "cuenta_corriente" es el resumen de la cuenta del cliente (sus últimos 60 movimientos y el saldo de hoy): va con cliente (y moneda si tiene en pesos y en dólares), sin numero.',
+                        ],
+                        'cliente'     => [
+                            'type'        => 'string',
+                            'description' => 'Sólo con tipo cuenta_corriente: el nombre del cliente (o su id si otra herramienta lo devolvió), como lo dijo la persona.',
+                        ],
+                        'moneda'      => [
+                            'type'        => 'string',
+                            'enum'        => ['pesos', 'dolares'],
+                            'description' => 'Sólo con tipo cuenta_corriente: la moneda de la cuenta, si la persona la dijo. Si el cliente tiene movimientos en las dos y no la dijo, la respuesta trae "faltan": preguntala; no la elijas vos ni sumes monedas.',
                         ],
                         'numero'      => [
                             'type'        => 'integer',
@@ -2230,6 +2249,26 @@ class HerramientasDeCarga
                 'posicion'       => ['type' => 'string', 'enum' => array_keys(EdicionDeFotoIaHelper::POSICIONES), 'description' => 'Dónde va el logo. Si no lo dicen, abajo_derecha.'],
                 'opacidad'       => ['type' => 'integer', 'description' => 'Opacidad del logo en % (' . EdicionDeFotoIaHelper::OPACIDAD_MINIMA . ' a ' . EdicionDeFotoIaHelper::OPACIDAD_MAXIMA . ').'],
                 'tamano'         => ['type' => 'integer', 'description' => 'Ancho del logo en % del ancho de la foto (' . EdicionDeFotoIaHelper::TAMANO_MINIMO . ' a ' . EdicionDeFotoIaHelper::TAMANO_MAXIMO . ').'],
+            ], 'required' => []],
+        ];
+
+        /*
+         * Misión asistente-diario-20261216 (tanda T1, S1), AL FINAL de las comunes por la regla del prefijo del caché: el stock de TODO el inventario desde una
+         * planilla adjunta. El servidor lee la planilla entera (hasta 20.000 filas): el modelo no manda renglones. Ver PropuestaAjusteDeStockPorPlanillaIaHelper.
+         */
+        $definiciones[] = [
+            'name'         => 'proponer_ajuste_de_stock_por_planilla',
+            'description'  => 'Arma UNA tarjeta para dejar el stock de TODO un inventario con una PLANILLA (xlsx, xls o csv) que la persona ADJUNTÓ en esta charla: una columna con el código del artículo y otra con la cantidad ("cargá el stock con este Excel", "este es el conteo", "sumale estas cantidades"). El servidor lee la planilla ENTERA (hasta 20.000 filas con datos), ubica cada artículo por su código (de barras, de proveedor o sku; «316 270» encuentra «316-270») y arma una sola tarjeta con cuántos artículos ajusta, cuántos suben, bajan o ya están bien y las unidades antes y después. Vos NO mandás renglones y NO copies filas de la planilla: usá esto en vez de proponer_ajuste_de_stock_por_lote cuando la lista viene en un archivo. El modo es OBLIGATORIO y lo decide la persona: fijar si la cantidad es lo que hay (el stock queda en ese número) o sumar si se suma a lo que hay; si no lo dijo, no lo mandes y la herramienta te dice que se lo preguntes. Lo que no se pudo ubicar o validar (código que no existe, que está en más de un artículo, sin cantidad, negativa, artículo con variantes, repetido con cantidades distintas) NO frena al resto: queda afuera con su motivo en quedaron_afuera, y el Excel con todo el detalle viene en quedaron_afuera.excel: pasale ese link TAL CUAL. Si la planilla tiene varias hojas o no se reconocen las columnas, la respuesta trae faltan con las opciones (encabezados, la letra de cada columna y tres filas de muestra): preguntáselo a la persona y volvé a llamar con hoja y con columna_codigo y columna_cantidad JUNTAS: las dos por letra («B» y «D») o ninguna; nunca una sola letra ni una letra mezclada con un encabezado. Con varios depósitos mandá deposito si la persona lo dijo. Siempre espera el sí de la persona, UNA sola vez para todo: al confirmar corre en segundo plano y le aviso en la charla cuando termina; no digas que ya quedó hecho antes. Si no hay ninguna planilla en la charla, la respuesta dice que se manda desde el chat del sistema o la app: por WhatsApp los Excel no llegan; decíselo tal cual y no prometas leerlo. Si trae "faltan", preguntá eso; si trae "error", contá ese motivo tal cual: un error NO es un ajuste hecho.',
+            'input_schema' => ['type' => 'object', 'properties' => [
+                'modo'             => ['type' => 'string', 'enum' => ['fijar', 'sumar'], 'description' => 'fijar: la cantidad de la planilla es el stock final. sumar: se suma al stock que haya al confirmar. Lo dice la persona; sin eso no lo mandes.'],
+                'archivo'          => ['type' => 'string', 'description' => 'Opcional: el nombre de la planilla (o su número, 1 = la más nueva), si hay más de una en la charla. Por defecto, la más nueva.'],
+                'hoja'             => ['type' => 'string', 'description' => 'Opcional: el nombre de la hoja (o su número). Obligatoria sólo si la planilla tiene varias hojas con datos.'],
+                'columna_codigo'   => ['type' => 'string', 'description' => 'Opcional: la LETRA de la columna con el código («B»). Se manda junto con columna_cantidad, las dos por letra; si no mandás ninguna, se reconocen por el encabezado.'],
+                'columna_cantidad' => ['type' => 'string', 'description' => 'Opcional: la LETRA de la columna con la cantidad («D»). Se manda junto con columna_codigo, las dos por letra; si no mandás ninguna, se reconocen por el encabezado.'],
+                'tipo_codigo'      => ['type' => 'string', 'enum' => ['codigo_de_barras', 'codigo_de_proveedor', 'sku'], 'description' => 'Opcional: buscar el código sólo en esa columna. Sin esto se busca en las tres (y en los códigos de proveedor de cada artículo).'],
+                'deposito'         => ['type' => 'string', 'description' => 'Depósito o sucursal del conteo, sólo si la persona lo dijo y el negocio tiene varios.'],
+                'proveedor'        => ['type' => 'string', 'description' => 'Opcional: limitar la búsqueda a los artículos de ese proveedor (útil cuando varios proveedores repiten un código).'],
+                'reemplaza_a'      => ['type' => 'integer'],
             ], 'required' => []],
         ];
 
@@ -2961,6 +3000,13 @@ class HerramientasDeCarga
              */
             case 'proponer_ajuste_de_stock_por_lote':
                 return self::resultado(PropuestaAjusteDeStockPorLoteIaHelper::proponer($contexto, $assistant_message, $input));
+
+            /*
+             * Misión asistente-diario-20261216 (tanda T1, S1): el stock de todo el inventario desde una planilla adjunta. 🔴 SIN la puerta de la
+             * auto-confirmación, a propósito: siempre espera el sí (ver NUNCA_AUTO_CONFIRMABLES).
+             */
+            case 'proponer_ajuste_de_stock_por_planilla':
+                return self::resultado(PropuestaAjusteDeStockPorPlanillaIaHelper::proponer($contexto, $assistant_message, $input));
 
             /*
              * Misión asistente-diario-20261119 (rama C, A4): el renombre masivo. 🔴 SIN la puerta de la

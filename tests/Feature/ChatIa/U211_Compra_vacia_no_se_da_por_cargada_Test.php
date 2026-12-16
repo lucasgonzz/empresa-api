@@ -160,13 +160,13 @@ class U211_Compra_vacia_no_se_da_por_cargada_Test extends EmpresaTestCase
      * @param  \App\Models\AiMessage  $assistant
      * @return array
      */
-    protected function proponer_recibido($conversation, $assistant)
+    protected function proponer_recibido($conversation, $assistant, array $cuerpo_completo = [])
     {
         $resultado = HerramientasDeCarga::ejecutar('proponer_accion_de_pantalla', [
             'metodo'      => 'PUT',
             'ruta'        => 'api/provider-order/{provider_order}',
             'parametros'  => ['provider_order' => (int) $this->compra->id],
-            'cuerpo'      => ['provider_order_status_id' => (int) $this->estado_de_compra('Recibido')->id],
+            'cuerpo'      => array_merge(['provider_order_status_id' => (int) $this->estado_de_compra('Recibido')->id], $cuerpo_completo),
             'descripcion' => 'Pasar la compra a Recibido',
         ], $conversation, $assistant);
 
@@ -256,7 +256,11 @@ class U211_Compra_vacia_no_se_da_por_cargada_Test extends EmpresaTestCase
 
         list($conversation, $assistant) = $this->conversacion('Pasala a recibido');
 
-        $respuesta = $this->proponer_recibido($conversation, $assistant);
+        // T2 (asistente-diario-20261216, S10): el PUT lleva el formulario completo (proveedor y artículos), como lo guarda la pantalla.
+        $respuesta = $this->proponer_recibido($conversation, $assistant, [
+            'provider_id' => (int) $this->compra->provider_id,
+            'articles'    => [['id' => (int) $articulo->id, 'pivot' => ['amount' => 1, 'cost' => 100]]],
+        ]);
 
         $this->assertTrue(!empty($respuesta['ok']), json_encode($respuesta));
         $this->assertSame(1, AiMessageAction::where('ai_conversation_id', $conversation->id)->count());

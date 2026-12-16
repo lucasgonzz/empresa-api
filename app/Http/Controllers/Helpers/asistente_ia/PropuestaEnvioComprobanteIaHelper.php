@@ -11,11 +11,13 @@ use App\Models\AiMessage;
 use App\Models\AiMessageAction;
 use App\Models\Budget;
 use App\Models\Client;
+use App\Models\CreditAccount;
 use App\Models\CurrentAcount;
 use App\Models\Sale;
 use App\Models\User;
 use App\Models\WhatsappChat;
 use App\Models\WhatsappChatMessage;
+use App\Services\RecordatorioCobroSenderService;
 use App\Services\SaleWhatsappSenderService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Log;
@@ -64,6 +66,15 @@ use Illuminate\Support\Facades\Log;
  * pregunta cuál, con el cliente, la fecha y el monto de cada uno. También se acepta el `id` de la
  * base si otra herramienta lo devolvió.
  *
+ * ══════════════════════════════════════════════════════════════════════════════════════════════
+ * LA CUENTA CORRIENTE (misión asistente-diario-20261216, T4, S8)
+ * ══════════════════════════════════════════════════════════════════════════════════════════════
+ *
+ * Ferre Total (conversación 188): «como le envio a un cliente el detalle de la cuenta corriente» → «no tengo herramienta». El tipo
+ * `cuenta_corriente` manda el PDF de la `CreditAccount` del cliente en UNA moneda (los últimos 60 movimientos, el link del recordatorio de
+ * cobro). Se identifica por cliente (`resolver_cliente`, que no elige entre parecidos) y moneda (con las dos y sin decirla, se pregunta; nunca
+ * se suman). Cada función que antes terminaba en «si no, es recibo» tiene su rama explícita.
+ *
  * PHP 7.4: sin match, sin str_contains, sin nullsafe, sin argumentos nombrados.
  */
 class PropuestaEnvioComprobanteIaHelper
@@ -74,6 +85,9 @@ class PropuestaEnvioComprobanteIaHelper
     const TIPO_PRESUPUESTO = 'presupuesto';
 
     const TIPO_RECIBO = 'recibo';
+
+    /** T4 (asistente-diario-20261216): la cuenta corriente del cliente en una moneda. */
+    const TIPO_CUENTA_CORRIENTE = 'cuenta_corriente';
 
     /** Los dos canales. */
     const CANAL_WHATSAPP = 'whatsapp';
@@ -95,6 +109,7 @@ class PropuestaEnvioComprobanteIaHelper
         self::TIPO_VENTA       => 'sale.index',
         self::TIPO_PRESUPUESTO => 'budget.index',
         self::TIPO_RECIBO      => PermisosIaHelper::PAGOS_DE_CLIENTES,
+        self::TIPO_CUENTA_CORRIENTE => PermisosIaHelper::PAGOS_DE_CLIENTES,
     ];
 
     /**
@@ -119,7 +134,9 @@ class PropuestaEnvioComprobanteIaHelper
             return RespuestaDeCargaIa::error('No tenés permiso para ver ' . self::plural($tipo) . ' desde tu usuario, así que tampoco para mandarlos.');
         }
 
-        $modelo = self::resolver($contexto, $tipo, EntradaDeCargaIa::valor($input, 'numero'), EntradaDeCargaIa::valor($input, 'id'));
+        $modelo = $tipo === self::TIPO_CUENTA_CORRIENTE
+            ? self::resolver_cuenta($contexto, $input)
+            : self::resolver($contexto, $tipo, EntradaDeCargaIa::valor($input, 'numero'), EntradaDeCargaIa::valor($input, 'id'));
 
         if (RespuestaDeCargaIa::es_negativa($modelo)) {
 
@@ -180,8 +197,15 @@ class PropuestaEnvioComprobanteIaHelper
 
         $renglones = [
             ['etiqueta' => 'Cliente', 'valor' => (string) $client->name],
-            ['etiqueta' => $tipo === self::TIPO_RECIBO ? 'Importe' : 'Total', 'valor' => FormatoIaHelper::monto(self::total_de($tipo, $modelo), self::moneda_de($tipo, $modelo))],
+            ['etiqueta' => $tipo === self::TIPO_RECIBO ? 'Importe' : ($tipo === self::TIPO_CUENTA_CORRIENTE ? 'Saldo' : 'Total'), 'valor' => self::total_de($tipo, $modelo) < 0 && $tipo === self::TIPO_CUENTA_CORRIENTE
+                ? FormatoIaHelper::monto(abs(self::total_de($tipo, $modelo)), self::moneda_de($tipo, $modelo)) . ' a favor del cliente'
+                : FormatoIaHelper::monto(self::total_de($tipo, $modelo), self::moneda_de($tipo, $modelo))],
         ];
+
+        if ($tipo === self::TIPO_CUENTA_CORRIENTE) {
+
+            $renglones[] = ['etiqueta' => 'Trae', 'valor' => 'los últimos ' . RecordatorioCobroSenderService::CANTIDAD_MOVIMIENTOS_PDF . ' movimientos de esa cuenta; el saldo es el de hoy'];
+        }
 
         // Las líneas de "a quién y por dónde" del bloque que se le muestra al dueño por WhatsApp.
         $destinos = ['A quién: ' . $client->name];
@@ -386,9 +410,18 @@ class PropuestaEnvioComprobanteIaHelper
      */
     protected static function mensaje_libre($tipo, $modelo, $pdf_url)
     {
-        $que = $tipo === self::TIPO_PRESUPUESTO
-            ? 'te mandamos el presupuesto N° ' . self::numero_de($tipo, $modelo)
-            : 'te mandamos el recibo de tu pago N° ' . self::numero_de($tipo, $modelo);
+        if ($tipo === self::TIPO_CUENTA_CORRIENTE) {
+
+            $que = 'te mandamos el resumen de tu cuenta corriente ' . 'en ' . self::moneda_nombre($modelo) . ' (los últimos ' . RecordatorioCobroSenderService::CANTIDAD_MOVIMIENTOS_PDF . ' movimientos)';
+
+        } elseif ($tipo === self::TIPO_PRESUPUESTO) {
+
+            $que = 'te mandamos el presupuesto N° ' . self::numero_de($tipo, $modelo);
+
+        } else {
+
+            $que = 'te mandamos el recibo de tu pago N° ' . self::numero_de($tipo, $modelo);
+        }
 
         return $que . '. Lo ves acá: ' . $pdf_url;
     }
@@ -409,6 +442,10 @@ class PropuestaEnvioComprobanteIaHelper
 
         if ($tipo === self::TIPO_PRESUPUESTO) {
             return ComercioCityMailHelper::payload_de_presupuesto($modelo, $pdf_url);
+        }
+
+        if ($tipo === self::TIPO_CUENTA_CORRIENTE) {
+            return ComercioCityMailHelper::payload_de_cuenta_corriente($modelo, self::cliente_de_la_cuenta($modelo), $pdf_url);
         }
 
         return ComercioCityMailHelper::payload_de_recibo($modelo, $pdf_url);
@@ -513,6 +550,10 @@ class PropuestaEnvioComprobanteIaHelper
 
         if ($tipo === self::TIPO_PRESUPUESTO) {
             return '/budget/pdf/' . (int) $modelo->id . '/';
+        }
+
+        if ($tipo === self::TIPO_CUENTA_CORRIENTE) {
+            return '/current-acount/pdf/' . (int) $modelo->id . '/' . RecordatorioCobroSenderService::CANTIDAD_MOVIMIENTOS_PDF . '/';
         }
 
         return '/current-acount/pdf/' . (int) $modelo->id . '?';
@@ -755,7 +796,9 @@ class PropuestaEnvioComprobanteIaHelper
                     $client,
                     $contexto->owner_id,
                     $pdf_url,
-                    ($tipo === self::TIPO_PRESUPUESTO ? 'presupuesto-' : 'recibo-') . self::numero_de($tipo, $modelo) . '.pdf',
+                    $tipo === self::TIPO_CUENTA_CORRIENTE
+                        ? 'cuenta-corriente-' . self::moneda_nombre($modelo) . '.pdf'
+                        : ($tipo === self::TIPO_PRESUPUESTO ? 'presupuesto-' : 'recibo-') . self::numero_de($tipo, $modelo) . '.pdf',
                     self::epigrafe($tipo, $modelo, $service->nombre_del_negocio($contexto->owner)),
                     self::mensaje_libre($tipo, $modelo, $pdf_url),
                     $persona_id,
@@ -875,6 +918,10 @@ class PropuestaEnvioComprobanteIaHelper
 
                 $email = ComercioCityMailHelper::nuevo_presupuesto($modelo, $pdf_url, $accion_id);
 
+            } elseif ($tipo === self::TIPO_CUENTA_CORRIENTE) {
+
+                $email = ComercioCityMailHelper::nueva_cuenta_corriente($modelo, $client, $pdf_url, $accion_id);
+
             } else {
 
                 $email = ComercioCityMailHelper::nuevo_recibo($modelo, $pdf_url, $accion_id);
@@ -982,6 +1029,14 @@ class PropuestaEnvioComprobanteIaHelper
      */
     protected static function resolver(ContextoDeCargaIa $contexto, $tipo, $numero, $id)
     {
+        // T4: la cuenta corriente no se busca por número: por su id (lo que guardó la tarjeta), dentro del dueño y con movimientos.
+        if ($tipo === self::TIPO_CUENTA_CORRIENTE) {
+
+            $cuenta = is_numeric($id) && (int) $id > 0 ? self::cuentas_del_cliente($contexto, null, (int) $id) : [];
+
+            return count($cuenta) ? reset($cuenta) : RespuestaDeCargaIa::error('No encontré ninguna cuenta corriente con movimientos de un cliente de este negocio.');
+        }
+
         $tiene_numero = is_numeric($numero) && (int) $numero > 0;
         $tiene_id = is_numeric($id) && (int) $id > 0;
 
@@ -1058,6 +1113,12 @@ class PropuestaEnvioComprobanteIaHelper
      */
     protected static function cliente_de(ContextoDeCargaIa $contexto, $modelo)
     {
+        // T4: el cliente de una cuenta corriente es su `model_id` (sólo si la cuenta es de un cliente: `model_name`), no un `client_id`.
+        if ($modelo instanceof CreditAccount) {
+
+            return self::cliente_de_la_cuenta($modelo, $contexto->owner_id);
+        }
+
         if (empty($modelo->client_id)) {
 
             return null;
@@ -1122,6 +1183,21 @@ class PropuestaEnvioComprobanteIaHelper
             );
         }
 
+        if ($tipo === self::TIPO_CUENTA_CORRIENTE) {
+
+            // El mismo link que el recordatorio de cobro (RecordatorioCobroSenderService): la `api_url` guardada tal cual, token de tipo
+            // `credit_account` y los últimos 60 movimientos. Si no hay `api_url` guardada, la base pública de siempre.
+            $dueno = \App\Models\User::find((int) $owner_id);
+            $api_url = is_null($dueno) ? '' : rtrim((string) $dueno->api_url, '/');
+
+            return PdfLinkHelper::con_token(
+                ($api_url !== '' ? $api_url : $base) . '/current-acount/pdf/' . (int) $modelo->id . '/' . RecordatorioCobroSenderService::CANTIDAD_MOVIMIENTOS_PDF . '/simple',
+                'credit_account',
+                (int) $modelo->id,
+                (int) $modelo->user_id
+            );
+        }
+
         return PdfLinkHelper::con_token($base . '/current-acount/pdf/' . (int) $modelo->id, 'current_acount', (int) $modelo->id, (int) $modelo->user_id);
     }
 
@@ -1175,6 +1251,11 @@ class PropuestaEnvioComprobanteIaHelper
             return 'Comprobante de tu compra en ' . $negocio;
         }
 
+        if ($tipo === self::TIPO_CUENTA_CORRIENTE) {
+
+            return 'Cuenta corriente ' . 'en ' . self::moneda_nombre($modelo) . ' (últimos ' . RecordatorioCobroSenderService::CANTIDAD_MOVIMIENTOS_PDF . ' movimientos) de ' . $negocio;
+        }
+
         return ($tipo === self::TIPO_PRESUPUESTO ? 'Presupuesto' : 'Recibo') . ' N° ' . self::numero_de($tipo, $modelo) . ' de ' . $negocio;
     }
 
@@ -1198,6 +1279,12 @@ class PropuestaEnvioComprobanteIaHelper
      */
     protected static function numero_de($tipo, $modelo)
     {
+        // La cuenta corriente no tiene un número que vea el dueño: se la nombra por su moneda (ver nombre()).
+        if ($tipo === self::TIPO_CUENTA_CORRIENTE) {
+
+            return (string) $modelo->id;
+        }
+
         $numero = $tipo === self::TIPO_RECIBO ? $modelo->num_receipt : $modelo->num;
 
         return ($numero !== null && $numero !== '') ? (string) $numero : (string) $modelo->id;
@@ -1212,6 +1299,11 @@ class PropuestaEnvioComprobanteIaHelper
      */
     protected static function nombre($tipo, $modelo)
     {
+        if ($tipo === self::TIPO_CUENTA_CORRIENTE) {
+
+            return 'la cuenta corriente ' . 'en ' . self::moneda_nombre($modelo);
+        }
+
         return self::singular($tipo) . ' N° ' . self::numero_de($tipo, $modelo);
     }
 
@@ -1223,6 +1315,10 @@ class PropuestaEnvioComprobanteIaHelper
     {
         if ($tipo === self::TIPO_VENTA) {
             return 'la venta';
+        }
+
+        if ($tipo === self::TIPO_CUENTA_CORRIENTE) {
+            return 'la cuenta corriente';
         }
 
         return $tipo === self::TIPO_PRESUPUESTO ? 'el presupuesto' : 'el recibo';
@@ -1238,6 +1334,10 @@ class PropuestaEnvioComprobanteIaHelper
             return 'las ventas';
         }
 
+        if ($tipo === self::TIPO_CUENTA_CORRIENTE) {
+            return 'las cuentas corrientes';
+        }
+
         return $tipo === self::TIPO_PRESUPUESTO ? 'los presupuestos' : 'los recibos de la cuenta corriente';
     }
 
@@ -1249,6 +1349,10 @@ class PropuestaEnvioComprobanteIaHelper
     {
         if ($tipo === self::TIPO_VENTA) {
             return 'ninguna venta';
+        }
+
+        if ($tipo === self::TIPO_CUENTA_CORRIENTE) {
+            return 'ninguna cuenta corriente';
         }
 
         return $tipo === self::TIPO_PRESUPUESTO ? 'ningún presupuesto' : 'ningún recibo de un cliente';
@@ -1264,6 +1368,10 @@ class PropuestaEnvioComprobanteIaHelper
             return 'de la venta';
         }
 
+        if ($tipo === self::TIPO_CUENTA_CORRIENTE) {
+            return 'de la cuenta corriente';
+        }
+
         return $tipo === self::TIPO_PRESUPUESTO ? 'del presupuesto' : 'del recibo';
     }
 
@@ -1276,7 +1384,15 @@ class PropuestaEnvioComprobanteIaHelper
      */
     protected static function total_de($tipo, $modelo)
     {
-        $total = $tipo === self::TIPO_RECIBO ? $modelo->haber : $modelo->total;
+        // El saldo de la cuenta (`credit_accounts.saldo`, positivo = el cliente debe) es la fuente de verdad, como en el resto del asistente.
+        if ($tipo === self::TIPO_CUENTA_CORRIENTE) {
+
+            $total = $modelo->saldo;
+
+        } else {
+
+            $total = $tipo === self::TIPO_RECIBO ? $modelo->haber : $modelo->total;
+        }
 
         return is_null($total) ? 0.0 : (float) $total;
     }
@@ -1290,7 +1406,199 @@ class PropuestaEnvioComprobanteIaHelper
      */
     protected static function moneda_de($tipo, $modelo)
     {
+        // La cuenta corriente: la moneda de la cuenta, y sin moneda cargada son pesos (1).
+        if ($tipo === self::TIPO_CUENTA_CORRIENTE) {
+
+            return empty($modelo->moneda_id) ? 1 : (int) $modelo->moneda_id;
+        }
+
         return is_null($modelo->moneda_id) ? null : (int) $modelo->moneda_id;
+    }
+
+    /**
+     * La cuenta corriente que pidió la persona: el cliente por nombre o id (sin elegir entre parecidos) y la moneda. Sin decir la moneda y
+     * con movimientos en las dos, se pregunta: pesos y dólares no se suman ni se adivinan.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  array  $input  cliente, moneda
+     * @return \App\Models\CreditAccount|array  La cuenta, o la respuesta negativa.
+     */
+    protected static function resolver_cuenta(ContextoDeCargaIa $contexto, array $input)
+    {
+        $cliente = self::cliente_de_la_cuenta_pedida($contexto, EntradaDeCargaIa::valor($input, 'cliente'));
+        if (is_null($cliente)) {
+            return RespuestaDeCargaIa::faltan(['de qué cliente es la cuenta corriente que querés mandar']);
+        }
+
+        if (RespuestaDeCargaIa::es_negativa($cliente)) {
+            return $cliente;
+        }
+
+        $cuentas = self::cuentas_del_cliente($contexto, $cliente);
+        if (!count($cuentas)) {
+            return RespuestaDeCargaIa::error($cliente->name . ' no tiene movimientos en su cuenta corriente: no hay nada para mandar.');
+        }
+
+        $moneda = self::moneda_pedida(EntradaDeCargaIa::valor($input, 'moneda'));
+        if ($moneda === false) {
+            return RespuestaDeCargaIa::faltan(['en qué moneda es la cuenta corriente: pesos o dólares']);
+        }
+
+        if (!is_null($moneda)) {
+            if (!isset($cuentas[$moneda])) {
+                return RespuestaDeCargaIa::error($cliente->name . ' no tiene movimientos en su cuenta corriente en ' . ($moneda === 2 ? 'dólares' : 'pesos')
+                    . ': tiene en ' . implode(' y ', array_map(function ($cuenta) {
+                        return self::moneda_nombre($cuenta);
+                    }, array_values($cuentas))) . '.');
+            }
+
+            return $cuentas[$moneda];
+        }
+
+        if (count($cuentas) > 1) {
+            $opciones = [];
+            foreach ($cuentas as $cuenta) {
+                $opciones[] = ['moneda' => self::moneda_nombre($cuenta), 'saldo' => FormatoIaHelper::monto((float) $cuenta->saldo, self::moneda_de(self::TIPO_CUENTA_CORRIENTE, $cuenta))];
+            }
+
+            return RespuestaDeCargaIa::faltan(['en qué moneda querés mandarle la cuenta corriente a ' . $cliente->name . ' (tiene en pesos y en dólares)'], ['monedas' => $opciones]);
+        }
+
+        return reset($cuentas);
+    }
+
+    /**
+     * El cliente de la cuenta corriente que pidió la persona (ronda 2, H4). Con id, directo. Con un nombre: UN solo cliente con ese nombre exacto, o `faltan`
+     * (dos con el mismo nombre se distinguen por id y teléfono enmascarado; una coincidencia que no es el nombre exacto, «Isa» por «Marisa Gomez», se
+     * propone con su nombre completo). Sin ninguna coincidencia por parte del nombre, el camino de siempre (parecidos o error).
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  mixed  $valor
+     * @return \App\Models\Client|array|null
+     */
+    protected static function cliente_de_la_cuenta_pedida(ContextoDeCargaIa $contexto, $valor)
+    {
+        if (EntradaDeCargaIa::vacio($valor) || is_int($valor) || (is_string($valor) && ctype_digit(trim($valor)))) {
+            return PropuestaVentaIaHelper::resolver_cliente($contexto, $valor);
+        }
+
+        $nombre = trim((string) $valor);
+
+        $candidatos = Client::where('user_id', $contexto->owner_id)->where('name', 'LIKE', '%' . addcslashes($nombre, '%_\\') . '%')->orderBy('name')->orderBy('id')->limit(10)->get(['id', 'name', 'phone']);
+
+        if (!count($candidatos)) {
+            return PropuestaVentaIaHelper::resolver_cliente($contexto, $nombre);
+        }
+
+        $buscado = \App\Http\Controllers\Helpers\ConsultasSistemaIaHelper::normalize_text($nombre);
+
+        $exactos = $candidatos->filter(function ($cliente) use ($buscado) {
+            return \App\Http\Controllers\Helpers\ConsultasSistemaIaHelper::normalize_text((string) $cliente->name) === $buscado;
+        })->values();
+
+        if (count($exactos) === 1) {
+            return $exactos[0];
+        }
+
+        $opciones = [];
+
+        foreach (count($exactos) ? $exactos : $candidatos as $cliente) {
+            $telefono = preg_replace('/\D+/', '', (string) $cliente->phone);
+
+            $opciones[] = [
+                'cliente_id' => (int) $cliente->id,
+                'nombre'     => (string) $cliente->name,
+                'telefono'   => $telefono === '' ? null : str_repeat('*', max(0, strlen($telefono) - 4)) . substr($telefono, -4),
+            ];
+        }
+
+        return RespuestaDeCargaIa::faltan(
+            [count($exactos) ? 'cuál de los clientes con el nombre «' . $nombre . '» es (mandá su cliente_id)' : 'si el cliente es alguno de estos, con su nombre completo (no elijo solo por una parte del nombre)'],
+            ['clientes' => $opciones]
+        );
+    }
+
+    /**
+     * Las cuentas corrientes CON MOVIMIENTOS de un cliente del dueño, por moneda (1 pesos, 2 dólares). Sólo `model_name = client`: la cuenta de
+     * un proveedor con el mismo id nunca entra. Sin movimientos el PDF daría 500, así que esa cuenta no cuenta.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  \App\Models\Client|null  $cliente  El cliente, o null si se busca por `$cuenta_id`.
+     * @param  int|null  $cuenta_id  Sólo esa cuenta (la que guardó la tarjeta); su cliente tiene que ser de este negocio.
+     * @return array<int, \App\Models\CreditAccount>
+     */
+    protected static function cuentas_del_cliente(ContextoDeCargaIa $contexto, $cliente, $cuenta_id = null)
+    {
+        $consulta = CreditAccount::where('user_id', $contexto->owner_id)->where('model_name', 'client');
+        if (!is_null($cliente)) {
+            $consulta->where('model_id', (int) $cliente->id);
+        }
+
+        if (!is_null($cuenta_id)) {
+            $consulta->where('id', (int) $cuenta_id);
+        }
+
+        $cuentas = [];
+        foreach ($consulta->orderBy('id')->get() as $cuenta) {
+            $moneda = self::moneda_de(self::TIPO_CUENTA_CORRIENTE, $cuenta);
+            if (!isset($cuentas[$moneda]) && CurrentAcount::where('credit_account_id', $cuenta->id)->exists()
+                && !is_null(self::cliente_de_la_cuenta($cuenta, $contexto->owner_id))) {
+                $cuentas[$moneda] = $cuenta;
+            }
+        }
+
+        return $cuentas;
+    }
+
+    /**
+     * El cliente de una cuenta corriente (`model_id` con `model_name = client`), y de ese negocio si se pasa `$owner_id`.
+     *
+     * @param  \App\Models\CreditAccount  $cuenta
+     * @param  int|null  $owner_id
+     * @return \App\Models\Client|null
+     */
+    protected static function cliente_de_la_cuenta(CreditAccount $cuenta, $owner_id = null)
+    {
+        if ((string) $cuenta->model_name !== 'client') {
+            return null;
+        }
+
+        return Client::where('id', (int) $cuenta->model_id)->where('user_id', is_null($owner_id) ? (int) $cuenta->user_id : (int) $owner_id)->first();
+    }
+
+    /**
+     * La moneda que dijo la persona: 1 (pesos), 2 (dólares), null si no la dijo, false si no se entiende.
+     *
+     * @param  mixed  $valor
+     * @return int|null|false
+     */
+    protected static function moneda_pedida($valor)
+    {
+        if (EntradaDeCargaIa::vacio($valor)) {
+            return null;
+        }
+
+        $texto = trim(\Illuminate\Support\Str::lower(\Illuminate\Support\Str::ascii((string) $valor)), " .");
+        if (in_array($texto, ['pesos', 'peso', 'ars', '$', 'argentinos', 'pesos argentinos'], true)) {
+            return 1;
+        }
+
+        if (in_array($texto, ['dolares', 'dolar', 'usd', 'us$', 'u$s', 'us', 'dolares estadounidenses'], true)) {
+            return 2;
+        }
+
+        return false;
+    }
+
+    /**
+     * «pesos» / «dólares».
+     *
+     * @param  \App\Models\CreditAccount  $cuenta
+     * @return string
+     */
+    protected static function moneda_nombre($cuenta)
+    {
+        return self::moneda_de(self::TIPO_CUENTA_CORRIENTE, $cuenta) === 2 ? 'dólares' : 'pesos';
     }
 
     /**

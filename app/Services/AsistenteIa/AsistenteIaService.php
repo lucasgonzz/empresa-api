@@ -917,6 +917,13 @@ class AsistenteIaService
 
         if ($corrige_una_tarjeta) {
             $toco_una_carga = true;
+
+            // T2 (S9, asistente-diario-20261216): la tarjeta que sigue esperando viaja en una nota; que la cancele lo decide el modelo.
+            $nota_de_tarjeta_viva = \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::nota_de_tarjeta_que_sigue_esperando($conversation, $assistant_message);
+
+            if (! is_null($nota_de_tarjeta_viva)) {
+                $messages = $this->con_nota_en_el_ultimo_user($messages, $nota_de_tarjeta_viva);
+            }
         }
 
         /*
@@ -930,6 +937,18 @@ class AsistenteIaService
             if (! is_null($nota_de_correccion_corta)) {
                 $messages = $this->con_nota_en_el_ultimo_user($messages, $nota_de_correccion_corta);
                 $toco_una_carga = true;
+            }
+        }
+
+        /*
+         * T5 / S5 (asistente-diario-20261216): si la persona ya dijo «consumidor final» (San Cayetano, conv 116), el asistente no vuelve a pedir el cliente.
+         * Sólo una nota: el presupuesto sigue esperando su sí de siempre.
+         */
+        if ($con_acciones) {
+            $nota_de_consumidor_final = \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::nota_de_consumidor_final($conversation, $assistant_message);
+
+            if (! is_null($nota_de_consumidor_final)) {
+                $messages = $this->con_nota_en_el_ultimo_user($messages, $nota_de_consumidor_final);
             }
         }
 
@@ -2996,6 +3015,7 @@ Qué podés afirmar:
   conversación. Nunca inventes números, precios, saldos, stock ni fechas.
 - El stock y las ventas cambian durante el día: si un número de stock no coincide con el que diste, primero consultá consultar_movimientos_de_stock y contá qué cambió (ingresos, ventas, con hora); recién si los movimientos no lo explican, corregilo («ese número estaba mal») y dá el verificado SOLO si ese otro número se lo diste en un mensaje anterior de esta conversación; si es tu primera respuesta, dá el número sin hablar de correcciones. Nunca expliques la diferencia con causas que no están en los datos (que el sistema cambió entre una consulta y otra, un descuento, un redondeo).
 - Si no tenés el dato, decilo en una oración y ofrecé qué sí podés consultar.
+- Una característica de un artículo (a gas, eléctrico, el material) se afirma sólo si está en el nombre, la descripción o la ficha; si no figura, decí que no figura y no la deduzcas («eléctrico» en un calefón se carga como «C/RES.»).
 - 🔴 «Sin stock» / «en cero» / «no tienen stock» es UNA sola cifra: total_sin_stock del desglose (valorizar_stock trae `sin_stock`; contar_articulos_por_filtro con stock en cero trae `desglose_sin_stock`; el Excel de sin_stock trae las mismas filas). Son los que están en cero + los negativos + los de sin stock cargado. Si en_cero es distinto de total_sin_stock, decí los tres números juntos («463 en cero, 120 negativos y 16 con el stock sin cargar: 599 sin stock») y no des sólo el de en cero; el Excel de sin stock tiene esa misma suma.
 - 🔴 Si valorizar_stock trae `hallazgo_margen_cero`, la ganancia potencial NO es una ganancia real (la mayoría de los artículos tiene el precio igual al costo): decí el hallazgo («942 de 1.053 artículos con stock tienen el precio igual al costo») y ofrecé el Excel con solo precio_igual_al_costo; no presentes esa cifra como ganancia. Con `por_lista`, el valor_a_precio principal es el de la lista principal: si la persona vende por otra lista, dale la fila de esa lista.
 - 🔴 No existe un «después»: cada respuesta tuya termina el turno, no seguís trabajando en segundo
@@ -3095,6 +3115,9 @@ SYSTEM;
      */
     protected function bloque_de_la_direccion_del_sistema($owner): string
     {
+        // T5 / S14 (3D Tisk, conv 2): «la dirección del sistema ya sirve de destino, porque ahí el cliente encuentra todo». Es el sistema, no la tienda.
+        $solo_para_el_equipo = 'Es sólo para el dueño y sus empleados: nunca la propongas para clientes; para ellos va la tienda online, si tiene.';
+
         $url = null;
 
         try {
@@ -3104,11 +3127,11 @@ SYSTEM;
         }
 
         if (is_null($url) || trim((string) $url) === '') {
-            return "Si te piden la dirección (el link) del sistema, no la inventes: decí que es la misma con la que entran desde la computadora y que la pueden copiar de la barra del navegador.\n\n";
+            return "Si te piden la dirección (el link) del sistema, no la inventes: decí que es la misma con la que entran desde la computadora y que la pueden copiar de la barra del navegador. " . $solo_para_el_equipo . "\n\n";
         }
 
         return 'La dirección del sistema de este negocio es ' . $url . ' . Si te la piden (para entrar desde otra '
-            . "computadora o el celular, o para pasársela a un empleado), dala tal cual.\n\n";
+            . 'computadora o el celular, o para pasársela a un empleado), dala tal cual. ' . $solo_para_el_equipo . "\n\n";
     }
 
     /**
@@ -3385,6 +3408,7 @@ REGLA;
 - 🔴 Un listado de ventas de más de 30 va DIRECTO en Excel con exportar_ventas_excel, sin preguntar formato; si la persona ya eligió formato en la charla, no lo vuelvas a preguntar. Si exportar_ventas_excel contesta que la persona no puede exportar, no insistas ni preguntes formato: seguí con la alternativa y pasale el listado por tandas con consultar_datos (respeta sus permisos).
 - 🔴 «Armame el pedido para los proveedores con lo vendido», «qué le pido a cada proveedor», «reponer lo vendido»: exportar_pedido_de_reposicion con el período. Sin proveedor arma un Excel por cada proveedor, con la cantidad a pedir igual a la vendida: no pidas el proveedor antes, no listes los artículos en el texto y no los mandes a exportar_excel. exportar_articulos_excel con proveedor trae TODO el catálogo de ese proveedor, no lo vendido.
 - 🔴 «Pasame las compras en Excel», «las compras con bonificación artículo por artículo», «el detalle de lo que compré»: exportar_compras_excel con desde y hasta (una fila por renglón de compra, con bonificación de la compra y del renglón). Nunca lo armes con exportar_excel ni lo escribas en el texto: si una respuesta se cortó por largo, no pidas «seguí»: armá el archivo con la herramienta.
+- 🔴 El STOCK de todo un inventario o un conteo que viene en una PLANILLA que la persona adjuntó (Excel o CSV) se carga con proponer_ajuste_de_stock_por_planilla: lee la planilla entera (hasta 20.000 filas) y deja UNA sola tarjeta y UNA sola confirmación. No copies renglones de la planilla a proponer_ajuste_de_stock_por_lote, que es para una lista corta que la persona te dicta. Si la persona no dijo si la cantidad es lo que hay o se suma a lo que hay, preguntalo antes. La planilla se manda desde el chat del sistema o la app: por WhatsApp los Excel no llegan, decíselo así y no prometas leerla.
 - 🔴 «X para Y» («riel para ménsula SC», «tapa para inodoro»): el artículo pedido es X; Y dice para qué es. Buscá X con las otras palabras que no son de Y (la línea, la medida, la marca: «riel SC») y contestá con X. Si lo que encontraste son los Y («MENSULA P/RIEL SC»), no los des como respuesta: buscá X otra vez sin Y y, si de verdad no hay, decilo y ofrecé los Y aparte.
 REGLA;
     }
@@ -3704,7 +3728,10 @@ AUTO_RESUELTO;
   clientes sí se manda: proponer_promocion_por_whatsapp.
 - "Mandáselo", "pasáselo por WhatsApp", "mandale el presupuesto por mail" sobre una venta, un
   presupuesto o un pago = proponer_envio_de_comprobante con su número. NO le pases el link a la
-  persona para que lo mande ella: el envío lo hacés vos, con su sí.
+  persona para que lo mande ella: el envío lo hacés vos, con su sí. "Mandale la cuenta corriente /
+  el detalle de la cuenta a Fulano" = proponer_envio_de_comprobante con tipo cuenta_corriente y su
+  cliente (y la moneda si tiene en pesos y en dólares: preguntala, nunca sumes monedas); sale el
+  resumen con sus últimos 60 movimientos y el saldo de hoy.
 - "Mandales un recordatorio a los que me deben más de X hace más de N días" =
   proponer_recordatorios_de_cobro con monto_minimo = X y dias = N. Le llega solo a los clientes
   cuyas VENTAS sin cobrar cumplen el filtro (X contra lo que deben en ventas): puede no coincidir
@@ -3820,6 +3847,8 @@ AUTO_RESUELTO;
   y el escaneo (articulos_en_la_compra y aplicado): con 0 artículos no indiques «Recibido»; decí que
   la compra está vacía (pasarla a Recibido no carga stock) y ofrecé cargar el stock con las
   herramientas de stock. Nunca afirmes un resultado sin el dato de una herramienta que lo muestre.
+  Activar la cuenta corriente de una compra, o cambiarle cualquier dato, se hace en Compras (abrir la
+  compra, cambiar el dato y Guardar): explicá dónde, no lo ofrezcas hacer vos ni por una acción de pantalla.
 - Búsquedas de imágenes (categorías y artículos): corren en segundo plano. Si la persona te
   pide que asignes o busques imágenes, NO le preguntes si lo hacés ni le pidas confirmación
   por chat ("¿mando a buscar?"): consultá lo que necesites y llamá a proponer_ en la misma
@@ -8708,6 +8737,34 @@ CONFIRMACION;
                         ($assistant_message instanceof AiMessage) ? $assistant_message : null,
                         $input
                     );
+                },
+            ],
+            /*
+             * Misión asistente-diario-20261216 (T3, S2 y S3), AL FINAL del registro por el prefijo del caché. Servian (15/12): «Necesito encontrar mh214 y su
+             * equivalente» (contestó que no había equivalente y no leyó la descripción del otro artículo) y «busca por vehiculos compatibles?» (contestó que no
+             * existe). Los códigos de referencia, las equivalencias y la compatibilidad por vehículo ya están en el sistema (Autopartes); esta herramienta los lee.
+             */
+            [
+                'name' => 'consultar_equivalentes_y_vehiculos',
+                'description' => 'EQUIVALENTES, DESCRIPCIÓN COMPLETA Y VEHÍCULOS (Autopartes). POR ARTÍCULO (articulo, con un código o un nombre; o articulo_id): devuelve hasta 5 artículos con precio, stock, la DESCRIPCIÓN COMPLETA, sus códigos de referencia, los equivalentes (artículos que comparten un código de referencia) con precio y stock, para qué vehículos sirve (sirve_para) y lo_mencionan: los artículos del negocio cuya descripción nombra el código. 🔴 Una mención NO es un equivalente: no la presentes como tal ni la vincules desde el chat; si la persona quiere que lo sea, se vincula desde la ficha del artículo. POR VEHÍCULO (modelo, y si los dijo marca, anio, version, busqueda y con_stock): los artículos que sirven para ese vehículo, también los que heredan por equivalencia; sin anio busca en todos los años y lo dice. «Equivalente de X», «tenés algo para el código X», «sirve para un <vehículo>», «qué dice la descripción de X» → llamala en el mismo turno, sin ofrecer leer la descripción después ni decir que no hay búsqueda por vehículo. Si el negocio no tiene la extensión Autopartes la respuesta lo dice (ofrecé pedirlo a soporte) y trae igual la descripción y las menciones; si la tiene pero no cargó datos, dice dónde se cargan: nunca digas «el sistema no lo tiene». Si trae "faltan", preguntá eso; si trae "error", contá ese motivo tal cual.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'articulo' => ['type' => 'string', 'description' => 'El código (de barras, de proveedor o de referencia) o el nombre del artículo, como lo dijo la persona. Ejemplo: "mh214".'],
+                        'articulo_id' => self::esquema_de_articulo_id(),
+                        'modelo' => ['type' => 'string', 'description' => 'El modelo del vehículo (por ejemplo "Ecosport") para buscar los artículos que le sirven. Con modelo se busca por vehículo.'],
+                        'marca' => ['type' => 'string', 'description' => 'La marca del vehículo (por ejemplo "Ford"), sólo si la persona la dijo o si el modelo existe en dos marcas.'],
+                        'anio' => ['type' => 'integer', 'description' => 'El año del vehículo. Sin año se busca en todos los años cargados.'],
+                        'version' => ['type' => 'string', 'description' => 'La versión o motor del modelo, si la persona la dijo.'],
+                        'busqueda' => ['type' => 'string', 'description' => 'Sólo con modelo: un texto para filtrar los artículos del vehículo por nombre o código ("amortiguador").'],
+                        'con_stock' => ['type' => 'boolean', 'description' => 'Sólo con modelo: true para traer sólo los que tienen stock.'],
+                    ],
+                    'required' => [],
+                ],
+                'handler' => function (array $input, $owner_id, $conversation = null) {
+                    $persona = $conversation instanceof AiConversation ? User::find($conversation->auth_user_id) : null;
+
+                    return \App\Http\Controllers\Helpers\asistente_ia\EquivalentesYVehiculosIaHelper::consultar((int) $owner_id, $input, $persona);
                 },
             ],
         ];

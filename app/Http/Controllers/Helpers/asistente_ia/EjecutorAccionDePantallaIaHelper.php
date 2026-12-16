@@ -248,6 +248,17 @@ class EjecutorAccionDePantallaIaHelper
                 throw new AccionIaException(422, 'Esta tarjeta no tiene el cambio de la promo verificado. Pedí una propuesta nueva y revisala antes de confirmar.');
             }
         }
+        // T2 (S10): una tarjeta vieja de una compra con el cuerpo incompleto no puede dejarla sin proveedor ni artículos.
+        if ($declaracion && $declaracion['accion'] === 'ProviderOrderController@update' && !is_null($resuelta_compra = self::resolver($metodo, $ruta, $parametros, $cuerpo))) {
+
+            $incompleta = PropuestaAccionDePantallaIaHelper::compra_incompleta($contexto, $resuelta_compra['parametros'], $cuerpo);
+
+            if (!is_null($incompleta)) {
+
+                throw new AccionIaException(422, $incompleta['error']);
+            }
+        }
+
         $es_factura = $declaracion && $declaracion['accion'] === 'SaleController@makeAfipTicket';
         if ($es_factura) {
             if (!PermisosIaHelper::es_admin($contexto->persona)) {

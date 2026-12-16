@@ -92,6 +92,8 @@ class PermisosDeLecturaIaHelper
         'exportar_compras_excel'               => [['provider_order.index'], 'compras'],
         // Misión asistente-diario-20261209 (J3): verificar cómo quedó una actualización masiva de artículos.
         'consultar_actualizacion_masiva'       => [['article.index'], 'artículos'],
+        // Misión asistente-diario-20261216 (T3): equivalentes, descripción completa y vehículos compatibles de un artículo.
+        'consultar_equivalentes_y_vehiculos'   => [['article.index'], 'artículos'],
         // `consultar_permisos_de_empleados` no figura a propósito: sólo la usa el dueño y el helper lo exige él mismo (con su mensaje).
         // Contabilidad.
         'consultar_reporte_contable'           => [['contabilidad.index'], 'contabilidad'],
