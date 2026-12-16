@@ -195,6 +195,34 @@ class FlashCargasSimplesTest extends EmpresaTestCase
         $this->assertSame([self::FLASH, self::PRO], $models);
     }
 
+    /** Si los dos clientes se llaman igual, se escala aun antes de proponer una venta. */
+    public function test_customer_lookup_with_homonyms_uses_pro_for_clarification(): void
+    {
+        Client::create(['name' => $this->customer->name, 'user_id' => $this->dueno->id]);
+        $models = [];
+        $this->fake_turns($models, [[$this->tool('consultar_clientes', 'clientes', ['busqueda' => $this->customer->name])]]);
+        list(, $reply) = $this->vuelta('Vendé 2 adobes a cuenta corriente de Ferretería Cliente de Prueba en Pasaje Carmen Frías.');
+        (new ResponderMensajeChatIaJob($reply->id))->handle();
+        $this->assertSame('listo', $reply->fresh()->estado);
+        $this->assertSame([self::FLASH, self::PRO], $models);
+    }
+
+    /** Buscar varias medidas compatibles con «chapas C27» promueve antes de elegir un ID. */
+    public function test_unresolved_measure_promotes_before_the_model_picks_an_article(): void
+    {
+        $article = $this->article('CHAPAS C27 DE 6 M');
+        $this->article('CHAPAS C27 DE 3,50 M');
+        $models = [];
+        $this->fake_turns($models, [
+            [$this->tool('consultar_stock_de_articulos', 'opciones', ['busqueda' => 'chapas C27'])],
+            [$this->tool('proponer_presupuesto', 'propuesta', $this->input($article, 'presupuesto', 7))],
+        ]);
+        list(, $reply) = $this->vuelta('Presupuestame 7 chapas C27 a consumidor final en Pasaje Carmen Frías.');
+        (new ResponderMensajeChatIaJob($reply->id))->handle();
+        $this->assertSame('listo', $reply->fresh()->estado);
+        $this->assertSame([self::FLASH, self::PRO, self::PRO], $models);
+    }
+
     /** Un segundo ajuste también puede llegar con otra cantidad y sin volver a decir «sumá». */
     public function test_two_amounts_in_the_same_adjustment_use_pro(): void
     {
@@ -247,6 +275,81 @@ class FlashCargasSimplesTest extends EmpresaTestCase
         $this->assertSame(2, AiMessageAction::where('ai_conversation_id', $conversation->id)
             ->where('estado', AiMessageAction::ESTADO_PROPUESTA)->count());
         $this->assertSame($together ? [self::FLASH, self::PRO] : [self::FLASH, self::FLASH, self::PRO], $models);
+    }
+
+    /** @return array Tarjetas válidas cuyo contenido no coincide con lo que se pidió. */
+    public function unsupported_proposals(): array
+    {
+        return [
+            'ID de una medida que no se dijo ni se buscó' => [
+                'Presupuestame siete chapas a consumidor final en Pasaje Carmen Frías.',
+                'CHAPAS DE 6 M', 'proponer_presupuesto', 'presupuesto', 7, [],
+            ],
+            'nombre de una medida que no se dijo ni se buscó' => [
+                'Presupuestame siete chapas a consumidor final en Pasaje Carmen Frías.',
+                'CHAPAS DE 6 M', 'proponer_presupuesto', 'presupuesto', 7,
+                ['items' => [['articulo' => 'CHAPAS DE 6 M', 'cantidad' => 7]]],
+            ],
+            'artículo de otra medida' => [
+                'Presupuestame siete chapas de 3,50 m a consumidor final en Pasaje Carmen Frías.',
+                'CHAPAS DE 6 M', 'proponer_presupuesto', 'presupuesto', 7, [],
+            ],
+            'cantidad sacada del tipo de operación' => [
+                'Haceme un presupuesto de siete chapas a consumidor final en Pasaje Carmen Frías.',
+                'CHAPAS', 'proponer_presupuesto', 'presupuesto', 1, [],
+            ],
+            'fijar en lugar de sumar' => [
+                'Sumale 4 adobes al stock en Pasaje Carmen Frías.',
+                'ADOBE', 'proponer_stock_en_deposito', 'stock_deposito', 4, ['modo' => 'fijar'],
+            ],
+            'depósitos al revés' => [
+                'Trasladá 4 adobes a San Carlos desde Pasaje Carmen Frías.',
+                'ADOBE', 'proponer_movimiento_de_stock', 'movimiento_stock', 4, [],
+            ],
+            'consulta sin pedir una carga' => [
+                '¿Cuánto stock hay de los 4 adobes en Pasaje Carmen Frías?',
+                'ADOBE', 'proponer_stock_en_deposito', 'stock_deposito', 4, [],
+            ],
+            'adjetivo de otra variante' => [
+                'Sumá 4 adobes chicos en Pasaje Carmen Frías.',
+                'ADOBE GRANDE', 'proponer_stock_en_deposito', 'stock_deposito', 4, [],
+            ],
+        ];
+    }
+
+    /**
+     * Una tarjeta válida no prueba que el modelo entendió la intención de carga.
+     *
+     * @dataProvider unsupported_proposals
+     */
+    public function test_resolved_but_unsupported_proposals_use_pro(string $request, string $title, string $tool, string $type, int $quantity, array $overrides): void
+    {
+        $article = $this->article($title);
+        $input = $overrides + $this->input($article, $type, $quantity);
+        $models = [];
+        $this->fake_turns($models, [[$this->tool($tool, 'propuesta', $input)]]);
+        list($conversation, $reply) = $this->vuelta($request);
+        (new ResponderMensajeChatIaJob($reply->id))->handle();
+        $this->assertSame('listo', $reply->fresh()->estado);
+        $action = AiMessageAction::where('ai_conversation_id', $conversation->id)->sole();
+        $this->assertSame(AiMessageAction::ESTADO_PROPUESTA, $action->estado);
+        $this->assertSame([self::FLASH, self::PRO], $models);
+    }
+
+    /** El modelo no puede acortar el nombre de un cliente inequívoco a otro cliente. */
+    public function test_customer_prefix_is_not_enough_to_use_flash(): void
+    {
+        $this->customer->forceFill(['name' => 'Ferretería La Unión'])->save();
+        Client::create(['name' => 'Ferretería La Unión Norte', 'user_id' => $this->dueno->id]);
+        $article = $this->article('ADOBE');
+        $models = [];
+        $this->fake_turns($models, [[$this->tool('proponer_venta', 'venta', $this->input($article, 'venta', 4))]]);
+        list($conversation, $reply) = $this->vuelta('Vendé 4 adobes a cuenta corriente de Ferretería La Unión Norte en Pasaje Carmen Frías.');
+        (new ResponderMensajeChatIaJob($reply->id))->handle();
+        $this->assertSame('listo', $reply->fresh()->estado);
+        $action = AiMessageAction::where('ai_conversation_id', $conversation->id)->sole();
+        $this->assertSame($this->customer->id, (int) $action->datos['payload']['client_id']);
+        $this->assertSame([self::FLASH, self::PRO], $models);
     }
 
     /** @return array Pedidos múltiples con una escritura y una tarea adicional explícita. */
