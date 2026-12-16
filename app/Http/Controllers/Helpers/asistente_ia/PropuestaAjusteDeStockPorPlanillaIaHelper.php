@@ -35,7 +35,7 @@ use Illuminate\Support\Facades\Queue;
  * Esta herramienta sólo trabaja con una planilla que esté en la conversación: por WhatsApp los archivos Excel no llegan (el admin sólo reenvía texto, audios e
  * imágenes), y la respuesta lo dice con todas las letras para que el modelo no prometa lo que no puede.
  *
- * PHP 7.4: sin match, sin str_contains, sin argumentos nombrados, sin union types, sin `?->`.
+ * PHP 7.4: sin match, sin str_contains, sin argumentos nombrados, sin union types, sin el operador nullsafe.
  */
 class PropuestaAjusteDeStockPorPlanillaIaHelper extends PropuestaAjusteDeStockPorLoteIaHelper
 {

@@ -31,7 +31,7 @@ use Illuminate\Support\Facades\Storage;
  * Se lee en streaming (openspout para xlsx, fgetcsv para csv): una planilla de 20.000 filas cuesta décimas de segundo y unos
  * 44 MB. Un .xls (65.536 filas como máximo) se lee con PhpSpreadsheet filtrando las columnas que se usan.
  *
- * PHP 7.4: sin match, sin str_contains, sin argumentos nombrados, sin union types, sin `?->`.
+ * PHP 7.4: sin match, sin str_contains, sin argumentos nombrados, sin union types, sin el operador nullsafe.
  */
 class PlanillaDeStockIaHelper
 {

@@ -24,7 +24,7 @@ use Illuminate\Support\Facades\Log;
  *
  * Con `QUEUE_CONNECTION=sync` este job no puede correr (haría los miles de artículos adentro del pedido): confirmar la tarjeta da un 422 antes de encolarlo.
  *
- * PHP 7.4: sin match, sin str_contains, sin argumentos nombrados, sin union types, sin `?->`.
+ * PHP 7.4: sin match, sin str_contains, sin argumentos nombrados, sin union types, sin el operador nullsafe.
  */
 class ProcessAjusteDeStockPorPlanillaJob implements ShouldQueue
 {
