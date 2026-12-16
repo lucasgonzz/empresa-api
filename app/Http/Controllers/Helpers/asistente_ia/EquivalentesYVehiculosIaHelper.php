@@ -108,7 +108,7 @@ class EquivalentesYVehiculosIaHelper
                 ] + self::avisos_de_menciones($menciones);
             }
 
-            return RespuestaDeCargaIa::error('No encontré ningún artículo de este negocio con «' . $texto . '» ni una ficha que lo nombre. Probá con el código tal como está en la ficha o con parte del nombre.');
+            return RespuestaDeCargaIa::error('No encontré ningún artículo de este negocio con «' . $texto . '». Probá con el código tal como está en la ficha o con parte del nombre.');
         }
 
         $hay_mas = count($encontrados) > self::TOPE_DE_ARTICULOS;
