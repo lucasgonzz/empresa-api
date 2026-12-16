@@ -17,7 +17,7 @@ class OnlineStoreSeoTest extends EmpresaTestCase
         $titulo = str_repeat('ó', 70);
 
         $this->putJson('/api/online-configuration/'.$config->id, array_merge($config->toArray(), [
-            'home_seo_title' => ' <b>'.$titulo.'</b>  ',
+            'online_store_seo_changes' => ['home_seo_title' => ' <b>'.$titulo.'</b>  '],
             'meta_description' => 'Vinos en Córdoba y Villa Allende.',
         ]))->assertOk()->assertJsonPath('model.home_seo_title', $titulo);
         $this->assertSame('Vinos en Córdoba y Villa Allende.', $config->fresh()->meta_description);
@@ -28,7 +28,7 @@ class OnlineStoreSeoTest extends EmpresaTestCase
             ->assertOk()->assertJsonPath('model.home_seo_title', $titulo)
             ->assertJsonPath('model.meta_description', 'Vinos en Córdoba y Villa Allende.');
 
-        $payload['home_seo_title'] = '  ';
+        $payload['online_store_seo_changes'] = ['home_seo_title' => '  '];
         $this->putJson('/api/online-configuration/'.$config->id, $payload)
             ->assertOk()->assertJsonPath('model.home_seo_title', null);
         $this->assertNull($config->fresh()->home_seo_title);
@@ -46,8 +46,10 @@ class OnlineStoreSeoTest extends EmpresaTestCase
             'seo_description' => 'Descripción Tienda Nube',
         ]);
         $respuesta = $this->postJson('/api/article', array_merge($payload, [
-            'online_store_seo_title' => ' '.$titulo.' ',
-            'online_store_seo_description' => $descripcion.'extra',
+            'online_store_seo_changes' => [
+                'online_store_seo_title' => ' '.$titulo.' ',
+                'online_store_seo_description' => $descripcion.'extra',
+            ],
         ]))->assertCreated()
             ->assertJsonPath('model.online_store_seo_title', $titulo)
             ->assertJsonPath('model.online_store_seo_description', $descripcion);
@@ -58,8 +60,10 @@ class OnlineStoreSeoTest extends EmpresaTestCase
             ->assertJsonPath('model.online_store_seo_title', $titulo)
             ->assertJsonPath('model.online_store_seo_description', $descripcion);
 
-        $payload['online_store_seo_title'] = null;
-        $payload['online_store_seo_description'] = '  ';
+        $payload['online_store_seo_changes'] = [
+            'online_store_seo_title' => null,
+            'online_store_seo_description' => '  ',
+        ];
         $this->putJson('/api/article/'.$id, $payload)->assertOk()
             ->assertJsonPath('model.online_store_seo_title', null)
             ->assertJsonPath('model.online_store_seo_description', null);
@@ -83,13 +87,54 @@ class OnlineStoreSeoTest extends EmpresaTestCase
         $propio = Article::create(['name' => 'Propio', 'user_id' => 500, 'status' => 'active']);
         $payload = $this->article_payload([
             'id' => $ajeno->id,
-            'online_store_seo_title' => 'Intruso',
+            'online_store_seo_changes' => ['online_store_seo_title' => 'Intruso'],
         ]);
 
         $this->putJson('/api/article/'.$ajeno->id, $payload)->assertNotFound();
         $this->putJson('/api/article/'.$propio->id, $payload)->assertNotFound();
         $this->assertSame('Ajeno', $ajeno->fresh()->name);
         $this->assertNull($ajeno->fresh()->online_store_seo_title);
+    }
+
+    /** La aplicación distingue una API que puede escribir SEO de una que sólo leyó columnas ya migradas. */
+    public function test_la_api_declara_soporte_solo_cuando_conoce_las_columnas()
+    {
+        $config = OnlineConfiguration::create(['user_id' => 500])->fresh();
+        $articulo = Article::create(['name' => 'Artículo SEO', 'user_id' => 500, 'status' => 'active'])->fresh();
+
+        $this->assertTrue($config->toArray()['online_store_seo_editable'] ?? false);
+        $this->assertTrue($articulo->toArray()['online_store_seo_editable'] ?? false);
+
+        $config_sin_columna = OnlineConfiguration::find($config->id, ['id']);
+        $articulo_sin_columnas = Article::find($articulo->id, ['id']);
+        $this->assertFalse($config_sin_columna->toArray()['online_store_seo_editable'] ?? true);
+        $this->assertFalse($articulo_sin_columnas->toArray()['online_store_seo_editable'] ?? true);
+    }
+
+    /** Reenviar una ficha obsoleta nunca equivale a editar los campos SEO. */
+    public function test_datos_seo_reenviados_por_un_formulario_anterior_no_pisan_los_guardados()
+    {
+        $config = OnlineConfiguration::create(['user_id' => 500, 'home_seo_title' => 'Título vigente'])->fresh();
+        $payload_config = $config->toArray();
+        $payload_config['home_seo_title'] = null;
+        $this->putJson('/api/online-configuration/'.$config->id, $payload_config)
+            ->assertOk()->assertJsonPath('model.home_seo_title', 'Título vigente');
+
+        $articulo = Article::create([
+            'name' => 'Artículo SEO vigente',
+            'user_id' => 500,
+            'status' => 'active',
+            'online_store_seo_description' => 'Descripción vigente',
+        ]);
+        $respuesta = $this->putJson('/api/article/'.$articulo->id, $this->article_payload([
+            'id' => $articulo->id,
+            'online_store_seo_title' => 'Título obsoleto',
+            'online_store_seo_description' => null,
+            'online_store_seo_changes' => ['online_store_seo_title' => 'Título vigente'],
+        ]))->assertOk()
+            ->assertJsonPath('model.online_store_seo_title', 'Título vigente')
+            ->assertJsonPath('model.online_store_seo_description', 'Descripción vigente');
+        $this->assertArrayNotHasKey('online_store_seo_changes', $respuesta->json('model'));
     }
 
     /**
