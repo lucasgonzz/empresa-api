@@ -1673,14 +1673,23 @@ class HerramientasDeCarga
              */
             [
                 'name'         => 'proponer_envio_de_comprobante',
-                'description'  => 'Prepara el ENVÍO de un comprobante (una venta, un presupuesto o un recibo de pago) al CLIENTE de ese comprobante, por el WhatsApp del negocio y/o por mail. Usala cuando te piden "mandáselo", "pasáselo por WhatsApp", "mandale el presupuesto por mail": no le des el link a la persona en su lugar. El comprobante va por el número que ve la persona (el N° de la venta, del presupuesto o del pago). Por WhatsApp sale como mensaje con el PDF si el cliente escribió en las últimas 24 horas, y si no como plantilla (la venta con el PDF; el presupuesto y el recibo con el link al PDF en el texto); por mail, con el detalle y el link al PDF. Si no dicen por dónde, va por todos los que se pueda y la respuesta dice por qué no por los otros. 🔴 SIEMPRE espera el sí explícito de la persona, en cualquier modo y aunque te pidan que lo hagas sin preguntar: un mensaje que salió no se desmanda. A quién, por dónde y el texto exacto los muestra el sistema solo (la tarjeta, o un bloque al final de tu mensaje por WhatsApp): vos decí en una frase qué vas a mandar. Si la respuesta trae "faltan", preguntá eso; si trae "error", contá ese motivo tal cual.',
+                'description'  => 'Prepara el ENVÍO de un comprobante (una venta, un presupuesto, un recibo de pago o la CUENTA CORRIENTE del cliente) al CLIENTE de ese comprobante, por el WhatsApp del negocio y/o por mail. Usala cuando te piden "mandáselo", "pasáselo por WhatsApp", "mandale el presupuesto por mail": no le des el link a la persona en su lugar. El comprobante va por el número que ve la persona (el N° de la venta, del presupuesto o del pago). Por WhatsApp sale como mensaje con el PDF si el cliente escribió en las últimas 24 horas, y si no como plantilla (la venta con el PDF; el presupuesto y el recibo con el link al PDF en el texto); por mail, con el detalle y el link al PDF. Si no dicen por dónde, va por todos los que se pueda y la respuesta dice por qué no por los otros. 🔴 SIEMPRE espera el sí explícito de la persona, en cualquier modo y aunque te pidan que lo hagas sin preguntar: un mensaje que salió no se desmanda. A quién, por dónde y el texto exacto los muestra el sistema solo (la tarjeta, o un bloque al final de tu mensaje por WhatsApp): vos decí en una frase qué vas a mandar. Si la respuesta trae "faltan", preguntá eso; si trae "error", contá ese motivo tal cual.',
                 'input_schema' => [
                     'type'       => 'object',
                     'properties' => [
                         'tipo'        => [
                             'type' => 'string',
-                            'enum' => ['venta', 'presupuesto', 'recibo'],
-                            'description' => 'Qué comprobante. "recibo" es el comprobante de un PAGO que hizo el cliente a su cuenta corriente.',
+                            'enum' => ['venta', 'presupuesto', 'recibo', 'cuenta_corriente'],
+                            'description' => 'Qué comprobante. "recibo" es el comprobante de un PAGO que hizo el cliente a su cuenta corriente; "cuenta_corriente" es el resumen de la cuenta del cliente (sus últimos 60 movimientos y el saldo de hoy): va con cliente (y moneda si tiene en pesos y en dólares), sin numero.',
+                        ],
+                        'cliente'     => [
+                            'type'        => 'string',
+                            'description' => 'Sólo con tipo cuenta_corriente: el nombre del cliente (o su id si otra herramienta lo devolvió), como lo dijo la persona.',
+                        ],
+                        'moneda'      => [
+                            'type'        => 'string',
+                            'enum'        => ['pesos', 'dolares'],
+                            'description' => 'Sólo con tipo cuenta_corriente: la moneda de la cuenta, si la persona la dijo. Si el cliente tiene movimientos en las dos y no la dijo, la respuesta trae "faltan": preguntala; no la elijas vos ni sumes monedas.',
                         ],
                         'numero'      => [
                             'type'        => 'integer',

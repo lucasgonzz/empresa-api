@@ -425,6 +425,63 @@ class ComercioCityMailHelper
     }
 
     /**
+     * Manda por mail la cuenta corriente de un cliente en UNA moneda (asistente-diario-20261216, T4, S8): mismo molde que el recibo.
+     *
+     * @param \App\Models\CreditAccount $cuenta  La cuenta corriente (una moneda) del cliente.
+     * @param \App\Models\Client|null    $client  El cliente dueño de la cuenta.
+     * @param string                      $pdf_url URL del PDF, YA con su token.
+     * @param int|null                    $ai_message_action_id La tarjeta del asistente que lo manda (ver new_sale()).
+     * @return string|null El mail al que se encoló, o null si el cliente no tiene uno válido.
+     */
+    public static function nueva_cuenta_corriente(CreditAccount $cuenta, $client, $pdf_url, $ai_message_action_id = null)
+    {
+        $email = is_null($client) ? null : OfertaComunicacionHelper::email_valido($client->email);
+
+        if (is_null($email)) {
+            return null;
+        }
+
+        self::encolar_al_cliente($email, self::payload_de_cuenta_corriente($cuenta, $client, $pdf_url), $ai_message_action_id);
+
+        return $email;
+    }
+
+    /**
+     * El contenido del mail de una cuenta corriente, tal cual lo encola nueva_cuenta_corriente(). El saldo lleva el símbolo de SU moneda.
+     *
+     * @param \App\Models\CreditAccount $cuenta
+     * @param \App\Models\Client|null    $client
+     * @param string                      $pdf_url URL del PDF, YA con su token.
+     * @return ComercioCityMailPayload
+     */
+    public static function payload_de_cuenta_corriente(CreditAccount $cuenta, $client, $pdf_url)
+    {
+        $dolares = (int) $cuenta->moneda_id === 2;
+
+        $saldo = ($dolares ? 'US$ ' : '$ ') . number_format((float) $cuenta->saldo, 2, ',', '.');
+
+        return new ComercioCityMailPayload([
+            'subject' => 'Te enviamos tu cuenta corriente',
+            'title' => 'Tu cuenta corriente',
+            'paragraphs' => [
+                'Te enviamos el resumen de tu cuenta corriente en ' . ($dolares ? 'dólares' : 'pesos') . ' con tus últimos movimientos.',
+                'En el link de abajo podés ver el detalle completo.',
+            ],
+            'detail_lines' => [
+                ['label' => 'Cliente', 'value' => (!is_null($client) && $client->name) ? $client->name : '—', 'bold_label' => true],
+                ['label' => 'Moneda', 'value' => $dolares ? 'Dólares' : 'Pesos', 'bold_label' => true],
+                ['label' => 'Saldo', 'value' => $saldo, 'bold_label' => true],
+                ['label' => 'Fecha', 'value' => self::format_fecha_hora(now()), 'bold_label' => true],
+            ],
+            'links' => [
+                ['text' => 'Ver mi cuenta corriente', 'url' => (string) $pdf_url],
+            ],
+            'closing' => 'Muchas gracias por elegirnos.',
+            'preheader' => 'Cuenta corriente · saldo ' . $saldo,
+        ]);
+    }
+
+    /**
      * El encolado de los dos mails de comprobante del asistente (presupuesto y recibo), en UN solo
      * lugar.
      *

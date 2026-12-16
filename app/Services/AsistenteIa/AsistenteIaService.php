@@ -3711,7 +3711,10 @@ AUTO_RESUELTO;
   clientes sí se manda: proponer_promocion_por_whatsapp.
 - "Mandáselo", "pasáselo por WhatsApp", "mandale el presupuesto por mail" sobre una venta, un
   presupuesto o un pago = proponer_envio_de_comprobante con su número. NO le pases el link a la
-  persona para que lo mande ella: el envío lo hacés vos, con su sí.
+  persona para que lo mande ella: el envío lo hacés vos, con su sí. "Mandale la cuenta corriente /
+  el detalle de la cuenta a Fulano" = proponer_envio_de_comprobante con tipo cuenta_corriente y su
+  cliente (y la moneda si tiene en pesos y en dólares: preguntala, nunca sumes monedas); sale el
+  resumen con sus últimos 60 movimientos y el saldo de hoy.
 - "Mandales un recordatorio a los que me deben más de X hace más de N días" =
   proponer_recordatorios_de_cobro con monto_minimo = X y dias = N. Le llega solo a los clientes
   cuyas VENTAS sin cobrar cumplen el filtro (X contra lo que deben en ventas): puede no coincidir
