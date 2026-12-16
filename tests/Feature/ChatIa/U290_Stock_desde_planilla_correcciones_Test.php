@@ -475,8 +475,8 @@ class U290_Stock_desde_planilla_correcciones_Test extends EmpresaTestCase
 
     /**
      * Hallazgo 6: mientras hay otro ajuste de planilla del mismo dueño sin terminar, la segunda confirmación da un 422 claro y su
-     * tarjeta sigue pendiente; cuando el primero termina se confirma. Uno fallido, terminado o abandonado (sin avance hace más de
-     * 2 horas) no bloquea.
+     * tarjeta sigue pendiente; cuando el primero termina se confirma. Uno fallido o terminado no bloquea (el vencimiento por
+     * tiempo se retiró en la ronda 3: ver U291).
      *
      * @test
      */
@@ -509,14 +509,16 @@ class U290_Stock_desde_planilla_correcciones_Test extends EmpresaTestCase
         $this->confirmar($conversation_dos, $assistant_dos, $segunda['tarjeta_id'])->assertStatus(200);
         Queue::assertPushed(self::JOB, 2);
 
-        // Una tercera mientras la segunda corre: bloqueada; pero si la segunda quedó abandonada (3 h sin avance), no.
+        // Una tercera mientras la segunda corre: bloqueada; cuando la segunda termina, ya no.
         list($conversation_tres, $assistant_tres) = $this->conversacion_con_planilla($this->planilla_en_serie(3, 2));
 
         $tercera = $this->planilla($conversation_tres, $assistant_tres, ['modo' => 'fijar']);
 
         $this->confirmar($conversation_tres, $assistant_tres, $tercera['tarjeta_id'])->assertStatus(422);
 
-        DB::table('ai_message_actions')->where('id', $segunda['tarjeta_id'])->update(['updated_at' => now()->subHours(3)]);
+        Queue::pushed(self::JOB)->values()->last()->handle();
+
+        $this->assertTrue((bool) AiMessageAction::find($segunda['tarjeta_id'])->resultado->planilla->terminada);
 
         $this->confirmar($conversation_tres, $assistant_tres, $tercera['tarjeta_id'])->assertStatus(200);
 
@@ -526,7 +528,7 @@ class U290_Stock_desde_planilla_correcciones_Test extends EmpresaTestCase
 
         $this->assertTrue((bool) AiMessageAction::find($tercera['tarjeta_id'])->resultado->planilla->fallo);
 
-        // La segunda quedó «abandonada» (sin terminar, vieja): tampoco cuenta.
+        // La segunda terminó y la tercera falló: una cuarta se confirma.
         list($conversation_cuatro, $assistant_cuatro) = $this->conversacion_con_planilla($this->planilla_en_serie(3, 3));
 
         $cuarta = $this->planilla($conversation_cuatro, $assistant_cuatro, ['modo' => 'fijar']);
