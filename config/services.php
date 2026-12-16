@@ -65,6 +65,7 @@ return [
     'admin_api' => [
         'url'               => env('ADMIN_API_URL'),
         'print_agent_url'   => env('ADMIN_PRINT_AGENT_ADMIN_URL'),
+        'print_agent_key'   => env('ADMIN_PRINT_AGENT_ADMIN_KEY'),
         'api_key'           => env('ADMIN_API_INBOUND_KEY'),
         'inbound_key'       => env('ADMIN_API_OUTBOUND_KEY'),
         'client_uuid'       => env('ADMIN_API_CLIENT_UUID'),
