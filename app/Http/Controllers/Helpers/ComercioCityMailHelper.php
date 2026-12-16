@@ -458,7 +458,8 @@ class ComercioCityMailHelper
     {
         $dolares = (int) $cuenta->moneda_id === 2;
 
-        $saldo = ($dolares ? 'US$ ' : '$ ') . number_format((float) $cuenta->saldo, 2, ',', '.');
+        // Un saldo negativo es plata a favor del cliente: se dice así y no «$ -5.000,00».
+        $saldo = ($dolares ? 'US$ ' : '$ ') . number_format(abs((float) $cuenta->saldo), 2, ',', '.') . ((float) $cuenta->saldo < 0 ? ' a favor del cliente' : '');
 
         return new ComercioCityMailPayload([
             'subject' => 'Te enviamos tu cuenta corriente',

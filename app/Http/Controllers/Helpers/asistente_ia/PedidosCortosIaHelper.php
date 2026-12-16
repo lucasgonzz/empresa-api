@@ -309,7 +309,8 @@ class PedidosCortosIaHelper
 
             $dicho = null;
 
-            // La mención más reciente manda: si la niega, aunque antes lo hubiera dicho, no hay nota.
+            // La mención más reciente manda: si la niega, aunque antes lo hubiera dicho, no hay nota. Y sólo cuenta como DESTINATARIO de la carga (ronda 2, H9):
+            // «ventas de consumidor final» es una consulta, no el cliente de un presupuesto.
             foreach ($mensajes as $mensaje) {
                 $dice = self::dice_consumidor_final($mensaje->contenido);
 
@@ -317,7 +318,11 @@ class PedidosCortosIaHelper
                     return null;
                 }
 
-                if ($dice === true) {
+                if ($dice === 'otra_cosa' && self::contesta_el_cliente_que_preguntaron($conversation, $mensaje)) {
+                    $dice = 'destinatario';
+                }
+
+                if ($dice === 'destinatario') {
                     $dicho = $mensaje;
                     break;
                 }
@@ -327,8 +332,9 @@ class PedidosCortosIaHelper
                 return null;
             }
 
+            // Un mensaje posterior que nombra a otro cliente o empieza una carga nueva cierra lo del consumidor final.
             foreach ($mensajes as $mensaje) {
-                if ($mensaje->id > $dicho->id && self::nombra_a_otro_cliente($mensaje->contenido)) {
+                if ($mensaje->id > $dicho->id && (self::nombra_a_otro_cliente($mensaje->contenido) || self::empieza_una_carga_nueva($mensaje->contenido))) {
                     return null;
                 }
             }
@@ -345,11 +351,12 @@ class PedidosCortosIaHelper
     }
 
     /**
-     * Si un texto de la persona dice «consumidor final»: true lo dice, false lo niega («no es a consumidor final», «a consumidor final no»), null no lo
-     * menciona. Lo que está dentro de una pregunta no cuenta.
+     * Qué dice un texto de la persona sobre «consumidor final»: false si lo niega («no es a consumidor final», «a consumidor final no»), 'destinatario' si lo
+     * dice como cliente de la carga («a nombre de», «ponele», «para», «a» consumidor final), 'otra_cosa' si lo nombra de otra forma («las ventas de consumidor
+     * final de hoy») y null si no lo menciona. Lo que está dentro de una pregunta no cuenta.
      *
      * @param  string|null  $texto
-     * @return bool|null
+     * @return bool|string|null
      */
     protected static function dice_consumidor_final($texto)
     {
@@ -378,7 +385,48 @@ class PedidosCortosIaHelper
             }
         }
 
-        return true;
+        $es_consulta = preg_match('/\b(?:ventas|vendimos|cuanto|cuantas|cuantos|listado|resumen|reporte|total)\b/u', $normalizado) === 1;
+
+        if (preg_match('/\b(?:a nombre de|ponele|poneme|ponelo|pone|dejalo|dejala)\b[^.,;]{0,20}consumidor final/u', $normalizado)
+            || (!$es_consulta && preg_match('/\b(?:para|a|al|cliente|es|sera)\s+consumidor final/u', $normalizado))) {
+            return 'destinatario';
+        }
+
+        return 'otra_cosa';
+    }
+
+    /**
+     * true si `$mensaje` es la respuesta corta a una pregunta del asistente por el cliente de la carga («¿A nombre de quién lo hago?» → «Consumidor final»).
+     *
+     * @param  \App\Models\AiConversation  $conversation
+     * @param  \App\Models\AiMessage  $mensaje  Un mensaje de la persona.
+     * @return bool
+     */
+    protected static function contesta_el_cliente_que_preguntaron(AiConversation $conversation, $mensaje)
+    {
+        $normalizado = self::normalizar((string) $mensaje->contenido);
+
+        if (count(preg_split('/[^a-z0-9]+/', $normalizado, -1, PREG_SPLIT_NO_EMPTY)) > 5) {
+            return false;
+        }
+
+        $pregunto = AiMessage::where('ai_conversation_id', $conversation->id)->where('rol', 'assistant')->where('id', '<', $mensaje->id)->orderBy('id', 'DESC')->value('contenido');
+
+        return preg_match('/nombre del cliente|a nombre de quien|cual es el cliente|que cliente|cliente es|para quien|a quien/u', self::normalizar((string) $pregunto)) === 1;
+    }
+
+    /**
+     * true si el texto empieza una carga nueva («ahora armame otro presupuesto», «registrame una venta»).
+     *
+     * @param  string|null  $texto
+     * @return bool
+     */
+    protected static function empieza_una_carga_nueva($texto)
+    {
+        $normalizado = self::normalizar((string) $texto);
+
+        return preg_match('/^(?:ahora|otro|otra|ademas|tambien)\b/u', $normalizado) === 1
+            || preg_match('/^(?:armame|arma|haceme|hace|registrame|cargame|carga|anotame|generame|pasame|dame)\b.*\b(?:presupuesto|venta|pedido|remito)\b/u', $normalizado) === 1;
     }
 
     /**
@@ -391,8 +439,11 @@ class PedidosCortosIaHelper
     {
         $normalizado = self::normalizar((string) $texto);
 
+        // «Mejor para Juan Perez», «Cambialo a Ferretería López»: un nombre propio (con mayúscula) como nuevo destinatario.
         return preg_match('/\ba nombre de (?!consumidor final)[a-z]/u', $normalizado) === 1
-            || preg_match('/\bcliente (?:es |sera |seria )?(?!consumidor|final)[a-z]{3}/u', $normalizado) === 1;
+            || preg_match('/\bcliente (?:es |sera |seria )?(?!consumidor|final)[a-z]{3}/u', $normalizado) === 1
+            || preg_match('/\bpara\s+(?:el\s+|la\s+)?(?!Consumidor)[A-ZÁÉÍÓÚÑ]\p{L}+/u', (string) $texto) === 1
+            || preg_match('/\b(?i:cambial[oa]|cambiale|ponel[eo]|pasal[oa]|hacel[oa]|mejor)\s+a\s+(?!Consumidor)[A-ZÁÉÍÓÚÑ]/u', (string) $texto) === 1;
     }
 
     /**
@@ -419,6 +470,15 @@ class PedidosCortosIaHelper
                 || mb_strpos((string) $ultimo->contenido, '?') !== false || mb_strpos((string) $ultimo->contenido, '¿') !== false
                 || ConfirmacionDeterministaIaHelper::es_afirmacion($ultimo->contenido)) {
 
+                return null;
+            }
+
+            // Ronda 2 (H1): un rechazo solo («No, dejá») o una aceptación («Sí, registralo a Cutipa») no piden otra cosa: sin nota. Con otro pedido, sí.
+            $normalizado = self::normalizar($ultimo->contenido);
+            $cantidad_de_palabras = count(preg_split('/[^a-z0-9]+/', $normalizado, -1, PREG_SPLIT_NO_EMPTY));
+
+            if (($cantidad_de_palabras <= 5 && preg_match('/^(?:no|nop|nope|basta|cancela|cancelalo|deja|dejalo)\b/', $normalizado))
+                || preg_match('/^(?:si|sii|dale|ok|okey|esta bien|bueno|listo|perfecto|de una|claro|genial|joya)\b/', $normalizado)) {
                 return null;
             }
 
@@ -551,8 +611,8 @@ class PedidosCortosIaHelper
 
                 return preg_match('/[\p{L}\p{N}]/u', (string) $ultimo->contenido) === 1
                     ? null
-                    : '[El sistema: la persona contestó sólo con un emoji y tu respuesta anterior terminó ofreciendo algo sin preguntar: es un acuse. Contestá en una línea, '
-                        . 'sin repetir precio ni stock; si aceptó tu ofrecimiento, pedí sólo el dato que falta (por ejemplo la cantidad) y no vuelvas a consultar.]';
+                    : '[El sistema: la persona contestó sólo con un emoji y tu respuesta anterior terminó ofreciendo algo sin preguntar: puede ser un sí o un acuse; si aceptó tu ofrecimiento y no falta ningún dato, hacelo; '
+                        . 'si falta, pedí sólo el dato que falta (por ejemplo la cantidad); si es un acuse, contestá en una línea, sin repetir precio ni stock.]';
             }
 
             return '[El sistema: la persona sólo saluda, agradece o hace un acuse. Contestá en una línea cordial; no repitas tu respuesta anterior, '

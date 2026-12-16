@@ -710,7 +710,7 @@ class PropuestaAccionDePantallaIaHelper
      * 🔴 Ferre Total, conversación 189: el asistente ofreció «activarle la cuenta corriente» a una compra, y la única forma que
      * tiene es `PUT api/provider-order/{id}`, que guarda el FORMULARIO ENTERO: sin `provider_id` deja la compra sin proveedor y
      * sin `articles` corre `sync([])`, que le saca TODOS los artículos. Se frena un PUT sin `provider_id` válido, o sin `articles`
-     * (ausente, null, vacío o que no es una lista) cuando la compra tiene artículos. Lo mira proponer() y otra vez ejecutar(): una
+     * (ausente, null, vacío o que no es una lista) o con menos artículos que los que la compra ya tiene (sacar uno se hace desde Compras). Lo mira proponer() y otra vez ejecutar(): una
      * tarjeta vieja no daña. El id se lee de lo que el router LIGÓ, venga como venga escrito.
      *
      * @param  ContextoDeCargaIa  $contexto
@@ -735,7 +735,23 @@ class PropuestaAccionDePantallaIaHelper
         $sin_articulos = $compra->articles()->count() > 0
             && (!isset($cuerpo['articles']) || !is_array($cuerpo['articles']) || !count($cuerpo['articles']));
 
-        if (!$sin_proveedor && !$sin_articulos) {
+        // Ronda 2 (H2): con parte de los artículos, `sync` borra el resto (2 → 1). Cada artículo que la compra ya tiene (y cada renglón, si está dos veces) tiene que venir.
+        $guardados = DB::table('article_provider_order')->where('provider_order_id', $compra->id)->selectRaw('article_id, COUNT(*) as renglones')->groupBy('article_id')->pluck('renglones', 'article_id')->all();
+
+        $enviados = [];
+
+        foreach (isset($cuerpo['articles']) && is_array($cuerpo['articles']) ? $cuerpo['articles'] : [] as $renglon) {
+            $id = is_array($renglon) ? (int) ($renglon['id'] ?? ($renglon['article_id'] ?? 0)) : 0;
+            $enviados[$id] = (isset($enviados[$id]) ? $enviados[$id] : 0) + 1;
+        }
+
+        $faltan_articulos = false;
+
+        foreach ($guardados as $article_id => $renglones) {
+            $faltan_articulos = $faltan_articulos || (isset($enviados[(int) $article_id]) ? $enviados[(int) $article_id] : 0) < (int) $renglones;
+        }
+
+        if (!$sin_proveedor && !$sin_articulos && !$faltan_articulos) {
 
             return null;
         }

@@ -70,7 +70,7 @@ class EquivalentesYVehiculosIaHelper
             return RespuestaDeCargaIa::faltan(['el artículo (su nombre o código) o el modelo del vehículo que buscás']);
         }
 
-        return self::por_articulo($owner_id, $texto, $articulo_id, $con_extension, PermisosIaHelper::puede($persona, self::PERMISO_DE_VINCULAR));
+        return self::por_articulo($owner_id, $texto, $articulo_id, $con_extension);
     }
 
     // =====================================================================================
@@ -84,15 +84,31 @@ class EquivalentesYVehiculosIaHelper
      * @param  string  $texto
      * @param  int  $articulo_id
      * @param  bool  $con_extension
-     * @param  bool  $puede_vincular
      * @return array
      */
-    protected static function por_articulo(int $owner_id, string $texto, int $articulo_id, bool $con_extension, bool $puede_vincular): array
+    protected static function por_articulo(int $owner_id, string $texto, int $articulo_id, bool $con_extension): array
     {
         $encontrados = self::articulos_que_coinciden($owner_id, $texto, $articulo_id);
 
+        // Ronda 2 (H8): UNA sola consulta por llamada, sólo por el código que pidió la persona.
+        $menciones = $articulo_id > 0 ? ['filas' => [], 'sin_revisar' => false, 'no_se_pudo' => false] : self::menciones_del_codigo($owner_id, $texto);
+
         if (!count($encontrados)) {
-            return RespuestaDeCargaIa::error('No encontré ningún artículo de este negocio con «' . $texto . '». Probá con el código tal como está en la ficha o con parte del nombre.');
+            // Ronda 2 (H5): el código no es de ningún artículo propio, pero otra ficha puede nombrarlo.
+            if (count($menciones['filas'])) {
+                return [
+                    'ok'                   => true,
+                    'modo'                 => 'articulo',
+                    'extension_autopartes' => $con_extension,
+                    'hay_mas'              => false,
+                    'articulos'            => [],
+                    'aclaracion'           => 'Ningún artículo de este negocio tiene el código «' . $texto . '», pero ' . count($menciones['filas']) . ' ficha(s) lo nombran en su descripción. ' . self::NOTA_DE_MENCIONES,
+                    'lo_mencionan'         => self::filas_de_menciones($menciones['filas'], 0, []),
+                    'lo_mencionan_hay_mas' => count($menciones['filas']) > self::TOPE_DE_MENCIONES,
+                ] + self::avisos_de_menciones($menciones);
+            }
+
+            return RespuestaDeCargaIa::error('No encontré ningún artículo de este negocio con «' . $texto . '» ni una ficha que lo nombre. Probá con el código tal como está en la ficha o con parte del nombre.');
         }
 
         $hay_mas = count($encontrados) > self::TOPE_DE_ARTICULOS;
@@ -100,7 +116,7 @@ class EquivalentesYVehiculosIaHelper
         $filas = [];
 
         foreach (array_slice($encontrados, 0, self::TOPE_DE_ARTICULOS) as $articulo) {
-            $filas[] = self::ficha_del_articulo($owner_id, $articulo, $con_extension, $puede_vincular);
+            $filas[] = self::ficha_del_articulo($owner_id, $articulo, $con_extension, $menciones);
         }
 
         $respuesta = [
@@ -115,7 +131,7 @@ class EquivalentesYVehiculosIaHelper
             $respuesta['autopartes'] = self::TEXTO_SIN_LA_EXTENSION;
         }
 
-        return $respuesta;
+        return $respuesta + self::avisos_de_menciones($menciones);
     }
 
     /** Lo que se dice cuando el negocio no tiene la extensión: existe, no está activada, y se pide a soporte. */
@@ -182,24 +198,30 @@ class EquivalentesYVehiculosIaHelper
      * @param  int  $owner_id
      * @param  \App\Models\Article  $articulo
      * @param  bool  $con_extension
-     * @param  bool  $puede_vincular
+     * @param  array  $menciones  Lo que devolvió menciones_del_codigo() (se busca UNA vez por llamada).
      * @return array
      */
-    protected static function ficha_del_articulo(int $owner_id, Article $articulo, bool $con_extension, bool $puede_vincular): array
+    protected static function ficha_del_articulo(int $owner_id, Article $articulo, bool $con_extension, array $menciones): array
     {
         list($descripcion, $recortada) = self::descripcion_de((int) $articulo->id, self::LARGO_DE_LA_DESCRIPCION);
 
         $codigos = [];
         $equivalentes = [];
+        $equivalentes_total = 0;
         $sirve_para = [];
+        $sirve_para_total = 0;
 
         if ($con_extension) {
             $codigos = DB::table('article_reference_codes')->where('user_id', $owner_id)->where('article_id', $articulo->id)
                 ->orderBy('id')->limit(ArticleEquivalenceHelper::MAX_CODES)->pluck('code')->all();
 
-            $equivalentes = self::equivalentes_de($owner_id, (int) $articulo->id);
+            list($equivalentes, $equivalentes_total) = self::equivalentes_de($owner_id, (int) $articulo->id);
 
-            foreach (array_slice(VehicleFitmentHelper::article_fitments($owner_id, (int) $articulo->id), 0, self::TOPE_DE_EQUIVALENTES) as $fila) {
+            $propios = VehicleFitmentHelper::article_fitments($owner_id, (int) $articulo->id);
+
+            $sirve_para_total = count($propios);
+
+            foreach (array_slice($propios, 0, self::TOPE_DE_EQUIVALENTES) as $fila) {
                 $sirve_para[] = [
                     'marca'        => $fila['brand'],
                     'modelo'       => $fila['model'],
@@ -212,6 +234,8 @@ class EquivalentesYVehiculosIaHelper
             }
         }
 
+        $menciona = self::filas_de_menciones($menciones['filas'], (int) $articulo->id, array_column($equivalentes, 'id'));
+
         $ficha = [
             'id'                      => (int) $articulo->id,
             'nombre'                  => (string) $articulo->name,
@@ -223,9 +247,14 @@ class EquivalentesYVehiculosIaHelper
             'descripcion_recortada'   => $recortada,
             'codigos_de_referencia'   => $codigos,
             'equivalentes'            => $equivalentes,
+            'equivalentes_total'      => $equivalentes_total,
+            'equivalentes_hay_mas'    => $equivalentes_total > count($equivalentes),
             'sirve_para'              => $sirve_para,
-            'lo_mencionan'            => self::quien_lo_menciona($owner_id, $articulo, $codigos, array_column($equivalentes, 'id'), $con_extension && $puede_vincular),
-            'nota_de_menciones'       => 'Una mención en la descripción NO es un equivalente: sólo quiere decir que el texto nombra el código. Si la persona confirma que lo es, se vinculan (como_vincular) y recién entonces lo son; no lo des por hecho.',
+            'sirve_para_total'        => $sirve_para_total,
+            'sirve_para_hay_mas'      => $sirve_para_total > count($sirve_para),
+            'lo_mencionan'            => array_slice($menciona, 0, self::TOPE_DE_MENCIONES),
+            'lo_mencionan_hay_mas'    => count($menciona) > self::TOPE_DE_MENCIONES,
+            'nota_de_menciones'       => self::NOTA_DE_MENCIONES,
         ];
 
         if ($descripcion === '') {
@@ -233,7 +262,7 @@ class EquivalentesYVehiculosIaHelper
             $ficha['sin_descripcion'] = true;
         }
 
-        if ($con_extension && !count($equivalentes) && !count($sirve_para)) {
+        if ($con_extension && !$equivalentes_total && !$sirve_para_total) {
             $ficha['sin_datos'] = 'Sin datos de Autopartes: todavía no hay equivalentes ni vehículos cargados para este artículo (los equivalentes salen de los códigos de referencia que comparten dos artículos): se cargan en la ficha del artículo o por Excel.';
         }
 
@@ -241,24 +270,29 @@ class EquivalentesYVehiculosIaHelper
     }
 
     /**
-     * Los equivalentes directos de un artículo, con su precio, su stock y los códigos que comparten.
+     * Los equivalentes directos y ACTIVOS de un artículo, con su precio, su stock y los códigos que comparten: los que tienen stock primero, y
+     * después por nombre (ronda 2, H7). Devuelve también el total, porque la lista se corta en TOPE_DE_EQUIVALENTES.
      *
      * @param  int  $owner_id
      * @param  int  $article_id
-     * @return array<int, array<string, mixed>>
+     * @return array{0: array<int, array<string, mixed>>, 1: int}  [filas, total]
      */
     protected static function equivalentes_de(int $owner_id, int $article_id): array
     {
         $compartidos = ArticleEquivalenceHelper::equivalents_query($owner_id, $article_id)->pluck('shared_codes', 'article_id')->all();
 
         if (!count($compartidos)) {
-            return [];
+            return [[], 0];
         }
 
-        $filas = [];
+        $base = DB::table('articles')->where('user_id', $owner_id)->whereNull('deleted_at')->where('status', 'active')->whereIn('id', array_keys($compartidos));
 
-        $articulos = DB::table('articles')->where('user_id', $owner_id)->whereNull('deleted_at')->whereIn('id', array_keys($compartidos))
-            ->orderBy('name')->orderBy('id')->limit(self::TOPE_DE_EQUIVALENTES)->get(['id', 'name', 'provider_code', 'price', 'final_price', 'stock']);
+        $total = (int) (clone $base)->count();
+
+        $articulos = $base->orderByRaw('(stock > 0) DESC')->orderBy('name')->orderBy('id')->limit(self::TOPE_DE_EQUIVALENTES)
+            ->get(['id', 'name', 'provider_code', 'price', 'final_price', 'stock']);
+
+        $filas = [];
 
         foreach ($articulos as $equivalente) {
             $filas[] = [
@@ -271,59 +305,116 @@ class EquivalentesYVehiculosIaHelper
             ];
         }
 
-        return $filas;
+        return [$filas, $total];
     }
 
+    /** Lo que se aclara de una mención: no es un equivalente, ni se vincula desde acá. */
+    const NOTA_DE_MENCIONES = 'Una mención en la descripción NO es un equivalente: sólo quiere decir que el texto nombra el código. No la presentes como tal ni la vincules desde el chat: si la persona quiere que lo sea, se vincula desde la ficha del artículo.';
+
+    /** Cuántas fichas candidatas se traen como máximo para verificar el código con borde. */
+    const TOPE_DE_CANDIDATAS_A_REVISAR = 200;
+
+    /** Milisegundos que se le dan a la consulta de las descripciones antes de cortarla. */
+    const MILISEGUNDOS_PARA_LAS_DESCRIPCIONES = 2000;
+
     /**
-     * Los artículos del negocio cuya descripción nombra algún código de este artículo (el de proveedor, el de barras o los de
-     * referencia), con su descripción. Sólo si el código tiene LARGO_MINIMO_PARA_MENCIONES caracteres o más y algún número.
+     * Las fichas ACTIVAS del negocio cuya descripción nombra el código que PIDIÓ la persona (ronda 2, H8): UNA sola consulta por llamada, nunca por
+     * los códigos de referencia. El código tiene que ser una palabra de 4 caracteres o más con letras y números, o de 5 dígitos o más (un año o «ZX9» no
+     * se busca). La consulta trae hasta TOPE_DE_CANDIDATAS_A_REVISAR candidatas con el texto parecido y el borde a los dos lados («WK31» no es
+     * «WK3145») se verifica acá, en PHP. Se corta a los MILISEGUNDOS_PARA_LAS_DESCRIPCIONES: si no alcanza, lo dice.
      *
      * @param  int  $owner_id
-     * @param  \App\Models\Article  $articulo
-     * @param  array<int, string>  $codigos_de_referencia
-     * @param  array<int, int>  $ya_equivalentes  No se repiten: ya son equivalentes.
-     * @param  bool  $ofrecer_vincular  Con la extensión y el permiso de editar: cada mención trae `como_vincular`.
-     * @return array<int, array<string, mixed>>
+     * @param  string  $texto  Lo que escribió la persona.
+     * @return array{filas: array<int, object>, sin_revisar: bool, no_se_pudo: bool}
      */
-    protected static function quien_lo_menciona(int $owner_id, Article $articulo, array $codigos_de_referencia, array $ya_equivalentes, bool $ofrecer_vincular): array
+    protected static function menciones_del_codigo(int $owner_id, string $texto): array
     {
-        $buscar = [];
+        $vacio = ['filas' => [], 'sin_revisar' => false, 'no_se_pudo' => false];
 
-        foreach (array_merge([$articulo->provider_code, $articulo->bar_code], $codigos_de_referencia) as $codigo) {
-            $codigo = trim((string) $codigo);
+        $codigo = trim($texto);
 
-            $compacto = str_replace([' ', '-'], '', $codigo);
+        $compacto = str_replace('-', '', $codigo);
 
-            if (mb_strlen($compacto) < self::LARGO_MINIMO_PARA_MENCIONES || !preg_match('/\d/', $compacto)) {
-                continue;
+        $es_codigo = preg_match('/^[\p{L}\p{N}\-\.\/]{4,}$/u', $codigo) === 1
+            && ((preg_match('/\p{L}/u', $compacto) && preg_match('/\d/', $compacto)) || preg_match('/^\d{5,}$/', $compacto));
+
+        if (!$es_codigo) {
+            return $vacio;
+        }
+
+        try {
+            $consulta = DB::table('descriptions as d')->join('articles as a', 'a.id', '=', 'd.article_id')
+                ->where('a.user_id', $owner_id)->whereNull('a.deleted_at')->where('a.status', 'active')
+                ->where('d.content', 'like', '%' . addcslashes($codigo, '\\%_') . '%')
+                ->orderBy('a.name')->orderBy('a.id')->limit(self::TOPE_DE_CANDIDATAS_A_REVISAR)
+                ->select(DB::raw('/*+ MAX_EXECUTION_TIME(' . self::MILISEGUNDOS_PARA_LAS_DESCRIPCIONES . ') */ a.id'), 'a.name', 'a.provider_code', 'a.price', 'a.final_price', 'a.stock', 'd.content');
+
+            $sql = $consulta->toSql();
+
+            // MariaDB no tiene el hint de MySQL: su tope es `max_statement_time`.
+            if (stripos((string) DB::selectOne('select version() as v')->v, 'mariadb') !== false) {
+                $sql = 'SET STATEMENT max_statement_time=' . (self::MILISEGUNDOS_PARA_LAS_DESCRIPCIONES / 1000) . ' FOR ' . $sql;
             }
 
-            $buscar[$codigo] = true;
-            $buscar[$compacto] = true;
+            $candidatas = DB::select($sql, $consulta->getBindings());
+
+        } catch (\Throwable $e) {
+            return ['filas' => [], 'sin_revisar' => false, 'no_se_pudo' => true];
         }
 
-        if (!count($buscar)) {
-            return [];
-        }
-
-        $mencionados = DB::table('descriptions as d')->join('articles as a', 'a.id', '=', 'd.article_id')
-            ->where('a.user_id', $owner_id)->whereNull('a.deleted_at')
-            ->where('a.id', '<>', $articulo->id)->whereNotIn('a.id', array_map('intval', $ya_equivalentes))
-            ->where(function ($sub) use ($buscar) {
-                foreach (array_keys($buscar) as $codigo) {
-                    $sub->orWhere('d.content', 'like', '%' . addcslashes((string) $codigo, '\\%_') . '%');
-                }
-            })
-            ->groupBy('a.id', 'a.name', 'a.provider_code', 'a.price', 'a.final_price', 'a.stock')
-            ->orderBy('a.name')->orderBy('a.id')->limit(self::TOPE_DE_MENCIONES)
-            ->get(['a.id', 'a.name', 'a.provider_code', 'a.price', 'a.final_price', 'a.stock']);
+        $patron = '/(?<![\p{L}\p{N}])' . preg_quote($codigo, '/') . '(?![\p{L}\p{N}])/iu';
 
         $filas = [];
 
-        foreach ($mencionados as $mencionado) {
-            list($descripcion) = self::descripcion_de((int) $mencionado->id, self::LARGO_DE_LA_DESCRIPCION_DEL_MENCIONADO);
+        foreach ($candidatas as $candidata) {
+            if (!isset($filas[(int) $candidata->id]) && preg_match($patron, (string) $candidata->content) === 1) {
+                $filas[(int) $candidata->id] = $candidata;
+            }
+        }
 
-            $fila = [
+        return ['filas' => array_values($filas), 'sin_revisar' => count($candidatas) >= self::TOPE_DE_CANDIDATAS_A_REVISAR, 'no_se_pudo' => false];
+    }
+
+    /**
+     * Los avisos de una búsqueda de menciones que no pudo mirar todo.
+     *
+     * @param  array  $menciones
+     * @return array<string, string>
+     */
+    protected static function avisos_de_menciones(array $menciones): array
+    {
+        $avisos = [];
+
+        if ($menciones['no_se_pudo']) {
+            $avisos['aviso_de_menciones'] = 'No se pudieron revisar las descripciones (la búsqueda tardó de más): no digas que ninguna ficha nombra el código.';
+        } elseif ($menciones['sin_revisar']) {
+            $avisos['aviso_de_menciones'] = 'Había más fichas candidatas de las que se revisaron: puede haber otras que nombren el código.';
+        }
+
+        return $avisos;
+    }
+
+    /**
+     * Las menciones como filas de la respuesta (sin la propia ficha ni sus equivalentes). Nunca llevan `como_vincular`: son una aclaración.
+     *
+     * @param  array<int, object>  $candidatas
+     * @param  int  $propio  Id de la ficha de la que se habla (0: ninguna).
+     * @param  array<int, int>  $ya_equivalentes
+     * @return array<int, array<string, mixed>>
+     */
+    protected static function filas_de_menciones(array $candidatas, int $propio, array $ya_equivalentes): array
+    {
+        $filas = [];
+
+        foreach ($candidatas as $mencionado) {
+            if ((int) $mencionado->id === $propio || in_array((int) $mencionado->id, array_map('intval', $ya_equivalentes), true)) {
+                continue;
+            }
+
+            // La descripción sólo de las que se van a mostrar (las primeras TOPE_DE_MENCIONES): las demás sólo cuentan para el total.
+            list($descripcion) = count($filas) < self::TOPE_DE_MENCIONES ? self::descripcion_de((int) $mencionado->id, self::LARGO_DE_LA_DESCRIPCION_DEL_MENCIONADO) : [null];
+
+            $filas[] = [
                 'id'                   => (int) $mencionado->id,
                 'nombre'               => $mencionado->name,
                 'codigo_de_proveedor'  => $mencionado->provider_code,
@@ -331,19 +422,6 @@ class EquivalentesYVehiculosIaHelper
                 'stock'                => $mencionado->stock !== null ? (float) $mencionado->stock : null,
                 'descripcion'          => $descripcion,
             ];
-
-            if ($ofrecer_vincular) {
-                // La acción de pantalla EXACTA (POST api/article/{id}/equivalents): proponer_accion_de_pantalla la convierte en tarjeta.
-                $fila['como_vincular'] = [
-                    'metodo'      => 'POST',
-                    'ruta'        => 'api/article/{id}/equivalents',
-                    'parametros'  => ['id' => (int) $articulo->id],
-                    'cuerpo'      => ['article_id' => (int) $mencionado->id],
-                    'descripcion' => 'Vincular «' . $articulo->name . '» con «' . $mencionado->name . '» como equivalentes',
-                ];
-            }
-
-            $filas[] = $fila;
         }
 
         return $filas;
@@ -493,7 +571,11 @@ class EquivalentesYVehiculosIaHelper
             })->where('m.user_id', $owner_id);
 
             if ($marca !== '') {
-                $consulta->where('b.normalized_name', 'like', '%' . addcslashes(VehicleCompatibilityHelper::normalize_name($marca), '\\%_') . '%');
+                // Un mapa corto de las marcas que se dicen abreviadas (ronda 2, H6).
+                $normalizada = VehicleCompatibilityHelper::normalize_name($marca);
+                $normalizada = ['vw' => 'volkswagen', 'chevy' => 'chevrolet', 'gm' => 'chevrolet', 'mb' => 'mercedes'][$normalizada] ?? $normalizada;
+
+                $consulta->where('b.normalized_name', 'like', '%' . addcslashes($normalizada, '\\%_') . '%');
             }
 
             return $consulta->orderBy('b.name')->orderBy('m.name')->limit(10)->select('m.id', 'm.name', 'b.name as brand_name');
@@ -512,7 +594,7 @@ class EquivalentesYVehiculosIaHelper
         if (!count($candidatos)) {
             $hay = $base()->limit(10)->get();
 
-            return RespuestaDeCargaIa::error('No encontré el modelo «' . $modelo . '» en los vehículos cargados.' . (count($hay) ? ' Hay, por ejemplo: ' . implode(', ', $hay->map(function ($fila) {
+            return RespuestaDeCargaIa::error('El modelo «' . $modelo . '» no lo encontré con ese nombre entre los vehículos cargados.' . (count($hay) ? ' Hay, por ejemplo: ' . implode(', ', $hay->map(function ($fila) {
                 return $fila->brand_name . ' ' . $fila->name;
             })->all()) . '.' : ''));
         }
@@ -525,7 +607,9 @@ class EquivalentesYVehiculosIaHelper
     }
 
     /**
-     * La versión (motor) de un modelo por nombre; con varias o ninguna, `faltan` con las que hay.
+     * La versión (motor) de un modelo por lo que dijo la persona (ronda 2, H6). Se compara por PALABRAS sobre TODAS las versiones del modelo (sin cortar antes
+     * de filtrar): «Saveirox», «Volkswagen Saveirox» y «Saveirox 1.6» son la versión «Saveirox». Con un empate o sin coincidencia pregunta, ofreciendo los
+     * PARECIDOS (no los primeros por orden alfabético) y diciendo cuántas hay.
      *
      * @param  int  $owner_id
      * @param  int  $modelo_id
@@ -534,26 +618,72 @@ class EquivalentesYVehiculosIaHelper
      */
     protected static function resolver_version(int $owner_id, int $modelo_id, string $version)
     {
-        $normalizado = VehicleCompatibilityHelper::normalize_name($version);
+        $normalizada = VehicleCompatibilityHelper::normalize_name($version);
 
-        $todas = DB::table('vehicle_versions')->where('user_id', $owner_id)->where('vehicle_model_id', $modelo_id)->orderBy('name')->limit(20)->get(['id', 'name', 'normalized_name']);
+        $palabras = function ($texto) {
+            return array_values(array_unique(preg_split('/[^a-z0-9]+/', (string) $texto, -1, PREG_SPLIT_NO_EMPTY)));
+        };
 
-        $coinciden = $todas->filter(function ($fila) use ($normalizado) {
-            return $fila->normalized_name === $normalizado;
-        })->values();
+        $dichas = $palabras($normalizada);
 
-        if (!count($coinciden)) {
-            $coinciden = $todas->filter(function ($fila) use ($normalizado) {
-                return strpos((string) $fila->normalized_name, $normalizado) !== false;
+        $todas = DB::table('vehicle_versions')->where('user_id', $owner_id)->where('vehicle_model_id', $modelo_id)->orderBy('name')->limit(500)->get(['id', 'name', 'normalized_name']);
+
+        $puntaje = [];
+
+        foreach ($todas as $fila) {
+            $propias = $palabras($fila->normalized_name);
+
+            if ($fila->normalized_name === $normalizada) {
+                $puntaje[(int) $fila->id] = 1000;
+            } elseif (count($propias) && !count(array_diff($propias, $dichas))) {
+                $puntaje[(int) $fila->id] = 500 + count($propias);
+            } elseif (count($dichas) && !count(array_diff($dichas, $propias))) {
+                $puntaje[(int) $fila->id] = 400 + count($dichas);
+            }
+        }
+
+        if (count($puntaje)) {
+            $mejor = max($puntaje);
+
+            $ganadoras = $todas->filter(function ($fila) use ($puntaje, $mejor) {
+                return isset($puntaje[(int) $fila->id]) && $puntaje[(int) $fila->id] === $mejor;
             })->values();
+
+            if (count($ganadoras) === 1) {
+                return $ganadoras[0];
+            }
+
+            $opciones = $ganadoras->pluck('name')->all();
+
+            return RespuestaDeCargaIa::faltan(['cuál versión de ese modelo: ' . implode(', ', $opciones)], ['versiones' => $opciones]);
         }
 
-        if (count($coinciden) === 1) {
-            return $coinciden[0];
+        if (!count($todas)) {
+            return RespuestaDeCargaIa::faltan(['la versión: este modelo no tiene versiones cargadas; buscá sin versión']);
         }
 
-        $opciones = $todas->pluck('name')->all();
+        // Sin coincidencia: los parecidos primero (por parte del nombre y por cómo se escribe), no los primeros del abecedario.
+        $parecidos = [];
 
-        return RespuestaDeCargaIa::faltan(['cuál versión de ese modelo' . (count($opciones) ? ': ' . implode(', ', $opciones) : ' (no tiene versiones cargadas: buscá sin versión)')], ['versiones' => $opciones]);
+        foreach ($todas as $fila) {
+            similar_text($normalizada, (string) $fila->normalized_name, $porcentaje);
+
+            $parecidos[(int) $fila->id] = $porcentaje + 15 * count(array_intersect($palabras($fila->normalized_name), $dichas));
+        }
+
+        arsort($parecidos);
+
+        $opciones = [];
+
+        foreach (array_slice(array_keys($parecidos), 0, 5) as $id) {
+            $opciones[] = $todas->firstWhere('id', $id)->name;
+        }
+
+        $mas = count($todas) - count($opciones);
+
+        return RespuestaDeCargaIa::faltan(
+            ['la versión: no lo encontré con ese nombre. ¿Será alguna de estas? ' . implode(', ', $opciones) . ($mas > 0 ? ' (hay ' . $mas . ' versiones más)' : '')],
+            ['versiones' => $opciones]
+        );
     }
 }

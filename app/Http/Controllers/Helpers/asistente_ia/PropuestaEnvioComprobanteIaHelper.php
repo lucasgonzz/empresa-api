@@ -197,7 +197,9 @@ class PropuestaEnvioComprobanteIaHelper
 
         $renglones = [
             ['etiqueta' => 'Cliente', 'valor' => (string) $client->name],
-            ['etiqueta' => $tipo === self::TIPO_RECIBO ? 'Importe' : ($tipo === self::TIPO_CUENTA_CORRIENTE ? 'Saldo' : 'Total'), 'valor' => FormatoIaHelper::monto(self::total_de($tipo, $modelo), self::moneda_de($tipo, $modelo))],
+            ['etiqueta' => $tipo === self::TIPO_RECIBO ? 'Importe' : ($tipo === self::TIPO_CUENTA_CORRIENTE ? 'Saldo' : 'Total'), 'valor' => self::total_de($tipo, $modelo) < 0 && $tipo === self::TIPO_CUENTA_CORRIENTE
+                ? FormatoIaHelper::monto(abs(self::total_de($tipo, $modelo)), self::moneda_de($tipo, $modelo)) . ' a favor del cliente'
+                : FormatoIaHelper::monto(self::total_de($tipo, $modelo), self::moneda_de($tipo, $modelo))],
         ];
 
         if ($tipo === self::TIPO_CUENTA_CORRIENTE) {
@@ -1423,7 +1425,7 @@ class PropuestaEnvioComprobanteIaHelper
      */
     protected static function resolver_cuenta(ContextoDeCargaIa $contexto, array $input)
     {
-        $cliente = PropuestaVentaIaHelper::resolver_cliente($contexto, EntradaDeCargaIa::valor($input, 'cliente'));
+        $cliente = self::cliente_de_la_cuenta_pedida($contexto, EntradaDeCargaIa::valor($input, 'cliente'));
         if (is_null($cliente)) {
             return RespuestaDeCargaIa::faltan(['de qué cliente es la cuenta corriente que querés mandar']);
         }
@@ -1463,6 +1465,57 @@ class PropuestaEnvioComprobanteIaHelper
         }
 
         return reset($cuentas);
+    }
+
+    /**
+     * El cliente de la cuenta corriente que pidió la persona (ronda 2, H4). Con id, directo. Con un nombre: UN solo cliente con ese nombre exacto, o `faltan`
+     * (dos con el mismo nombre se distinguen por id y teléfono enmascarado; una coincidencia que no es el nombre exacto, «Isa» por «Marisa Gomez», se
+     * propone con su nombre completo). Sin ninguna coincidencia por parte del nombre, el camino de siempre (parecidos o error).
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  mixed  $valor
+     * @return \App\Models\Client|array|null
+     */
+    protected static function cliente_de_la_cuenta_pedida(ContextoDeCargaIa $contexto, $valor)
+    {
+        if (EntradaDeCargaIa::vacio($valor) || is_int($valor) || (is_string($valor) && ctype_digit(trim($valor)))) {
+            return PropuestaVentaIaHelper::resolver_cliente($contexto, $valor);
+        }
+
+        $nombre = trim((string) $valor);
+
+        $candidatos = Client::where('user_id', $contexto->owner_id)->where('name', 'LIKE', '%' . addcslashes($nombre, '%_\\') . '%')->orderBy('name')->orderBy('id')->limit(10)->get(['id', 'name', 'phone']);
+
+        if (!count($candidatos)) {
+            return PropuestaVentaIaHelper::resolver_cliente($contexto, $nombre);
+        }
+
+        $buscado = \App\Http\Controllers\Helpers\ConsultasSistemaIaHelper::normalize_text($nombre);
+
+        $exactos = $candidatos->filter(function ($cliente) use ($buscado) {
+            return \App\Http\Controllers\Helpers\ConsultasSistemaIaHelper::normalize_text((string) $cliente->name) === $buscado;
+        })->values();
+
+        if (count($exactos) === 1) {
+            return $exactos[0];
+        }
+
+        $opciones = [];
+
+        foreach (count($exactos) ? $exactos : $candidatos as $cliente) {
+            $telefono = preg_replace('/\D+/', '', (string) $cliente->phone);
+
+            $opciones[] = [
+                'cliente_id' => (int) $cliente->id,
+                'nombre'     => (string) $cliente->name,
+                'telefono'   => $telefono === '' ? null : str_repeat('*', max(0, strlen($telefono) - 4)) . substr($telefono, -4),
+            ];
+        }
+
+        return RespuestaDeCargaIa::faltan(
+            [count($exactos) ? 'cuál de los clientes con el nombre «' . $nombre . '» es (mandá su cliente_id)' : 'si el cliente es alguno de estos, con su nombre completo (no elijo solo por una parte del nombre)'],
+            ['clientes' => $opciones]
+        );
     }
 
     /**

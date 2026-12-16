@@ -256,9 +256,16 @@ class U287_Equivalentes_y_vehiculos_Test extends AutopartesTestCase
 
         $mencionado = $articulo['lo_mencionan'][0];
 
-        $this->assertNotEmpty($mencionado['como_vincular'], 'Con la extensión y article.update, el mencionado trae cómo vincularlo: ' . json_encode($mencionado, JSON_UNESCAPED_UNICODE));
+        // Ronda 2 (H8): una mención nunca lleva como_vincular, sólo una aclaración. Vincular por el chat sigue siendo la acción de pantalla de siempre.
+        $this->assertArrayNotHasKey('como_vincular', $mencionado, json_encode($mencionado, JSON_UNESCAPED_UNICODE));
 
-        $como = $mencionado['como_vincular'];
+        $como = [
+            'metodo'      => 'POST',
+            'ruta'        => 'api/article/{id}/equivalents',
+            'parametros'  => ['id' => (int) $e['a']->id],
+            'cuerpo'      => ['article_id' => (int) $mencionado['id']],
+            'descripcion' => 'Vincular los dos artículos como equivalentes',
+        ];
 
         list($conversation, $assistant) = $this->conversacion();
 

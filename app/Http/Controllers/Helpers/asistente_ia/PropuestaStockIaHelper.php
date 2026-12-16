@@ -1041,9 +1041,10 @@ class PropuestaStockIaHelper
     }
 
     /**
-     * true si LA PERSONA (nunca el asistente) respaldó el negativo en esta conversación en los últimos
-     * MINUTOS_DEL_RESPALDO_DEL_NEGATIVO minutos: un mensaje suyo que lo pide (dice_el_negativo()) o un «sí» corto, que sea su
-     * ÚLTIMO mensaje, a una pregunta del asistente sobre dejarlo en negativo (pregunta_por_el_negativo()). En la duda es false.
+     * true si LA PERSONA (nunca el asistente) respaldó ESTE negativo en esta conversación, en los últimos MINUTOS_DEL_RESPALDO_DEL_NEGATIVO minutos
+     * (ronda 2, H3, más estricto): un mensaje suyo que lo pide con el MISMO número (dice_el_negativo()), o «negativo» sin número sólo si es su ÚLTIMO
+     * mensaje y es un pedido; un mensaje posterior que se retracta o pide otra cosa lo anula (anula_el_negativo()); o un «sí» corto, que sea su ÚLTIMO
+     * mensaje, a una pregunta del asistente sobre dejarlo en negativo. En la duda es false.
      *
      * @param  ContextoDeCargaIa  $contexto
      * @param  \App\Models\AiMessage  $mensaje  El assistant del turno: sólo cuentan los mensajes anteriores.
@@ -1061,10 +1062,20 @@ class PropuestaStockIaHelper
 
             $de_la_persona = AiMessage::where('ai_conversation_id', (int) $contexto->conversation->id)
                 ->where('rol', 'user')->where('id', '<', (int) $mensaje->id)
-                ->orderBy('id', 'DESC')->limit(10)->get(['id', 'contenido', 'created_at']);
+                ->orderBy('id', 'DESC')->limit(10)->get(['id', 'contenido', 'created_at'])->values();
 
-            foreach ($de_la_persona as $dicho) {
-                if ($dicho->created_at >= $desde && self::dice_el_negativo($dicho->contenido, $final)) {
+            foreach ($de_la_persona as $indice => $dicho) {
+                if ($dicho->created_at < $desde || !self::dice_el_negativo($dicho->contenido, $final, $indice === 0)) {
+                    continue;
+                }
+
+                $anulado = false;
+
+                for ($posterior = 0; $posterior < $indice; $posterior++) {
+                    $anulado = $anulado || self::anula_el_negativo($de_la_persona[$posterior]->contenido);
+                }
+
+                if (!$anulado) {
                     return true;
                 }
             }
@@ -1084,15 +1095,31 @@ class PropuestaStockIaHelper
     }
 
     /**
-     * true si el texto de la persona pide el negativo: «negativ…» en una cláusula sin negación («no quiero que quede en
-     * negativo» no lo pide), o «menos N» / «-N» con N igual al final. No cuenta lo que está dentro de una pregunta. Un «-13»
-     * pegado a una letra o a un dígito (PERF-13, 2026-12-13, A-0001-13) es un código o una fecha, no un número negativo.
+     * true si un mensaje POSTERIOR al respaldo lo anula: se retracta («no, dejá», «mejor no lo dejes así») o pide otra cosa («ahora quitá…», «otro»).
+     *
+     * @param  string|null  $texto
+     * @return bool
+     */
+    protected static function anula_el_negativo($texto): bool
+    {
+        $normalizado = \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::normalizar((string) $texto);
+
+        return preg_match('/\bno\b[ ,]+(?:deja|dejes|dejalo|dejemos|hagas)|mejor no|olvidate|olvida|cancel|sin pasarte|que no quede|no quiero|\b(?:ahora|otro|otra|tambien|ademas)\b/u', $normalizado) === 1;
+    }
+
+    /**
+     * true si el texto de la persona pide ESTE negativo. Cada «negativo» sin una negación cerca (5 palabras antes o 2 después) cuenta así:
+     *  - con un número pegado («en negativo 13», «13 negativo»), sólo si es igual al final;
+     *  - sin número, sólo en el ÚLTIMO mensaje de la persona y si no es una queja o un saldo («me aparece en negativo», «saldo negativo», «está mal»).
+     * «menos N» / «-N» con N igual al final también vale; un «-13» pegado a una letra o a un dígito (PERF-13, 2026-12-13) es un código o una fecha.
+     * No cuenta lo que está dentro de una pregunta.
      *
      * @param  string|null  $texto
      * @param  float  $final
+     * @param  bool  $es_el_ultimo  Si es el último mensaje de la persona.
      * @return bool
      */
-    protected static function dice_el_negativo($texto, $final): bool
+    protected static function dice_el_negativo($texto, $final, $es_el_ultimo = false): bool
     {
         $texto = str_replace(['−', '–', '—'], '-', (string) $texto);
 
@@ -1101,12 +1128,50 @@ class PropuestaStockIaHelper
 
         $normalizado = \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::normalizar($sin_preguntas);
 
+        $numero_igual = function ($dicho) use ($final) {
+            $numero = self::cantidad_de_stock($dicho);
+
+            return !is_null($numero) && abs(abs((float) $final) - $numero) < 0.01;
+        };
+
+        $negacion = '/^(?:no|nunca|jamas|sin|ni|tampoco|evita|evites|evitar|ningun|ninguno)$/u';
+
         foreach (preg_split('/[,.;:!\n]+/u', $normalizado) as $clausula) {
+            $palabras = preg_split('/[^a-z0-9]+/u', $clausula, -1, PREG_SPLIT_NO_EMPTY);
 
-            if (strpos($clausula, 'negativ') !== false
-                && !preg_match('/\b(no|nunca|jamas|sin|ni|tampoco|evita|evites|evitar|ningun|ninguno)\b|nada de/u', $clausula)) {
+            foreach ($palabras as $posicion => $palabra) {
+                if (strpos($palabra, 'negativ') !== 0) {
+                    continue;
+                }
 
-                return true;
+                $cerca = array_merge(array_slice($palabras, max(0, $posicion - 5), min(5, $posicion)), array_slice($palabras, $posicion + 1, 2));
+
+                if (count(array_filter($cerca, function ($otra) use ($negacion) {
+                    return preg_match($negacion, $otra) === 1;
+                })) || strpos($clausula, 'nada de') !== false) {
+                    continue;
+                }
+
+                // Un número pegado al «negativo»: tiene que ser el del final.
+                $pegado = null;
+
+                if ($posicion > 0 && preg_match('/^\d+(?:[.,]\d+)?$/', $palabras[$posicion - 1])) {
+                    $pegado = $palabras[$posicion - 1];
+                } elseif (isset($palabras[$posicion + 1]) && preg_match('/^\d+$/', $palabras[$posicion + 1])) {
+                    $pegado = $palabras[$posicion + 1];
+                }
+
+                if (!is_null($pegado)) {
+                    if ($numero_igual($pegado)) {
+                        return true;
+                    }
+
+                    continue;
+                }
+
+                if ($es_el_ultimo && !preg_match('/\b(?:aparece|aparecen|figura|figuran|saldo|mal|error|esta en negativo|estan en negativo|me sale)\b/u', $clausula)) {
+                    return true;
+                }
             }
         }
 
@@ -1114,9 +1179,7 @@ class PropuestaStockIaHelper
         preg_match_all('/(?<![\w\-\/.,])-(\d+(?:[.,]\d+)?)(?![\w\-\/]|[.,]\d)/u', $normalizado, $con_signo);
 
         foreach (array_merge($con_menos[1], $con_signo[1]) as $dicho) {
-            $numero = self::cantidad_de_stock($dicho);
-
-            if (!is_null($numero) && abs(abs((float) $final) - $numero) < 0.01) {
+            if ($numero_igual($dicho)) {
                 return true;
             }
         }
