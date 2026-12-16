@@ -499,6 +499,52 @@ class PublicacionTest extends MercadoLibreTestCase
         Notification::assertSentTo($this->owner, GlobalNotification::class);
     }
 
+    /** @dataProvider datos_del_paquete_rechazado */
+    public function test_el_error_de_costo_de_envio_explica_como_reintentarlo(array $medidas, $usar_atributos, $indicacion)
+    {
+        $this->conector_ml();
+        $this->fake_ml($this->rutas_de_alta([
+            'POST items/validate' => [400, [
+                'message' => 'Validation error',
+                'cause' => [
+                    ['code' => 'shipping.lost_me1_by_user', 'message' => 'User has not mode me1', 'type' => 'warning'],
+                    ['code' => 'shipping.free_shipping.cost_exceeded', 'message' => 'Free shipping costs exceeds sale', 'type' => 'warning'],
+                ],
+            ]],
+        ]));
+
+        if ($usar_atributos) {
+            $this->agregar_atributos_de_paquete($this->categoria);
+        }
+
+        $article = $this->articulo_ml($this->categoria, $medidas);
+        $sync = $this->sync_pendiente($article);
+        (new ProductService($this->owner->id))->sync_article($sync);
+
+        $sync = $sync->fresh();
+        $this->assertSame('error', $sync->status);
+        $this->assertStringContainsString($indicacion, $sync->error_message);
+        $this->assertStringContainsString('Sincronizar ahora', $sync->error_message);
+        $this->assertStringContainsString('shipping.free_shipping.cost_exceeded', $sync->error_message);
+        $this->assertCount(0, $this->pedidos_ml('POST', 'items'));
+        Notification::assertSentTo($this->owner, GlobalNotification::class);
+    }
+
+    /** Casos sin medidas, con medidas parciales y con los dos formatos completos que recibe ML. */
+    public static function datos_del_paquete_rechazado()
+    {
+        $medidas_completas = ['peso' => 0.35, 'alto' => 10, 'ancho' => 20, 'profundidad' => 30];
+        $completar = 'Cargá el peso (kg), alto, ancho y largo (cm)';
+        $revisar = 'Revisá el peso y las medidas del paquete, y el precio para Mercado Libre';
+
+        return [
+            'sin medidas' => [[], true, $completar],
+            'medida faltante' => [array_replace($medidas_completas, ['profundidad' => null]), true, $completar],
+            'dimensiones en shipping' => [$medidas_completas, false, $revisar],
+            'dimensiones como atributos' => [$medidas_completas, true, $revisar],
+        ];
+    }
+
     /**
      * Prueba real del 28/10/2026 con un vendedor de prueba sin Mercado Envíos: `items/validate`
      * contestó 400 con DOS advertencias y ningún error, y `POST items` con el mismo payload publicó

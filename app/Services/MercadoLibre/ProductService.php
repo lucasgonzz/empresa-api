@@ -740,9 +740,37 @@ class ProductService extends MercadoLibreService
             return $this->avisos_de_advertencias($body['cause']);
         }
 
+        $detalle = $this->causas_legibles($body);
+        $causas = $body['cause'] ?? [];
+        if (is_array($causas) && in_array('shipping.free_shipping.cost_exceeded', array_column($causas, 'code'), true)) {
+            $detalle = $this->indicacion_por_costo_de_envio($meli_payload)."\n\n".$detalle;
+        }
+
         throw new \Exception(
-            "Mercado Libre no aceptó la publicación (no se publicó nada):\n".$this->causas_legibles($body)
+            "Mercado Libre no aceptó la publicación (no se publicó nada):\n".$detalle
         );
+    }
+
+    /**
+     * Orienta al comercio según los datos del paquete enviados en la validación del alta.
+     *
+     * @param array<string, mixed> $meli_payload
+     * @return string
+     */
+    protected function indicacion_por_costo_de_envio(array $meli_payload)
+    {
+        $atributos_enviados = array_column($meli_payload['attributes'] ?? [], 'id');
+        $faltan_atributos = array_diff(MercadoLibreArticuloService::ATRIBUTOS_DE_PAQUETE, $atributos_enviados);
+
+        if (empty($meli_payload['shipping']['dimensions']) && count($faltan_atributos) > 0) {
+            return 'Mercado Libre calculó un costo de envío gratis mayor que el precio de venta y recibió datos incompletos del paquete. '
+                .'Cargá el peso (kg), alto, ancho y largo (cm) del paquete listo para despachar en la sección Envíos (peso y medidas) de la ficha del artículo. '
+                .'Guardá los cambios y elegí Sincronizar ahora en el grupo Mercado Libre. Si no ves la sección Envíos, contactá a soporte.';
+        }
+
+        return 'Mercado Libre calculó un costo de envío gratis mayor que el precio de venta. '
+            .'Revisá el peso y las medidas del paquete, y el precio para Mercado Libre. '
+            .'Si corregís algún dato, guardá los cambios y elegí Sincronizar ahora en el grupo Mercado Libre.';
     }
 
     /**
