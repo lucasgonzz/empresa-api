@@ -17,7 +17,7 @@ class AutoactualizacionAgenteImpresionTest extends TestCase
     private const API = 'https://api-martina.test';
 
     /** @var string Base del Admin central del escenario. */
-    private const ADMIN = 'https://admin-pruebas.test';
+    private const ADMIN = 'https://admin-pruebas.test/public';
 
     /** @var string UUID opaco que confirma inequívocamente la actualización. */
     private const UPGRADE = '9646f728-ae12-4c79-a6c6-77e587f987b9';
@@ -33,7 +33,8 @@ class AutoactualizacionAgenteImpresionTest extends TestCase
         file_put_contents($this->version_file, "4.4.5\n");
         config([
             'app.USER_ID' => 500, 'app.version_file' => $this->version_file,
-            'services.admin_api.url' => self::ADMIN, 'services.admin_api.inbound_key' => 'saliente-sintetica',
+            'services.admin_api.url' => 'https://admin-pruebas.test', 'services.admin_api.inbound_key' => 'saliente-sintetica',
+            'services.admin_api.print_agent_url' => self::ADMIN,
             'services.admin_api.client_front_id' => 237,
         ]);
         $this->assertNotNull(User::where('id', 500)->whereNull('owner_id')->first());
