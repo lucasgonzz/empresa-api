@@ -95,7 +95,7 @@ class ArticlePlatformSyncNotificationHelper
         // Detalle mostrado en el modal global.
         $detail = trim($error_message);
         if (strlen($detail) > 2000) {
-            $detail = substr($detail, 0, 2000).'…';
+            $detail = mb_strcut($detail, 0, 1997, 'UTF-8').'…';
         }
 
         $info_to_show = [

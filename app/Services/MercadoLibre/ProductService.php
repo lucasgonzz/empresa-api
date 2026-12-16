@@ -655,7 +655,7 @@ class ProductService extends MercadoLibreService
     {
         $response = $this->meli_authenticated_request('post', 'items/validate', $meli_payload);
 
-        if ($response->successful()) {
+        if ($response->status() === 204) {
             return [];
         }
 
@@ -1369,7 +1369,7 @@ class ProductService extends MercadoLibreService
     protected function texto_de_moderacion($texto)
     {
         $texto = trim(strip_tags($texto));
-        if (preg_match('/^[[{]|SQLSTATE|Stack trace|Bearer\s+|access_token\s*[:=]|refresh_token\s*[:=]|cURL error/i', $texto)) {
+        if (preg_match('/^[[{]|SQLSTATE|Stack trace|Bearer\s+|access_token\s*[:=]|refresh_token\s*[:=]|cURL error|\bHTTP(?:\/\d(?:\.\d)?)?\s+[45]\d{2}\b/i', $texto)) {
             return '';
         }
         $texto = mb_strcut($texto, 0, 800, 'UTF-8');

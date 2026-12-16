@@ -300,14 +300,14 @@ class MercadoLibreService
      * @param string $endpoint Path relativo al host de ML.
      * @param array<string, mixed> $data Query o body según el verbo.
      * @param array<string, string> $request_headers Headers adicionales (p. ej. x-version).
-     * @return array<string, mixed>|null JSON decodificado; null en 404.
+     * @return array<string, mixed>|null JSON decodificado; null al consultar un registro inexistente.
      */
     protected function make_request(string $method, string $endpoint, array $data = [], array $request_headers = [])
     {
         $url = $this->base_url.ltrim($endpoint, '/');
         $response = $this->meli_authenticated_request($method, $endpoint, $data, $request_headers);
 
-        if ($response->status() === 404) {
+        if ($response->status() === 404 && strtolower($method) === 'get') {
             Log::warning("Mercado Libre devolvió 404 para {$url}");
 
             return null;
