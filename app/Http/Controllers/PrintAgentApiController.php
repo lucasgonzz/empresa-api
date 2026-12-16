@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\PrintAgent;
 use App\Models\PrintJob;
+use App\Services\PrintAgentUpgradeService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -97,7 +98,14 @@ class PrintAgentApiController extends Controller
             $print_agent->save();
         }
 
-        return response()->json(['ok' => true], 200);
+        // La oferta se adjunta al heartbeat sin cambiar su respuesta JSON histórica.
+        $response = response()->json(['ok' => true], 200);
+        $upgrade_uuid = app(PrintAgentUpgradeService::class)->offer($request, $print_agent);
+        if ($upgrade_uuid !== null) {
+            $response->header(PrintAgentUpgradeService::UPDATE_HEADER, $upgrade_uuid);
+        }
+
+        return $response;
     }
 
     /**
