@@ -876,10 +876,37 @@ class ArchivosAdjuntosIaHelper
 
             $bloques[] = 'Archivo adjunto: ' . $nombre . ' — contenido:' . "\n" . $texto
                 . ($recortado ? "\n[recortado: el archivo sigue más allá de esto]" : '')
+                . self::aviso_de_planilla_recortada($entrada, $texto, $recortado)
                 . "\n[fin del archivo " . $nombre . ']';
         }
 
         return implode("\n\n", $bloques);
+    }
+
+    /**
+     * El aviso que va al final de una PLANILLA que viaja recortada (200 filas por hoja o el techo de caracteres): para cargar el stock con la planilla ENTERA
+     * está proponer_ajuste_de_stock_por_planilla, que la lee completa en el servidor (hasta 20.000 filas). Sin esto el modelo vería 200 filas, las daría por
+     * todas y copiaría esos renglones a la tarjeta de lote (misión asistente-diario-20261216, tanda T1, S1).
+     *
+     * @param  array<string, mixed>  $entrada  La entrada del archivo.
+     * @param  string  $texto  El texto que viaja.
+     * @param  bool  $recortado  true si el texto ya viaja cortado.
+     * @return string  '' si no es una planilla o viaja entera.
+     */
+    protected static function aviso_de_planilla_recortada(array $entrada, $texto, $recortado)
+    {
+        if (!in_array((string) ($entrada['tipo'] ?? ''), ['xlsx', 'xls', 'csv'], true)) {
+
+            return '';
+        }
+
+        // «(se leyeron las primeras 200 filas)», «[El archivo tiene más filas: se leyeron las primeras 200.]» o «[La planilla tiene más hojas…]».
+        if (!$recortado && strpos((string) $texto, 'se leyeron las primeras') === false) {
+
+            return '';
+        }
+
+        return "\n[Para cargar stock con la planilla entera usá proponer_ajuste_de_stock_por_planilla; no copies los renglones.]";
     }
 
     /**
