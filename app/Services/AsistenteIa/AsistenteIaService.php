@@ -36,7 +36,6 @@ use App\Http\Controllers\Helpers\asistente_ia\FormatoDeWhatsappIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\FormatoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\FotosDeLaConversacionIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\IgualQueOtroIaHelper;
-use App\Http\Controllers\Helpers\asistente_ia\PreciosDeLaFotoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ReferenciaALaFotoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\LinkDePdfIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\MencionesIaHelper;
@@ -1054,25 +1053,7 @@ class AsistenteIaService
         $inicio_del_loop = $this->ahora();
 
         if ($lleva_imagenes) {
-            // A3 (asistente-diario-20261217): ¿la persona quiere los precios de la foto para altas o costos? Ante un fallo, la lectura de siempre.
-            try {
-                $con_precios = PreciosDeLaFotoIaHelper::se_piden($conversation, (int) $assistant_message->id);
-            } catch (\Throwable $e) {
-                $con_precios = false;
-            }
-
-            try {
-                $columna_de_precios = $con_precios ? PreciosDeLaFotoIaHelper::columna_pedida($conversation, (int) $assistant_message->id) : '';
-            } catch (\Throwable $e) {
-                $columna_de_precios = '';
-            }
-
-            $transcriptos = TranscripcionDeFotosIaHelper::reemplazar_fotos($messages, $this->fotos_del_payload, $conversation, $con_precios, $columna_de_precios);
-
-            // Ronda 2 de A3: con una lectura con precios en el turno, ninguna acción se autoconfirma (HerramientasDeCarga).
-            if (TranscripcionDeFotosIaHelper::ultima_lectura()['modo'] === TranscripcionDeFotosIaHelper::MODO_CON_PRECIOS) {
-                PreciosDeLaFotoIaHelper::marcar_turno_con_precios((int) $assistant_message->id);
-            }
+            $transcriptos = TranscripcionDeFotosIaHelper::reemplazar_fotos($messages, $this->fotos_del_payload, $conversation);
 
             if (is_null($transcriptos) || $this->lleva_imagenes($transcriptos)) {
                 throw AsistenteIaException::falla_tecnica('No se pudieron leer todas las imágenes del turno.');
@@ -2637,16 +2618,6 @@ class AsistenteIaService
         }
 
         /*
-         * A3 (asistente-diario-20261217): un costo o precio leído de una foto que la persona no escribió ni aceptó tiene que
-         * estar a la vista antes de su «sí». Si el texto no trae el número, se agrega «Leído de la foto: …».
-         */
-        try {
-            $final_text = PreciosDeLaFotoIaHelper::con_lo_leido_a_la_vista($final_text, $conversation, $assistant_message);
-        } catch (\Throwable $e) {
-            Log::warning('AsistenteIaService: no se pudo agregar lo leído de la foto al texto final.', ['error' => $e->getMessage()]);
-        }
-
-        /*
          * §1 del contrato: las menciones salen de cruzar lo que devolvieron las tools de ESTA
          * respuesta contra el texto que escribió el modelo. Va acá y no adentro del loop porque
          * recién con el texto final se sabe a quién nombró.
@@ -3883,12 +3854,10 @@ AUTO_RESUELTO;
   la foto. No inventes medidas, materiales, potencias ni otros datos técnicos que no estén en lo que
   dijo la persona ni en la foto. La excepción: en una corrección con reemplaza_a no la mandes: se hereda
   de la tarjeta anterior (salvo que la persona pida cambiarla).
-- 🔴 Para cargar la COMPRA, la FOTO de la factura de un proveedor no la transcribís vos: la lee el escaneo del
-  sistema, con su propia IA; el RESULTADO de ese escaneo sí lo podés leer con consultar_escaneo_de_factura. Aunque
-  la foto viaje en el mensaje, para la compra NO transcribas ni adelantes montos, renglones, artículos ni datos de la
+- 🔴 La FOTO de la factura de un proveedor no la transcribís vos: la lee el escaneo del sistema, con su
+  propia IA; el RESULTADO de ese escaneo sí lo podés leer con consultar_escaneo_de_factura. Aunque
+  la foto viaje en el mensaje, NO transcribas ni adelantes montos, renglones, artículos ni datos de la
   factura como si los hubieras leído (un número tuyo se lee como un dato confirmado y puede estar mal).
-  Excepción: si la persona pidió usar los precios de la foto para dar de alta artículos o actualizar costos, la
-  transcripción trae «precio unitario»: mostrale cada artículo con su precio y pedí el sí antes de cargar; nunca digas que los precios no se ven.
   Lo único que podés sacar de la foto es el nombre del emisor, y sólo si la persona no te dijo de qué
   proveedor es. Tu trabajo es armar la compra con proponer_compra_con_factura, en la misma vuelta: si
   el proveedor no existe, la herramienta lo da de alta sola (no uses proponer_alta antes); la sucursal

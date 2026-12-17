@@ -3231,23 +3231,6 @@ class HerramientasDeCarga
             return $respuesta;
         }
 
-        /*
-         * A3 (asistente-diario-20261217, ronda 2): si en ESTE turno viajó al modelo una transcripción CON precios, NINGUNA acción
-         * del turno se autoconfirma —del tipo que sea y en cualquier modo de confianza—: queda propuesta y espera el sí de la
-         * persona. Si el control falla, tampoco se autoconfirma. Sin esa transcripción, el modo directo queda como siempre.
-         */
-        try {
-
-            if (\App\Http\Controllers\Helpers\asistente_ia\PreciosDeLaFotoIaHelper::el_turno_leyo_precios($assistant_message)) {
-
-                return $respuesta;
-            }
-
-        } catch (\Throwable $e) {
-
-            return $respuesta;
-        }
-
         try {
 
             $confirmada = ConfirmacionPorTextoIaHelper::confirmar_del_agente($conversation, (int) $respuesta['tarjeta_id']);
