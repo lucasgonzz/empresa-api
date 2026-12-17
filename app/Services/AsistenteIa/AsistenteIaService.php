@@ -548,14 +548,6 @@ class AsistenteIaService
     protected $cifras_del_turno = [];
 
     /**
-     * Los números de la transcripción de las fotos del turno (A6 de asistente-diario-20261217): respaldan por igualdad,
-     * nunca como multiplicador, lo que el texto final dice de ellas.
-     *
-     * @var array<int, float>
-     */
-    protected $cifras_de_las_fotos = [];
-
-    /**
      * Los `stock` que devolvieron las herramientas de la respuesta (uno por artículo): respaldan un total que los
      * suma (revisión 1 de P1, asistente-diario-20261130).
      *
@@ -1060,9 +1052,6 @@ class AsistenteIaService
             }
 
             $messages = $transcriptos;
-
-            // A6: los números de lo que dice la transcripción de la foto respaldan (por igualdad) lo que se afirma de ella.
-            $this->cifras_de_las_fotos = $this->cifras_de_las_transcripciones($transcriptos);
         }
 
         $iterations = 0;
@@ -2145,7 +2134,7 @@ class AsistenteIaService
                 && ($this->ahora() - $inicio_del_loop) <= self::PRESUPUESTO_SEGUNDOS) {
 
                 $cifras_permitidas   = $this->cifras_permitidas($conversation, $assistant_message, $confirmacion_determinista);
-                $cifras_sin_respaldo = \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::sin_respaldo($final_text, $cifras_permitidas, $cifras_permitidas, $this->stocks_del_turno, $this->cifras_solo_iguales($conversation, $assistant_message));
+                $cifras_sin_respaldo = \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::sin_respaldo($final_text, $cifras_permitidas, $cifras_permitidas, $this->stocks_del_turno);
 
                 if (count($cifras_sin_respaldo)) {
 
@@ -2553,7 +2542,7 @@ class AsistenteIaService
 
             // P1 de asistente-diario-20261130: lo que sigue sin respaldo en una consulta del turno no se manda; va el aviso.
             $cifras_permitidas   = $this->cifras_permitidas($conversation, $assistant_message, $confirmacion_determinista);
-            $cifras_sin_respaldo = \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::sin_respaldo($final_text, $cifras_permitidas, $cifras_permitidas, $this->stocks_del_turno, $this->cifras_solo_iguales($conversation, $assistant_message));
+            $cifras_sin_respaldo = \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::sin_respaldo($final_text, $cifras_permitidas, $cifras_permitidas, $this->stocks_del_turno);
 
             /*
              * U2 de asistente-diario-20261204 (E1): si hubo reintento por cifras, la cifra marcada que el modelo repite SIN unidad
@@ -2573,7 +2562,7 @@ class AsistenteIaService
                     'hubo_reintento'     => ! is_null($texto_antes_del_reintento),
                 ]);
 
-                $final_text = \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::texto_seguro($final_text, $cifras_sin_respaldo, $this->la_persona_pidio_stock_o_precio($conversation, $assistant_message));
+                $final_text = \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::texto_seguro($final_text, $cifras_sin_respaldo);
             }
         }
 
@@ -9561,94 +9550,6 @@ CONFIRMACION;
         }
 
         return array_merge($this->cifras_del_turno, \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::cifras_de(implode("\n", $textos)));
-    }
-
-    /**
-     * Los números de la transcripción de las fotos: los de los textos del payload que traen «[Foto N (…): …]».
-     *
-     * @param  array  $messages  El payload ya con las fotos transcriptas.
-     * @return array<int, float>
-     */
-    protected function cifras_de_las_transcripciones(array $messages): array
-    {
-        $cifras = [];
-
-        foreach ($messages as $mensaje) {
-
-            $contenido = isset($mensaje['content']) ? $mensaje['content'] : '';
-            $textos = is_array($contenido) ? array_column(array_filter($contenido, 'is_array'), 'text') : [$contenido];
-
-            foreach ($textos as $texto) {
-
-                if (is_string($texto) && strpos($texto, '[Foto ') !== false) {
-
-                    $cifras = array_merge($cifras, \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::cifras_de(preg_replace('/rengl[oó]n\s+\d+/iu', ' ', $texto)));
-                }
-            }
-        }
-
-        return $cifras;
-    }
-
-    /**
-     * Las cifras que respaldan por IGUALDAD lo que dice el texto final (A6 de asistente-diario-20261217): todo número que la
-     * persona escribió en esta conversación y los de la transcripción de sus fotos del turno.
-     *
-     * @param  AiConversation  $conversation
-     * @return array<int, float>
-     */
-    protected function cifras_solo_iguales(AiConversation $conversation, AiMessage $assistant_message): array
-    {
-        try {
-
-            // Ronda 2 de A6: si la persona pregunta o pide algo de stock, precio, costo o cantidad, lo que respalda es lo de siempre.
-            if ($this->la_persona_pidio_stock_o_precio($conversation, $assistant_message)) {
-
-                return [];
-            }
-
-            $textos = AiMessage::where('ai_conversation_id', $conversation->id)->where('rol', 'user')->pluck('contenido')->all();
-
-            // Los números de «Renglón N» (el índice de la lista) nunca respaldan nada.
-            return array_merge(
-                \App\Http\Controllers\Helpers\asistente_ia\CifrasDeArticulosIaHelper::cifras_de(preg_replace('/rengl[oó]n\s+\d+/iu', ' ', implode("\n", array_map('strval', $textos)))),
-                $this->cifras_de_las_fotos
-            );
-
-        } catch (\Throwable $e) {
-
-            return [];
-        }
-    }
-
-    /**
-     * true si el último mensaje de la persona pregunta o pide algo, o habla de stock, precio, costo o «cuánto». Con false y
-     * texto que queda, la guarda de cifras saca la oración sin agregar el aviso (A6).
-     *
-     * @param  AiConversation  $conversation
-     * @param  AiMessage  $assistant_message
-     * @return bool
-     */
-    protected function la_persona_pidio_stock_o_precio(AiConversation $conversation, AiMessage $assistant_message): bool
-    {
-        try {
-
-            $pedido = $this->pedido_de_la_persona($conversation, $assistant_message);
-
-            if (\App\Http\Controllers\Helpers\asistente_ia\AnotacionPrometidaIaHelper::pide_o_pregunta_algo($pedido)) {
-
-                return true;
-            }
-
-            $n = strtr(mb_strtolower($pedido), ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u']);
-
-            return (bool) preg_match('/\b(?:stock|precios?|costos?|cantidad|cantidades|cuanto|cuantos|cuantas|cuanta|sale|salen|vale|valen|cuesta|cuestan|hay|queda|quedan)\b/', $n);
-
-        } catch (\Throwable $e) {
-
-            // Ante la duda, el aviso de siempre.
-            return true;
-        }
     }
 
     /**

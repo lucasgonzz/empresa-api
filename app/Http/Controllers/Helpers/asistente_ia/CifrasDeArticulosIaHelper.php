@@ -193,10 +193,9 @@ class CifrasDeArticulosIaHelper
      * @param  array<int, float|int>  $cifras  Lo que devolvieron las herramientas del turno (y lo que dijo la persona).
      * @param  array<int, float|int>  $enteros_de_contexto  Enteros que valen sólo como multiplicador o divisor.
      * @param  array<int, float|int>  $stocks  Los stocks que devolvieron las consultas del turno (cifras_de_stock()): un stock afirmado también tiene respaldo si es la suma de varios de ellos.
-     * @param  array<int, float|int>  $solo_iguales  Cifras que respaldan SÓLO por igualdad, nunca como multiplicador ni divisor (A6 de asistente-diario-20261217: lo que la persona dijo en la charla y lo que dice la transcripción de su foto; como multiplicadores vaciarían la guarda, porque con 15 renglones casi cualquier número se «derivaría»).
      * @return array<int, array{tipo: string, valor: float, unidad: string, escrita: string}> Vacío = todo respaldado.
      */
-    public static function sin_respaldo(string $texto, array $cifras, array $enteros_de_contexto = [], array $stocks = [], array $solo_iguales = []): array
+    public static function sin_respaldo(string $texto, array $cifras, array $enteros_de_contexto = [], array $stocks = []): array
     {
         // Los posibles multiplicadores: enteros de 2 a 10.000, de las cifras y del contexto, sin repetir.
         $multiplicadores = self::multiplicadores_de($cifras, $enteros_de_contexto);
@@ -210,11 +209,6 @@ class CifrasDeArticulosIaHelper
             $tolerancia = $afirmacion['tipo'] === 'precio' ? self::TOLERANCIA_DE_PRECIO : self::TOLERANCIA_DE_STOCK;
 
             if ($afirmacion['tipo'] === 'stock' && self::es_una_suma((float) $afirmacion['valor'], $sumas, $tolerancia)) {
-
-                continue;
-            }
-
-            if (self::es_igual_a_alguna((float) $afirmacion['valor'], $solo_iguales, $tolerancia)) {
 
                 continue;
             }
@@ -348,12 +342,9 @@ class CifrasDeArticulosIaHelper
      *
      * @param  string  $texto
      * @param  array<int, array{tipo: string, valor: float, unidad: string, escrita: string}>  $sin_respaldo
-     * @param  bool  $con_aviso  Con false (la persona no preguntó ni pidió nada de stock, precio o costo, A6 de
-     *         asistente-diario-20261217) y con texto que queda, la oración se saca igual pero SIN el aviso «No te paso ese
-     *         stock…». Si no queda nada, sale el aviso como siempre: no se contesta un mensaje vacío.
      * @return string
      */
-    public static function texto_seguro(string $texto, array $sin_respaldo, bool $con_aviso = true): string
+    public static function texto_seguro(string $texto, array $sin_respaldo): string
     {
         // Las oraciones a sacar, por su texto original.
         $a_sacar = [];
@@ -394,11 +385,6 @@ class CifrasDeArticulosIaHelper
         }
 
         $lo_que_queda = implode("\n", $renglones_que_quedan);
-
-        if (! $con_aviso) {
-
-            return $lo_que_queda;
-        }
 
         // Si lo que queda todavía afirma un stock o un precio (verificado), el aviso no puede negarlo: va el parcial.
         $aviso = count(self::afirmaciones($lo_que_queda)) ? self::AVISO_PARCIAL : self::AVISO_SIN_VERIFICAR;
@@ -818,27 +804,6 @@ class CifrasDeArticulosIaHelper
         }
 
         return array_values($encontrados);
-    }
-
-    /**
-     * true si el valor es igual (dentro de la tolerancia) a alguna de las cifras. Sin multiplicar ni dividir nada.
-     *
-     * @param  float  $valor
-     * @param  array<int, float|int>  $cifras
-     * @param  float  $tolerancia
-     * @return bool
-     */
-    protected static function es_igual_a_alguna(float $valor, array $cifras, float $tolerancia): bool
-    {
-        foreach ($cifras as $cifra) {
-
-            if (abs($valor - (float) $cifra) <= $tolerancia) {
-
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /**
