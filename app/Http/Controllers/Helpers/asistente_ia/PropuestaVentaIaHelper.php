@@ -1641,7 +1641,7 @@ class PropuestaVentaIaHelper
      * @param  \App\Models\PriceType|null  $lista
      * @return \App\Models\Article|array
      */
-    protected static function resolver_articulo(ContextoDeCargaIa $contexto, array $item, $lista)
+    public static function resolver_articulo(ContextoDeCargaIa $contexto, array $item, $lista)
     {
         $como_antes = self::resolver_articulo_como_antes($contexto, $item, $lista);
 
