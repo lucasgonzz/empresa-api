@@ -1061,7 +1061,18 @@ class AsistenteIaService
                 $con_precios = false;
             }
 
-            $transcriptos = TranscripcionDeFotosIaHelper::reemplazar_fotos($messages, $this->fotos_del_payload, $conversation, $con_precios);
+            try {
+                $columna_de_precios = $con_precios ? PreciosDeLaFotoIaHelper::columna_pedida($conversation, (int) $assistant_message->id) : '';
+            } catch (\Throwable $e) {
+                $columna_de_precios = '';
+            }
+
+            $transcriptos = TranscripcionDeFotosIaHelper::reemplazar_fotos($messages, $this->fotos_del_payload, $conversation, $con_precios, $columna_de_precios);
+
+            // Ronda 2 de A3: con una lectura con precios en el turno, ninguna acción se autoconfirma (HerramientasDeCarga).
+            if (TranscripcionDeFotosIaHelper::ultima_lectura()['modo'] === TranscripcionDeFotosIaHelper::MODO_CON_PRECIOS) {
+                PreciosDeLaFotoIaHelper::marcar_turno_con_precios((int) $assistant_message->id);
+            }
 
             if (is_null($transcriptos) || $this->lleva_imagenes($transcriptos)) {
                 throw AsistenteIaException::falla_tecnica('No se pudieron leer todas las imágenes del turno.');

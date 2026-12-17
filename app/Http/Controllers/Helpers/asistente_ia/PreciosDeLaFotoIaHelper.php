@@ -34,7 +34,10 @@ class PreciosDeLaFotoIaHelper
     const MINUTOS_ANTERIORES = 15;
 
     /** Cuántos mensajes de la persona se miran como máximo (la foto y los de después, o los últimos si no hay foto). */
-    const MAXIMO_DE_MENSAJES = 12;
+    const MAXIMO_DE_MENSAJES = 30;
+
+    /** La decisión de leer con precios dura lo mismo que la foto de A2: 180 minutos. */
+    const MINUTOS_DE_LA_DECISION = 180;
 
     /**
      * true si la persona quiere usar los precios de la foto para dar de alta o actualizar artículos. Mira sus
@@ -93,6 +96,18 @@ class PreciosDeLaFotoIaHelper
             return false;
         }
 
+        /*
+         * Ronda 2: «Cargá la compra…» / «Cargá la factura…» / «Pasá la factura a compras» SIN negación va por el escaneo, sin
+         * lectura con precios, salvo que la misma frase también pida actualizar costos o dar de alta artículos.
+         */
+        $es_cargar_la_compra = preg_match('/\b(?:carga\w*|registra\w*|pasa\w*)\b[^.?!]{0,30}\b(?:compras?|factura|remito)\b/', $n)
+            && !preg_match('/\bno (?:la|lo|las|los) (?:cargues|registres|pases)\b/', $n);
+
+        if ($es_cargar_la_compra && !preg_match('/\b(?:actualiza\w*|alta|dar de alta)\b/', $n)) {
+
+            return false;
+        }
+
         // «No la cargues a la compra»: lo que se quiere es otra cosa que la compra.
         if (preg_match('/\bno (?:la|lo|las|los) (?:cargues|cargues|registres|pases)\b[^.?!]{0,25}\bcompra/', $n)) {
 
@@ -142,31 +157,87 @@ class PreciosDeLaFotoIaHelper
     }
 
     /**
-     * Los ids de las tarjetas de artículo (alta o edición) de ESTE turno con un costo o precio que la persona no
-     * escribió ni aceptó, en una conversación donde llegó una foto. Sin foto en la conversación no hay nada «leído de
-     * una foto»: devuelve vacío y nada cambia para los demás casos.
-     *
-     * Un número vale si la persona lo escribió en cualquier mensaje de esta conversación (con o sin separador de
-     * miles) o si estaba en el mensaje anterior del asistente y ella contestó un «sí» simple.
+     * La columna de precio que nombró la persona («la columna que dice Pr.Un.F.») en el último mensaje de la ventana donde la
+     * nombró, o '' si no nombró ninguna. Es parte de la clave de caché de la lectura con precios.
      *
      * @param  \App\Models\AiConversation  $conversation
-     * @param  \App\Models\AiMessage  $assistant  El assistant del turno.
-     * @return array<int, array{tarjeta_id: int, campos: array<string, float>}>
+     * @param  int  $hasta_id
+     * @return string
      */
-    public static function costos_sin_decir(AiConversation $conversation, AiMessage $assistant)
+    public static function columna_pedida(AiConversation $conversation, $hasta_id)
     {
-        if (!self::hay_una_foto_en_la_conversacion($conversation)) {
+        $mensajes = array_reverse(self::mensajes_de_la_persona($conversation, (int) $hasta_id));
 
-            return [];
+        foreach ($mensajes as $mensaje) {
+
+            if (preg_match('/columna\s+(?:que\s+dice|llamada|titulada|rotulada|de)\s+["«\']?([^"»\',;?!\n]{2,40}?)["»\']?\s*(?:[,;?!\n]|\s+(?:de la|del|para|que|y)\b|$)/iu', (string) $mensaje->contenido, $m)) {
+
+                return trim(rtrim(trim($m[1]), ' '));
+            }
+        }
+
+        return '';
+    }
+
+    /** @var array<int, bool> Ids de assistant cuyo turno llevó al modelo una transcripción CON precios. */
+    protected static $turnos_con_precios = [];
+
+    /**
+     * Anota que en el turno de este assistant viajó al modelo una transcripción con precios.
+     *
+     * @param  int  $assistant_id
+     * @return void
+     */
+    public static function marcar_turno_con_precios($assistant_id)
+    {
+        self::$turnos_con_precios[(int) $assistant_id] = true;
+    }
+
+    /**
+     * true si en el turno de este assistant viajó una transcripción con precios. Con eso NINGUNA acción del turno se
+     * autoconfirma, del tipo que sea y en cualquier modo de confianza (ronda 2 de A3, decisión del coordinador): queda
+     * propuesta y espera el sí de la persona. Sin esa transcripción el modo directo queda como siempre.
+     *
+     * @param  \App\Models\AiMessage|null  $assistant
+     * @return bool
+     */
+    public static function el_turno_leyo_precios($assistant)
+    {
+        return !is_null($assistant) && !empty(self::$turnos_con_precios[(int) $assistant->id]);
+    }
+
+    /**
+     * Agrega al final del texto los importes de las tarjetas de artículo (alta o edición) que este turno dejó esperando el
+     * sí, si el modelo no los escribió. «Leído de la foto: …» SÓLO si esa cifra está en la transcripción con precios de este
+     * turno; si no, «Importe que se va a guardar: …» (nunca se le atribuye a la foto un número que no está ahí). Sin lectura con
+     * precios en el turno, el texto queda como está.
+     *
+     * @param  string  $texto  El texto final.
+     * @param  \App\Models\AiConversation  $conversation
+     * @param  \App\Models\AiMessage  $assistant
+     * @return string
+     */
+    public static function con_lo_leido_a_la_vista($texto, AiConversation $conversation, AiMessage $assistant)
+    {
+        if (!self::el_turno_leyo_precios($assistant)) {
+
+            return $texto;
+        }
+
+        $de_la_transcripcion = [];
+
+        foreach (TranscripcionDeFotosIaHelper::ultima_lectura()['textos'] as $leido) {
+
+            $de_la_transcripcion = array_merge($de_la_transcripcion, self::numeros_de((string) $leido));
         }
 
         $tarjetas = AiMessageAction::where('ai_conversation_id', $conversation->id)
                                     ->where('ai_message_id', $assistant->id)
+                                    ->where('estado', AiMessageAction::ESTADO_PROPUESTA)
                                     ->whereIn('tipo', [AiMessageAction::TIPO_ALTA, AiMessageAction::TIPO_EDICION])
                                     ->get();
 
-        $dichos = null;
-        $encontradas = [];
+        $lineas = [];
 
         foreach ($tarjetas as $tarjeta) {
 
@@ -177,80 +248,22 @@ class PreciosDeLaFotoIaHelper
                 continue;
             }
 
-            $campos = [];
+            foreach (['cost' => 'costo', 'price' => 'precio'] as $campo => $rotulo) {
 
-            foreach (['cost', 'price'] as $campo) {
+                if (!isset($datos['pedidos'][$campo]) || !is_numeric($datos['pedidos'][$campo]) || (float) $datos['pedidos'][$campo] <= 0) {
 
-                if (isset($datos['pedidos'][$campo]) && is_numeric($datos['pedidos'][$campo]) && (float) $datos['pedidos'][$campo] > 0) {
-
-                    $campos[$campo] = (float) $datos['pedidos'][$campo];
+                    continue;
                 }
-            }
 
-            if (!count($campos)) {
+                $valor = (float) $datos['pedidos'][$campo];
 
-                continue;
-            }
+                if (self::el_texto_trae_el_numero($texto, $valor)) {
 
-            if (is_null($dichos)) {
-
-                $dichos = self::numeros_dichos_por_la_persona($conversation, $assistant);
-            }
-
-            $sin_decir = [];
-
-            foreach ($campos as $campo => $valor) {
-
-                if (!self::esta_entre($valor, $dichos)) {
-
-                    $sin_decir[$campo] = $valor;
+                    continue;
                 }
-            }
 
-            if (count($sin_decir)) {
-
-                $encontradas[] = ['tarjeta_id' => (int) $tarjeta->id, 'campos' => $sin_decir];
-            }
-        }
-
-        return $encontradas;
-    }
-
-    /**
-     * Lo que se agrega al final del texto cuando el modelo no mostró el número leído de la foto: «Leído de la foto:
-     * <artículo>, costo $ X.». Vacío si no hay nada que agregar (no hay tarjetas sin decir o el número ya está).
-     *
-     * @param  string  $texto  El texto final.
-     * @param  \App\Models\AiConversation  $conversation
-     * @param  \App\Models\AiMessage  $assistant
-     * @return string  El texto final, con el agregado si hacía falta.
-     */
-    public static function con_lo_leido_a_la_vista($texto, AiConversation $conversation, AiMessage $assistant)
-    {
-        $lineas = [];
-
-        foreach (self::costos_sin_decir($conversation, $assistant) as $sin_decir) {
-
-            $tarjeta = AiMessageAction::find($sin_decir['tarjeta_id']);
-
-            if (is_null($tarjeta) || $tarjeta->estado !== AiMessageAction::ESTADO_PROPUESTA) {
-
-                continue;
-            }
-
-            $partes = [];
-
-            foreach ($sin_decir['campos'] as $campo => $valor) {
-
-                if (!self::el_texto_trae_el_numero($texto, $valor)) {
-
-                    $partes[] = ($campo === 'cost' ? 'costo ' : 'precio ') . FormatoIaHelper::monto($valor);
-                }
-            }
-
-            if (count($partes)) {
-
-                $lineas[] = 'Leído de la foto: ' . self::nombre_del_articulo($tarjeta, (int) $conversation->user_id) . ', ' . implode(', ', $partes) . '.';
+                $lineas[] = (self::esta_entre($valor, $de_la_transcripcion) ? 'Leído de la foto: ' : 'Importe que se va a guardar: ')
+                    . self::nombre_del_articulo($tarjeta, (int) $conversation->user_id) . ', ' . $rotulo . ' ' . FormatoIaHelper::monto($valor) . '.';
             }
         }
 
@@ -301,75 +314,6 @@ class PreciosDeLaFotoIaHelper
         }
 
         return 'el artículo';
-    }
-
-    /**
-     * true si en las últimas 24 horas la persona mandó una foto en esta conversación o en una hermana (misma persona,
-     * mismo dueño y mismo canal: ahí puede venir la foto que el asistente vuelve a leer, ver A2).
-     *
-     * @param  \App\Models\AiConversation  $conversation
-     * @return bool
-     */
-    protected static function hay_una_foto_en_la_conversacion(AiConversation $conversation)
-    {
-        $ids = [(int) $conversation->id];
-
-        foreach (FotosDeLaConversacionIaHelper::conversaciones_del_mismo_canal(ContextoDeCargaIa::de_la_conversacion($conversation)) as $id) {
-
-            $ids[] = (int) $id;
-        }
-
-        return AiMessageImagen::where('user_id', (int) $conversation->user_id)
-                                ->where('created_at', '>=', Carbon::now()->subHours(FotosDeLaConversacionIaHelper::HORAS))
-                                ->whereIn('ai_message_id', function ($q) use ($ids) {
-                                    $q->select('id')->from('ai_messages')
-                                      ->whereIn('ai_conversation_id', $ids)
-                                      ->where('rol', 'user');
-                                })
-                                ->exists();
-    }
-
-    /**
-     * Todos los números que la persona escribió en esta conversación, más los del mensaje anterior del asistente si
-     * su último mensaje es un «sí» simple.
-     *
-     * @param  \App\Models\AiConversation  $conversation
-     * @param  \App\Models\AiMessage  $assistant
-     * @return array<int, float>
-     */
-    protected static function numeros_dichos_por_la_persona(AiConversation $conversation, AiMessage $assistant)
-    {
-        $mensajes = AiMessage::where('ai_conversation_id', $conversation->id)
-                                ->where('rol', 'user')
-                                ->where('id', '<', $assistant->id)
-                                ->orderBy('id')
-                                ->get(['id', 'contenido']);
-
-        $numeros = [];
-
-        foreach ($mensajes as $mensaje) {
-
-            $numeros = array_merge($numeros, self::numeros_de((string) $mensaje->contenido));
-        }
-
-        $ultimo = count($mensajes) ? $mensajes[count($mensajes) - 1] : null;
-
-        if (!is_null($ultimo) && ConfirmacionDeterministaIaHelper::es_afirmacion($ultimo->contenido)) {
-
-            $anterior = AiMessage::where('ai_conversation_id', $conversation->id)
-                                    ->where('rol', 'assistant')
-                                    ->where('id', '<', $ultimo->id)
-                                    ->whereNotNull('contenido')
-                                    ->orderBy('id', 'DESC')
-                                    ->value('contenido');
-
-            if (!is_null($anterior)) {
-
-                $numeros = array_merge($numeros, self::numeros_de((string) $anterior));
-            }
-        }
-
-        return $numeros;
     }
 
     /**
@@ -436,6 +380,7 @@ class PreciosDeLaFotoIaHelper
         $recientes = AiMessage::where('ai_conversation_id', $conversation->id)
                                 ->where('rol', 'user')
                                 ->where('id', '<=', $hasta_id > 0 ? $hasta_id : PHP_INT_MAX)
+                                ->where('created_at', '>=', Carbon::now()->subMinutes(self::MINUTOS_DE_LA_DECISION))
                                 ->orderBy('id', 'DESC')
                                 ->withCount('imagenes')
                                 ->limit(self::MAXIMO_DE_MENSAJES)

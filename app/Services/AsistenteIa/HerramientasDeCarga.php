@@ -3232,31 +3232,20 @@ class HerramientasDeCarga
         }
 
         /*
-         * A3 (asistente-diario-20261217): un costo o precio leído de una FOTO que la persona no escribió ni aceptó no se
-         * guarda solo, en NINGÚN modo de confianza: la persona tiene que ver el número y decir que sí. Si el control
-         * falla (no se puede saber), tampoco se autoconfirma. Sólo mira las tarjetas de artículo (alta y edición).
+         * A3 (asistente-diario-20261217, ronda 2): si en ESTE turno viajó al modelo una transcripción CON precios, NINGUNA acción
+         * del turno se autoconfirma —del tipo que sea y en cualquier modo de confianza—: queda propuesta y espera el sí de la
+         * persona. Si el control falla, tampoco se autoconfirma. Sin esa transcripción, el modo directo queda como siempre.
          */
-        if (in_array($tipo, [AiMessageAction::TIPO_ALTA, AiMessageAction::TIPO_EDICION], true) && !is_null($assistant_message)) {
+        try {
 
-            try {
-
-                foreach (\App\Http\Controllers\Helpers\asistente_ia\PreciosDeLaFotoIaHelper::costos_sin_decir($conversation, $assistant_message) as $sin_decir) {
-
-                    if ((int) $sin_decir['tarjeta_id'] === (int) $respuesta['tarjeta_id']) {
-
-                        return $respuesta;
-                    }
-                }
-
-            } catch (\Throwable $e) {
-
-                Log::warning('HerramientasDeCarga: no se pudo controlar si el costo lo dijo la persona; la tarjeta espera el sí.', [
-                    'tarjeta_id' => (int) $respuesta['tarjeta_id'],
-                    'error'      => $e->getMessage(),
-                ]);
+            if (\App\Http\Controllers\Helpers\asistente_ia\PreciosDeLaFotoIaHelper::el_turno_leyo_precios($assistant_message)) {
 
                 return $respuesta;
             }
+
+        } catch (\Throwable $e) {
+
+            return $respuesta;
         }
 
         try {

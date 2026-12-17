@@ -106,8 +106,11 @@ class TranscripcionDeFotosIaHelper
      * @param  \App\Models\AiConversation  $conversation
      * @return array<int, array{role: string, content: string|array}>|null
      */
-    public static function reemplazar_fotos(array $messages, array $fotos_por_hash, $conversation, $con_precios = false)
+    public static function reemplazar_fotos(array $messages, array $fotos_por_hash, $conversation, $con_precios = false, $columna = '')
     {
+        // Ronda 2 de A3: lo que se leyó en ESTA llamada (modo y textos) queda a mano de quien decide qué se autoconfirma.
+        self::$ultima_lectura = ['modo' => self::MODO_NORMAL, 'textos' => []];
+
         try {
             $fotos = self::fotos_del_payload($messages, $fotos_por_hash);
 
@@ -118,6 +121,21 @@ class TranscripcionDeFotosIaHelper
 
             $modo = self::MODO_NORMAL;
             $textos = [];
+            $columna = trim((string) $columna);
+
+            /*
+             * Ronda 2 de A3: una foto que YA se leyó con precios (y está en caché) no se vuelve a leer sin ellos ni se avisa que
+             * no se leyeron: si la persona no lo pidió de nuevo en este turno, se reusa esa lectura.
+             */
+            if (! $con_precios) {
+
+                $reusadas = self::textos_con_precios_en_cache($fotos, '');
+
+                if (! is_null($reusadas)) {
+
+                    $con_precios = true;
+                }
+            }
 
             /*
              * A3 (asistente-diario-20261217): si la persona pidió los precios de la foto para altas o costos se lee con otro
@@ -126,7 +144,7 @@ class TranscripcionDeFotosIaHelper
              */
             if ($con_precios) {
 
-                $textos_con_precios = self::textos_con_precios($fotos, $conversation, self::pedido_de_la_persona($messages));
+                $textos_con_precios = self::textos_con_precios($fotos, $conversation, self::pedido_de_la_persona($messages), $columna);
 
                 if (is_null($textos_con_precios)) {
 
@@ -169,6 +187,8 @@ class TranscripcionDeFotosIaHelper
                 }
             }
 
+            self::$ultima_lectura = ['modo' => $modo, 'textos' => $textos];
+
             return self::con_las_transcripciones($messages, $fotos, $textos, $modo);
         } catch (\Throwable $e) {
             Log::warning('TranscripcionDeFotosIaHelper: no se pudieron transcribir las fotos.', [
@@ -189,15 +209,16 @@ class TranscripcionDeFotosIaHelper
      * @param  string  $pedido
      * @return array<int, string>|null  numero => texto, o null.
      */
-    protected static function textos_con_precios(array $fotos, $conversation, $pedido)
+    protected static function textos_con_precios(array $fotos, $conversation, $pedido, $columna = '')
     {
         try {
 
             $textos = [];
             $faltan = [];
+            $sufijo = self::sufijo_de_cache_con_precios($columna);
 
             foreach ($fotos as $foto) {
-                $cacheada = Cache::get($foto['clave'] . self::SUFIJO_DE_CACHE_CON_PRECIOS);
+                $cacheada = Cache::get($foto['clave'] . $sufijo);
 
                 if (is_string($cacheada) && trim($cacheada) !== '') {
                     $textos[$foto['numero']] = $cacheada;
@@ -208,7 +229,7 @@ class TranscripcionDeFotosIaHelper
 
             if (count($faltan)) {
 
-                $nuevos = self::transcribir($faltan, $conversation, $pedido, true);
+                $nuevos = self::transcribir($faltan, $conversation, $pedido, true, $columna);
 
                 if (is_null($nuevos)) {
 
@@ -218,7 +239,7 @@ class TranscripcionDeFotosIaHelper
                 foreach ($faltan as $foto) {
                     $textos[$foto['numero']] = $nuevos[$foto['numero']];
 
-                    Cache::put($foto['clave'] . self::SUFIJO_DE_CACHE_CON_PRECIOS, $nuevos[$foto['numero']], Carbon::now()->addHours(self::HORAS_DE_CACHE));
+                    Cache::put($foto['clave'] . $sufijo, $nuevos[$foto['numero']], Carbon::now()->addHours(self::HORAS_DE_CACHE));
                 }
             }
 
@@ -233,6 +254,63 @@ class TranscripcionDeFotosIaHelper
 
             return null;
         }
+    }
+
+    /**
+     * La clave de caché de la lectura con precios: suma la columna que nombró la persona («Pr.Un.F.»), para que otra columna
+     * vuelva a leer.
+     *
+     * @param  string  $columna
+     * @return string
+     */
+    protected static function sufijo_de_cache_con_precios($columna)
+    {
+        $columna = trim((string) $columna);
+
+        return self::SUFIJO_DE_CACHE_CON_PRECIOS . ($columna === '' ? '' : ':' . substr(sha1(mb_strtolower($columna)), 0, 12));
+    }
+
+    /**
+     * Las lecturas con precios que ya están en caché para TODAS las fotos (clave sin columna), o null si falta alguna.
+     *
+     * @param  array<int, array>  $fotos
+     * @param  string  $columna
+     * @return array<int, string>|null
+     */
+    protected static function textos_con_precios_en_cache(array $fotos, $columna)
+    {
+        $textos = [];
+
+        foreach ($fotos as $foto) {
+
+            $cacheada = Cache::get($foto['clave'] . self::sufijo_de_cache_con_precios($columna));
+
+            if (! is_string($cacheada) || trim($cacheada) === '') {
+
+                return null;
+            }
+
+            $textos[$foto['numero']] = $cacheada;
+        }
+
+        return $textos;
+    }
+
+    /**
+     * Lo que se leyó en la última llamada a reemplazar_fotos(): ['modo' => normal|con_precios|precios_no_leidos, 'textos' => [numero => texto]].
+     *
+     * @var array
+     */
+    protected static $ultima_lectura = ['modo' => self::MODO_NORMAL, 'textos' => []];
+
+    /**
+     * Lo que se leyó en la última llamada a reemplazar_fotos() (modo y textos de cada foto).
+     *
+     * @return array{modo: string, textos: array<int, string>}
+     */
+    public static function ultima_lectura()
+    {
+        return self::$ultima_lectura;
     }
 
     /**
@@ -312,7 +390,7 @@ class TranscripcionDeFotosIaHelper
      * @param  \App\Models\AiConversation  $conversation
      * @return array<int, string>|null
      */
-    protected static function transcribir(array $fotos, $conversation, $pedido = '', $con_precios = false)
+    protected static function transcribir(array $fotos, $conversation, $pedido = '', $con_precios = false, $columna = '')
     {
         $proveedor = ProveedorIaHelper::DEEPSEEK;
         $modelo    = ProveedorIaHelper::modelo_de_vision_de_deepseek();
@@ -333,6 +411,10 @@ class TranscripcionDeFotosIaHelper
 
         if ($pedido !== '') {
             $content[] = ['type' => 'text', 'text' => 'Lo que pidió la persona junto con las fotos (prestá especial atención a lo que pregunta o nombra): ' . mb_substr($pedido, 0, 1500)];
+        }
+
+        if ($con_precios && trim((string) $columna) !== '') {
+            $content[] = ['type' => 'text', 'text' => 'La persona nombró esta columna de precio: «' . mb_substr(trim((string) $columna), 0, 60) . '». De ahí sale el precio unitario.'];
         }
 
         $content[] = ['type' => 'text', 'text' => 'Transcribí ' . (count($fotos) === 1 ? 'la foto' : 'las ' . count($fotos) . ' fotos') . ' con el formato indicado.'];
