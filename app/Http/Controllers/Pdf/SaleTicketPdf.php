@@ -8,6 +8,7 @@ use App\Http\Controllers\Helpers\Afip\AfipImportesResolver;
 use App\Http\Controllers\Helpers\Afip\InvoiceRecipientHelper;
 use App\Http\Controllers\Helpers\Afip\LeyendaIsibCabaHelper;
 use App\Http\Controllers\Helpers\AfipHelper;
+use App\Http\Controllers\Helpers\PdfDocument\LineDiscountUnitPriceHelper;
 use App\Http\Controllers\Helpers\SaleHelper;
 use App\Http\Controllers\Helpers\UserHelper;
 use App\Http\Controllers\Helpers\sale\SalePdfHelper;
@@ -42,6 +43,9 @@ require_once(__DIR__.'/../CommonLaravel/fpdf/fpdf.php');
 
 class SaleTicketPdf extends fpdf {
 
+	/** @var bool Opción del negocio (misión soporte-t205-m77): el precio unitario de los servicios sale con el descuento del renglón (los artículos ya salen así). Se calcula una vez por PDF. */
+	private $line_discount_in_unit_price = false;
+
 	/*
 	 * Cache de los renglones de puntos del ticket. Se declara e inicializa en null ACA, y no
 	 * se lee con isset(), porque leer una propiedad dinamica de $this antes de su primera
@@ -55,6 +59,8 @@ class SaleTicketPdf extends fpdf {
 		$this->line_height = 5;
 		$this->user = UserHelper::getFullModel();
 		$this->sale = $sale;
+		// Opción del negocio: precio unitario con el descuento del renglón (una vez por PDF, nunca por proceso).
+		$this->line_discount_in_unit_price = LineDiscountUnitPriceHelper::enabled_for_user($sale->user_id);
 		$this->afip_ticket = $afip_ticket;
 
 		$this->x_incial = 4;
@@ -548,7 +554,12 @@ class SaleTicketPdf extends fpdf {
 
 			if ($this->ancho > 60) {
 
-				$this->Cell($ancho_price, $y_2 - $y_1, '$'.Numbers::Price($service->pivot->price), 'BT', 0, 'R');
+				// Precio unitario del servicio; con la opción prendida sale con el descuento del propio renglón (el Total ya lo resta).
+				$service_unit_price = $service->pivot->price;
+				if ($this->line_discount_in_unit_price) {
+					$service_unit_price = LineDiscountUnitPriceHelper::apply($service_unit_price, $service->pivot->discount ?? null);
+				}
+				$this->Cell($ancho_price, $y_2 - $y_1, '$'.Numbers::Price($service_unit_price), 'BT', 0, 'R');
 			}
 
 			$this->Cell($ancho_price, $y_2 - $y_1, $this->totalItem($service), 'BT', 0, 'R');
