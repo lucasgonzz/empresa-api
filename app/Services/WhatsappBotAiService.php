@@ -6,7 +6,6 @@ use App\Http\Controllers\Helpers\AiTokenUsageHelper;
 use App\Http\Controllers\Helpers\CotizacionEnvioGuardHelper;
 use App\Http\Controllers\Helpers\WhatsappAgentLearningHelper;
 use App\Http\Controllers\Helpers\WhatsappAgentPromosHelper;
-use App\Http\Controllers\Helpers\WhatsappAmountNoteHelper;
 use App\Http\Controllers\Helpers\WhatsappContactoSinVentaHelper;
 use App\Http\Controllers\Helpers\WhatsappMultiItemSearchHelper;
 use App\Http\Controllers\Helpers\WhatsappOrderRetentionHelper;
@@ -762,7 +761,7 @@ RULE;
             $order_note   = WhatsappOrderTotalHelper::previous_order_note($history, (int) $chat->user_id);
             $turn_block   = $order_note === '' ? $promos_layer['block'] : ($promos_layer['block'] === '' ? $order_note : $promos_layer['block'] . "\n\n" . $order_note);
             // B2 (asistente-diario-20261217, W13): si el cliente pregunta un precio, la cuenta de lo ofrecido por la cantidad dicha, hecha por el servidor.
-            // B3 (W11): la unidad del precio de cada línea del catálogo; los artículos de caja o con la unidad sin cargar nunca llevan cuenta.
+            // B3 (W11): la unidad del precio de cada línea del catálogo.
             $box_ids      = array_keys($this->box_presentations_for_catalog($catalog_articles, $owner_user));
             $line_suffixes = WhatsappPriceUnitHelper::suffixes($catalog_articles, (int) $chat->user_id, $box_ids);
             // B6 (W14): en un pedido de varios productos, cada línea dice su rubro y el turno lleva la nota para no ofrecer lo de otro trabajo.
@@ -773,8 +772,6 @@ RULE;
                     $rubro_note = WhatsappTurnCatalogHelper::RUBRO_NOTE;
                 }
             }
-            $amount_note  = WhatsappAmountNoteHelper::note($history, $agreed_articles, array_merge($box_ids, WhatsappPriceUnitHelper::unset_ids($line_suffixes)), (string) $pending_customer_messages);
-            $turn_block   = $amount_note === '' ? $turn_block : ($turn_block === '' ? $amount_note : $turn_block . "\n\n" . $amount_note);
             $unit_note    = WhatsappPriceUnitHelper::note($line_suffixes);
             $turn_block   = $unit_note === '' ? $turn_block : ($turn_block === '' ? $unit_note : $turn_block . "\n\n" . $unit_note);
             $turn_block   = $rubro_note === '' ? $turn_block : ($turn_block === '' ? $rubro_note : $turn_block . "\n\n" . $rubro_note);

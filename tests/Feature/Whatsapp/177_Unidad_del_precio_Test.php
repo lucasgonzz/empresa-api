@@ -398,30 +398,6 @@ class Test177_Unidad_del_precio_Test extends TestCase
     }
 
     /**
-     * CA11 (cruce con B2, no regresión: hoy no hay cuenta alguna) — Un artículo cuya unidad del precio está sin cargar no entra en la cuenta hecha por el
-     * servidor aunque el cliente dé una cantidad y pregunte el precio: multiplicar un precio que quizá es por metro por una cantidad de rollos sería inventar un
-     * importe. Si se retira B3, se saca este test junto con esa línea de B2.
-     *
-     * @group whatsapp
-     * @test
-     */
-    public function test_ca11_un_precio_de_unidad_sin_cargar_no_se_multiplica()
-    {
-        $polietileno = $this->articulo(self::POLIETILENO, 48500, ['unidad_medida_id' => $this->unidad('Unidad')]);
-
-        $chat = $this->chat();
-        $this->mensaje($chat, 'in', 'hola, ¿tienen polietileno negro?');
-        $this->mensaje($chat, 'out', 'Tenemos ' . $polietileno->name . ' a $48.500.', ['ai_catalog_article_ids' => [(int) $polietileno->id]]);
-        $this->mensaje($chat, 'in', 'quiero 2, ¿cuánto sale?');
-
-        $this->correr_job($chat);
-
-        $turno = $this->ultimo_turno();
-
-        $this->assertStringNotContainsString('(Ref art', $turno, 'No se hace la cuenta con un precio cuya unidad no se conoce.');
-    }
-
-    /**
      * 🔴 R2 — El sufijo y la nota también viajan cuando el artículo llega por [BUSCAR:…]: `search_result_note` arma su propio bloque de catálogo.
      *
      * @group whatsapp
