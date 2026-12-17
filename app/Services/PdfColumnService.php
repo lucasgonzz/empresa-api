@@ -6,6 +6,7 @@ use App\Http\Controllers\Helpers\ArticleTablePdfPriceTypeHelper;
 use App\Http\Controllers\Helpers\UserHelper;
 use App\Models\PdfColumnOption;
 use App\Models\PdfColumnProfile;
+use App\Http\Controllers\Helpers\PdfDocument\LineDiscountUnitPriceHelper;
 
 class PdfColumnService
 {
@@ -542,12 +543,18 @@ class PdfColumnService
         $general_helper = $context['general_helper'] ?? null;
 
         /**
+         * Misión soporte-t205-m77: opción del negocio «precio unitario con el descuento del renglón».
+         * Con la clave ausente o en false (apagada) ninguna rama de abajo cambia su comportamiento.
+         */
+        $line_discount = ! empty($context['line_discount_in_unit_price']);
+
+        /**
          * Presupuesto y pedido online: el contexto trae `document` (un PdfDocumentSource). Va PRIMERO
          * y con `return`, así que ninguna rama de `sale` ni de `article` de más abajo se toca.
          */
         $document = $context['document'] ?? null;
         if ($document && self::is_document_resolver($resolver)) {
-            return self::resolve_document_value($resolver, $document, $item, $index, $numbers);
+            return self::resolve_document_value($resolver, $document, $item, $index, $numbers, $line_discount);
         }
 
         /**
@@ -653,6 +660,17 @@ class PdfColumnService
                 if (! isset($item->pivot->price)) {
                     return '';
                 }
+                // Opción del negocio: el unitario con el descuento del propio renglón (el subtotal ya lo resta).
+                if ($line_discount) {
+                    return self::format_sale_monetary_value(
+                        LineDiscountUnitPriceHelper::apply($item->pivot->price, $item->pivot->discount ?? null),
+                        $numbers,
+                        $es_usd,
+                        $es_exportacion,
+                        $valor_dolar,
+                        $moneda_id
+                    );
+                }
                 return self::format_sale_monetary_value(
                     (float) $item->pivot->price,
                     $numbers,
@@ -702,6 +720,23 @@ class PdfColumnService
                  * pero sin la doble conversión tampoco).
                  */
                 if ($afip_helper && $sale && ! $es_usd) {
+                    /**
+                     * Opción del negocio «precio unitario con el descuento del renglón»: cuando el helper
+                     * devuelve el precio CRUDO (Factura C, exportación, renglón Exento / No Gravado / 0 % /
+                     * sin alícuota), «Total c/IVA» de la misma fila ya resta el descuento del renglón y el
+                     * unitario no. Se le aplica el descuento al valor que devolvió el helper, así se conserva
+                     * el factor del total forzado. Con el neto fiscal (A/B gravado) ya viene descontado.
+                     */
+                    if ($line_discount && self::afip_unit_price_is_raw($afip_helper, $item)) {
+                        return self::format_sale_monetary_value(
+                            LineDiscountUnitPriceHelper::apply((float) $afip_helper->getArticlePrice($sale, $item), $item->pivot->discount ?? null),
+                            $numbers,
+                            $es_usd,
+                            $es_exportacion,
+                            $valor_dolar,
+                            $moneda_id
+                        );
+                    }
                     return self::format_sale_monetary_value(
                         (float) $afip_helper->getArticlePrice($sale, $item),
                         $numbers,
@@ -716,6 +751,17 @@ class PdfColumnService
                  * dinámico disponible: se cae al valor persistido en pivot, igual que siempre.
                  */
                 if (isset($item->pivot->price_sin_iva) && ! is_null($item->pivot->price_sin_iva)) {
+                    // Opción del negocio: el neto guardado con el descuento del propio renglón.
+                    if ($line_discount) {
+                        return self::format_sale_monetary_value(
+                            LineDiscountUnitPriceHelper::apply($item->pivot->price_sin_iva, $item->pivot->discount ?? null),
+                            $numbers,
+                            $es_usd,
+                            $es_exportacion,
+                            $valor_dolar,
+                            $moneda_id
+                        );
+                    }
                     return self::format_sale_monetary_value(
                         (float) $item->pivot->price_sin_iva,
                         $numbers,
@@ -732,6 +778,17 @@ class PdfColumnService
                  */
                 $neto_calculado = self::sale_item_price_sin_iva_calculado($item->pivot);
                 if (! is_null($neto_calculado)) {
+                    // Opción del negocio: el neto calculado con el descuento del propio renglón.
+                    if ($line_discount) {
+                        return self::format_sale_monetary_value(
+                            LineDiscountUnitPriceHelper::apply($neto_calculado, $item->pivot->discount ?? null),
+                            $numbers,
+                            $es_usd,
+                            $es_exportacion,
+                            $valor_dolar,
+                            $moneda_id
+                        );
+                    }
                     return self::format_sale_monetary_value(
                         $neto_calculado,
                         $numbers,
@@ -742,6 +799,17 @@ class PdfColumnService
                     );
                 }
                 if (isset($item->pivot->price)) {
+                    // Opción del negocio: el precio guardado con el descuento del propio renglón.
+                    if ($line_discount) {
+                        return self::format_sale_monetary_value(
+                            LineDiscountUnitPriceHelper::apply($item->pivot->price, $item->pivot->discount ?? null),
+                            $numbers,
+                            $es_usd,
+                            $es_exportacion,
+                            $valor_dolar,
+                            $moneda_id
+                        );
+                    }
                     return self::format_sale_monetary_value(
                         (float) $item->pivot->price,
                         $numbers,
@@ -835,6 +903,17 @@ class PdfColumnService
                     );
                 }
                 if (isset($item->pivot->price)) {
+                    // Opción del negocio: el precio con IVA guardado con el descuento del propio renglón.
+                    if ($line_discount) {
+                        return self::format_sale_monetary_value(
+                            LineDiscountUnitPriceHelper::apply($item->pivot->price, $item->pivot->discount ?? null),
+                            $numbers,
+                            $es_usd,
+                            $es_exportacion,
+                            $valor_dolar,
+                            $moneda_id
+                        );
+                    }
                     return self::format_sale_monetary_value(
                         (float) $item->pivot->price,
                         $numbers,
@@ -955,6 +1034,46 @@ class PdfColumnService
     }
 
     /**
+     * Indica si `AfipHelper::getArticlePrice()` va a devolver el precio CRUDO del renglón (sin los descuentos
+     * fiscales) en vez del neto fiscal.
+     *
+     * Es un ESPEJO de la condición de `AfipItemCalculator::get_article_price()` (rama del neto fiscal): ahí se
+     * devuelve el neto sólo si el comprobante NO es de exportación NI de monotributo y el renglón tiene IVA con
+     * alícuota distinta de 'No Gravado', 'Exento' y 0; cualquier otro caso (Factura C, exportación, Exento /
+     * No Gravado / 0 % o sin alícuota) cae a la rama cruda. Se replica acá, con la API pública existente, para no
+     * modificar el calculador fiscal; si esa condición cambia, hay que cambiar esta también.
+     *
+     * @param \App\Http\Controllers\Helpers\AfipHelper $afip_helper Helper fiscal con el comprobante.
+     * @param object $item Renglón del comprobante (con la relación `iva`).
+     * @return bool true si el unitario del helper es el crudo.
+     */
+    protected static function afip_unit_price_is_raw($afip_helper, $item)
+    {
+        // Tipo de comprobante: 11, 12 y 13 son los de monotributo (Factura, Nota de Débito y Crédito C).
+        $cbte_tipo = $afip_helper->afip_ticket->cbte_tipo;
+        $es_monotributo = $cbte_tipo == 11 || $cbte_tipo == 12 || $cbte_tipo == 13;
+
+        // Exportación o monotributo: el helper siempre devuelve el crudo.
+        if ($afip_helper->exportacion() || $es_monotributo) {
+            return true;
+        }
+
+        // Alícuota del renglón, igual que la lee el calculador.
+        $iva = $item->iva;
+
+        // Con alícuota gravada el helper devuelve el neto fiscal (ya con los descuentos).
+        if (! is_null($iva)
+            && $iva->percentage != 'No Gravado'
+            && $iva->percentage != 'Exento'
+            && $iva->percentage != 0) {
+            return false;
+        }
+
+        // Sin alícuota, Exento, No Gravado o 0 %: crudo.
+        return true;
+    }
+
+    /**
      * Valor de una columna para un renglón de presupuesto o pedido online.
      *
      * El nombre y el importe del renglón los arma el propio comprobante (`$document`, un
@@ -968,9 +1087,10 @@ class PdfColumnService
      * @param object|null $item Renglón del comprobante (con `pivot`).
      * @param int|null $index Posición del renglón, desde 1.
      * @param mixed $numbers Clase Numbers.
+     * @param bool $line_discount Opción del negocio: el precio unitario sale con la bonificación del renglón.
      * @return string|int
      */
-    protected static function resolve_document_value($resolver, $document, $item, $index, $numbers)
+    protected static function resolve_document_value($resolver, $document, $item, $index, $numbers, $line_discount = false)
     {
         if ($resolver === 'row_index') {
             return $index;
@@ -994,6 +1114,12 @@ class PdfColumnService
             case 'document_item_amount':
                 return isset($pivot->amount) ? $numbers::price($pivot->amount) : '';
             case 'document_item_price':
+                // Opción del negocio: el unitario con la bonificación del propio renglón (el subtotal ya la resta).
+                if ($line_discount) {
+                    return isset($pivot->price)
+                        ? '$'.$numbers::price(LineDiscountUnitPriceHelper::apply($pivot->price, $pivot->bonus ?? null))
+                        : '';
+                }
                 return isset($pivot->price) ? '$'.$numbers::price($pivot->price) : '';
             case 'document_item_bonus':
                 /** Sin bonificación (null o 0) la celda va vacía: "0%" en cada renglón es puro ruido. */

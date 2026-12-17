@@ -9,6 +9,7 @@ use App\Http\Controllers\Helpers\BudgetHelper;
 use App\Http\Controllers\Helpers\GeneralHelper;
 use App\Http\Controllers\Helpers\ImageHelper;
 use App\Http\Controllers\Helpers\Numbers;
+use App\Http\Controllers\Helpers\PdfDocument\LineDiscountUnitPriceHelper;
 use App\Http\Controllers\Helpers\SaleHelper;
 use App\Http\Controllers\Pdf\Afip\AfipPdfHelper;
 use App\Models\User;
@@ -32,6 +33,9 @@ require_once(__DIR__.'/../CommonLaravel/fpdf/fpdf.php');
 
 class BudgetPdf extends fpdf {
 
+	/** @var bool Opción del negocio (misión soporte-t205-m77): la columna Precio sale con la bonificación del renglón. Se calcula una vez por PDF. */
+	private $line_discount_in_unit_price = false;
+
 	/** $emitir = false: arma el PDF sin emitirlo (lo emite quien llama, con nombre sugerido; ticket 205). */
 	function __construct($budget, $with_prices, $with_images, $emitir = true) {
 		parent::__construct();
@@ -44,6 +48,8 @@ class BudgetPdf extends fpdf {
 							->first();
 							
 		$this->budget = $budget;
+		// Opción del negocio: precio unitario con la bonificación del renglón (una vez por PDF, nunca por proceso).
+		$this->line_discount_in_unit_price = LineDiscountUnitPriceHelper::enabled_for_user($budget->user_id);
 		$this->with_prices = $with_prices;
 		$this->with_images = $with_images;
 
@@ -479,7 +485,12 @@ class BudgetPdf extends fpdf {
 		$this->y = $y_1;
 		
 		if ($this->with_prices) {
-			$this->Cell($this->getFields()['Precio'], $this->line_height, '$'.Numbers::price($article->pivot->price), $this->b, 0, 'L');
+			// Precio unitario del renglón; con la opción del negocio prendida sale con la bonificación del propio renglón (el Importe ya la resta).
+			$unit_price = $article->pivot->price;
+			if ($this->line_discount_in_unit_price && isset($article->pivot->bonus)) {
+				$unit_price = LineDiscountUnitPriceHelper::apply($unit_price, $article->pivot->bonus);
+			}
+			$this->Cell($this->getFields()['Precio'], $this->line_height, '$'.Numbers::price($unit_price), $this->b, 0, 'L');
 		}
 		$this->Cell($this->getFields()['Cant'], $this->line_height, Numbers::price($article->pivot->amount), $this->b, 0, 'L');
 		if ($this->with_prices) {

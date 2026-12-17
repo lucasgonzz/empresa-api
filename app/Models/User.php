@@ -71,6 +71,8 @@ class User extends Authenticatable
         'vender_factura_a_iva_summary' => 'boolean',
         // Opción del negocio: extender el nombre sugerido del PDF (cliente + tipo + número) a ventas, presupuestos y facturas (apagada por defecto).
         'pdf_name_extended_with_client_and_num' => 'boolean',
+        // Opción del negocio: la columna Precio de los PDF muestra el unitario con el descuento del renglón (apagada por defecto).
+        'pdf_unit_price_with_line_discount' => 'boolean',
         // Preferencia del negocio: con qué valor arranca «Total de las facturas» en una compra nueva.
         'provider_order_total_from_afip_tickets_default' => 'boolean',
         // Preferencia del negocio para buscar automáticamente después de escribir.

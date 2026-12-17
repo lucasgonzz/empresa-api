@@ -491,6 +491,17 @@ class UserController extends Controller
         }
 
         /**
+         * Opción del negocio: mostrar en la columna «Precio» de los PDF de ventas, presupuestos y facturas el
+         * precio unitario con el descuento del renglón (ticket 205, misión 77). Es del dueño y sólo la cambia
+         * el dueño, con el mismo guard que las opciones de arriba: un empleado no la apaga al guardar su
+         * formulario y un request sin la clave no la cambia.
+         */
+        if ($owner_user && is_null($model->owner_id) && $request->has('pdf_unit_price_with_line_discount')) {
+            $owner_user->pdf_unit_price_with_line_discount = $request->boolean('pdf_unit_price_with_line_discount');
+            $owner_user->save();
+        }
+
+        /**
          * Preferencia del negocio: con qué valor arranca «Total de las facturas» en una compra
          * nueva. La aplica la SPA al abrir el formulario; acá sólo se guarda.
          *
