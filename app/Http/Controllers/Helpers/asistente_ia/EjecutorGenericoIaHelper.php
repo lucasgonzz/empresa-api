@@ -188,21 +188,31 @@ class EjecutorGenericoIaHelper
              * Mismo criterio que el renglón «Caja logística» de la tarjeta (AltaBebidasIaHelper::preparar()).
              */
             $bebida_del_alta = $datos[AltaBebidasIaHelper::CLAVE];
+            // A4 (asistente-diario-20261217): la presentación guardada decide si se vende por caja (ver texto_sin_cajas()).
+            $presentacion_guardada = (int) (float) $guardado->presentacion;
+            // Las oraciones de la bebida se juntan aparte: van AL FINAL del resultado, después de «creado, con la descripción…».
+            $oraciones_de_la_bebida = [];
             if (isset($payload['unidades_por_bulto']) && !empty($bebida_del_alta['cajas'])) {
-                $resultado['texto'] .= ' Botellas por caja guardadas: '.$guardado->unidades_por_bulto.'.';
+                $oraciones_de_la_bebida[] = 'Botellas por caja guardadas: '.$guardado->unidades_por_bulto.'.';
             } elseif (isset($payload['unidades_por_bulto'])) {
                 // Sin cajas y con la propiedad de distribuidora: se vende por botella y la caja quedó como bulto.
-                $resultado['texto'] .= ' '.AltaBebidasIaHelper::texto_sin_cajas((int) $guardado->unidades_por_bulto, true, true);
+                $oraciones_de_la_bebida[] = AltaBebidasIaHelper::texto_sin_cajas((int) $guardado->unidades_por_bulto, true, true, $presentacion_guardada);
             } elseif (!empty($bebida_del_alta['cajas'])) {
-                $resultado['texto'] .= ' La caja logística se usó solo para convertir este ingreso, no quedó configurada como presentación de venta.';
+                if ($presentacion_guardada >= 2) {
+                    $por_caja = isset($bebida_del_alta['botellas_por_caja']) ? (int) $bebida_del_alta['botellas_por_caja'] : 0;
+                    $oraciones_de_la_bebida[] = 'El stock se cargó en botellas: '.(int) $bebida_del_alta['cajas'].' cajas × '.$por_caja.' = '.((int) $bebida_del_alta['cajas'] * $por_caja).'.';
+                    $oraciones_de_la_bebida[] = AltaBebidasIaHelper::texto_sin_cajas($por_caja, true, false, $presentacion_guardada);
+                } else {
+                    $oraciones_de_la_bebida[] = 'La caja logística se usó solo para convertir este ingreso, no quedó configurada como presentación de venta.';
+                }
             } else {
                 $botellas = isset($bebida_del_alta['botellas_por_caja']) ? (int) $bebida_del_alta['botellas_por_caja'] : 0;
-                $resultado['texto'] .= ' '.AltaBebidasIaHelper::texto_sin_cajas($botellas, true);
+                $oraciones_de_la_bebida[] = AltaBebidasIaHelper::texto_sin_cajas($botellas, true, false, $presentacion_guardada);
             }
             // P6 (16/11/2026, V13): la foto de internet no va en el alta; queda para su propia tarjeta.
             if (!empty($datos[AltaBebidasIaHelper::CLAVE]['foto_web_aparte'])) {
                 $resultado['foto_aparte'] = ['articulo_id' => (int) $id, 'imagen_id' => (int) $datos[AltaBebidasIaHelper::CLAVE]['foto_web_aparte']];
-                $resultado['texto'] .= ' La foto que encontré en internet todavía NO se puso: te la muestro aparte para que confirmes si es la correcta.';
+                $oraciones_de_la_bebida[] = 'La foto que encontré en internet todavía NO se puso: te la muestro aparte para que confirmes si es la correcta.';
             }
         }
 
@@ -215,6 +225,12 @@ class EjecutorGenericoIaHelper
         if ($operacion === Catalogo::OP_ALTA && !empty($datos['extras']) && is_array($datos['extras'])) {
 
             $resultado = AltaDeArticuloConFotoIaHelper::completar($contexto, $resultado, $datos['extras']);
+        }
+
+        // A4: las oraciones de la bebida van después de «creado, con la descripción y…», cada una terminada en punto.
+        if (isset($oraciones_de_la_bebida) && count($oraciones_de_la_bebida)) {
+
+            $resultado['texto'] = rtrim((string) $resultado['texto'], ' .') . '. ' . implode(' ', $oraciones_de_la_bebida);
         }
 
         /*
