@@ -1678,6 +1678,49 @@ class PropuestaVentaIaHelper
 
         $normalizado = ConsultasSistemaIaHelper::normalize_text($texto);
 
+        /*
+         * A9 (asistente-diario-20261217, W16): con UNA sola palabra que trae un dígito («001») se busca primero por
+         * IGUALDAD de código (de barras, de proveedor o sku). Antes se cortaba en los primeros candidatos por nombre (el
+         * exacto podía quedar afuera) y, con varios exactos, se tomaba el primero sin preguntar. Uno → ése. Varios →
+         * pregunta cuál, con sólo esos. Ninguno → sigue como siempre.
+         */
+        $codigo_buscado = ConsultasSistemaIaHelper::codigo_buscado($texto);
+
+        if (!is_null($codigo_buscado)) {
+
+            $exactos = (clone $base)
+                ->where(function ($sub) use ($codigo_buscado) {
+                    $sub->where('bar_code', $codigo_buscado)->orWhere('provider_code', $codigo_buscado)->orWhere('sku', $codigo_buscado);
+                })
+                ->orderBy('name')
+                ->orderBy('id')
+                ->limit(self::TOPE_CANDIDATOS + 1)
+                ->get($columnas);
+
+            if (count($exactos) === 1) {
+
+                return $exactos[0];
+            }
+
+            if (count($exactos) > 1) {
+
+                $opciones_exactas = [];
+
+                foreach ($exactos->take(self::TOPE_CANDIDATOS) as $exacto) {
+
+                    $resuelto = ArticlePricesHelper::resolver_precio_de_venta($exacto, $contexto->owner, is_null($lista) ? null : (int) $lista->id);
+
+                    $opciones_exactas[] = [
+                        'articulo_id' => (int) $exacto->id,
+                        'nombre'      => (string) $exacto->name,
+                        'precio'      => is_null($resuelto['final_price']) ? null : round((float) $resuelto['final_price'], 2),
+                    ];
+                }
+
+                return RespuestaDeCargaIa::faltan(['cuál de estos artículos es "' . $texto . '"'], ['articulos' => $opciones_exactas]);
+            }
+        }
+
         $candidatos = (clone $base)
             ->where(function ($sub) use ($texto) {
                 // Por palabras sueltas (misión asistente-altas-y-conversacion): ver BusquedaPorPalabrasIaHelper.
