@@ -1703,7 +1703,8 @@ class PropuestaVentaIaHelper
             ];
         }
 
-        return RespuestaDeCargaIa::faltan(['cuál de estos artículos es "' . $texto . '"'], ['articulos' => $opciones]);
+        // 'por_igualdad': son coincidencias EXACTAS (de código o de nombre); quien las usa (la compra) sólo puede desempatar entre ellas.
+        return RespuestaDeCargaIa::faltan(['cuál de estos artículos es "' . $texto . '"'], ['articulos' => $opciones, 'por_igualdad' => true]);
     }
 
     /**

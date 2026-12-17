@@ -493,7 +493,18 @@ class PropuestaCompraConArticulosIaHelper
                 $candidatos[] = ['articulo_id' => (int) $opcion['articulo_id'], 'nombre' => (string) $opcion['nombre'], 'precio' => null];
             }
 
-            if (!is_null($proveedor) && $texto !== '') {
+            if (!empty($resuelto['opciones']['por_igualdad'])) {
+
+                /*
+                 * Hubo coincidencias EXACTAS (de código o de nombre): el proveedor sólo desempata ENTRE ESAS opciones (si una sola es suya,
+                 * ésa) y, si no desempata, la pregunta ofrece ésas. La búsqueda por contenido entre los del proveedor no corre (A9 × B1).
+                 */
+                if (!is_null($proveedor)) {
+
+                    $article = self::unico_del_proveedor_entre($contexto, $proveedor, array_column($candidatos, 'articulo_id'));
+                }
+
+            } elseif (!is_null($proveedor) && $texto !== '') {
 
                 $entre = self::entre_los_del_proveedor($contexto, $proveedor, $texto);
 
@@ -599,6 +610,36 @@ class PropuestaCompraConArticulosIaHelper
         }
 
         return preg_match('/^(?:pesos?|\$|ars)$/u', $texto) ? 'pesos' : null;
+    }
+
+    /**
+     * De las opciones EXACTAS dadas, el artículo del proveedor (titular o con oferta cargada) SI hay uno solo; null si ninguno o varios.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  \App\Models\Provider  $proveedor
+     * @param  array<int, int>  $ids  Los ids de las coincidencias exactas.
+     * @return \App\Models\Article|null
+     */
+    protected static function unico_del_proveedor_entre(ContextoDeCargaIa $contexto, Provider $proveedor, array $ids)
+    {
+        if (!count($ids)) {
+
+            return null;
+        }
+
+        $vinculados = DB::table('article_provider')->where('provider_id', (int) $proveedor->id)->pluck('article_id')->all();
+
+        $suyos = Article::query()
+            ->where('user_id', (int) $contexto->owner_id)
+            ->where('status', 'active')
+            ->whereIn('id', array_map('intval', $ids))
+            ->where(function ($sub) use ($proveedor, $vinculados) {
+                $sub->where('provider_id', (int) $proveedor->id)->orWhereIn('id', $vinculados);
+            })
+            ->limit(2)
+            ->get(self::COLUMNAS);
+
+        return count($suyos) === 1 ? $suyos[0] : null;
     }
 
     /**
