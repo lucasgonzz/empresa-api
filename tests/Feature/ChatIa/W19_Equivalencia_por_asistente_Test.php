@@ -4,6 +4,7 @@ namespace Tests\Feature\ChatIa;
 
 use App\Http\Controllers\Helpers\ArticleEquivalenceHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ConfianzaDelAgenteIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\EjecutorAccionesIaHelper;
 use App\Http\Controllers\Helpers\VehicleCompatibilityHelper;
 use App\Models\AiConversation;
 use App\Models\AiMessage;
@@ -521,7 +522,15 @@ class W19_Equivalencia_por_asistente_Test extends EmpresaTestCase
 
         $con_permiso->permissions()->sync([]);
 
-        $this->confirmar($conversation_d, $assistant_d, $tarjeta['tarjeta_id'], $con_permiso)->assertStatus(422);
+        // El endpoint del panel es sólo del dueño (middleware solo_el_dueno_ia): un empleado recibe 403 antes de llegar al ejecutor.
+        $this->confirmar($conversation_d, $assistant_d, $tarjeta['tarjeta_id'], $con_permiso)->assertStatus(403);
+
+        // El camino que sí usa un empleado (el «sí» por WhatsApp llega al mismo ejecutor): sin el permiso, el rechazo es un 422.
+        $directo = EjecutorAccionesIaHelper::confirmar($conversation_d, $tarjeta['tarjeta_id'], User::find($con_permiso->id), function () {
+            return 0;
+        });
+
+        $this->assertSame(422, $directo['status'], 'El ejecutor rechaza al empleado sin permiso de editar artículos.');
 
         $this->assertSame($antes, $this->filas_de_codigos(), 'En ninguno de los casos se escribió un código.');
     }

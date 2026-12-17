@@ -3,6 +3,7 @@
 namespace Tests\Feature\ChatIa;
 
 use App\Http\Controllers\Helpers\asistente_ia\ConfianzaDelAgenteIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\EjecutorAccionesIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\RenglonesResueltosIaHelper;
 use App\Http\Controllers\Helpers\CreditAccountHelper;
 use App\Http\Controllers\Helpers\providerOrder\ProviderOrderAltaHelper;
@@ -716,7 +717,15 @@ class W09_Compra_con_articulos_Test extends EmpresaTestCase
 
         $con_permiso->permissions()->sync([]);
 
-        $this->confirmar($conversation_b, $assistant_b, $tarjeta['tarjeta_id'], $con_permiso)->assertStatus(422);
+        // El endpoint del panel es sólo del dueño (middleware solo_el_dueno_ia): un empleado recibe 403 antes de llegar al ejecutor.
+        $this->confirmar($conversation_b, $assistant_b, $tarjeta['tarjeta_id'], $con_permiso)->assertStatus(403);
+
+        // El camino que sí usa un empleado (el «sí» por WhatsApp llega al mismo ejecutor): sin el permiso, el rechazo es un 422.
+        $directo = EjecutorAccionesIaHelper::confirmar($conversation_b, $tarjeta['tarjeta_id'], User::find($con_permiso->id), function () {
+            return 0;
+        });
+
+        $this->assertSame(422, $directo['status'], 'El ejecutor rechaza al empleado sin permiso de compras.');
         $this->assertSame(0, $this->compras_de($this->proveedor)->count(), 'Sin permiso al confirmar no se crea la compra.');
 
         // c) El artículo pasa a otro dueño entre la propuesta y el sí.
