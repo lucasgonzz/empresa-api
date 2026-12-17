@@ -5548,8 +5548,15 @@ CONFIRMACION;
             return false;
         }
 
-        if (EnvioSinPropuestaIaHelper::el_turno_ya_armo_o_resolvio_algo($herramientas_pedidas)
-            || AiMessageAction::where('ai_message_id', $assistant_message->id)->exists()) {
+        /*
+         * A8 (asistente-diario-20261217): para la forma «Armé el alta… ¿La confirmo?» no alcanza con haber LLAMADO a un
+         * proponer_* (pudo volver con `faltan` o con un error y no dejar tarjeta): exige que haya una tarjeta de este
+         * mensaje. Para las demás formas, igual que siempre.
+         */
+        $afirma_haber_armado = CargaSinPropuestaIaHelper::afirma_haber_armado_una_carga($saneado);
+
+        if (AiMessageAction::where('ai_message_id', $assistant_message->id)->exists()
+            || (! $afirma_haber_armado && EnvioSinPropuestaIaHelper::el_turno_ya_armo_o_resolvio_algo($herramientas_pedidas))) {
             return false;
         }
 
