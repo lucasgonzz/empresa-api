@@ -720,6 +720,23 @@ class PdfColumnService
                  * pero sin la doble conversión tampoco).
                  */
                 if ($afip_helper && $sale && ! $es_usd) {
+                    /**
+                     * Opción del negocio «precio unitario con el descuento del renglón»: cuando el helper
+                     * devuelve el precio CRUDO (Factura C, exportación, renglón Exento / No Gravado / 0 % /
+                     * sin alícuota), «Total c/IVA» de la misma fila ya resta el descuento del renglón y el
+                     * unitario no. Se le aplica el descuento al valor que devolvió el helper, así se conserva
+                     * el factor del total forzado. Con el neto fiscal (A/B gravado) ya viene descontado.
+                     */
+                    if ($line_discount && self::afip_unit_price_is_raw($afip_helper, $item)) {
+                        return self::format_sale_monetary_value(
+                            LineDiscountUnitPriceHelper::apply((float) $afip_helper->getArticlePrice($sale, $item), $item->pivot->discount ?? null),
+                            $numbers,
+                            $es_usd,
+                            $es_exportacion,
+                            $valor_dolar,
+                            $moneda_id
+                        );
+                    }
                     return self::format_sale_monetary_value(
                         (float) $afip_helper->getArticlePrice($sale, $item),
                         $numbers,
@@ -1014,6 +1031,46 @@ class PdfColumnService
     protected static function is_document_resolver($resolver)
     {
         return $resolver === 'row_index' || strpos((string) $resolver, 'document_item_') === 0;
+    }
+
+    /**
+     * Indica si `AfipHelper::getArticlePrice()` va a devolver el precio CRUDO del renglón (sin los descuentos
+     * fiscales) en vez del neto fiscal.
+     *
+     * Es un ESPEJO de la condición de `AfipItemCalculator::get_article_price()` (rama del neto fiscal): ahí se
+     * devuelve el neto sólo si el comprobante NO es de exportación NI de monotributo y el renglón tiene IVA con
+     * alícuota distinta de 'No Gravado', 'Exento' y 0; cualquier otro caso (Factura C, exportación, Exento /
+     * No Gravado / 0 % o sin alícuota) cae a la rama cruda. Se replica acá, con la API pública existente, para no
+     * modificar el calculador fiscal; si esa condición cambia, hay que cambiar esta también.
+     *
+     * @param \App\Http\Controllers\Helpers\AfipHelper $afip_helper Helper fiscal con el comprobante.
+     * @param object $item Renglón del comprobante (con la relación `iva`).
+     * @return bool true si el unitario del helper es el crudo.
+     */
+    protected static function afip_unit_price_is_raw($afip_helper, $item)
+    {
+        // Tipo de comprobante: 11, 12 y 13 son los de monotributo (Factura, Nota de Débito y Crédito C).
+        $cbte_tipo = $afip_helper->afip_ticket->cbte_tipo;
+        $es_monotributo = $cbte_tipo == 11 || $cbte_tipo == 12 || $cbte_tipo == 13;
+
+        // Exportación o monotributo: el helper siempre devuelve el crudo.
+        if ($afip_helper->exportacion() || $es_monotributo) {
+            return true;
+        }
+
+        // Alícuota del renglón, igual que la lee el calculador.
+        $iva = $item->iva;
+
+        // Con alícuota gravada el helper devuelve el neto fiscal (ya con los descuentos).
+        if (! is_null($iva)
+            && $iva->percentage != 'No Gravado'
+            && $iva->percentage != 'Exento'
+            && $iva->percentage != 0) {
+            return false;
+        }
+
+        // Sin alícuota, Exento, No Gravado o 0 %: crudo.
+        return true;
     }
 
     /**
