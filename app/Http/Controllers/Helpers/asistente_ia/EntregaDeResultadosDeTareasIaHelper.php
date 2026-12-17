@@ -276,9 +276,9 @@ class EntregaDeResultadosDeTareasIaHelper
             $texto = implode(self::SEPARADOR, $partes);
 
             /*
-             * A11 (asistente-diario-20261217, W22): lo que el modelo repite de un resultado que ENTRÓ en el mensaje no se
-             * vuelve a decir debajo. Sólo se sacan oraciones de 20 caracteres o más, iguales tras normalizar, de lo que la
-             * persona está leyendo arriba; si no queda nada, sale sólo el resultado.
+             * A11 (asistente-diario-20261217, W22; reducida en la ronda 2): si la ÚLTIMA oración de la respuesta termina en «?» y es
+             * idéntica (salvo espacios) a una oración del resultado que ENTRÓ arriba, no se repite. Nada más se borra. Si no
+             * queda nada, sale sólo el resultado.
              */
             $respuesta_final = self::sin_lo_ya_antepuesto($respuesta_corta, $partes);
 
@@ -294,9 +294,9 @@ class EntregaDeResultadosDeTareasIaHelper
     }
 
     /**
-     * La respuesta del modelo sin las oraciones (de 20 caracteres o más) que ya están, iguales tras normalizar (sin
-     * mayúsculas, tildes ni signos), en lo que se muestra de los resultados. Lo demás queda tal cual; una respuesta sin
-     * ninguna oración repetida sale entera. Nunca lanza: ante cualquier falla devuelve la respuesta como vino.
+     * La respuesta del modelo sin su ÚLTIMA oración, si termina en «?» y es idéntica carácter por carácter (salvo los espacios) a
+     * una oración de lo que se muestra de los resultados. Nada más se borra ni se normaliza (ronda 2 de A11: reducida a lo
+     * mínimo). Nunca lanza: ante cualquier falla devuelve la respuesta como vino.
      *
      * @param  string  $respuesta  Lo que contestó el modelo (ya sin espacios de los costados).
      * @param  array<int, string>  $mostrado  Los textos de los resultados tal como entraron en el mensaje.
@@ -306,50 +306,37 @@ class EntregaDeResultadosDeTareasIaHelper
     {
         try {
 
-            if ($respuesta === '') {
+            $oraciones = VeracidadDelTurnoIaHelper::oraciones($respuesta);
 
-                return '';
-            }
-
-            $ya_dichas = [];
-
-            foreach (VeracidadDelTurnoIaHelper::oraciones(implode("\n", $mostrado)) as $oracion) {
-
-                $ya_dichas[VeracidadDelTurnoIaHelper::normalizar($oracion)] = true;
-            }
-
-            $resto = $respuesta;
-            $saco_alguna = false;
-
-            foreach (VeracidadDelTurnoIaHelper::oraciones($respuesta) as $oracion) {
-
-                if (mb_strlen(trim($oracion)) >= 20 && isset($ya_dichas[VeracidadDelTurnoIaHelper::normalizar($oracion)])) {
-
-                    $saco_alguna = true;
-                    $resto = (string) preg_replace('/[ \t]*' . preg_quote($oracion, '/') . '[ \t]*/u', ' ', $resto, 1);
-                }
-            }
-
-            // Sin nada repetido, la respuesta sale entera y tal cual.
-            if (! $saco_alguna) {
+            if (!count($oraciones)) {
 
                 return $respuesta;
             }
 
-            // Se limpian los espacios que dejó cada oración sacada, renglón por renglón.
-            $renglones = [];
+            $ultima = $oraciones[count($oraciones) - 1];
 
-            foreach (preg_split('/\R/u', $resto) as $renglon) {
+            if (mb_substr(rtrim($ultima), -1) !== '?') {
 
-                $renglon = trim((string) preg_replace('/[ \t]{2,}/u', ' ', $renglon));
+                return $respuesta;
+            }
 
-                if ($renglon !== '') {
+            $sin_espacios = function ($texto) {
+                return (string) preg_replace('/\s+/u', '', $texto);
+            };
 
-                    $renglones[] = $renglon;
+            $buscada = $sin_espacios($ultima);
+
+            foreach (VeracidadDelTurnoIaHelper::oraciones(implode("\n", $mostrado)) as $ya_dicha) {
+
+                if ($sin_espacios($ya_dicha) === $buscada) {
+
+                    $posicion = mb_strrpos($respuesta, $ultima);
+
+                    return $posicion === false ? $respuesta : trim(mb_substr($respuesta, 0, $posicion));
                 }
             }
 
-            return implode("\n", $renglones);
+            return $respuesta;
 
         } catch (\Throwable $e) {
 
