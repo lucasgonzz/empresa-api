@@ -135,7 +135,7 @@ class WhatsappPriceUnitHelper
             return false;
         }
 
-        if (! preg_match('/\b(\d+(?:[.,]\d+)?)\s*x\s*(\d+(?:[.,]\d+)?)\s*(?:mts|mt|metros|m)\b/', $name, $matches)) {
+        if (! preg_match('/(?<![\d\/.,])\b(\d+(?:[.,]\d+)?)\s*x\s*(\d+(?:[.,]\d+)?)\s*(?:mts|mt|metros|m)\b/', $name, $matches)) {
             return false;
         }
 

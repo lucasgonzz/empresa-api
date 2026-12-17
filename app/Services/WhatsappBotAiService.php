@@ -1089,14 +1089,22 @@ RULE;
     private function search_result_note(array $terminos, WhatsappChat $chat, $owner_user): string
     {
         $secciones = [];
+        $sufijos   = [];
 
         foreach ($terminos as $termino) {
-            $encontrados = (new ArticleEmbeddingService())->search_hybrid_articles($termino, (int) $chat->user_id, self::SEARCH_RESULTS_PER_TERM)->all();
+            $encontrados = array_slice((new ArticleEmbeddingService())->search_hybrid_articles($termino, (int) $chat->user_id, self::SEARCH_RESULTS_PER_TERM)->all(), 0, self::SEARCH_RESULTS_PER_TERM);
 
-            $secciones[] = 'Buscaste «' . $termino . '»:' . "\n" . $this->build_catalog_block(array_slice($encontrados, 0, self::SEARCH_RESULTS_PER_TERM), $owner_user);
+            // B3 (W11): lo que llega por [BUSCAR] también dice la unidad del precio.
+            $sufijos_del_termino = WhatsappPriceUnitHelper::suffixes($encontrados, (int) $chat->user_id, array_keys($this->box_presentations_for_catalog($encontrados, $owner_user)));
+            $sufijos            += $sufijos_del_termino;
+
+            $secciones[] = 'Buscaste «' . $termino . '»:' . "\n" . $this->build_catalog_block($encontrados, $owner_user, [], [], [], [], false, $sufijos_del_termino);
         }
 
+        $nota_de_unidad = WhatsappPriceUnitHelper::note($sufijos);
+
         return '[Nota interna del sistema, el cliente no la ve] Resultado de la búsqueda que pediste:' . "\n" . implode("\n\n", $secciones) . "\n"
+            . ($nota_de_unidad === '' ? '' : $nota_de_unidad . "\n")
             . 'Contestale ahora al cliente: si el producto está, su precio y stock; si hay parecidos que sirven, ofrecelos; si no está, decí que no lo encontrás cargado. Si hace falta que una persona lo confirme, terminá con [CONSULTA:<qué hay que confirmar>]. No uses [BUSCAR] otra vez ni prometas verificar después.';
     }
 
