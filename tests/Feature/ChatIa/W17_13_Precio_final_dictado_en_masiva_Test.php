@@ -180,4 +180,36 @@ class W17_13_Precio_final_dictado_en_masiva_Test extends TestCase
         $this->assertTrue(!empty($lejano['ok']), json_encode($lejano));
         $this->assertArrayNotHasKey('precio_pedido', $lejano, 'Queda a más de 1 % del dictado.');
     }
+
+    /**
+     * CA35 (RONDA 2). Con un porcentaje en el mensaje no hay aviso, aunque otro número del mensaje (el del filtro: «de hasta 6585»)
+     * quede a menos de 1 % del ejemplo.
+     *
+     * @test
+     */
+    public function ca35_con_un_porcentaje_en_el_mensaje_no_hay_aviso_aunque_un_numero_del_filtro_se_parezca()
+    {
+        $respuesta = $this->proponer_precio_final('Las de hasta 6585 subilas 4,44 %');
+
+        $this->assertTrue(!empty($respuesta['ok']), json_encode($respuesta));
+        $this->assertArrayNotHasKey('precio_pedido', $respuesta);
+    }
+
+    /**
+     * CA35 (RONDA 2). El destino es el número que SIGUE al verbo de destino, nunca el del filtro: «las que están a 6580 ponerlas a
+     * 6900» dicta 6900 (lejos del ejemplo): sin aviso.
+     *
+     * @test
+     */
+    public function ca35_el_destino_es_el_que_sigue_al_verbo_y_no_el_del_filtro()
+    {
+        $respuesta = $this->proponer_precio_final('Las que están a 6580 ponerlas a 6900');
+
+        $this->assertTrue(!empty($respuesta['ok']), json_encode($respuesta));
+        $this->assertArrayNotHasKey('precio_pedido', $respuesta);
+
+        $de_hasta = $this->proponer_precio_final('Las de 6580 o menos pasalas a 6900');
+
+        $this->assertArrayNotHasKey('precio_pedido', $de_hasta);
+    }
 }

@@ -313,4 +313,56 @@ class W17_8_Alta_anunciada_sin_tarjeta_Test extends EmpresaTestCase
         $this->assertSame($frase, $texto, 'Sale tal cual: ' . $frase);
         $this->assertSame(1, $this->llamadas(), 'Sin reintento: ' . $frase);
     }
+
+    /**
+     * CA29 (RONDA 2). Una cancelación correcta del turno (cancelar_carga_pendiente) satisface la guarda, como en la base: no hay
+     * reintento aunque el texto diga «Armé el alta… ¿La confirmo?» sin una tarjeta nueva. Sólo se descarta el proponer_* que
+     * volvió con faltan o error.
+     *
+     * @test
+     */
+    public function ca29_una_cancelacion_correcta_del_turno_satisface_la_guarda()
+    {
+        $conversation = AiConversation::create(['user_id' => $this->dueno->id, 'auth_user_id' => $this->dueno->id, 'origen' => AiConversation::ORIGEN_WHATSAPP]);
+
+        AiMessage::create(['ai_conversation_id' => $conversation->id, 'rol' => 'user', 'contenido' => 'Dame de alta el torrontés, costo 8100', 'estado' => 'listo', 'canal' => AiMessage::CANAL_WHATSAPP]);
+        $anterior = AiMessage::create(['ai_conversation_id' => $conversation->id, 'rol' => 'assistant', 'contenido' => 'Armé el alta. ¿La confirmo?', 'estado' => 'listo', 'acciones_habilitadas' => true, 'canal' => AiMessage::CANAL_WHATSAPP]);
+
+        $tarjeta = AiMessageAction::create([
+            'ai_conversation_id' => $conversation->id,
+            'ai_message_id'      => $anterior->id,
+            'user_id'            => $this->dueno->id,
+            'auth_user_id'       => $this->dueno->id,
+            'tipo'               => AiMessageAction::TIPO_TAREA_NUEVA,
+            'clave'              => 'tarea_nueva:w17',
+            'estado'             => AiMessageAction::ESTADO_PROPUESTA,
+            'datos'              => ['detalle' => 'Algo', 'fecha_realizacion' => now()->addDay()->format('Y-m-d'), 'es_recurrente' => false],
+            'presentacion'       => ['titulo' => 'Tarea', 'renglones' => [], 'aviso' => null],
+        ]);
+
+        AiMessage::create(['ai_conversation_id' => $conversation->id, 'rol' => 'user', 'contenido' => 'No, cancelá esa y armá el alta con costo 8100', 'estado' => 'listo', 'canal' => AiMessage::CANAL_WHATSAPP]);
+
+        $assistant = AiMessage::create([
+            'ai_conversation_id'   => $conversation->id,
+            'rol'                  => 'assistant',
+            'estado'               => 'pendiente',
+            'acciones_habilitadas' => true,
+            'canal'                => AiMessage::CANAL_WHATSAPP,
+        ]);
+
+        $cancelar = [
+            'model'       => 'lo-que-diga-el-proveedor',
+            'stop_reason' => 'tool_use',
+            'content'     => [['type' => 'tool_use', 'id' => 'toolu_w17_c', 'name' => 'cancelar_carga_pendiente', 'input' => ['tarjeta_id' => $tarjeta->id]]],
+            'usage'       => ['input_tokens' => 11, 'output_tokens' => 7],
+        ];
+
+        $this->el_modelo_contesta([$cancelar, $this->end_turn('Cancelé la anterior. Armé el alta del Torrontés Reserva W17 con costo $ 8.100. ¿La confirmo?')]);
+
+        $texto = (new AsistenteIaService())->responder($conversation, $assistant);
+
+        $this->assertSame(AiMessageAction::ESTADO_CANCELADA, $tarjeta->fresh()->estado, 'Precondición: la cancelación salió bien.');
+        $this->assertSame(2, $this->llamadas(), 'La cancelación correcta satisface la guarda: sin reintento.');
+        $this->assertStringNotContainsString(CargaSinPropuestaIaHelper::TEXTO_HONESTO, $texto);
+    }
 }

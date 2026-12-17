@@ -60,7 +60,8 @@ class W17_11_Resultado_de_tarea_sin_repetir_Test extends TareasDelAsistenteConMo
     {
         $ejecucion = $this->resultado_sellado_por_plantilla();
 
-        $turno = $this->el_dueno_escribe('Dale', self::PREGUNTA . ' Contámelo como te salga, por texto o con un audio.');
+        // RONDA 2 (ajuste autorizado): sólo se saca la ÚLTIMA oración si es la pregunta idéntica; por eso va al final.
+        $turno = $this->el_dueno_escribe('Dale', 'Contámelo como te salga, por texto o con un audio. ' . self::PREGUNTA);
 
         $contenido = (string) $turno->contenido;
 
@@ -72,22 +73,34 @@ class W17_11_Resultado_de_tarea_sin_repetir_Test extends TareasDelAsistenteConMo
     }
 
     /**
-     * CA33 (a, variante). La repetición también se reconoce aunque el modelo la escriba en otras mayúsculas.
+     * CA33 (RONDA 2, ajuste autorizado). Nada se normaliza: la misma pregunta en OTRAS mayúsculas no es idéntica carácter por
+     * carácter y se conserva.
      *
      * @group asistente-whatsapp
      * @test
      */
-    public function ca33_la_repeticion_se_reconoce_aunque_cambien_las_mayusculas()
+    public function ca33_la_pregunta_en_otras_mayusculas_no_se_toca()
     {
         $this->resultado_sellado_por_plantilla();
 
-        $turno = $this->el_dueno_escribe('Dale', mb_strtoupper(self::PREGUNTA) . ' Contámelo como te salga.');
+        $turno = $this->el_dueno_escribe('Dale', 'Contámelo como te salga. ' . mb_strtoupper(self::PREGUNTA));
 
-        $contenido = (string) $turno->contenido;
+        $this->assertStringContainsString(mb_strtoupper(self::PREGUNTA), (string) $turno->contenido);
+    }
 
-        // Se compara en minúsculas: lo que ve la persona es la misma pregunta.
-        $this->assertSame(1, substr_count(mb_strtolower($contenido), mb_strtolower(self::PREGUNTA)), 'Una sola vez: ' . $contenido);
-        $this->assertStringContainsString('Contámelo como te salga.', $contenido);
+    /**
+     * CA33 (RONDA 2). Si la pregunta repetida NO es la última oración de la respuesta, no se borra nada.
+     *
+     * @group asistente-whatsapp
+     * @test
+     */
+    public function ca33_una_oracion_repetida_que_no_es_la_ultima_no_se_borra()
+    {
+        $this->resultado_sellado_por_plantilla();
+
+        $turno = $this->el_dueno_escribe('Dale', self::PREGUNTA . ' Contámelo como te salga, por texto o con un audio.');
+
+        $this->assertSame(2, substr_count((string) $turno->contenido, self::PREGUNTA), 'Sólo se saca la última oración: acá no es la última.');
     }
 
     /**

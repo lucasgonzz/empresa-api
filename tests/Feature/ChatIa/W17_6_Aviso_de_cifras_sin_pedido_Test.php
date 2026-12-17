@@ -347,4 +347,31 @@ class W17_6_Aviso_de_cifras_sin_pedido_Test extends TestCase
         $this->assertStringContainsString(CifrasDeArticulosIaHelper::AVISO_SIN_VERIFICAR, $texto);
         $this->assertStringNotContainsString('10 unidades', $texto);
     }
+
+    /**
+     * CA24 (RONDA 2). Los números de «Renglón N» nunca cuentan: el 2 de «Renglón 2» no respalda «2 unidades».
+     *
+     * @test
+     */
+    public function ca24_el_numero_de_renglon_no_respalda_una_cifra()
+    {
+        $texto = $this->turno('El Malbec viene con 2 unidades en el listado.', ['Esta es la foto de los vinos nuevos'], true);
+
+        $this->assertSame(2, $this->llamadas_del_turno(), 'El 2 es el número de renglón: sin respaldo, un reintento.');
+        $this->assertStringNotContainsString('2 unidades', $texto);
+    }
+
+    /**
+     * CA25 (RONDA 2). Si la persona PREGUNTA por un stock, las cifras de su foto no respaldan la respuesta: sólo lo que respaldaba
+     * antes (las consultas del turno y lo que escribió en el último mensaje).
+     *
+     * @test
+     */
+    public function ca25_si_la_persona_pregunta_la_cifra_de_la_foto_no_respalda()
+    {
+        $texto = $this->turno('Hay 12 unidades de Malbec en el listado.', ['¿Cuántas unidades de Malbec tengo según la foto?'], true);
+
+        $this->assertSame(2, $this->llamadas_del_turno(), 'Pregunta por un stock: sin consulta, se reintenta como hoy.');
+        $this->assertStringNotContainsString('12 unidades', $texto);
+    }
 }

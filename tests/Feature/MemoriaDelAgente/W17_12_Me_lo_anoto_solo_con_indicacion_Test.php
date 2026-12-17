@@ -130,4 +130,25 @@ class W17_12_Me_lo_anoto_solo_con_indicacion_Test extends MemoriaTestCase
             $this->assertSame(self::NOTA_DE_HOY, $this->nota_al_guardar_tras($mensaje), 'Con «' . $mensaje . '».');
         }
     }
+
+    /**
+     * CA34 (RONDA 2). Un pedido de anotar, recordar, acordarse, guardar o tener en cuenta conserva la nota de hoy, aunque traiga
+     * «?» o «necesito que»: ahí el «Me lo anoto.» ES la respuesta.
+     *
+     * @test
+     */
+    public function ca34_un_pedido_de_anotar_o_recordar_conserva_la_nota_de_hoy()
+    {
+        $mensajes = [
+            'Anotá que la caja es una unidad, ¿dale?',
+            'Necesito que te acuerdes de que el cliente paga con cheque',
+            'Guardá esto: los viernes no se hacen entregas',
+            'Tené en cuenta que la bodega cambió de nombre, ¿podés?',
+            'Recordame que el proveedor cierra los sábados?',
+        ];
+
+        foreach ($mensajes as $mensaje) {
+            $this->assertSame(self::NOTA_DE_HOY, $this->nota_al_guardar_tras($mensaje), 'Con «' . $mensaje . '».');
+        }
+    }
 }

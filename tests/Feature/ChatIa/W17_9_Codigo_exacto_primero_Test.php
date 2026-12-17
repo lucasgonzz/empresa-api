@@ -283,4 +283,50 @@ class W17_9_Codigo_exacto_primero_Test extends EmpresaTestCase
         $this->assertCount(10, $respuesta['opciones']['articulos']);
         $this->assertSame(0, AiMessageAction::where('ai_conversation_id', $respuesta['__conversation_id'])->count());
     }
+
+    /**
+     * CA31 (RONDA 2). Si el nombre exacto y el código exacto apuntan a artículos DISTINTOS, se pregunta con esas opciones: nunca se
+     * cambia en silencio lo que la base cobraba (el artículo que se llama «001»).
+     *
+     * @test
+     */
+    public function ca31_si_el_nombre_exacto_y_el_codigo_exacto_son_distintos_se_pregunta()
+    {
+        $por_nombre = $this->articulo_con_codigo('001', null);
+        $por_codigo = $this->articulo_con_codigo('Zeta con el codigo W17', '001');
+
+        $respuesta = $this->proponer_venta('001');
+
+        $this->assertFalse(!empty($respuesta['ok']), 'No se arma la venta en silencio: ' . json_encode($respuesta));
+        $this->assertNotEmpty($respuesta['faltan']);
+        $this->assertEqualsCanonicalizing([(int) $por_nombre->id, (int) $por_codigo->id], array_column($respuesta['opciones']['articulos'], 'articulo_id'));
+        $this->assertSame(0, AiMessageAction::where('ai_conversation_id', $respuesta['__conversation_id'])->count());
+    }
+
+    /**
+     * CA30 (RONDA 2). `con_codigo_exacto` cuenta sólo lo que está en el resultado: en la página 2 (donde el exacto ya no viene) no
+     * aparece, ni la frase de la nota.
+     *
+     * @test
+     */
+    public function ca30_con_codigo_exacto_cuenta_solo_lo_que_esta_en_el_resultado()
+    {
+        $this->artefactos_con_001_adentro();
+        $this->articulo_con_codigo('Zeta exacto W17', '001');
+
+        list($conversation, $assistant) = $this->conversacion('Buscame 001');
+
+        $resultados = (new AsistenteIaService())->execute_tool_calls([[
+            'type'  => 'tool_use',
+            'id'    => 'toolu_w17_9_p2',
+            'name'  => 'consultar_stock_de_articulos',
+            'input' => ['busqueda' => '001', 'limite' => 10, 'pagina' => 2],
+        ]], $conversation, $assistant);
+
+        $cuerpo = json_decode($resultados[0]['content'], true);
+
+        $this->assertArrayHasKey('articulos', $cuerpo);
+        $this->assertArrayNotHasKey('con_codigo_exacto', $cuerpo, 'El exacto vino en la página 1, no en ésta.');
+        $this->assertStringNotContainsString('exactamente el codigo', (string) $cuerpo['nota']);
+    }
 }

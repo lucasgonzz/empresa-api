@@ -458,34 +458,174 @@ class W17_3_Precios_de_la_foto_Test extends EmpresaTestCase
     }
 
     /**
-     * CA14. En modo «directo», una edición de costo con un número leído de la foto y que la persona no escribió queda
-     * como tarjeta propuesta y el costo no cambia.
+     * CA14 (RONDA 2, criterio nuevo). Si en ESTE turno viajó al modelo una transcripción CON precios, NINGUNA acción del turno se
+     * autoconfirma, en ningún modo de confianza (acá «directo»): la edición de costo queda como tarjeta propuesta y el costo no
+     * cambia. (Ajustado con autorización del coordinador: antes se fijaba por «el costo no lo escribió la persona».)
      *
      * @test
      */
-    public function ca14_en_directo_el_costo_leido_de_la_foto_no_se_ejecuta_solo()
+    public function ca14_en_directo_con_precios_en_el_turno_la_edicion_no_se_ejecuta_sola()
     {
         $this->dueno->forceFill(['agente_confianza' => 'directo'])->save();
 
         $articulo = $this->articulo_w17();
 
+        $this->vueltas_del_turno = [
+            $this->llamada('proponer_edicion', ['entidad' => 'article', 'registro' => $articulo->id, 'cambios' => ['cost' => 16900]]),
+            $this->texto('Armé el cambio de costo.'),
+        ];
+
         $conversation = $this->conversacion();
-        $user = $this->mensaje($conversation, 'user', 'listo', ['contenido' => 'Actualizá el costo con el precio unitario de la columna de la foto']);
-        $this->foto_en($user);
+
+        $this->turno($conversation, 'Actualizá el costo con el precio unitario de la columna de la foto', true);
+
+        $tarjeta = AiMessageAction::where('ai_conversation_id', $conversation->id)->firstOrFail();
+
+        $this->assertSame(AiMessageAction::ESTADO_PROPUESTA, $tarjeta->fresh()->estado, 'Con precios leídos en el turno no se autoconfirma nada.');
+        $this->assertEquals(15000, (float) $articulo->fresh()->cost, 'El costo no cambia.');
+    }
+
+    /**
+     * CA14 (RONDA 2). Aunque la persona haya ESCRIBIDO el importe, con una lectura con precios en el turno tampoco se
+     * autoconfirma: el control es del turno, no del número.
+     *
+     * @test
+     */
+    public function ca14_con_precios_en_el_turno_ni_el_importe_escrito_por_la_persona_se_autoconfirma()
+    {
+        $this->dueno->forceFill(['agente_confianza' => 'directo'])->save();
+
+        $articulo = $this->articulo_w17();
+
+        $this->vueltas_del_turno = [
+            $this->llamada('proponer_edicion', ['entidad' => 'article', 'registro' => $articulo->id, 'cambios' => ['cost' => 16900]]),
+            $this->texto('Armé el cambio de costo a $ 16.900.'),
+        ];
+
+        $conversation = $this->conversacion();
+
+        $this->turno($conversation, 'Poné el costo en $16.900 con el precio unitario de la columna de la foto', true);
+
+        $tarjeta = AiMessageAction::where('ai_conversation_id', $conversation->id)->firstOrFail();
+
+        $this->assertSame(AiMessageAction::ESTADO_PROPUESTA, $tarjeta->fresh()->estado);
+        $this->assertEquals(15000, (float) $articulo->fresh()->cost);
+    }
+
+    /**
+     * CA14 (RONDA 2, no regresión). Si NO viajó una lectura con precios, el modo directo queda como hoy: «Subile un 10 % el
+     * costo» se ejecuta sola aunque haya una foto de otra charla del mismo día.
+     *
+     * @test
+     */
+    public function ca14_sin_precios_en_el_turno_el_directo_queda_como_hoy_aunque_haya_una_foto_de_otra_charla()
+    {
+        $this->dueno->forceFill(['agente_confianza' => 'directo'])->save();
+
+        $articulo = $this->articulo_w17();
+
+        $otra = $this->conversacion();
+        $con_foto = $this->mensaje($otra, 'user', 'listo', ['contenido' => 'Mirá esta factura']);
+        $this->foto_en($con_foto);
+
+        $conversation = $this->conversacion();
+        $this->mensaje($conversation, 'user', 'listo', ['contenido' => 'Subile un 10% el costo del Malbec']);
         $assistant = $this->mensaje($conversation, 'assistant', 'pendiente', ['acciones_habilitadas' => true]);
 
         $resultado = HerramientasDeCarga::ejecutar('proponer_edicion', [
             'entidad'  => 'article',
             'registro' => $articulo->id,
-            'cambios'  => ['cost' => 16900],
+            'cambios'  => ['cost' => 16500],
         ], $conversation, $assistant);
 
         $this->assertFalse($resultado['is_error'], $resultado['content']);
+        $this->assertEquals(16500, (float) $articulo->fresh()->cost, 'Se ejecuta como hoy: no viajó ninguna lectura con precios.');
+    }
 
-        $tarjeta = AiMessageAction::where('ai_conversation_id', $conversation->id)->firstOrFail();
+    /**
+     * CA15 (RONDA 2). «Leído de la foto» sólo si esa cifra está en la transcripción con precios de ESTE turno; si no, nunca lo
+     * dice. El importe igual queda a la vista.
+     *
+     * @test
+     */
+    public function ca15_no_dice_leido_de_la_foto_si_la_cifra_no_esta_en_la_transcripcion()
+    {
+        $this->dueno->forceFill(['agente_confianza' => 'directo'])->save();
 
-        $this->assertSame(AiMessageAction::ESTADO_PROPUESTA, $tarjeta->fresh()->estado, 'Un costo que nadie escribió no se ejecuta solo.');
-        $this->assertEquals(15000, (float) $articulo->fresh()->cost, 'El costo no cambia.');
+        $articulo = $this->articulo_w17();
+
+        $this->vueltas_del_turno = [
+            $this->llamada('proponer_edicion', ['entidad' => 'article', 'registro' => $articulo->id, 'cambios' => ['cost' => 17500]]),
+            $this->texto('Armé el cambio de costo.'),
+        ];
+
+        $final = $this->turno($this->conversacion(), 'Actualizá el costo con el precio unitario de la columna de la foto', true);
+
+        $this->assertStringNotContainsString('Leído de la foto', $final, 'El 17.500 no está en la transcripción: no se lo atribuye a la foto.');
+        $this->assertMatchesRegularExpression('/17\.500/', $final, 'Pero el importe que se va a guardar sí se muestra.');
+    }
+
+    /**
+     * CA12 (RONDA 2). Si la persona nombra la columna («la columna que dice Pr.Un.F.») se vuelve a leer, y el lector recibe ese
+     * texto: la clave de caché suma la columna pedida.
+     *
+     * @test
+     */
+    public function ca12_la_columna_nombrada_vuelve_a_leer_y_el_lector_la_recibe()
+    {
+        $conversation = $this->conversacion();
+
+        $this->turno($conversation, 'Dame de alta los artículos de la factura con los precios de la columna que dice Pr.Un.', true);
+        $this->assertSame(1, $this->tipos_de_lectura()['con_precios']);
+
+        $this->turno($conversation, 'No, usá los precios de la columna que dice Pr.Un.F. de la factura para dar de alta');
+
+        $this->assertSame(2, $this->tipos_de_lectura()['con_precios'], 'Otra columna, otra lectura.');
+        $this->assertStringContainsString('Pr.Un.F.', json_encode($this->lecturas()[1], JSON_UNESCAPED_UNICODE), 'El lector recibe el texto con la columna.');
+    }
+
+    /**
+     * CA12 (RONDA 2). La decisión de leer con precios dura lo mismo que la foto de A2 (30 mensajes, 180 minutos): quince
+     * mensajes después, «cuál sigue» no relee la foto sin precios ni avisa que no se leyó.
+     *
+     * @test
+     */
+    public function ca12_la_decision_dura_30_mensajes_y_no_se_relee_sin_precios()
+    {
+        $conversation = $this->conversacion();
+
+        $this->turno($conversation, 'Dame de alta los artículos de la factura con su precio', true);
+
+        for ($i = 1; $i <= 15; $i++) {
+            $this->mensaje($conversation, 'user', 'listo', ['contenido' => 'Mensaje de la charla ' . $i]);
+            $this->mensaje($conversation, 'assistant', 'listo', ['contenido' => 'Anotado ' . $i . '.']);
+        }
+
+        $this->turno($conversation, 'Cual articulo sigue?');
+
+        $this->assertSame(['normales' => 0, 'con_precios' => 1], $this->tipos_de_lectura(), 'No se relee sin precios.');
+
+        $visto = $this->lo_que_vio_el_modelo();
+
+        $this->assertStringContainsString('precio unitario: 16.900,00', $visto);
+        $this->assertDoesNotMatchRegularExpression('/NO se leyeron todav[ií]a|no pude leer los precios/iu', $visto);
+    }
+
+    /**
+     * CA13 (RONDA 2). «Cargá la compra con los precios de la factura» va por el escaneo: lectura normal. Si ADEMÁS pide
+     * actualizar costos o dar de alta artículos, sí se leen los precios.
+     *
+     * @test
+     */
+    public function ca13_cargar_la_compra_va_por_el_escaneo_salvo_que_tambien_pida_costos_o_altas()
+    {
+        $this->turno($this->conversacion(), 'Cargá la compra con los precios de la factura', true);
+
+        $this->assertSame(['normales' => 1, 'con_precios' => 0], $this->tipos_de_lectura());
+
+        $this->turno($this->conversacion(), 'Cargá la compra y actualizá los costos de los artículos con la factura', true);
+
+        $this->assertSame(['normales' => 1, 'con_precios' => 1], $this->tipos_de_lectura());
     }
 
     /**

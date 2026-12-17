@@ -262,4 +262,37 @@ class W17_14_Color_y_gasto_de_la_tarea_Test extends AgendaTestCase
         $this->assertNotEmpty($respuesta['faltan'], 'El servidor pide el gasto en faltan: ' . json_encode($respuesta, JSON_UNESCAPED_UNICODE));
         $this->assertSame(0, AiMessageAction::where('ai_conversation_id', $conversation->id)->count());
     }
+
+    /**
+     * CA36 (RONDA 2). Un nombre que contiene el color pedido en otro género («LATEX BLANCA 4 LTS» para «blanco») nunca se descarta:
+     * vuelve como resultado, no se lo trata como «sin color».
+     *
+     * @test
+     */
+    public function ca36_un_nombre_con_el_color_pedido_en_otro_genero_no_se_descarta()
+    {
+        $this->latex_de_4_litros();
+        $this->articulo_llamado('LATEX BLANCA 4 LTS');
+
+        list($cuerpo) = $this->correr('consultar_stock_de_articulos', ['busqueda' => 'latex blanco 4']);
+
+        $filas = isset($cuerpo['articulos']) ? $cuerpo['articulos'] : $cuerpo;
+
+        $this->assertContains('LATEX BLANCA 4 LTS', $this->nombres($filas), json_encode($cuerpo, JSON_UNESCAPED_UNICODE));
+    }
+
+    /**
+     * CA36 (RONDA 2). «Arena» y «naranja» ya no cuentan como colores de la búsqueda: «masilla arena 4» se busca como está y no activa
+     * la lista de «sin color en el nombre».
+     *
+     * @test
+     */
+    public function ca36_arena_no_es_un_color_basico_y_no_activa_la_lista()
+    {
+        $this->latex_de_4_litros();
+
+        list($cuerpo) = $this->correr('consultar_stock_de_articulos', ['busqueda' => 'latex arena 4']);
+
+        $this->assertArrayNotHasKey('sin_color_en_el_nombre', $cuerpo, json_encode($cuerpo, JSON_UNESCAPED_UNICODE));
+    }
 }
