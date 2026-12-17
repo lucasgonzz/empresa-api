@@ -35,6 +35,7 @@ use App\Http\Controllers\Helpers\asistente_ia\DestinatariosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\FormatoDeWhatsappIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\FormatoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\FotosDeLaConversacionIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\IgualQueOtroIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PreciosDeLaFotoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ReferenciaALaFotoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\LinkDePdfIaHelper;
@@ -4958,6 +4959,9 @@ CONFIRMACION;
 
         $turns = $this->con_las_fotos_de_la_ultima_tanda($conversation, $turns, $id_ultimo_user);
 
+        // A7 (asistente-diario-20261217): «el mismo costo que…» trae los datos de los artículos recientes de esta persona.
+        $turns = $this->con_la_nota_de_igual_que_otro($conversation, $turns);
+
         return $this->turnos_para_la_api($turns);
     }
 
@@ -5084,6 +5088,32 @@ CONFIRMACION;
             . '[Van de nuevo, como referencia, las MISMAS fotos que mandó antes; no son nuevas: no digas que llegó otra planilla ni cambies lo ya acordado por releerlas.'
             . ($se_refiere_al_listado ? ' Si pregunta cuál sigue, nombrá sólo renglones de esta transcripción; si no está, decilo.' : '')
             . ']');
+
+        return $turns;
+    }
+
+    /**
+     * Si el último mensaje de la persona dice «igual que…» o «el mismo costo», le suma la nota con los datos de los
+     * artículos que el asistente dio de alta o editó con ella hace poco (IgualQueOtroIaHelper). Sin nota, los turnos quedan
+     * como estaban. Nunca lanza.
+     *
+     * @param  AiConversation  $conversation
+     * @param  array<int, array{role: string, texto: string, imagenes: array}>  $turns
+     * @return array<int, array{role: string, texto: string, imagenes: array}>
+     */
+    protected function con_la_nota_de_igual_que_otro(AiConversation $conversation, array $turns): array
+    {
+        $ultimo = count($turns) - 1;
+
+        if ($ultimo < 0 || $turns[$ultimo]['role'] !== 'user') {
+            return $turns;
+        }
+
+        $nota = IgualQueOtroIaHelper::nota($conversation, $turns[$ultimo]['texto']);
+
+        if ($nota !== '') {
+            $turns[$ultimo]['texto'] = trim($turns[$ultimo]['texto'] . "\n" . $nota);
+        }
 
         return $turns;
     }
