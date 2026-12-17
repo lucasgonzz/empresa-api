@@ -255,11 +255,17 @@ class BudgetPdfDocument implements PdfDocumentSource
      * Importe formateado de la columna de precio en el diseño activo.
      *
      * @param object $item Renglón del presupuesto.
+     * @param bool $line_discount Opción del negocio: el neto sale con la bonificación del propio renglón
+     *                            (`pivot->bonus` del mismo $item que `items()`; el subtotal ya la resta).
      * @return string|null null delega al precio original del perfil.
      */
-    public function net_unit_price($item): ?string
+    public function net_unit_price($item, $line_discount = false): ?string
     {
         $price = $this->iva_breakdown()['prices'][spl_object_id($item)] ?? null;
+
+        if ($line_discount && $price !== null) {
+            $price = LineDiscountUnitPriceHelper::apply($price, $item->pivot->bonus ?? null);
+        }
 
         return $price === null ? null : '$'.Numbers::price($price);
     }
