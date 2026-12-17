@@ -82,8 +82,14 @@ class WhatsappContactoSinVentaHelper
     /** B7 (asistente-diario-20261217, W17): «andamos por la zona», sobre el texto normalizado. */
     const OFRECE_VISITA_ZONA = '/\b(?:andamos|ando|estamos|pasamos)\s+por\s+la\s+zona\b/';
 
-    /** B7: «avisame si necesitan», «avisen si les hace falta», sobre el texto normalizado. */
-    const OFRECE_VISITA_AVISO = '/\b(?:avisame|avisanos|avisen|avisa)\s+si\s+(?:necesitan|precisan|les\s+hace\s+falta)\b/';
+    /**
+     * B7: «avisame si necesitan», «avisen si les hace falta», sobre el texto normalizado. Ronda 2: después del verbo tiene que venir «algo», «alguna cosa»,
+     * «mercadería», «reponer» o el final de la frase (con un saludo de cierre): «avisame si necesitan el comprobante» es de un cliente.
+     */
+    const OFRECE_VISITA_AVISO = '/\b(?:avisame|avisanos|avisen|avisa)\s+si\s+(?:necesitan|precisan|les\s+hace\s+falta)(?:\s+(?:algo|alguna\s+cosa|mercaderia|reponer))?(?:\s+(?:gracias|saludos|abrazo|besos))?\s*$/';
+
+    /** B7 (ronda 2): si el mensaje habla de esto, quien escribe es un cliente aunque diga «ando por la zona»: retirar, transferencia, pago, comprobante, pedido, compra, turno, presupuesto, «mis datos». */
+    const NO_ES_UNA_OFERTA = '/\b(?:retir\w*|transfer\w*|pag\w*|comprobante\w*|pedido\w*|compra\w*|turno\w*|presupuesto\w*|mis\s+datos)\b/';
 
     /**
      * El proveedor del dueño del chat cuyo teléfono coincide con el del chat (últimos 10 dígitos), o null.
@@ -209,6 +215,12 @@ class WhatsappContactoSinVentaHelper
      */
     protected static function ofrece_una_visita($cuerpo)
     {
+        // Ronda 2: un mensaje que habla de retirar, pagar o un pedido es de un cliente.
+        if (preg_match(self::NO_ES_UNA_OFERTA, self::normalizar($cuerpo)) === 1) {
+
+            return false;
+        }
+
         foreach (preg_split('/(?<=[!?])\s+|\n+/u', $cuerpo) as $oracion) {
 
             if (strpos($oracion, '?') !== false || strpos($oracion, '¿') !== false) {
