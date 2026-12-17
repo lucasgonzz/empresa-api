@@ -338,4 +338,50 @@ class Test180_Proveedor_que_ofrece_visita_Test extends TestCase
 
         $this->assertStringContainsString('necesita o no necesita', $prompt, 'La regla le dice al modelo que no opine sobre lo que el comercio necesita.');
     }
+
+    /**
+     * 🔴 R2 — El aviso sólo cuenta si después de «necesitan / precisan / les hace falta» viene «algo», «alguna cosa», «mercadería», «reponer» o el final de la
+     * frase; y nunca si el mensaje habla de retirar, transferencia, pago, comprobante, pedido, compra, turno, presupuesto o «mis datos». Un cliente que avisa que
+     * pasa a retirar lo que pagó se atiende como cliente.
+     *
+     * @group whatsapp
+     * @test
+     */
+    public function test_r2_el_aviso_acotado_y_los_clientes_que_pagaron_o_retiran()
+    {
+        $clientes = [
+            'Ya hice la transferencia. Mañana ando por la zona y lo retiro. Avisame si necesitan el comprobante',
+            'Mañana ando por la zona, avisame si necesitan mis datos',
+            'Ando por la zona, avisame si necesitan que pase a pagar',
+            'Estamos por la zona, avisanos si necesitan el presupuesto',
+            'Ando por la zona, avisame si necesitan que retire el pedido',
+            'Ando por la zona, avisame si necesitan la compra',
+            'Pasamos por la zona, avisen si les hace falta turno',
+        ];
+
+        foreach ($clientes as $texto) {
+
+            $this->assertFalse(WhatsappContactoSinVentaHelper::cotiza_al_comercio($this->chat_que_escribe($texto)), '«' . $texto . '» es un cliente.');
+        }
+
+        $proveedores = [
+            'Ando por la zona, avisame si necesitan',
+            'Estamos por la zona, avisanos si precisan mercadería',
+            'Pasamos por la zona, avisen si necesitan reponer',
+            'Mañana ando por la zona, avisame si necesitan alguna cosa',
+        ];
+
+        foreach ($proveedores as $texto) {
+
+            $this->assertTrue(WhatsappContactoSinVentaHelper::cotiza_al_comercio($this->chat_que_escribe($texto)), '«' . $texto . '» es un ofrecimiento.');
+        }
+
+        // Y por el job: al cliente que retira se lo atiende con el modelo.
+        $chat = $this->chat_que_escribe($clientes[0]);
+
+        $this->correr_job($chat);
+
+        $this->assertCount(1, $this->payloads, 'Se atiende con el modelo.');
+        $this->assertSame('Sí, tenemos de todo. ¿Qué querés ver?', (string) $this->salientes_de_la_ia($chat)[0]->body);
+    }
 }

@@ -584,4 +584,98 @@ class W19_Equivalencia_por_asistente_Test extends EmpresaTestCase
         $this->assertSame($filas_antes, $this->filas_de_codigos(), 'No queda ningún vínculo a medias: ni el de la ficha que sí podía.');
         $this->assertSame([], $this->codigos_de($sin_tope));
     }
+
+    // ---------------------------------------------------------------------
+    // Ronda 2 de la revisión (hallazgos 4 a 6)
+    // ---------------------------------------------------------------------
+
+    /**
+     * 🔴 R2-4 — Al ejecutar, con las filas bloqueadas, se recalcula el código y el conjunto COMPLETO que queda equivalente: si no es exactamente lo que mostró la
+     * tarjeta, 422, nada escrito. Con doce artículos más que ya comparten el código (la tarjeta muestra diez y el total), uno que se va y otro que llega entre la
+     * propuesta y el sí deja la misma cantidad pero otro conjunto.
+     *
+     * @test
+     */
+    public function test_r2_si_cambia_el_conjunto_que_queda_equivalente_no_se_escribe_nada()
+    {
+        $base   = $this->crear_articulo('zz-w19 FILTRO BASE');
+        $nueva  = $this->crear_articulo('zz-w19 FICHA QUE SE SUMA');
+        $this->cargar_codigo($base, 'EQ-77', 'link');
+
+        $otros = [];
+
+        for ($i = 1; $i <= 12; $i++) {
+
+            $otro = $this->crear_articulo('zz-w19 YA COMPARTE ' . $i);
+            $this->cargar_codigo($otro, 'EQ-77', 'link');
+            $otros[] = $otro;
+        }
+
+        list($conversation, $assistant) = $this->conversacion('Sumá la ficha como equivalente del filtro');
+
+        $respuesta = $this->proponer($conversation, $assistant, ['articulo_id' => $base->id, 'equivalentes' => [$nueva->id]]);
+
+        $this->assertTrue(!empty($respuesta['ok']), json_encode($respuesta, JSON_UNESCAPED_UNICODE));
+        $this->assertStringContainsString('12', $this->tarjeta_como_texto($respuesta['tarjeta_id']), 'La tarjeta dice el total de los que ya comparten el código.');
+
+        // Entre la propuesta y el sí: se va el último de los doce y llega otro (la cantidad no cambia, el conjunto sí).
+        DB::table('article_reference_codes')->where('article_id', $otros[11]->id)->delete();
+        $nuevo = $this->crear_articulo('zz-w19 LLEGO DESPUES');
+        $this->cargar_codigo($nuevo, 'EQ-77', 'link');
+
+        $respuesta_de_confirmar = $this->confirmar($conversation, $assistant, $respuesta['tarjeta_id']);
+
+        $this->assertSame(422, $respuesta_de_confirmar->getStatusCode(), 'Cambió lo que va a quedar equivalente: se pide una tarjeta nueva.');
+        $this->assertSame([], $this->codigos_de($nueva), 'No se escribió nada.');
+    }
+
+    /**
+     * 🔴 R2-5 — Un texto de `equivalentes` se lee siempre como código o nombre, nunca como un id: «"%d"» (una cadena) no vincula al artículo que tiene ese id. Un id
+     * entra por su forma explícita (un número). Si el texto numérico es además el id de otro artículo, se pregunta.
+     *
+     * @test
+     */
+    public function test_r2_un_texto_numerico_no_se_lee_como_un_id_en_silencio()
+    {
+        $base = $this->crear_articulo('zz-w19 FILTRO BASE');
+        $otro = $this->crear_articulo('zz-w19 OTRO ARTICULO SIN RELACION');
+
+        $antes = $this->filas_de_codigos();
+
+        list($conversation, $assistant) = $this->conversacion('Sumá el ' . $otro->id . ' como equivalente');
+
+        $respuesta = $this->proponer($conversation, $assistant, ['articulo_id' => $base->id, 'equivalentes' => [(string) $otro->id]]);
+
+        $this->assertFalse(!empty($respuesta['ok']), 'Un texto numérico no es un id: no hay tarjeta sin preguntar.');
+        $this->assertSame(0, $this->tarjetas_en($conversation));
+        $this->assertNotEmpty($respuesta['faltan'], 'Se pregunta.');
+        $this->assertStringContainsString((string) $otro->id, json_encode($respuesta, JSON_UNESCAPED_UNICODE), 'Se ofrece el artículo con ese id como una de las lecturas.');
+        $this->assertSame($antes, $this->filas_de_codigos());
+    }
+
+    /**
+     * 🔴 R2-6 — El mismo control de medida que en el pedido: «correa dentada 10» no es «CORREA DENTADA 1050». Con la medida entera sí se toma.
+     *
+     * @test
+     */
+    public function test_r2_una_medida_dicha_tiene_que_figurar_entera_en_el_nombre()
+    {
+        $base   = $this->crear_articulo('zz-w19 FILTRO BASE');
+        $correa = $this->crear_articulo('zz-w19 CORREA DENTADA 1050');
+
+        list($conversation, $assistant) = $this->conversacion('Sumá la correa dentada 10');
+
+        $dudosa = $this->proponer($conversation, $assistant, ['articulo_id' => $base->id, 'equivalentes' => ['zz-w19 correa dentada 10']]);
+
+        $this->assertFalse(!empty($dudosa['ok']), '«10» no figura entero en «1050»: no hay tarjeta.');
+        $this->assertNotEmpty($dudosa['faltan']);
+        $this->assertSame(0, $this->tarjetas_en($conversation));
+
+        list($conversation_b, $assistant_b) = $this->conversacion('Sumá la correa dentada 1050');
+
+        $entera = $this->proponer($conversation_b, $assistant_b, ['articulo_id' => $base->id, 'equivalentes' => ['zz-w19 correa dentada 1050']]);
+
+        $this->assertTrue(!empty($entera['ok']), json_encode($entera, JSON_UNESCAPED_UNICODE));
+        $this->assertStringContainsString($correa->name, $this->tarjeta_como_texto($entera['tarjeta_id']));
+    }
 }

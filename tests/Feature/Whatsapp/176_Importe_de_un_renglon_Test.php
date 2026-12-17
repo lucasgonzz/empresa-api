@@ -440,4 +440,84 @@ class Test176_Importe_de_un_renglon_Test extends TestCase
         $this->assertStringContainsString('una bolsa', $prompt);
         $this->assertStringContainsString('un paquete', $prompt);
     }
+
+    // ---------------------------------------------------------------------
+    // Ronda 2 de la revisión: lista de ADMISIÓN
+    // ---------------------------------------------------------------------
+
+    /**
+     * 🔴 R2 — Sólo hay cuenta con UN artículo ofrecido y UNA cantidad escrita de forma inequívoca. Cualquier otro número que no sea una medida con unidad (o plata)
+     * o dos lecturas posibles → sin cuenta. Estas frases nunca dan una cantidad de precintos.
+     *
+     * @group whatsapp
+     * @test
+     */
+    public function test_r2_lo_que_no_es_una_cantidad_inequivoca_no_da_cuenta()
+    {
+        $frases = [
+            '60 x 60 cm', '3 x 50 metros', 'Av. San Martin 123', 'lo necesito para el del 8', 'precintos de 60 dientes', 'con 30% de descuento', 'en 3 cuotas',
+            'me lo dejas en 5000', 'codigo 4521', 'mi telefono es 341 555 1234', 'puedo pasar entre las 9 y las 13', 'para un disco de 115', 'somos 10 personas',
+            '3" y media', 'una bolsa de 100, me lo dejas en 5000', 'quiero 100 unidades o 200',
+        ];
+
+        foreach ($frases as $frase) {
+
+            $this->precinto = null;
+
+            $turno = $this->turno_con([$frase, '¿cuánto sale?']);
+
+            $this->assertStringNotContainsString('(Ref art', $turno, '«' . $frase . '»: no es una cantidad inequívoca, sin cuenta.');
+        }
+    }
+
+    /**
+     * 🔴 R2 — Las formas que SÍ se admiten: «bolsa|paquete|caja|blister|pack de N», «N unidades|u|uds», «N <palabra del artículo>» pegadas y «<medida con unidad> x N».
+     *
+     * @group whatsapp
+     * @test
+     */
+    public function test_r2_las_formas_inequivocas_dan_la_cuenta()
+    {
+        $frases = ['una bolsa de 100', 'un paquete de 100 unidades', 'quiero 100 unidades', 'necesito 100 u', 'quiero 100 precintos', 'los de 150 mm x 100', 'un pack de 100'];
+
+        foreach ($frases as $frase) {
+
+            $this->precinto = null;
+
+            $turno = $this->turno_con([$frase, '¿cuánto sale?']);
+
+            $this->assertStringContainsString('100 × ' . self::PRECINTO . ' (Ref art', $turno, '«' . $frase . '»: cantidad inequívoca, con cuenta.');
+            $this->assertStringContainsString('= $2.359', $turno);
+        }
+    }
+
+    /**
+     * 🔴 R2 — Con dos artículos posibles tampoco hay cuenta, y la nota dice lo que corresponde: es la cuenta de ese producto SI el cliente pide esa cantidad; no
+     * manda corregir al cliente y el «lo confirma el equipo» es sólo del total con envío.
+     *
+     * @group whatsapp
+     * @test
+     */
+    public function test_r2_con_dos_articulos_no_hay_cuenta_y_el_texto_de_la_nota_es_el_correcto()
+    {
+        $uno = $this->precinto();
+        $dos = $this->articulo('PRECINTO PLASTICO NEGRO 150MM', 31.5);
+
+        $chat = $this->chat();
+        $this->mensaje($chat, 'in', 'hola, necesito precintos');
+        $this->mensaje($chat, 'out', 'Tenemos ' . $uno->name . ' a $23,59 y ' . $dos->name . ' a $31,50.', ['ai_catalog_article_ids' => [(int) $uno->id, (int) $dos->id]]);
+        $this->mensaje($chat, 'in', 'una bolsa de 100, ¿cuánto sale?');
+
+        $this->correr_job($chat);
+
+        $this->assertStringNotContainsString('(Ref art', $this->ultimo_turno(), 'Dos artículos posibles: sin cuenta.');
+
+        $this->precinto = null;
+
+        $turno = $this->turno_con(['una bolsa de 100', '¿cuánto sale?']);
+
+        $this->assertStringContainsString('si el cliente pide esa cantidad', $turno);
+        $this->assertStringNotContainsString('corregilo con estos números', $turno);
+        $this->assertStringContainsString('el total con envío lo confirma el equipo', $turno);
+    }
 }

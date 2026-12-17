@@ -13,6 +13,7 @@ use App\Models\AiMessageAction;
 use App\Models\Article;
 use App\Models\PermissionEmpresa;
 use App\Models\Provider;
+use App\Models\ProviderDiscount;
 use App\Models\ProviderOrder;
 use App\Models\ProviderOrderStatus;
 use App\Models\User;
@@ -781,5 +782,119 @@ class W09_Compra_con_articulos_Test extends EmpresaTestCase
             ->count();
 
         $this->assertSame(1, $ofertas, 'Sin la clave nueva, la compra registra la oferta del proveedor como siempre.');
+    }
+
+    // ---------------------------------------------------------------------
+    // Ronda 2 de la revisión (hallazgos 1 a 3)
+    // ---------------------------------------------------------------------
+
+    /**
+     * 🔴 R2-1 — El total de la tarjeta sale de la misma cuenta que la compra: `get_total_article()` multiplica por la presentación. Con presentación 12 y costo
+     * 1.000, dos unidades son $24.000 (y no $2.000), la tarjeta lo dice y la compra creada da lo mismo.
+     *
+     * @test
+     */
+    public function test_r2_el_total_de_la_tarjeta_multiplica_por_la_presentacion_como_la_compra()
+    {
+        $caja = $this->crear_articulo('zz-w09 TORNILLO CAJA X12', 1000, $this->proveedor, ['presentacion' => 12]);
+
+        list($conversation, $assistant) = $this->conversacion('Pedile 2 cajas de tornillos');
+
+        $respuesta = $this->proponer($conversation, $assistant, $this->input([['articulo' => $caja->name, 'cantidad' => 2]]));
+
+        $this->assertTrue(!empty($respuesta['ok']), json_encode($respuesta, JSON_UNESCAPED_UNICODE));
+
+        $texto = $this->tarjeta_como_texto($respuesta['tarjeta_id']);
+
+        $this->assertStringContainsString('24.000', $texto, 'La tarjeta usa la cuenta de la compra (por presentación).');
+        $this->assertStringContainsStringIgnoringCase('presentación', $texto, 'La tarjeta dice que el costo es por presentación.');
+
+        $this->confirmar($conversation, $assistant, $respuesta['tarjeta_id'])->assertStatus(200);
+
+        $this->assertEqualsWithDelta(24000.0, (float) $this->compras_de($this->proveedor)[0]->total, 0.01, 'La compra da el mismo total que la tarjeta.');
+    }
+
+    /**
+     * 🔴 R2-1 — Si el proveedor tiene una bonificación, la compra la aplica al crearse: la tarjeta no da un total que después no coincide, y lo avisa ANTES del sí.
+     *
+     * @test
+     */
+    public function test_r2_con_bonificacion_del_proveedor_no_da_un_total_y_lo_avisa_antes_del_si()
+    {
+        ProviderDiscount::create(['provider_id' => $this->proveedor->id, 'percentage' => 10, 'nombre' => 'zz-w09 pago contado']);
+
+        list($conversation, $assistant) = $this->conversacion('Pedile 2 de latex');
+
+        $respuesta = $this->proponer($conversation, $assistant, $this->input([['articulo' => $this->articulos['latex']->name, 'cantidad' => 2]]));
+
+        $this->assertTrue(!empty($respuesta['ok']), json_encode($respuesta, JSON_UNESCAPED_UNICODE));
+
+        $texto = $this->tarjeta_como_texto($respuesta['tarjeta_id']);
+
+        $this->assertStringContainsStringIgnoringCase('bonificaci', $texto, 'Se avisa de la bonificación antes del sí.');
+        $this->assertStringNotContainsString('2.000', $texto, 'Sin total: la compra lo calcula con la bonificación.');
+    }
+
+    /**
+     * 🔴 R2-2 — Un costo dictado en un artículo con costo en dólares conserva la moneda del artículo (como la pantalla) y la tarjeta dice «USD». Si la persona dijo
+     * otra moneda, se pregunta: nunca se pasa a pesos en silencio.
+     *
+     * @test
+     */
+    public function test_r2_un_costo_dictado_en_un_articulo_en_dolares_sigue_en_dolares()
+    {
+        $en_dolares = $this->crear_articulo('zz-w09 IMPORTADO EN DOLARES', 10, $this->proveedor, ['cost_in_dollars' => 1]);
+
+        list($conversation, $assistant) = $this->conversacion('Pedile 5 importados a 12');
+
+        $respuesta = $this->proponer($conversation, $assistant, $this->input([['articulo' => $en_dolares->name, 'cantidad' => 5, 'costo' => 12]]));
+
+        $this->assertTrue(!empty($respuesta['ok']), json_encode($respuesta, JSON_UNESCAPED_UNICODE));
+        $this->assertStringContainsString('USD', $this->tarjeta_como_texto($respuesta['tarjeta_id']), 'La tarjeta dice la moneda.');
+
+        $this->confirmar($conversation, $assistant, $respuesta['tarjeta_id'])->assertStatus(200);
+
+        $fila = $this->renglones_de($this->compras_de($this->proveedor)[0])[(int) $en_dolares->id];
+
+        $this->assertSame(1, (int) $fila->cost_in_dollars, 'El renglón conserva la moneda del artículo.');
+        $this->assertEqualsWithDelta(12.0, (float) $fila->cost, 0.0001);
+
+        // Dijo pesos para un artículo en dólares: se pregunta.
+        list($conversation_b, $assistant_b) = $this->conversacion('Pedile 5 importados a 12 pesos');
+
+        $otra_moneda = $this->proponer($conversation_b, $assistant_b, $this->input([['articulo' => $en_dolares->name, 'cantidad' => 5, 'costo' => 12000, 'moneda' => 'pesos']]));
+
+        $this->assertFalse(!empty($otra_moneda['ok']), 'Con otra moneda no hay tarjeta.');
+        $this->assertNotEmpty($otra_moneda['faltan']);
+        $this->assertSame(0, $this->tarjetas_en($conversation_b));
+    }
+
+    /**
+     * 🔴 R2-3 — Una medida dicha que no figura entera en el nombre del artículo elegido vuelve dudosa: «barniz marino 4» no es BARNIZ MARINO 40L y «thinner 1» no
+     * es THINNER 1/2L. Con la medida entera («40») sí se toma.
+     *
+     * @test
+     */
+    public function test_r2_un_numero_dicho_tiene_que_ser_una_medida_entera_del_nombre()
+    {
+        $this->crear_articulo('zz-w09 BARNIZ MARINO 40L', 5000, $this->proveedor);
+        $this->crear_articulo('zz-w09 THINNER 1/2L', 800, $this->proveedor);
+
+        foreach (['zz-w09 barniz marino 4', 'zz-w09 thinner 1'] as $dicho) {
+
+            list($conversation, $assistant) = $this->conversacion('Pedile ' . $dicho);
+
+            $respuesta = $this->proponer($conversation, $assistant, $this->input([['articulo' => $dicho, 'cantidad' => 3]]));
+
+            $this->assertFalse(!empty($respuesta['ok']), '«' . $dicho . '»: la medida no figura entera, no hay tarjeta.');
+            $this->assertNotEmpty($respuesta['faltan']);
+            $this->assertSame(0, $this->tarjetas_en($conversation));
+        }
+
+        list($conversation_b, $assistant_b) = $this->conversacion('Pedile barniz marino 40');
+
+        $entera = $this->proponer($conversation_b, $assistant_b, $this->input([['articulo' => 'zz-w09 barniz marino 40', 'cantidad' => 3]]));
+
+        $this->assertTrue(!empty($entera['ok']), 'Con la medida entera se toma: ' . json_encode($entera, JSON_UNESCAPED_UNICODE));
     }
 }

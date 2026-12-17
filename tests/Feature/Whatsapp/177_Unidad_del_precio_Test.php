@@ -420,4 +420,54 @@ class Test177_Unidad_del_precio_Test extends TestCase
 
         $this->assertStringNotContainsString('(Ref art', $turno, 'No se hace la cuenta con un precio cuya unidad no se conoce.');
     }
+
+    /**
+     * 🔴 R2 — El sufijo y la nota también viajan cuando el artículo llega por [BUSCAR:…]: `search_result_note` arma su propio bloque de catálogo.
+     *
+     * @group whatsapp
+     * @test
+     */
+    public function test_r2_el_sufijo_y_la_nota_viajan_en_el_resultado_de_una_busqueda()
+    {
+        $polietileno = $this->articulo(self::POLIETILENO, 48500, ['unidad_medida_id' => $this->unidad('Unidad')]);
+
+        $chat = $this->chat();
+        $this->mensaje($chat, 'in', '¿tienen nylon negro en rollo?');
+
+        // El modelo contesta siempre con la marca: la segunda llamada lleva el resultado de la búsqueda.
+        $this->texto_de_la_ia = '[BUSCAR:polietileno negro rollo]';
+
+        $this->correr_job($chat);
+
+        $this->assertGreaterThanOrEqual(2, count($this->payloads), 'Hubo una segunda llamada con el resultado de la búsqueda.');
+
+        $turnos  = $this->payloads[1]['messages'];
+        $ultimo  = $turnos[count($turnos) - 1]['content'];
+        $ultimo  = is_string($ultimo) ? $ultimo : json_encode($ultimo, JSON_UNESCAPED_UNICODE);
+
+        $linea = $this->linea_de($ultimo, $polietileno);
+
+        $this->assertNotNull($linea, 'El resultado de la búsqueda trae el artículo.');
+        $this->assertStringEndsWith(' | Unidad del precio: sin cargar', $linea);
+        $this->assertStringContainsString(self::FRAGMENTO_DE_LA_NOTA, $ultimo, 'Y viaja la nota.');
+    }
+
+    /**
+     * 🔴 R2 — «3/4 X 10 MTS» es una fracción de pulgada por 10 metros, no 4 × 10: no es un rollo de ancho × largo en metros y la línea queda como hoy.
+     *
+     * @group whatsapp
+     * @test
+     */
+    public function test_r2_una_fraccion_no_es_un_ancho_por_largo()
+    {
+        $cinta = $this->articulo('CINTA ROLLO 3/4 X 10 MTS', 1500, ['unidad_medida_id' => $this->unidad('Unidad')]);
+
+        $turno = $this->turno_con_ofrecidos([$cinta]);
+
+        $linea = $this->linea_de($turno, $cinta);
+
+        $this->assertNotNull($linea);
+        $this->assertStringEndsWith('| Ref: art' . $cinta->id, $linea, 'Sin sufijo.');
+        $this->assertStringNotContainsString(self::FRAGMENTO_DE_LA_NOTA, $turno);
+    }
 }

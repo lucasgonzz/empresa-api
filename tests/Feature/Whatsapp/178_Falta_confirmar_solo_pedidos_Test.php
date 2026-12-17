@@ -30,7 +30,7 @@ use Tests\TestCase;
  * esté en algún artículo del catálogo («largo», «golpe», «casa», «tema»…), así que el detalle salió con «Falta confirmar» de cosas que no eran productos y
  * un subtotal parcial.
  *
- * Contrato (PLAN §2 B4 y §6 CA13 a CA15). Sólo cambian los pendientes que se agregan de lo que dijo el cliente:
+ * Contrato (PLAN §2 B4 y §6 CA13 a CA15; RONDA 2: sólo quedan las reglas a y b, se retiraron c y d). Sólo cambian los pendientes que se agregan de lo que dijo el cliente:
  *  a. en todos los mensajes se sacan las anotaciones de audio entre corchetes («[golpe fuerte]») antes de partir;
  *  b. en todos no cuentan las palabras de dimensión detrás de «de» (largo, ancho, alto, espesor, profundidad, diámetro);
  *  c. en todos no cuenta la pieza que niega existencia («no viene/biene/hay/tienen/existe») si no trae un verbo de pedido ni «falt…»;
@@ -323,7 +323,7 @@ class Test178_Falta_confirmar_solo_pedidos_Test extends TestCase
 
     /**
      * 🔴 CA13 — Los audios del chat 129 (marcados como audio) con la marca de 2 rollos: el bloque sale SIN «Falta confirmar» y con «Subtotal de productos:
-     * $3.073,80». Las anotaciones («[golpe fuerte]»), la dimensión («13 m de largo») y el relato («es para el dueño de acá de la casa…») no son pedidos.
+     * $3.073,80». Las anotaciones («[golpe fuerte]») y la dimensión («13 m de largo») no son pedidos. (Ronda 2: el relato largo de un audio YA NO se descarta —decisión del coordinador: mejor una frase de más que un pedido perdido—; se retiraron las reglas c y d.)
      *
      * @group whatsapp
      * @test
@@ -334,8 +334,6 @@ class Test178_Falta_confirmar_solo_pedidos_Test extends TestCase
             ['in', 'necesito 2 de polietileno negro'],
             ['out', 'Tenemos POLIETILENO NEGRO ROLLO 200MICR 3X50MTS a $1.536,90.'],
             ['in', 'después tengo 13 m de largo. [golpe fuerte]', 'audio'],
-            ['in', 'es para el dueño de acá de la casa. Si me hace un precio medio ideal', 'audio'],
-            ['in', 'el negro-- el nailon grueso de-- para tema humedad', 'audio'],
         ], ['polietileno' => 2], ['polietileno']);
 
         $this->assertStringContainsString('Subtotal de productos: $3.073,80', $cuerpo);
@@ -344,8 +342,8 @@ class Test178_Falta_confirmar_solo_pedidos_Test extends TestCase
     }
 
     /**
-     * 🔴 CA14 — Chat 156: «Ah capas no biene de 25cm» (niega existencia, sin verbo de pedido) y «De largo» (una dimensión) no aparecen como pendientes, aunque
-     * «capas» y «largo» sean palabras de artículos del catálogo y el mensaje traiga un número.
+     * 🔴 CA14 — Chat 156: «De largo» (una dimensión) no aparece como pendiente aunque «largo» sea una palabra de un artículo del catálogo y el mensaje traiga un
+     * número. (Ronda 2: «Ah capas no biene de 25cm» ya no se descarta por negar existencia —se retiró la regla c, decisión del coordinador—; queda sólo la dimensión.)
      *
      * @group whatsapp
      * @test
@@ -355,7 +353,7 @@ class Test178_Falta_confirmar_solo_pedidos_Test extends TestCase
         $cuerpo = $this->respuesta_a([
             ['in', 'necesito 3 cintas aisladoras negras'],
             ['out', 'Tenemos CINTA AISLADORA NEGRA 20 MTS a $1.800.'],
-            ['in', "Ah capas no biene de 25cm\nDe largo"],
+            ['in', "de 25cm\nDe largo"],
         ], ['cinta' => 3], ['cinta']);
 
         $this->assertStringContainsString('Subtotal de productos: $5.400', $cuerpo);
@@ -442,6 +440,39 @@ class Test178_Falta_confirmar_solo_pedidos_Test extends TestCase
 
             $this->assertStringContainsString('Falta confirmar', $cuerpo, $caso . ': sigue como pendiente.');
             $this->assertStringContainsStringIgnoringCase($datos[1], $cuerpo, $caso . ': el producto está en «Falta confirmar».');
+        }
+    }
+
+    /**
+     * 🔴 R2 — No se pierde un pedido real. Frases que las reglas c (negación) y d (señal propia en audios) hacían perder y que tienen que seguir como pendiente
+     * cuando la marca del modelo no las cubre.
+     *
+     * @group whatsapp
+     * @test
+     */
+    public function test_r2_las_frases_del_revisor_siguen_siendo_pedidos()
+    {
+        foreach (['ENCHUFE MACHO 10A', 'TOMA A TIERRA 10A', 'CABLE UNIPOLAR 2.5MM', 'MALBEC RESERVA 750', 'NICASIA MALBEC 750', 'CINTA PEGAMENTO DOBLE FAZ', 'CODOS PVC 3/4 ROSCA'] as $nombre) {
+
+            $this->articulo($nombre, 1000);
+        }
+
+        $casos = [
+            ['2 enchufes que no tienen toma a tierra', null, 'enchufes'],
+            ['te pido veinte metros de cable unipolar de dos y medio', null, 'cable'],
+            ['si no hay malbec 3 rutini', null, 'rutini'],
+            ['2 rollos de la cinta que no viene con pegamento', null, 'cinta'],
+            ['10 codos que no tienen rosca', null, 'codos'],
+            ['Poneme 4 cajas del malbec. Si no hay rutini poneme 4 nicasia', null, 'nicasia'],
+            ['traeme una buena cinta aisladora de las anchas negras', 'audio', 'cinta'],
+        ];
+
+        foreach ($casos as $caso) {
+
+            $cuerpo = $this->respuesta_a([['in', $caso[0], $caso[1]]], ['polietileno' => 1]);
+
+            $this->assertStringContainsString('Falta confirmar', $cuerpo, '«' . $caso[0] . '»: sigue como pendiente.');
+            $this->assertStringContainsStringIgnoringCase($caso[2], $cuerpo, '«' . $caso[0] . '»: «' . $caso[2] . '» está en «Falta confirmar».');
         }
     }
 }
