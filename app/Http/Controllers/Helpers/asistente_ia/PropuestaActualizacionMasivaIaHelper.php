@@ -1756,8 +1756,13 @@ class PropuestaActualizacionMasivaIaHelper
 
             $n = mb_strtolower($texto);
 
-            // Un precio dictado: «a 6580», «en $6.580», «hasta 6580»; el número no puede ir seguido de «%».
-            if (!preg_match_all('/(?:\b(?:a|en|hasta)\s+\$?\s*|\$\s*)(\d[\d.,]*)(?!\s*%)/u', $n, $encontrados)) {
+            /*
+             * Ronda 2 de A13: sólo si el mensaje NO trae ningún porcentaje y hay un VERBO DE DESTINO («ponerlas a», «dejalas en»,
+             * «que queden en», «pasalas a») seguido del número. Nunca el número de un filtro («las que están a», «de hasta»,
+             * «en X o menos»).
+             */
+            if (mb_strpos($n, '%') !== false || mb_strpos($n, 'por ciento') !== false
+                || !preg_match_all('/\b(?:poner(?:las?|los?|les)?|ponel(?:as?|os?|es)?|dejal(?:as?|os?)|dejar(?:las?|los?)|pasal(?:as?|os?)|pasar(?:las?|los?)|que quede[n]?)(?: el precio)?\s+(?:a|en)\s+\$?\s*(\d[\d.,]*)/u', $n, $encontrados)) {
 
                 return null;
             }
