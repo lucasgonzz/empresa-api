@@ -117,25 +117,6 @@ class PropuestaGenericaIaHelper
         }
 
         /*
-         * A5 (asistente-diario-20261217, W7): un stock NUEVO (cajas o stock_inicial) que la persona nunca mencionó no se
-         * carga: el error le dice al modelo que rearme la tarjeta sin stock. Sólo en el alta de un artículo y sin
-         * `reemplaza_a` (una corrección hereda el stock de la tarjeta que reemplaza). Ante la duda, pasa como hoy.
-         * Se MIDE acá (con los extras tal como llegaron, antes de heredar nada) pero se devuelve recién antes de crear la
-         * tarjeta: cualquier otro rechazo de la propuesta (depósito, permiso, categoría) sigue saliendo primero.
-         */
-        $sin_stock_dicho = null;
-
-        if ($declaracion['entidad'] === AltaDeArticuloConFotoIaHelper::ENTIDAD && !(is_numeric($reemplaza_a) && (int) $reemplaza_a > 0)) {
-
-            $sin_stock_dicho = StockInicialDichoIaHelper::rechazo(
-                $contexto,
-                $mensaje,
-                $extras,
-                isset($extras[AltaBebidasIaHelper::CLAVE]) && is_array($extras[AltaBebidasIaHelper::CLAVE]) ? $extras[AltaBebidasIaHelper::CLAVE] : []
-            );
-        }
-
-        /*
          * Misión asistente-fotos-barras-y-compras (24/9/2026): la foto y la descripción viajan en la
          * MISMA tarjeta del alta, pero sólo un artículo las tiene. En otra entidad se corta en vez de
          * ignorarlas: una tarjeta que se calla una parte del pedido llega a la persona como completa.
@@ -487,12 +468,6 @@ class PropuestaGenericaIaHelper
                     $presentacion['imagen_mensaje'] = ['ai_message_id' => (int) $imagen->ai_message_id, 'orden' => (int) $imagen->orden];
                 }
             }
-        }
-
-        // A5: el stock que nadie dijo se rechaza acá, ya validado todo lo demás y antes de dejar la tarjeta.
-        if (!is_null($sin_stock_dicho)) {
-
-            return $sin_stock_dicho;
         }
 
         $creada = AccionesIaHelper::crear(
