@@ -35,6 +35,7 @@ use App\Http\Controllers\Helpers\asistente_ia\DestinatariosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\FormatoDeWhatsappIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\FormatoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\FotosDeLaConversacionIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\ReferenciaALaFotoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\LinkDePdfIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\MencionesIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\OnboardingCierreFalsoIaHelper;
@@ -212,6 +213,15 @@ class AsistenteIaService
      * (FotosDeLaConversacionIaHelper::tanda_de no cambia).
      */
     const MINUTOS_HASTA_LA_TANDA = 30;
+
+    /**
+     * Los topes de arriba cuando el mensaje se refiere al listado de la foto («cuál sigue», «del listado que te pasé»):
+     * hasta 30 mensajes del dueño y 180 minutos (misión asistente-diario-20261217, A2). Ver
+     * ReferenciaALaFotoIaHelper.
+     */
+    const MAX_MENSAJES_CON_REFERENCIA_AL_LISTADO = 30;
+
+    const MINUTOS_CON_REFERENCIA_AL_LISTADO = 180;
 
     /**
      * El turno 'user' del sistema que va delante de los avisos con los que ARRANCA una conversación (misión
@@ -4975,7 +4985,22 @@ CONFIRMACION;
             return $turns;
         }
 
+        /*
+         * Misión asistente-diario-20261217 (A2): si el mensaje se refiere al listado de la foto («del listado que te pasé»,
+         * «cuál artículo sigue», «vamos con otro artículo») los topes se abren (30 mensajes y 3 horas) y, si esta
+         * conversación no tiene la foto, se busca en la hermana más reciente. Sin esa referencia nada cambia: sigue la
+         * protección del caso del QR del 31/10 (3 mensajes y 30 minutos).
+         */
+        $se_refiere_al_listado = ReferenciaALaFotoIaHelper::se_refiere_al_listado($turns[$ultimo]['texto']);
+
+        $max_mensajes = $se_refiere_al_listado ? self::MAX_MENSAJES_CON_REFERENCIA_AL_LISTADO : self::MAX_MENSAJES_HASTA_LA_TANDA;
+        $max_minutos = $se_refiere_al_listado ? self::MINUTOS_CON_REFERENCIA_AL_LISTADO : self::MINUTOS_HASTA_LA_TANDA;
+
         $tanda = FotosDeLaConversacionIaHelper::tanda_de((int) $conversation->id, (int) $conversation->user_id, (int) $id_ultimo_user);
+
+        if (! count($tanda) && $se_refiere_al_listado) {
+            $tanda = $this->tanda_de_la_conversacion_hermana($conversation, (int) $id_ultimo_user, $max_minutos);
+        }
 
         if (! count($tanda)) {
             return $turns;
@@ -4987,17 +5012,20 @@ CONFIRMACION;
             $mensaje_de_la_tanda = max($mensaje_de_la_tanda, (int) $imagen->ai_message_id);
         }
 
-        $del_dueno_despues = AiMessage::where('ai_conversation_id', $conversation->id)
+        // Los mensajes del dueño después de la foto cuentan en la conversación donde está la foto.
+        $conversacion_de_la_tanda = (int) AiMessage::where('id', $mensaje_de_la_tanda)->value('ai_conversation_id');
+
+        $del_dueno_despues = AiMessage::where('ai_conversation_id', $conversacion_de_la_tanda)
             ->where('rol', 'user')
             ->where('id', '>', $mensaje_de_la_tanda)
             ->where('id', '<=', (int) $id_ultimo_user)
             ->count();
 
-        if ($del_dueno_despues > self::MAX_MENSAJES_HASTA_LA_TANDA) {
+        if ($del_dueno_despues > $max_mensajes) {
             return $turns;
         }
 
-        if ($this->la_tanda_quedo_lejos_en_el_tiempo($mensaje_de_la_tanda, (int) $id_ultimo_user)) {
+        if ($this->la_tanda_quedo_lejos_en_el_tiempo($mensaje_de_la_tanda, (int) $id_ultimo_user, $max_minutos)) {
             return $turns;
         }
 
@@ -5022,9 +5050,64 @@ CONFIRMACION;
          */
         $turns[$ultimo]['imagenes'] = $bloques;
         $turns[$ultimo]['texto'] = trim($turns[$ultimo]['texto'] . "\n"
-            . '[Van de nuevo, como referencia, las MISMAS fotos que mandó antes; no son nuevas: no digas que llegó otra planilla ni cambies lo ya acordado por releerlas.]');
+            . '[Van de nuevo, como referencia, las MISMAS fotos que mandó antes; no son nuevas: no digas que llegó otra planilla ni cambies lo ya acordado por releerlas.'
+            . ($se_refiere_al_listado ? ' Si pregunta cuál sigue, nombrá sólo renglones de esta transcripción; si no está, decilo.' : '')
+            . ']');
 
         return $turns;
+    }
+
+    /**
+     * La tanda de fotos de la conversación HERMANA más reciente que la tenga (misión asistente-diario-20261217, A2): las del
+     * mismo dueño, la MISMA persona y el mismo canal (FotosDeLaConversacionIaHelper::conversaciones_del_mismo_canal), con
+     * la foto mandada hace no más de $max_minutos minutos. Nunca la de otra persona, otro dueño u otro canal.
+     *
+     * @param  AiConversation  $conversation  La conversación actual (sin fotos propias).
+     * @param  int  $id_ultimo_user  Id del último mensaje del dueño que viaja al modelo.
+     * @param  int  $max_minutos  Antigüedad máxima de la foto respecto del último mensaje.
+     * @return array<int, \App\Models\AiMessageImagen>
+     */
+    protected function tanda_de_la_conversacion_hermana(AiConversation $conversation, $id_ultimo_user, $max_minutos): array
+    {
+        $contexto = ContextoDeCargaIa::de_la_conversacion($conversation);
+
+        $ids = FotosDeLaConversacionIaHelper::conversaciones_del_mismo_canal($contexto);
+
+        $revisadas = 0;
+
+        foreach ($ids as $id) {
+
+            if ((int) $id === (int) $conversation->id) {
+                continue;
+            }
+
+            // Acotado: sólo las hermanas más recientes.
+            if (++$revisadas > 5) {
+                break;
+            }
+
+            $ultimo_de_la_hermana = (int) AiMessage::where('ai_conversation_id', (int) $id)->max('id');
+
+            $tanda = FotosDeLaConversacionIaHelper::tanda_de((int) $id, (int) $conversation->user_id, $ultimo_de_la_hermana);
+
+            if (! count($tanda)) {
+                continue;
+            }
+
+            $mensaje_de_la_tanda = 0;
+
+            foreach ($tanda as $imagen) {
+                $mensaje_de_la_tanda = max($mensaje_de_la_tanda, (int) $imagen->ai_message_id);
+            }
+
+            if ($this->la_tanda_quedo_lejos_en_el_tiempo($mensaje_de_la_tanda, $id_ultimo_user, $max_minutos)) {
+                continue;
+            }
+
+            return $tanda;
+        }
+
+        return [];
     }
 
     /**
@@ -5039,7 +5122,7 @@ CONFIRMACION;
      * @param  int  $id_ultimo_user  Id del último mensaje del dueño que viaja al modelo.
      * @return bool
      */
-    protected function la_tanda_quedo_lejos_en_el_tiempo($mensaje_de_la_tanda, $id_ultimo_user): bool
+    protected function la_tanda_quedo_lejos_en_el_tiempo($mensaje_de_la_tanda, $id_ultimo_user, $max_minutos = self::MINUTOS_HASTA_LA_TANDA): bool
     {
         // Las dos fechas en una sola consulta, indexadas por id del mensaje.
         $fechas = AiMessage::whereIn('id', [(int) $mensaje_de_la_tanda, (int) $id_ultimo_user])
@@ -5053,7 +5136,7 @@ CONFIRMACION;
             return false;
         }
 
-        return Carbon::parse($de_la_tanda->created_at)->diffInMinutes(Carbon::parse($del_ultimo->created_at)) > self::MINUTOS_HASTA_LA_TANDA;
+        return Carbon::parse($de_la_tanda->created_at)->diffInMinutes(Carbon::parse($del_ultimo->created_at)) > $max_minutos;
     }
 
     /**
