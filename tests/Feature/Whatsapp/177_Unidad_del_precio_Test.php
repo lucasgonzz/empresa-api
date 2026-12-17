@@ -432,10 +432,10 @@ class Test177_Unidad_del_precio_Test extends TestCase
         $polietileno = $this->articulo(self::POLIETILENO, 48500, ['unidad_medida_id' => $this->unidad('Unidad')]);
 
         $chat = $this->chat();
-        $this->mensaje($chat, 'in', '¿tienen nylon negro en rollo?');
+        $this->mensaje($chat, 'in', '¿tienen film para invernadero?');
 
         // El modelo contesta siempre con la marca: la segunda llamada lleva el resultado de la búsqueda.
-        $this->texto_de_la_ia = '[BUSCAR:polietileno negro rollo]';
+        $this->texto_de_la_ia = "Lo busco.\n[BUSCAR:polietileno negro rollo]";
 
         $this->correr_job($chat);
 
