@@ -275,15 +275,86 @@ class EntregaDeResultadosDeTareasIaHelper
 
             $texto = implode(self::SEPARADOR, $partes);
 
-            if ($respuesta_corta !== '') {
+            /*
+             * A11 (asistente-diario-20261217, W22): lo que el modelo repite de un resultado que ENTRÓ en el mensaje no se
+             * vuelve a decir debajo. Sólo se sacan oraciones de 20 caracteres o más, iguales tras normalizar, de lo que la
+             * persona está leyendo arriba; si no queda nada, sale sólo el resultado.
+             */
+            $respuesta_final = self::sin_lo_ya_antepuesto($respuesta_corta, $partes);
 
-                $texto .= self::SEPARADOR . $respuesta_corta;
+            if ($respuesta_final !== '') {
+
+                $texto .= self::SEPARADOR . $respuesta_final;
             }
 
             return ['texto' => $texto, 'entregadas' => $candidatos];
         }
 
         return $sin_resultados;
+    }
+
+    /**
+     * La respuesta del modelo sin las oraciones (de 20 caracteres o más) que ya están, iguales tras normalizar (sin
+     * mayúsculas, tildes ni signos), en lo que se muestra de los resultados. Lo demás queda tal cual; una respuesta sin
+     * ninguna oración repetida sale entera. Nunca lanza: ante cualquier falla devuelve la respuesta como vino.
+     *
+     * @param  string  $respuesta  Lo que contestó el modelo (ya sin espacios de los costados).
+     * @param  array<int, string>  $mostrado  Los textos de los resultados tal como entraron en el mensaje.
+     * @return string
+     */
+    protected static function sin_lo_ya_antepuesto($respuesta, array $mostrado): string
+    {
+        try {
+
+            if ($respuesta === '') {
+
+                return '';
+            }
+
+            $ya_dichas = [];
+
+            foreach (VeracidadDelTurnoIaHelper::oraciones(implode("\n", $mostrado)) as $oracion) {
+
+                $ya_dichas[VeracidadDelTurnoIaHelper::normalizar($oracion)] = true;
+            }
+
+            $resto = $respuesta;
+            $saco_alguna = false;
+
+            foreach (VeracidadDelTurnoIaHelper::oraciones($respuesta) as $oracion) {
+
+                if (mb_strlen(trim($oracion)) >= 20 && isset($ya_dichas[VeracidadDelTurnoIaHelper::normalizar($oracion)])) {
+
+                    $saco_alguna = true;
+                    $resto = (string) preg_replace('/[ \t]*' . preg_quote($oracion, '/') . '[ \t]*/u', ' ', $resto, 1);
+                }
+            }
+
+            // Sin nada repetido, la respuesta sale entera y tal cual.
+            if (! $saco_alguna) {
+
+                return $respuesta;
+            }
+
+            // Se limpian los espacios que dejó cada oración sacada, renglón por renglón.
+            $renglones = [];
+
+            foreach (preg_split('/\R/u', $resto) as $renglon) {
+
+                $renglon = trim((string) preg_replace('/[ \t]{2,}/u', ' ', $renglon));
+
+                if ($renglon !== '') {
+
+                    $renglones[] = $renglon;
+                }
+            }
+
+            return implode("\n", $renglones);
+
+        } catch (\Throwable $e) {
+
+            return $respuesta;
+        }
     }
 
     /**
