@@ -154,7 +154,12 @@ class PropuestaCompraConArticulosIaHelper
 
             if (!is_null($leido['costo'])) {
 
-                $unidos[$id]['costos'][(string) round($leido['costo'], 4)] = $leido['costo'];
+                // La moneda dicha entra en la identidad del costo: el mismo número en monedas distintas son dos costos distintos.
+                $moneda_dicha = isset($leido['moneda']) ? $leido['moneda'] : null;
+                $llave = (string) round($leido['costo'], 4) . '|' . (string) $moneda_dicha;
+
+                $unidos[$id]['costos'][$llave] = $leido['costo'];
+                $unidos[$id]['monedas'][$llave] = $moneda_dicha;
             }
         }
 
@@ -187,13 +192,23 @@ class PropuestaCompraConArticulosIaHelper
             $motivo_sin_total = 'el proveedor tiene bonificaciones cargadas (' . implode(', ', $bonificaciones) . ') que la compra aplica al crearse: el total lo calcula Compras';
         }
 
+        $avisos_de_moneda = [];
+
         foreach ($unidos as $id => $junto) {
 
             $article = $junto['article'];
 
             $dictado = count($junto['costos']) ? array_values($junto['costos'])[0] : null;
-            // La moneda es la del artículo, como la pantalla: un costo dictado no la cambia.
-            $en_dolares = !empty($article->cost_in_dollars);
+            // La moneda dicha se respeta en este renglón; si la persona no la dijo, es la del artículo, como la pantalla.
+            $dicha = count($junto['costos']) && isset($junto['monedas']) ? array_values($junto['monedas'])[0] : null;
+            $del_articulo_en_dolares = !empty($article->cost_in_dollars);
+            $en_dolares = is_null($dicha) ? $del_articulo_en_dolares : $dicha === 'dolares';
+
+            if ($en_dolares !== $del_articulo_en_dolares) {
+
+                $avisos_de_moneda[] = $article->name . ' está cargado en ' . ($del_articulo_en_dolares ? 'dólares' : 'pesos') . ': si al recibir la compra actualizás precios, pasa a ' . ($en_dolares ? 'dólares' : 'pesos');
+            }
+
             $costo = !is_null($dictado) ? (float) $dictado : (((float) $article->cost) > 0 ? (float) $article->cost : null);
             $presentacion = is_null($article->presentacion) ? 1.0 : (float) $article->presentacion;
 
@@ -264,7 +279,8 @@ class PropuestaCompraConArticulosIaHelper
                 'titulo'    => 'Pedido a ' . $nombre_proveedor,
                 'renglones' => $filas,
                 'aviso'     => 'Es un pedido: no suma stock ni deuda hasta que lo recibas en Compras.'
-                    . (count($bonificaciones) ? ' Ojo: el proveedor tiene bonificaciones cargadas (' . implode(', ', $bonificaciones) . ') y la compra las aplica al crearse.' : ''),
+                    . (count($bonificaciones) ? ' Ojo: el proveedor tiene bonificaciones cargadas (' . implode(', ', $bonificaciones) . ') y la compra las aplica al crearse.' : '')
+                    . (count($avisos_de_moneda) ? ' ' . implode('. ', $avisos_de_moneda) . '.' : ''),
             ],
             EntradaDeCargaIa::valor($input, 'reemplaza_a')
         );
@@ -519,17 +535,6 @@ class PropuestaCompraConArticulosIaHelper
             return ['lectura' => $lectura, 'article' => null, 'costo' => $costo];
         }
 
-        // La moneda dicha tiene que ser la del artículo: nunca se pasa a pesos (o a dólares) en silencio.
-        $moneda = self::moneda_dicha(EntradaDeCargaIa::valor($item, 'moneda'));
-
-        if (!is_null($moneda) && $moneda !== (!empty($article->cost_in_dollars) ? 'dolares' : 'pesos')) {
-
-            $lectura['estado'] = 'con_problema';
-            $lectura['motivo'] = 'dijiste el costo en ' . $moneda . ' pero "' . $article->name . '" tiene su costo en ' . (!empty($article->cost_in_dollars) ? 'dólares' : 'pesos') . ': decime en qué moneda va';
-
-            return ['lectura' => $lectura, 'article' => null, 'costo' => $costo];
-        }
-
         // Un número dicho que no figura entero en el nombre (o el código) elegido: «barniz marino 4» no es «BARNIZ MARINO 40L».
         if ($texto !== '' && EntradaDeCargaIa::vacio(EntradaDeCargaIa::valor($item, 'articulo_id'))) {
 
@@ -556,7 +561,8 @@ class PropuestaCompraConArticulosIaHelper
 
         $lectura['estado'] = 'seguro';
 
-        return ['lectura' => $lectura, 'article' => $article, 'costo' => $costo];
+        // La moneda sólo cuenta junto con un costo dictado: se respeta en ESE renglón.
+        return ['lectura' => $lectura, 'article' => $article, 'costo' => $costo, 'moneda' => is_null($costo) ? null : self::moneda_dicha(EntradaDeCargaIa::valor($item, 'moneda'))];
     }
 
     /**

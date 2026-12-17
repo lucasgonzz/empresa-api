@@ -2295,7 +2295,7 @@ class HerramientasDeCarga
                         'articulo_id' => ['type' => 'integer', 'description' => 'El id del artículo, si ya lo conocés.'],
                         'cantidad'    => ['type' => 'number', 'description' => 'Cuántas unidades pidió. Obligatoria: si no la dijo, no la inventes ni pongas 1.'],
                         'costo'       => ['type' => 'number', 'description' => 'Opcional: el costo unitario SIN IVA, sólo si la persona lo dictó. Sin esto va el costo del sistema.'],
-                        'moneda'      => ['type' => 'string', 'description' => 'Opcional: la moneda del costo dictado ("pesos" o "dolares"), sólo si la persona la dijo. Si no coincide con la del artículo se pregunta.'],
+                        'moneda'      => ['type' => 'string', 'description' => 'Opcional: la moneda del costo dictado ("pesos" o "dolares"), sólo si la persona la dijo: se respeta en ese renglón (la tarjeta avisa si difiere de la del artículo). Si no la dijo, no la mandes.'],
                     ], 'required' => ['cantidad']],
                 ],
                 'sucursal'    => ['type' => 'string', 'description' => 'Sucursal, solo si la persona la nombró. Nunca la preguntes.'],
