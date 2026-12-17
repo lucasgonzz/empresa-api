@@ -272,6 +272,13 @@ class HerramientasDeContexto
                 return false;
             }
 
+            // Ronda 2 de A12: un pedido de anotar, recordar, acordarse, guardar o tener en cuenta conserva la nota de siempre
+            // (ahí «Me lo anoto.» ES la respuesta), aunque traiga «?» o «necesito que».
+            if (preg_match('/\b(?:anota\w*|anotame|recorda\w*|acordate|acuerdes|acordarte|acordar\w*|guarda\w*|tene en cuenta|tener en cuenta|ten en cuenta|tengas en cuenta|tenga en cuenta)\b/', $n)) {
+
+                return false;
+            }
+
             return \App\Http\Controllers\Helpers\asistente_ia\AnotacionPrometidaIaHelper::pide_o_pregunta_algo($ultimo)
                 || \App\Http\Controllers\Helpers\asistente_ia\ConfirmacionDeterministaIaHelper::es_afirmacion($ultimo)
                 || \App\Http\Controllers\Helpers\asistente_ia\SaludoOAcuseIaHelper::es_saludo_o_acuse($ultimo);
