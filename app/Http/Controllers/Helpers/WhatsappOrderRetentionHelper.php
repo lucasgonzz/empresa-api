@@ -871,7 +871,7 @@ class WhatsappOrderRetentionHelper
         for ($index = 0; $index < $history->count(); $index++) {
             $message = $history->get($index);
             if ($message->direction === 'in') {
-                $inbound[] = ['index' => $index, 'body' => (string) $message->body, 'audio' => (string) $message->media_type === 'audio'];
+                $inbound[] = ['index' => $index, 'body' => (string) $message->body];
             }
         }
 
@@ -891,7 +891,7 @@ class WhatsappOrderRetentionHelper
             $pieces_words = [];
             foreach ($pieces as $piece) {
                 $raw_words = self::distinctive_words_cached($piece, $owner_id, $cache);
-                $kept      = self::request_words($piece, $raw_words, (bool) $item['audio']);
+                $kept      = self::request_words($piece, $raw_words);
 
                 // Una pieza que antes entraba como pendiente y ahora se descarta queda en el log, para medir pérdidas en el análisis diario.
                 if ($kept['rule'] !== '' && ! empty($raw_words) && ! self::covered($raw_words, $covering)) {
@@ -934,9 +934,6 @@ class WhatsappOrderRetentionHelper
     /** Palabras de dimensión que, detrás de «de», describen una medida y no un producto («de largo», «de ancho»). */
     const DIMENSION_WORDS = ['largo', 'ancho', 'alto', 'espesor', 'profundidad', 'diametro'];
 
-    /** Palabras de envase o unidad que, detrás de una cantidad, hacen que la pieza hable de qué se pide («dos rollos», «3 cajas»). */
-    const CONTAINER_WORDS = ['caja', 'cajas', 'bolsa', 'bolsas', 'paquete', 'paquetes', 'pack', 'packs', 'rollo', 'rollos', 'bobina', 'bobinas', 'tubo', 'tubos', 'par', 'pares', 'juego', 'juegos', 'lata', 'latas', 'botella', 'botellas'];
-
     /**
      * Saca de un mensaje las anotaciones entre corchetes que agrega la transcripción de un audio («[golpe fuerte]», «[tos]»), también anidadas.
      *
@@ -954,20 +951,17 @@ class WhatsappOrderRetentionHelper
     }
 
     /**
-     * Las palabras de una pieza que cuentan como un PEDIDO, o [] si la pieza no parece pedir un producto (misión asistente-diario-20261217, B4).
+     * Las palabras de una pieza que cuentan como un PEDIDO, o [] si lo único que dice son medidas (misión asistente-diario-20261217, B4).
      *
-     * Reglas, sobre las palabras distintivas de la pieza (que `distinctive_words_cached` no cambia):
-     *  - las de dimensión detrás de «de» («de largo») no cuentan;
-     *  - la pieza que niega existencia («no viene», «no hay»…) no cuenta si no trae un verbo de pedido ni «falt…»;
-     *  - sólo en un AUDIO, la pieza de más de 6 palabras cuenta únicamente con una señal propia (`has_own_signal`).
-     * Una pieza corta, un renglón escrito y todo lo que tenga cantidad o verbo siguen igual.
+     * 🔴 RONDA 2. Sólo queda una regla sobre las palabras distintivas de la pieza (`distinctive_words_cached` no cambia): las de dimensión detrás de «de» («de largo»,
+     * «de ancho») no cuentan. Las reglas de la negación («no viene…») y de la señal propia en los audios se retiraron: perdían pedidos reales («2 enchufes que no
+     * tienen toma a tierra», «veinte metros de cable», «el azulcito de 2,5»). Mejor una frase de más en «Falta confirmar» que un pedido perdido.
      *
      * @param  string  $piece  Pieza del cliente.
      * @param  array<int,string>  $words  Sus palabras distintivas.
-     * @param  bool  $is_audio  true si el mensaje es un audio transcripto.
      * @return array{words: array<int,string>, rule: string}  `rule` dice por qué se descartó ('' si no se descartó).
      */
-    protected static function request_words(string $piece, array $words, bool $is_audio): array
+    protected static function request_words(string $piece, array $words): array
     {
         if (empty($words)) {
             return ['words' => [], 'rule' => ''];
@@ -984,71 +978,7 @@ class WhatsappOrderRetentionHelper
         }
         $kept = array_values(array_diff($words, $dimensions));
 
-        if (empty($kept)) {
-            return ['words' => [], 'rule' => 'dimension'];
-        }
-
-        $asks = false;
-        foreach ($tokens as $token) {
-            if (in_array($token, self::ORDER_VERBS, true) || strpos($token, 'falt') === 0) {
-                $asks = true;
-            }
-        }
-
-        if (! $asks && preg_match('/\bno (?:viene|biene|vienen|bienen|hay|tienen|tiene|existe|existen)\b/', implode(' ', $tokens))) {
-            return ['words' => [], 'rule' => 'niega_existencia'];
-        }
-
-        if ($is_audio && count(preg_split('/\s+/u', trim($piece), -1, PREG_SPLIT_NO_EMPTY)) > 6 && ! self::has_own_signal($tokens, $kept)) {
-            return ['words' => [], 'rule' => 'audio_sin_senal'];
-        }
-
-        return ['words' => $kept, 'rule' => ''];
-    }
-
-    /**
-     * ¿La pieza larga de un audio trae una señal propia de pedido? Una cantidad pegada a una palabra del catálogo (con una unidad, un envase o «de» en
-     * el medio) o seguida de una unidad o un envase; un verbo de pedido con una palabra del catálogo en las 4 siguientes; o «falt…».
-     *
-     * @param  array<int,string>  $tokens  Tokens de la pieza.
-     * @param  array<int,string>  $words  Sus palabras distintivas.
-     * @return bool
-     */
-    protected static function has_own_signal(array $tokens, array $words): bool
-    {
-        $units = array_merge(WhatsappMultiItemSearchHelper::UNIT_WORDS, self::CONTAINER_WORDS);
-
-        foreach ($tokens as $index => $token) {
-            if (strpos($token, 'falt') === 0) {
-                return true;
-            }
-
-            if (in_array($token, self::ORDER_VERBS, true)) {
-                foreach (array_slice($tokens, $index + 1, 4) as $next) {
-                    if (in_array($next, $words, true)) {
-                        return true;
-                    }
-                }
-            }
-
-            if (preg_match('/^\d/', $token) || in_array($token, self::NUMBER_WORDS, true)) {
-                $next = $index + 1;
-
-                if (isset($tokens[$next]) && in_array($tokens[$next], $units, true)) {
-                    return true;
-                }
-
-                if (isset($tokens[$next]) && $tokens[$next] === 'de') {
-                    $next++;
-                }
-
-                if (isset($tokens[$next]) && in_array($tokens[$next], $words, true)) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
+        return empty($kept) ? ['words' => [], 'rule' => 'dimension'] : ['words' => $kept, 'rule' => ''];
     }
 
     /**
