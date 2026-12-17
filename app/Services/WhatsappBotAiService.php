@@ -6,6 +6,7 @@ use App\Http\Controllers\Helpers\AiTokenUsageHelper;
 use App\Http\Controllers\Helpers\CotizacionEnvioGuardHelper;
 use App\Http\Controllers\Helpers\WhatsappAgentLearningHelper;
 use App\Http\Controllers\Helpers\WhatsappAgentPromosHelper;
+use App\Http\Controllers\Helpers\WhatsappAmountNoteHelper;
 use App\Http\Controllers\Helpers\WhatsappContactoSinVentaHelper;
 use App\Http\Controllers\Helpers\WhatsappMultiItemSearchHelper;
 use App\Http\Controllers\Helpers\WhatsappOrderRetentionHelper;
@@ -456,7 +457,7 @@ SUMMARY;
      * productos con los precios del catálogo (`WhatsappOrderTotalHelper`). Va en la parte fija, junto a las marcas, por el mismo
      * motivo que la de J6: una capa al final movería el cierre del prompt de todos los negocios.
      */
-    private const ORDER_TOTAL_RULE = 'Si el cliente pide el total o un presupuesto, o armás un pedido con productos del catálogo de abajo, no escribas la lista de productos ni sumes vos: escribí una frase corta y terminá con una línea [TOTAL:art<Ref>x<cantidad>, art<Ref>x<cantidad>, ...] con TODOS los productos que lleva el pedido hasta ahora (no sólo los de este mensaje), usando la Ref de cada producto del catálogo. El sistema agrega debajo el detalle con los precios y el subtotal de productos, aunque el envío todavía no esté definido: no escribas ningún total ni subtotal vos. En los productos que dicen «Precio por: caja de N» la cantidad de la marca es en CAJAS; si el cliente pidió unidades sueltas de un producto que sólo se vende por caja, no lo pongas en la marca y dejá esa consulta marcada con [CONSULTA:...]. Si el pedido incluye una promo o un combo, no uses la marca: dejá la cotización marcada con [CONSULTA:cotizar promo o combo]. Si el cliente dice que falta algo o cambia una cantidad, volvé a mandar la marca con el pedido completo. Si un producto del pedido todavía no está definido (por ejemplo falta elegir la variante), no lo inventes ni lo saques: ponelo en la marca como ?<lo que pidió el cliente> y preguntá. Es una marca interna: se saca del mensaje, no la menciones.';
+    private const ORDER_TOTAL_RULE = 'Si el cliente pide el total o un presupuesto, o armás un pedido con productos del catálogo de abajo, no escribas la lista de productos ni sumes vos: escribí una frase corta y terminá con una línea [TOTAL:art<Ref>x<cantidad>, art<Ref>x<cantidad>, ...] con TODOS los productos que lleva el pedido hasta ahora (no sólo los de este mensaje), usando la Ref de cada producto del catálogo. El sistema agrega debajo el detalle con los precios y el subtotal de productos, aunque el envío todavía no esté definido: no escribas ningún total ni subtotal vos. En los productos que dicen «Precio por: caja de N» la cantidad de la marca es en CAJAS; si el cliente pidió unidades sueltas de un producto que sólo se vende por caja, no lo pongas en la marca y dejá esa consulta marcada con [CONSULTA:...]. Si el pedido incluye una promo o un combo, no uses la marca: dejá la cotización marcada con [CONSULTA:cotizar promo o combo]. Si el cliente dice que falta algo o cambia una cantidad, volvé a mandar la marca con el pedido completo. Si el producto se vende por unidad y el cliente pide «una bolsa» o «un paquete» de N que no existe como producto aparte en el catálogo, no es un producto sin definir: va en la marca con la cantidad N. Si un producto del pedido todavía no está definido (por ejemplo falta elegir la variante), no lo inventes ni lo saques: ponelo en la marca como ?<lo que pidió el cliente> y preguntá. Es una marca interna: se saca del mensaje, no la menciones.';
 
     /** La marca [BUSCAR:<producto>] con la tolerancia de las otras marcas (letras separadas, markdown, cierre faltante). Grupo 1 = lo que se busca. */
     private const SEARCH_MARKER_PATTERN = '/\s*[*_`]*\[\s*B\s*U\s*S\s*C\s*A\s*R\s*:([^\[\]\n]*)\]*[*_`]*/iu';
@@ -757,6 +758,9 @@ RULE;
             // K1: el pedido que armó el sistema en su último detalle viaja como nota interna, para que «te faltó el rutini» se rearme desde los renglones.
             $order_note   = WhatsappOrderTotalHelper::previous_order_note($history, (int) $chat->user_id);
             $turn_block   = $order_note === '' ? $promos_layer['block'] : ($promos_layer['block'] === '' ? $order_note : $promos_layer['block'] . "\n\n" . $order_note);
+            // B2 (asistente-diario-20261217, W13): si el cliente pregunta un precio, la cuenta de lo ofrecido por la cantidad dicha, hecha por el servidor.
+            $amount_note  = WhatsappAmountNoteHelper::note($history, $agreed_articles, array_keys($this->box_presentations_for_catalog($agreed_articles, $owner_user)), (string) $pending_customer_messages);
+            $turn_block   = $amount_note === '' ? $turn_block : ($turn_block === '' ? $amount_note : $turn_block . "\n\n" . $amount_note);
             // K4: qué día y qué hora es en el comercio (y el horario de hoy y de mañana si está cargado), para no decir «mañana sábado» un miércoles.
             $fecha_note   = WhatsappContactoSinVentaHelper::nota_de_fecha_y_horario((int) $config->user_id, (string) $pending_customer_messages);
             $turn_block   = $fecha_note === '' ? $turn_block : ($turn_block === '' ? $fecha_note : $turn_block . "\n\n" . $fecha_note);
