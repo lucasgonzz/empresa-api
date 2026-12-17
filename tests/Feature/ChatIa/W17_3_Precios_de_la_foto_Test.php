@@ -425,4 +425,51 @@ class W17_3_Precios_de_la_foto_Test extends EmpresaTestCase
         $this->assertFalse($resultado['is_error'], $resultado['content']);
         $this->assertEquals(16900, (float) $articulo->fresh()->cost);
     }
+
+    /**
+     * Un LISTADO con «Renglón N»: las cantidades SÍ se transcriben (sirven para armar presupuestos), así que el aviso sólo habla de los
+     * PRECIOS: no dice que las cantidades no se leen y la compra no es el primer camino (primero, que los pase escritos).
+     *
+     * @test
+     */
+    public function el_aviso_de_un_listado_habla_solo_de_los_precios()
+    {
+        $this->lectura_normal = "Lista de materiales\nRenglón 1 | 12 | Cemento\nRenglón 2 | 6 | Cal";
+
+        $this->turno($this->conversacion(), 'Armame un presupuesto con esta lista', true);
+
+        $visto = $this->lo_que_vio_el_modelo();
+
+        $this->assertStringContainsString('De este listado se transcriben las cantidades y las descripciones', $visto);
+        $this->assertDoesNotMatchRegularExpression('/cantidades de este comprobante no se leen|no se leen en el chat/u', $visto);
+        $this->assertLessThan(mb_strpos($visto, 'cargue como compra'), mb_strpos($visto, 'pase escritos'), 'Primero que los pase escritos; la compra, si es una factura.');
+    }
+
+    /**
+     * Un comprobante sin «Renglón N»: el texto condicionado («Si la persona quiere usar los precios o renglones…»).
+     *
+     * @test
+     */
+    public function el_aviso_de_un_comprobante_va_condicionado()
+    {
+        $this->turno($this->conversacion(), 'Mirá esta factura de un proveedor', true);
+
+        $this->assertStringContainsString('Si la persona quiere usar los precios o renglones de este comprobante', $this->lo_que_vio_el_modelo());
+    }
+
+    /**
+     * «Presupuesto», «pedido de», «lista de» o «planilla» sueltos, sin «Renglón N», no disparan ningún aviso.
+     *
+     * @test
+     */
+    public function palabras_sueltas_como_presupuesto_o_planilla_no_disparan_el_aviso()
+    {
+        $this->lectura_normal = 'Presupuesto de pintura para una obra. Planilla de materiales. Pedido de la semana. Lista de precios del mes.';
+
+        $this->turno($this->conversacion(), 'Qué dice esto', true);
+
+        $visto = $this->lo_que_vio_el_modelo();
+
+        $this->assertDoesNotMatchRegularExpression('/no se leen en el chat|De este listado se transcriben/u', $visto);
+    }
 }
