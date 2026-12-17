@@ -77,6 +77,12 @@ class CargaSinPropuestaIaHelper
      */
     public static function pide_confirmar_una_carga($texto)
     {
+        // A8 (asistente-diario-20261217): «Armé el alta… ¿La confirmo?» con los datos más atrás de las dos últimas oraciones.
+        if (self::afirma_haber_armado_una_carga($texto)) {
+
+            return true;
+        }
+
         $oraciones = VeracidadDelTurnoIaHelper::oraciones($texto);
         $total = count($oraciones);
 
@@ -95,6 +101,42 @@ class CargaSinPropuestaIaHelper
             $con_la_de_antes = $oracion . ' ' . ($indice > 0 ? $oraciones[$indice - 1] : '');
 
             if (self::trae_los_datos($con_la_de_antes)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * true si el texto AFIRMA haber armado una carga («Armé el alta», «Dejé lista la venta», «Quedó armada la carga»), trae
+     * un número en cualquier parte y sus últimas dos oraciones piden confirmar (A8 de asistente-diario-20261217, W8b).
+     *
+     * 🔴 EL CASO REAL (WhatsApp): «Armé el alta del … con costo $ 8.100 y margen 25 %. La dejé con el proveedor y la bodega
+     * que me dijiste. ¿La confirmo?» sin ninguna tarjeta. Los datos estaban tres oraciones atrás de la pregunta y
+     * pide_confirmar_una_carga() sólo los buscaba en la última y la anterior. Es ESTRECHA a propósito (un falso positivo
+     * cuesta un reintento): sin «armé / dejé lista», sin un número o sin una pregunta que pida confirmar, no cuenta.
+     *
+     * @param  string  $texto  El texto final, saneado.
+     * @return bool
+     */
+    public static function afirma_haber_armado_una_carga($texto)
+    {
+        $n = VeracidadDelTurnoIaHelper::normalizar($texto);
+
+        if (! preg_match('/\d/', $n) || ! self::termina_pidiendo_confirmar($texto)) {
+
+            return false;
+        }
+
+        foreach (VeracidadDelTurnoIaHelper::oraciones($texto) as $oracion) {
+
+            $o = VeracidadDelTurnoIaHelper::normalizar($oracion);
+
+            $afirma = preg_match('/\barme\b/', $o) || preg_match('/\b(?:deje|queda|quedo|dejo)\b[^.?!]{0,40}\b(?:armad|list)[oa]s?\b/', $o);
+
+            if ($afirma && preg_match('/\b(?:alta|edicion|carga|gasto|venta)\b/', $o) && ! VeracidadDelTurnoIaHelper::es_pregunta($oracion)) {
+
                 return true;
             }
         }

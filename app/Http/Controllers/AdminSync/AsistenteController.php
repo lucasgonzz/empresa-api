@@ -9,6 +9,7 @@ use App\Http\Controllers\Helpers\asistente_ia\AsistenteImagenHelper;
 use App\Http\Controllers\Helpers\asistente_ia\AvisosDelAsistenteHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ReaccionDelAsistenteHelper;
 use App\Http\Controllers\Helpers\asistente_ia\RecordatoriosDelAsistenteHelper;
+use App\Http\Controllers\Helpers\asistente_ia\ConfirmacionSinSaldoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\TopeDeTokensHelper;
 use App\Http\Controllers\Helpers\MostradorHelper;
 use App\Http\Controllers\Helpers\asistente_ia\MostradorAccesoHelper;
@@ -401,8 +402,15 @@ class AsistenteController extends Controller
          */
         if ($supero_el_tope) {
 
+            /*
+             * A1 (asistente-diario-20261217): un «sí» simple a una tarjeta vigente se ejecuta igual (no gasta IA, como el
+             * botón Confirmar del panel) y se contesta lo que quedó hecho con el texto del límite al final. Sin
+             * tarjeta, o ante cualquier duda, sale sólo el límite como siempre.
+             */
+            $con_la_confirmacion = ConfirmacionSinSaldoIaHelper::respuesta($conversation, $assistant_message, $estado_del_tope);
+
             /* El del tope diario («mañana se renueva») o el del mensual, según cuál se pasó. */
-            $assistant_message->contenido = TopeDeTokensHelper::mensaje_limite($estado_del_tope);
+            $assistant_message->contenido = is_null($con_la_confirmacion) ? TopeDeTokensHelper::mensaje_limite($estado_del_tope) : $con_la_confirmacion;
             $assistant_message->estado = 'listo';
             $assistant_message->save();
 
