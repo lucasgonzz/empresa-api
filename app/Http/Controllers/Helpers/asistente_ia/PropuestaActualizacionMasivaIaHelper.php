@@ -613,6 +613,18 @@ class PropuestaActualizacionMasivaIaHelper
             $extra = array_merge($extra, self::respuesta_de_codigo_de_proveedor($vista_de_codigos));
         }
 
+        /*
+         * A13 (asistente-diario-20261217, W23): si la persona DICTÓ un precio («ponerlas a 6580») y el porcentaje no lo deja
+         * justo (6.300 × 1,0444 = 6.579,72), la respuesta lo dice con los dos números y las salidas posibles. No bloquea la
+         * tarjeta: se armó igual.
+         */
+        $precio_pedido = self::aviso_de_precio_pedido($contexto, $mensaje, $cambios, $ejemplos);
+
+        if (!is_null($precio_pedido)) {
+
+            $extra['precio_pedido'] = $precio_pedido;
+        }
+
         return AccionesIaHelper::respuesta_de_propuesta(
             $creada,
             'Actualización masiva de ' . $total . ' artículos: ' . implode('; ', $cambios_traducidos['legibles']),
@@ -1712,6 +1724,87 @@ class PropuestaActualizacionMasivaIaHelper
 
     /** La clave de los ejemplos en los datos de la tarjeta, en la respuesta al modelo y en el resultado. */
     const CLAVE_EJEMPLOS = 'ejemplos_de_precio';
+
+    /**
+     * El aviso de «el porcentaje no deja justo el precio que se dictó» (A13 de asistente-diario-20261217), o null si no
+     * corresponde: sólo con UN cambio de precio_final por porcentaje, un precio dictado en el mensaje de la persona («a
+     * 6580», «en $6.580», «que queden en…», nunca un número seguido de «%») y algún ejemplo que queda a menos de 1 % de ese
+     * precio pero distinto. Nunca lanza.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  AiMessage  $mensaje  El assistant del turno.
+     * @param  array  $cambios  Los cambios ya analizados.
+     * @param  array<int, array{article_id: int, nombre: string, antes: float, despues: float}>  $ejemplos
+     * @return array|null
+     */
+    protected static function aviso_de_precio_pedido(ContextoDeCargaIa $contexto, AiMessage $mensaje, array $cambios, array $ejemplos)
+    {
+        try {
+
+            if (count($cambios) !== 1 || !count($ejemplos)
+                || mb_strtolower(EntradaDeCargaIa::texto($cambios[0], 'campo')) !== self::CAMPO_PRECIO_FINAL
+                || !in_array(mb_strtolower(EntradaDeCargaIa::texto($cambios[0], 'operacion')), ['subir_porcentaje', 'bajar_porcentaje'], true)) {
+
+                return null;
+            }
+
+            $texto = (string) AiMessage::where('ai_conversation_id', (int) $mensaje->ai_conversation_id)
+                                        ->where('rol', 'user')
+                                        ->where('id', '<', (int) $mensaje->id)
+                                        ->orderBy('id', 'DESC')
+                                        ->value('contenido');
+
+            $n = mb_strtolower($texto);
+
+            // Un precio dictado: «a 6580», «en $6.580», «hasta 6580»; el número no puede ir seguido de «%».
+            if (!preg_match_all('/(?:\b(?:a|en|hasta)\s+\$?\s*|\$\s*)(\d[\d.,]*)(?!\s*%)/u', $n, $encontrados)) {
+
+                return null;
+            }
+
+            foreach ($encontrados[1] as $crudo) {
+
+                $crudo = rtrim($crudo, '.,');
+
+                // Las dos lecturas: «6.580» (miles) y «6580,5» (decimales).
+                $lecturas = array_unique([
+                    (float) str_replace(',', '.', str_replace('.', '', $crudo)),
+                    (float) str_replace(',', '.', $crudo),
+                ]);
+
+                foreach ($lecturas as $dictado) {
+
+                    if ($dictado <= 0) {
+                        continue;
+                    }
+
+                    foreach ($ejemplos as $ejemplo) {
+
+                        $diferencia = abs((float) $ejemplo['despues'] - $dictado);
+
+                        if ($diferencia >= 0.005 && $diferencia / $dictado < 0.01) {
+
+                            return [
+                                'dictado' => round($dictado, 2),
+                                'queda'   => round((float) $ejemplo['despues'], 2),
+                                'ejemplo' => (string) $ejemplo['nombre'],
+                                'salida'  => 'La persona dictó ' . FormatoIaHelper::monto($dictado) . ' pero con un porcentaje el precio final queda en '
+                                    . FormatoIaHelper::monto((float) $ejemplo['despues']) . ': no es justo. No lo des por bueno. Decile la diferencia y ofrecé: '
+                                    . 'precio manual (si los artículos lo usan), o costo con operación setear si el precio es igual al costo (avisando que eso cambia el COSTO); '
+                                    . 'si tienen margen, en masa no queda justo: ofrecé precio_final_objetivo de a un artículo.',
+                            ];
+                        }
+                    }
+                }
+            }
+
+            return null;
+
+        } catch (\Throwable $e) {
+
+            return null;
+        }
+    }
 
     /** Cuántos ejemplos como máximo. */
     const MAX_EJEMPLOS = 3;
