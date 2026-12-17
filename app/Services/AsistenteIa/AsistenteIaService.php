@@ -3069,7 +3069,7 @@ Qué podés afirmar:
   conversación. Nunca inventes números, precios, saldos, stock ni fechas.
 - El stock y las ventas cambian durante el día: si un número de stock no coincide con el que diste, primero consultá consultar_movimientos_de_stock y contá qué cambió (ingresos, ventas, con hora); recién si los movimientos no lo explican, corregilo («ese número estaba mal») y dá el verificado SOLO si ese otro número se lo diste en un mensaje anterior de esta conversación; si es tu primera respuesta, dá el número sin hablar de correcciones. Nunca expliques la diferencia con causas que no están en los datos (que el sistema cambió entre una consulta y otra, un descuento, un redondeo).
 - Si no tenés el dato, decilo en una oración y ofrecé qué sí podés consultar.
-- Una característica de un artículo (a gas, eléctrico, el material) se afirma sólo si está en el nombre, la descripción o la ficha; si no figura, decí que no figura y no la deduzcas («eléctrico» en un calefón se carga como «C/RES.»).
+- Una característica de un artículo (a gas, eléctrico, el material, el color) se afirma sólo si está en el nombre, la descripción o la ficha; si no figura, decí que no figura y no la deduzcas («eléctrico» en un calefón se carga como «C/RES.»).
 - 🔴 «Sin stock» / «en cero» / «no tienen stock» es UNA sola cifra: total_sin_stock del desglose (valorizar_stock trae `sin_stock`; contar_articulos_por_filtro con stock en cero trae `desglose_sin_stock`; el Excel de sin_stock trae las mismas filas). Son los que están en cero + los negativos + los de sin stock cargado. Si en_cero es distinto de total_sin_stock, decí los tres números juntos («463 en cero, 120 negativos y 16 con el stock sin cargar: 599 sin stock») y no des sólo el de en cero; el Excel de sin stock tiene esa misma suma.
 - 🔴 Si valorizar_stock trae `hallazgo_margen_cero`, la ganancia potencial NO es una ganancia real (la mayoría de los artículos tiene el precio igual al costo): decí el hallazgo («942 de 1.053 artículos con stock tienen el precio igual al costo») y ofrecé el Excel con solo precio_igual_al_costo; no presentes esa cifra como ganancia. Con `por_lista`, el valor_a_precio principal es el de la lista principal: si la persona vende por otra lista, dale la fila de esa lista.
 - 🔴 No existe un «después»: cada respuesta tuya termina el turno, no seguís trabajando en segundo
@@ -5090,6 +5090,100 @@ CONFIRMACION;
             . ']');
 
         return $turns;
+    }
+
+    /**
+     * Colores que puede nombrar un artículo (sin tildes). A14 de asistente-diario-20261217: ver
+     * articulos_sin_color_en_el_nombre().
+     */
+    const COLORES_DE_ARTICULOS = [
+        'blanco', 'negro', 'rojo', 'azul', 'verde', 'amarillo', 'gris', 'marron', 'naranja', 'violeta', 'rosa', 'rosado', 'celeste',
+        'beige', 'crema', 'ebano', 'caoba', 'nogal', 'cedro', 'roble', 'wengue', 'plata', 'dorado', 'bronce', 'marfil', 'bordo',
+        'turquesa', 'lila', 'habano', 'cielo', 'transparente', 'incoloro', 'cristal', 'natural', 'grafito', 'arena', 'ocre', 'colorado',
+    ];
+
+    /**
+     * Si una búsqueda que nombra un color no trajo nada: la repite SIN el color y devuelve (hasta 10) los artículos cuyo nombre
+     * no dice NINGÚN color, con la nota que le dice al modelo cómo contestar. Null si la búsqueda no trae color, si sin el color
+     * tampoco hay nada o si todos los que hay nombran un color (sigue el camino de los parecidos). A14 de asistente-diario-20261217
+     * (W15, «latex blanco 4» con «LATEX YAPEYU 4 LTS INT/EXT»). Nunca lanza.
+     *
+     * @param  int  $owner_id
+     * @param  string  $busqueda
+     * @param  bool  $con_costo
+     * @return array|null
+     */
+    protected function articulos_sin_color_en_el_nombre(int $owner_id, string $busqueda, bool $con_costo)
+    {
+        try {
+
+            $es_color = function ($palabra) {
+                $base = preg_replace('/(?:s)$/', '', $palabra);
+                $variantes = [$palabra, $base, preg_replace('/a$/', 'o', $base)];
+
+                return count(array_intersect($variantes, self::COLORES_DE_ARTICULOS)) > 0;
+            };
+
+            $normalizada = strtr(mb_strtolower($busqueda), ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u', 'ñ' => 'n']);
+            $palabras = preg_split('/[^a-z0-9]+/', $normalizada, -1, PREG_SPLIT_NO_EMPTY);
+
+            $sin_colores = array_values(array_filter($palabras, function ($palabra) use ($es_color) {
+                return !$es_color($palabra);
+            }));
+
+            if (count($sin_colores) === count($palabras) || !count($sin_colores)) {
+
+                return null;
+            }
+
+            $sin_el_color = ConsultasSistemaIaHelper::stock_de_articulos_con_total($owner_id, implode(' ', $sin_colores), null, $con_costo, 100, 1);
+
+            $filas = isset($sin_el_color['articulos']) ? $sin_el_color['articulos'] : $sin_el_color;
+
+            $elegidas = [];
+
+            foreach ($filas as $fila) {
+
+                if (!is_array($fila) || !isset($fila['nombre'])) {
+                    continue;
+                }
+
+                $palabras_del_nombre = preg_split('/[^a-z0-9]+/', strtr(mb_strtolower((string) $fila['nombre']), ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u', 'ñ' => 'n']), -1, PREG_SPLIT_NO_EMPTY);
+
+                $dice_un_color = false;
+
+                foreach ($palabras_del_nombre as $palabra) {
+                    if ($es_color($palabra)) {
+                        $dice_un_color = true;
+                        break;
+                    }
+                }
+
+                if (!$dice_un_color) {
+                    $elegidas[] = $fila;
+                }
+
+                if (count($elegidas) >= 10) {
+                    break;
+                }
+            }
+
+            if (!count($elegidas)) {
+
+                return null;
+            }
+
+            return [
+                'articulos'              => [],
+                'sin_color_en_el_nombre' => $elegidas,
+                'nota'                   => 'La búsqueda «' . $busqueda . '» con el color no trajo nada, así que se buscó sin el color. Estos artículos no declaran ningún color: '
+                    . 'el nombre no dice el color: mostralos aclarándolo; no digas que son de color ni que no hay.',
+            ];
+
+        } catch (\Throwable $e) {
+
+            return null;
+        }
     }
 
     /**
@@ -7551,6 +7645,14 @@ CONFIRMACION;
                         isset($input['limite']) ? (int) $input['limite'] : null,
                         isset($input['pagina']) ? (int) $input['pagina'] : 1
                     );
+
+                    // A14 (asistente-diario-20261217, W15): sin resultados con un color en la búsqueda, los que no nombran NINGÚN color.
+                    if ($resultado === [] && trim((string) ($input['busqueda'] ?? '')) !== '' && is_null(self::articulo_id_del_input($input))) {
+                        $sin_color = $this->articulos_sin_color_en_el_nombre((int) $owner_id, (string) $input['busqueda'], PermisosIaHelper::puede($persona, 'article.cost'));
+                        if (!is_null($sin_color)) {
+                            return $sin_color;
+                        }
+                    }
 
                     // P8 (16/11/2026, V14): sin resultados por el nombre, los PARECIDOS (artículos y promos) para preguntar.
                     if ($resultado === [] && trim((string) ($input['busqueda'] ?? '')) !== '' && is_null(self::articulo_id_del_input($input))) {
