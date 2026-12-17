@@ -859,14 +859,66 @@ class W09_Compra_con_articulos_Test extends EmpresaTestCase
         $this->assertSame(1, (int) $fila->cost_in_dollars, 'El renglón conserva la moneda del artículo.');
         $this->assertEqualsWithDelta(12.0, (float) $fila->cost, 0.0001);
 
-        // Dijo pesos para un artículo en dólares: se pregunta.
-        list($conversation_b, $assistant_b) = $this->conversacion('Pedile 5 importados a 12 pesos');
+        // Cambio de contrato (ronda 2, segunda vuelta): la pregunta por la moneda se elimina. Si la persona dijo pesos para un artículo cargado en dólares, se
+        // respeta en ESE renglón, la tarjeta lo muestra y avisa que el artículo está cargado en dólares.
+        list($conversation_b, $assistant_b) = $this->conversacion('Pedile 5 importados a 12 mil pesos');
 
-        $otra_moneda = $this->proponer($conversation_b, $assistant_b, $this->input([['articulo' => $en_dolares->name, 'cantidad' => 5, 'costo' => 12000, 'moneda' => 'pesos']]));
+        $en_pesos = $this->proponer($conversation_b, $assistant_b, $this->input([['articulo' => $en_dolares->name, 'cantidad' => 5, 'costo' => 12000, 'moneda' => 'pesos']]));
 
-        $this->assertFalse(!empty($otra_moneda['ok']), 'Con otra moneda no hay tarjeta.');
-        $this->assertNotEmpty($otra_moneda['faltan']);
-        $this->assertSame(0, $this->tarjetas_en($conversation_b));
+        $this->assertTrue(!empty($en_pesos['ok']), 'Dijo la moneda: se respeta, no se pregunta. ' . json_encode($en_pesos, JSON_UNESCAPED_UNICODE));
+
+        $texto = $this->tarjeta_como_texto($en_pesos['tarjeta_id']);
+
+        $this->assertStringContainsString('$ 12.000 c/u', $texto, 'La tarjeta muestra los pesos dichos.');
+        $this->assertStringContainsString($en_dolares->name . ' está cargado en dólares', $texto, 'Avisa que la moneda difiere de la del artículo.');
+        $this->assertStringContainsString('60.000', $texto, 'Con el renglón en pesos el total se muestra.');
+
+        $this->confirmar($conversation_b, $assistant_b, $en_pesos['tarjeta_id'])->assertStatus(200);
+
+        $compras = $this->compras_de($this->proveedor);
+        $fila_b = $this->renglones_de($compras[count($compras) - 1])[(int) $en_dolares->id];
+
+        $this->assertSame(0, (int) $fila_b->cost_in_dollars, 'La compra guarda la moneda dicha.');
+        $this->assertEqualsWithDelta(12000.0, (float) $fila_b->cost, 0.0001);
+    }
+
+    /**
+     * 🔴 R2-2 (otro sentido) — Un artículo cargado en pesos con un costo dictado en dólares: la tarjeta dice «USD 95,00 c/u», avisa que el artículo está cargado en
+     * pesos, no muestra total (hay un renglón en dólares) y lo dice; la compra guarda cost_in_dollars. Sin moneda dicha queda la del artículo.
+     *
+     * @test
+     */
+    public function test_r2_un_costo_dictado_en_dolares_para_un_articulo_en_pesos()
+    {
+        $en_pesos = $this->crear_articulo('zz-w09 NACIONAL EN PESOS', 9000, $this->proveedor);
+
+        list($conversation, $assistant) = $this->conversacion('Pedile 2 a 95 dólares');
+
+        $respuesta = $this->proponer($conversation, $assistant, $this->input([['articulo' => $en_pesos->name, 'cantidad' => 2, 'costo' => 95, 'moneda' => 'dolares']]));
+
+        $this->assertTrue(!empty($respuesta['ok']), json_encode($respuesta, JSON_UNESCAPED_UNICODE));
+
+        $texto = $this->tarjeta_como_texto($respuesta['tarjeta_id']);
+
+        $this->assertStringContainsString('USD 95,00 c/u', $texto);
+        $this->assertStringContainsString($en_pesos->name . ' está cargado en pesos', $texto);
+        $this->assertStringNotContainsString('190', $texto, 'Con un renglón en dólares no se muestra total.');
+
+        $this->confirmar($conversation, $assistant, $respuesta['tarjeta_id'])->assertStatus(200);
+
+        $fila = $this->renglones_de($this->compras_de($this->proveedor)[0])[(int) $en_pesos->id];
+
+        $this->assertSame(1, (int) $fila->cost_in_dollars);
+        $this->assertEqualsWithDelta(95.0, (float) $fila->cost, 0.0001);
+
+        // Sin moneda dicha, queda la del artículo y no hay aviso.
+        list($conversation_b, $assistant_b) = $this->conversacion('Pedile 2 a 9500');
+
+        $sin_decir = $this->proponer($conversation_b, $assistant_b, $this->input([['articulo' => $en_pesos->name, 'cantidad' => 2, 'costo' => 9500]]));
+
+        $this->assertTrue(!empty($sin_decir['ok']));
+        $this->assertStringContainsString('$ 9.500 c/u', $this->tarjeta_como_texto($sin_decir['tarjeta_id']));
+        $this->assertStringNotContainsString('está cargado en', $this->tarjeta_como_texto($sin_decir['tarjeta_id']));
     }
 
     /**
