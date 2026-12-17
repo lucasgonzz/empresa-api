@@ -871,7 +871,7 @@ class WhatsappOrderRetentionHelper
         for ($index = 0; $index < $history->count(); $index++) {
             $message = $history->get($index);
             if ($message->direction === 'in') {
-                $inbound[] = ['index' => $index, 'body' => (string) $message->body];
+                $inbound[] = ['index' => $index, 'body' => (string) $message->body, 'audio' => (string) $message->media_type === 'audio'];
             }
         }
 
@@ -883,20 +883,30 @@ class WhatsappOrderRetentionHelper
                 continue;
             }
 
-            $pieces = WhatsappMultiItemSearchHelper::split_segments($item['body']);
+            // B4 (asistente-diario-20261217, W12): sin las anotaciones de audio entre corchetes («[golpe fuerte]»).
+            $body   = self::without_audio_notes($item['body']);
+            $pieces = WhatsappMultiItemSearchHelper::split_segments($body);
 
-            // Palabras distintivas de cada pieza (vacío = la pieza no habla de productos del catálogo).
+            // Palabras distintivas de cada pieza (vacío = la pieza no habla de productos del catálogo, o no parece un pedido: ver `request_words`).
             $pieces_words = [];
             foreach ($pieces as $piece) {
-                $pieces_words[] = self::distinctive_words_cached($piece, $owner_id, $cache);
+                $raw_words = self::distinctive_words_cached($piece, $owner_id, $cache);
+                $kept      = self::request_words($piece, $raw_words, (bool) $item['audio']);
+
+                // Una pieza que antes entraba como pendiente y ahora se descarta queda en el log, para medir pérdidas en el análisis diario.
+                if ($kept['rule'] !== '' && ! empty($raw_words) && ! self::covered($raw_words, $covering)) {
+                    Log::channel('daily')->info('WhatsappOrderRetentionHelper: pieza descartada como pedido.', ['regla' => $kept['rule'], 'pieza' => mb_substr($piece, 0, 120)]);
+                }
+
+                $pieces_words[] = $kept['words'];
             }
 
-            if (! self::has_order_intent($item['body'], $pieces_words)) {
+            if (! self::has_order_intent($body, $pieces_words)) {
                 continue;
             }
 
             // Pide quitar algo en este mismo mensaje: no se le suma un pendiente.
-            if (self::asks_to_remove($item['body'])) {
+            if (self::asks_to_remove($body)) {
                 continue;
             }
 
@@ -919,6 +929,126 @@ class WhatsappOrderRetentionHelper
         }
 
         return $result;
+    }
+
+    /** Palabras de dimensión que, detrás de «de», describen una medida y no un producto («de largo», «de ancho»). */
+    const DIMENSION_WORDS = ['largo', 'ancho', 'alto', 'espesor', 'profundidad', 'diametro'];
+
+    /** Palabras de envase o unidad que, detrás de una cantidad, hacen que la pieza hable de qué se pide («dos rollos», «3 cajas»). */
+    const CONTAINER_WORDS = ['caja', 'cajas', 'bolsa', 'bolsas', 'paquete', 'paquetes', 'pack', 'packs', 'rollo', 'rollos', 'bobina', 'bobinas', 'tubo', 'tubos', 'par', 'pares', 'juego', 'juegos', 'lata', 'latas', 'botella', 'botellas'];
+
+    /**
+     * Saca de un mensaje las anotaciones entre corchetes que agrega la transcripción de un audio («[golpe fuerte]», «[tos]»), también anidadas.
+     *
+     * @param  string  $body  Mensaje del cliente.
+     * @return string
+     */
+    protected static function without_audio_notes(string $body): string
+    {
+        do {
+            $before = $body;
+            $body   = (string) preg_replace('/\[[^\[\]]*\]/u', ' ', $body);
+        } while ($body !== $before);
+
+        return trim((string) preg_replace('/[ \t]{2,}/u', ' ', $body));
+    }
+
+    /**
+     * Las palabras de una pieza que cuentan como un PEDIDO, o [] si la pieza no parece pedir un producto (misión asistente-diario-20261217, B4).
+     *
+     * Reglas, sobre las palabras distintivas de la pieza (que `distinctive_words_cached` no cambia):
+     *  - las de dimensión detrás de «de» («de largo») no cuentan;
+     *  - la pieza que niega existencia («no viene», «no hay»…) no cuenta si no trae un verbo de pedido ni «falt…»;
+     *  - sólo en un AUDIO, la pieza de más de 6 palabras cuenta únicamente con una señal propia (`has_own_signal`).
+     * Una pieza corta, un renglón escrito y todo lo que tenga cantidad o verbo siguen igual.
+     *
+     * @param  string  $piece  Pieza del cliente.
+     * @param  array<int,string>  $words  Sus palabras distintivas.
+     * @param  bool  $is_audio  true si el mensaje es un audio transcripto.
+     * @return array{words: array<int,string>, rule: string}  `rule` dice por qué se descartó ('' si no se descartó).
+     */
+    protected static function request_words(string $piece, array $words, bool $is_audio): array
+    {
+        if (empty($words)) {
+            return ['words' => [], 'rule' => ''];
+        }
+
+        $tokens = BusquedaHibridaDeArticulosHelper::tokens($piece);
+
+        // Palabras de dimensión que vienen detrás de «de».
+        $dimensions = [];
+        foreach ($tokens as $index => $token) {
+            if ($index > 0 && $tokens[$index - 1] === 'de' && in_array($token, self::DIMENSION_WORDS, true)) {
+                $dimensions[] = $token;
+            }
+        }
+        $kept = array_values(array_diff($words, $dimensions));
+
+        if (empty($kept)) {
+            return ['words' => [], 'rule' => 'dimension'];
+        }
+
+        $asks = false;
+        foreach ($tokens as $token) {
+            if (in_array($token, self::ORDER_VERBS, true) || strpos($token, 'falt') === 0) {
+                $asks = true;
+            }
+        }
+
+        if (! $asks && preg_match('/\bno (?:viene|biene|vienen|bienen|hay|tienen|tiene|existe|existen)\b/', implode(' ', $tokens))) {
+            return ['words' => [], 'rule' => 'niega_existencia'];
+        }
+
+        if ($is_audio && count(preg_split('/\s+/u', trim($piece), -1, PREG_SPLIT_NO_EMPTY)) > 6 && ! self::has_own_signal($tokens, $kept)) {
+            return ['words' => [], 'rule' => 'audio_sin_senal'];
+        }
+
+        return ['words' => $kept, 'rule' => ''];
+    }
+
+    /**
+     * ¿La pieza larga de un audio trae una señal propia de pedido? Una cantidad pegada a una palabra del catálogo (con una unidad, un envase o «de» en
+     * el medio) o seguida de una unidad o un envase; un verbo de pedido con una palabra del catálogo en las 4 siguientes; o «falt…».
+     *
+     * @param  array<int,string>  $tokens  Tokens de la pieza.
+     * @param  array<int,string>  $words  Sus palabras distintivas.
+     * @return bool
+     */
+    protected static function has_own_signal(array $tokens, array $words): bool
+    {
+        $units = array_merge(WhatsappMultiItemSearchHelper::UNIT_WORDS, self::CONTAINER_WORDS);
+
+        foreach ($tokens as $index => $token) {
+            if (strpos($token, 'falt') === 0) {
+                return true;
+            }
+
+            if (in_array($token, self::ORDER_VERBS, true)) {
+                foreach (array_slice($tokens, $index + 1, 4) as $next) {
+                    if (in_array($next, $words, true)) {
+                        return true;
+                    }
+                }
+            }
+
+            if (preg_match('/^\d/', $token) || in_array($token, self::NUMBER_WORDS, true)) {
+                $next = $index + 1;
+
+                if (isset($tokens[$next]) && in_array($tokens[$next], $units, true)) {
+                    return true;
+                }
+
+                if (isset($tokens[$next]) && $tokens[$next] === 'de') {
+                    $next++;
+                }
+
+                if (isset($tokens[$next]) && in_array($tokens[$next], $words, true)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
