@@ -5665,6 +5665,13 @@ CONFIRMACION;
             return false;
         }
 
+        // Ronda 2 de A8: una confirmación o cancelación CORRECTA del turno satisface la guarda, como en la base; sólo se descarta el
+        // proponer_* que volvió con faltan o error.
+        if ($afirma_haber_armado
+            && ($this->hubo_herramienta_ok('confirmar_carga_pendiente') || $this->hubo_herramienta_ok('cancelar_carga_pendiente'))) {
+            return false;
+        }
+
         // U2 (misión asistente-diario-20261205, F1): una tarea programada con la herramienta OK es una carga resuelta
         // (no crea acción ni empieza con proponer_): si la respuesta ofrece «¿querés que lo prepare también para
         // mañana?», no es una carga sin preparar y el aviso «Ojo: todavía no lo dejé preparado» sale sobrando.
