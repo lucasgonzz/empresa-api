@@ -228,9 +228,13 @@ class SaleRepricingHelper
 
             $name = (string) ($item['name'] ?? '');
 
-            // Combos: no se pasan de lista.
+            // Combos: no se pasan de lista, salvo el que se agregó DESPUÉS del cambio (ya viene preciado con la lista vigente).
             if (!empty($item['is_combo'])) {
-                $blocked_rows[] = self::blocked_row(0, 0, $name, self::MOTIVO_COMBO);
+
+                if (!self::is_combo_added_after_list_change($item)) {
+                    $blocked_rows[] = self::blocked_row(0, 0, $name, self::MOTIVO_COMBO);
+                }
+
                 continue;
             }
 
@@ -280,6 +284,21 @@ class SaleRepricingHelper
         $rejection['body']['renglones_sin_precio'] = $blocked_rows;
 
         return $rejection;
+    }
+
+    /**
+     * Indica si un renglón combo lo agregó el vendedor DESPUÉS de aplicar el cambio de lista.
+     *
+     * La SPA lo marca con `added_after_list_change: true` (Vender ya lo precia con la lista vigente, que es
+     * la nueva), por lo que no hay precio viejo que revalidar. Un combo sin la marca viene de la venta
+     * guardada con la lista anterior y sigue bloqueando.
+     *
+     * @param  array  $item  Renglón del request.
+     * @return bool
+     */
+    protected static function is_combo_added_after_list_change(array $item)
+    {
+        return !empty($item['added_after_list_change']) && filter_var($item['added_after_list_change'], FILTER_VALIDATE_BOOLEAN);
     }
 
     /**
