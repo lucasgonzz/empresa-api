@@ -82,6 +82,8 @@ class McpServidor
         AiMessageAction::TIPO_DESTACADO_ARTICULO   => 'destacar un artículo en la tienda',
         // Misión asistente-diario-20261216 (tanda T1, S1): el stock de todo el inventario desde una planilla.
         AiMessageAction::TIPO_AJUSTE_STOCK_PLANILLA => 'cargar el stock de muchos artículos desde una planilla',
+        // Misión asistente-diario-20261217 (B1): el pedido a un proveedor con sus artículos.
+        AiMessageAction::TIPO_COMPRA_CON_ARTICULOS  => 'un pedido a un proveedor con sus artículos',
     ];
 
     /**

@@ -22,6 +22,7 @@ use App\Http\Controllers\Helpers\asistente_ia\PropuestaCuotasTiendaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaDestacadoArticuloIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaComboIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaCompraConFacturaIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\PropuestaCompraConArticulosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaCompraSinArticulosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaDisenoPdfIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaEnvioComprobanteIaHelper;
@@ -289,6 +290,8 @@ class HerramientasDeCarga
          * de más: la persona ve el total, el IVA y la cuenta corriente, y confirma ella.
          */
         AiMessageAction::TIPO_COMPRA_SIN_ARTICULOS,
+        /* 🔴 El pedido a un proveedor con artículos (misión asistente-diario-20261217, B1): son cantidades dictadas por audio; un solo sí para todo el pedido. */
+        AiMessageAction::TIPO_COMPRA_CON_ARTICULOS,
         /*
          * 🔴 El ajuste de stock por lote (misión asistente-diario-20261116, rama B, 30/10 #2): deja el stock
          * de muchos artículos en un número de un saque, como la actualización masiva. La persona mira la
@@ -2272,6 +2275,30 @@ class HerramientasDeCarga
             ], 'required' => []],
         ];
 
+        /*
+         * Misión asistente-diario-20261217 (tanda B, B1), AL FINAL de las comunes por la regla del prefijo del caché: el pedido a un proveedor con todos sus
+         * artículos, en una sola llamada. Ver PropuestaCompraConArticulosIaHelper.
+         */
+        $definiciones[] = [
+            'name'         => 'proponer_compra_con_articulos',
+            'description'  => 'Arma UNA tarjeta con el PEDIDO a un proveedor y TODOS sus artículos con sus cantidades ("pedile a X 18 de latex, 6 de sellador…", un pedido dictado por audio). Mandá TODOS los renglones en UNA sola llamada y NO los busques antes de a uno: el sistema los encuentra (también entre los artículos de ese proveedor). Queda como pedido «En proceso» en Compras: no suma stock ni deuda ni cambia costos hasta que se lo recibe. Para cargar la factura de una compra ya hecha están proponer_compra_sin_articulos y proponer_compra_con_factura, no esta. Si algo no se pudo resolver (proveedor, renglón ambiguo o no encontrado, cantidad que falta) la respuesta trae "faltan" con TODO junto, la lectura de los renglones y los ya resueltos: preguntá eso de una vez y volvé a llamar con los renglones resueltos por articulo_id. 🔴 SIEMPRE espera el sí de la persona, en todos los modos. Si trae "error", contá ese motivo tal cual.',
+            'input_schema' => ['type' => 'object', 'properties' => [
+                'proveedor'   => ['type' => 'string', 'description' => 'El proveedor, tal como lo dijo la persona. No se da de alta uno nuevo desde un pedido.'],
+                'items'       => [
+                    'type'        => 'array',
+                    'description' => 'Todos los renglones del pedido (1 a 50), en esta única llamada.',
+                    'items'       => ['type' => 'object', 'properties' => [
+                        'articulo'    => ['type' => 'string', 'description' => 'El artículo como lo dijo la persona. Si ya tenés su articulo_id (de una respuesta anterior), mandá ese.'],
+                        'articulo_id' => ['type' => 'integer', 'description' => 'El id del artículo, si ya lo conocés.'],
+                        'cantidad'    => ['type' => 'number', 'description' => 'Cuántas unidades pidió. Obligatoria: si no la dijo, no la inventes ni pongas 1.'],
+                        'costo'       => ['type' => 'number', 'description' => 'Opcional: el costo unitario SIN IVA, sólo si la persona lo dictó. Sin esto va el costo del sistema.'],
+                    ], 'required' => ['cantidad']],
+                ],
+                'sucursal'    => ['type' => 'string', 'description' => 'Sucursal, solo si la persona la nombró. Nunca la preguntes.'],
+                'reemplaza_a' => ['type' => 'integer'],
+            ], 'required' => ['proveedor', 'items']],
+        ];
+
         if ($con_whatsapp) {
 
             foreach (self::definiciones_de_whatsapp() as $definicion) {
@@ -2425,7 +2452,7 @@ class HerramientasDeCarga
 
         // U6 (misión asistente-diario-20261205, F5): un presupuesto que salió con «faltan» deja guardados, en el mensaje del
         // asistente, los renglones que sí se resolvieron: el turno siguiente los ve en el historial y los manda por id.
-        if ((string) $tool_name === 'proponer_presupuesto' && $assistant_message instanceof AiMessage) {
+        if (in_array((string) $tool_name, ['proponer_presupuesto', 'proponer_compra_con_articulos'], true) && $assistant_message instanceof AiMessage) {
             self::guardar_renglones_resueltos($respuesta, $conversation, $assistant_message);
         }
 
@@ -2956,6 +2983,10 @@ class HerramientasDeCarga
              * en "directo" se hace en el acto (como un pago, mueve plata entre cuentas corrientes y el
              * dueño pidió que todo se haga solo); en "resuelto" y "cauteloso" deja tarjeta.
              */
+            // 🔴 SIN la auto-confirmación, a propósito (ver NUNCA_AUTO_CONFIRMABLES): son cantidades dictadas por audio.
+            case 'proponer_compra_con_articulos':
+                return self::resultado(PropuestaCompraConArticulosIaHelper::proponer($contexto, $assistant_message, $input));
+
             case 'proponer_cambio_de_proveedor_de_compra':
                 return self::resultado(self::quizas_auto_confirmar(
                     $contexto,

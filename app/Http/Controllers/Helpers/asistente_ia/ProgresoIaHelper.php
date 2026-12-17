@@ -48,6 +48,8 @@ class ProgresoIaHelper
         'exportar_compras_excel'                    => 'Armando el Excel de compras…',
         'consultar_permisos_de_empleados'           => 'Revisando los permisos de los empleados…',
         'proponer_cambios_en_presupuesto'           => 'Armando los cambios del presupuesto…',
+        // Misión asistente-diario-20261217 (B1): el pedido a un proveedor.
+        'proponer_compra_con_articulos'             => 'Armando el pedido al proveedor…',
         'consultar_clientes'                        => 'Buscando los clientes…',
         'consultar_movimientos_de_cuenta_corriente' => 'Revisando la cuenta corriente…',
         'consultar_cuentas_corrientes'              => 'Revisando las cuentas corrientes…',

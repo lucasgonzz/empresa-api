@@ -1646,7 +1646,7 @@ class PropuestaVentaIaHelper
      * @param  \App\Models\PriceType|null  $lista  Para el precio de cada opción cuando hay que preguntar.
      * @return \App\Models\Article|array
      */
-    protected static function resolver_articulo(ContextoDeCargaIa $contexto, array $item, $lista)
+    public static function resolver_articulo(ContextoDeCargaIa $contexto, array $item, $lista)
     {
         $columnas = ['id', 'user_id', 'name', 'bar_code', 'provider_code', 'stock', 'price', 'final_price', 'cost', 'costo_real', 'cost_in_dollars', 'presentacion', 'unidades_individuales', 'iva_id', 'status'];
 

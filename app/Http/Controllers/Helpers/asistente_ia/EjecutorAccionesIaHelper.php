@@ -825,6 +825,10 @@ class EjecutorAccionesIaHelper {
             case AiMessageAction::TIPO_COMPRA_SIN_ARTICULOS:
                 return PropuestaCompraSinArticulosIaHelper::ejecutar($contexto, $accion);
 
+            /* El pedido a un proveedor con sus artículos (misión asistente-diario-20261217, B1): nunca llega por la auto-confirmación. */
+            case AiMessageAction::TIPO_COMPRA_CON_ARTICULOS:
+                return PropuestaCompraConArticulosIaHelper::ejecutar($contexto, $accion);
+
             /* El cambio de proveedor de una compra que creó el agente (misma misión). */
             case AiMessageAction::TIPO_CAMBIO_PROVEEDOR_COMPRA:
                 return CambioDeProveedorDeCompraIaHelper::ejecutar($contexto, $accion);
