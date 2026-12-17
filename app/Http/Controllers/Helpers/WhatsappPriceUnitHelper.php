@@ -82,9 +82,9 @@ class WhatsappPriceUnitHelper
     }
 
     /**
-     * Los ids con la unidad del precio sin cargar (para que ninguna cuenta los multiplique).
+     * Los ids con la unidad del precio sin cargar.
      *
-     * @param  array<int,string>  $suffixes  Lo que devuelve `suffixes()` (más lo que sumen otras unidades).
+     * @param  array<int,string>  $suffixes  Lo que devuelve `suffixes()`.
      * @return array<int,int>
      */
     public static function unset_ids(array $suffixes): array

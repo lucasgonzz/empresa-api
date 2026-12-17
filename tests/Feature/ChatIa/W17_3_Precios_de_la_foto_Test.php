@@ -18,20 +18,17 @@ use Illuminate\Support\Facades\Storage;
 use Tests\EmpresaTestCase;
 
 /**
- * Misión asistente-diario-20261217, unidad A3 (W1): leer los precios de la foto cuando la persona quiere usarlos.
+ * Misión asistente-diario-20261217, unidad A3 (W1) — RETIRADA la lectura de precios desde la foto; queda sólo un aviso honesto.
  *
- * Caso real: un dueño mandó la foto de una factura de proveedor y pidió dar de alta los productos nuevos y actualizar
- * los precios con la columna de precio unitario. El asistente dijo «no veo los precios en la imagen»: la
- * transcripción de comprobantes tiene prohibido anotar montos (para que nadie tome un número leído por el chat como
- * dato de una COMPRA, que lee el escaneo) y la lista sin datos fiscales no tiene columna de precio.
+ * Caso real: un dueño mandó la foto de una factura de proveedor y pidió usar sus precios; el asistente dijo «no veo los precios». Se probó
+ * una lectura con precios y se retiró (la revisión la rechazó dos veces). Lo que queda, y lo que fija este archivo:
+ *  - el prompt normal de transcripción es byte a byte el de d157c9917 (sha1), también con un pedido de precios;
+ *  - un aviso que viaja con el mensaje cuando la foto es un comprobante sin importes (condicionado, con dos caminos) o un listado con
+ *    «Renglón N» (sólo habla de los precios: las cantidades sí se transcriben); no sale con «presupuesto», «planilla», etc. sueltos ni
+ *    con una foto de producto;
+ *  - el modo directo no cambia.
  *
- * Lo que se pide: cuando la persona quiere esos precios para altas o costos, se hace una lectura distinta, con
- * precios; en los demás casos la lectura es la de siempre (byte a byte). Y como un número leído de una foto puede
- * estar mal, un costo que la persona no escribió nunca se ejecuta solo, ni en el modo «directo».
- *
- * Todo el HTTP está simulado: estos tests NO prueban que el modelo lea bien los números, sólo el cableado.
- * CA13 (la compra con factura queda como está) y la segunda mitad de CA14 (el costo que la persona escribió se
- * ejecuta como hoy) son de no regresión.
+ * Todo el HTTP está simulado.
  *
  * @group w17
  */
@@ -275,27 +272,6 @@ class W17_3_Precios_de_la_foto_Test extends EmpresaTestCase
         return array_values(array_filter($this->cuerpos(), function ($cuerpo) {
             return !isset($cuerpo['tools']);
         }));
-    }
-
-    /**
-     * Cuántas lecturas de foto fueron con el prompt normal y cuántas con otro (el de precios).
-     *
-     * @return array{normales: int, con_precios: int}
-     */
-    protected function tipos_de_lectura()
-    {
-        $normales = 0;
-        $con_precios = 0;
-
-        foreach ($this->lecturas() as $lectura) {
-            if (($lectura['system'] ?? '') === TranscripcionDeFotosIaHelper::PROMPT_DE_TRANSCRIPCION) {
-                $normales++;
-            } else {
-                $con_precios++;
-            }
-        }
-
-        return ['normales' => $normales, 'con_precios' => $con_precios];
     }
 
     /**
