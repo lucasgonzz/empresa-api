@@ -412,13 +412,17 @@ class ConsultasSistemaIaHelper
      *
      * @param  int  $owner_id
      * @param  string  $codigo
+     * @param  array<int, int>|null  $ids  Si viene, sólo se cuentan esos artículos (los del resultado).
      * @return int
      */
-    public static function contar_con_codigo_exacto(int $owner_id, string $codigo): int
+    public static function contar_con_codigo_exacto(int $owner_id, string $codigo, array $ids = null): int
     {
         return (int) Article::query()
             ->where('user_id', $owner_id)
             ->where('status', 'active')
+            ->when(!is_null($ids), function ($q) use ($ids) {
+                $q->whereIn('id', count($ids) ? $ids : [0]);
+            })
             ->where(function ($q) use ($codigo) {
                 $q->where('bar_code', $codigo)->orWhere('provider_code', $codigo)->orWhere('sku', $codigo);
             })
@@ -494,7 +498,9 @@ class ConsultasSistemaIaHelper
 
         // A9: cuántos tienen exactamente el código buscado (sólo con «una palabra con un dígito»).
         $codigo_exacto = self::codigo_buscado($busqueda);
-        $con_codigo_exacto = is_null($codigo_exacto) ? 0 : self::contar_con_codigo_exacto($owner_id, $codigo_exacto);
+        // Ronda 2: sólo cuenta lo que ESTÁ en este resultado (no el exacto que vino en otra página).
+        $ids_del_resultado = array_map('intval', array_column($filas, 'id'));
+        $con_codigo_exacto = is_null($codigo_exacto) ? 0 : self::contar_con_codigo_exacto($owner_id, $codigo_exacto, $ids_del_resultado);
 
         $respuesta = [
             'articulos_encontrados'   => $total,
