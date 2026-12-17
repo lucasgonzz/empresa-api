@@ -10,6 +10,7 @@ use App\Http\Controllers\Helpers\WhatsappAmountNoteHelper;
 use App\Http\Controllers\Helpers\WhatsappContactoSinVentaHelper;
 use App\Http\Controllers\Helpers\WhatsappMultiItemSearchHelper;
 use App\Http\Controllers\Helpers\WhatsappOrderRetentionHelper;
+use App\Http\Controllers\Helpers\WhatsappPriceUnitHelper;
 use App\Http\Controllers\Helpers\WhatsappOrderTotalHelper;
 use App\Http\Controllers\Helpers\WhatsappTurnCatalogHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ModelosIaHelper;
@@ -759,8 +760,13 @@ RULE;
             $order_note   = WhatsappOrderTotalHelper::previous_order_note($history, (int) $chat->user_id);
             $turn_block   = $order_note === '' ? $promos_layer['block'] : ($promos_layer['block'] === '' ? $order_note : $promos_layer['block'] . "\n\n" . $order_note);
             // B2 (asistente-diario-20261217, W13): si el cliente pregunta un precio, la cuenta de lo ofrecido por la cantidad dicha, hecha por el servidor.
-            $amount_note  = WhatsappAmountNoteHelper::note($history, $agreed_articles, array_keys($this->box_presentations_for_catalog($agreed_articles, $owner_user)), (string) $pending_customer_messages);
+            // B3 (W11): la unidad del precio de cada línea del catálogo; los artículos de caja o con la unidad sin cargar nunca llevan cuenta.
+            $box_ids      = array_keys($this->box_presentations_for_catalog($catalog_articles, $owner_user));
+            $line_suffixes = WhatsappPriceUnitHelper::suffixes($catalog_articles, (int) $chat->user_id, $box_ids);
+            $amount_note  = WhatsappAmountNoteHelper::note($history, $agreed_articles, array_merge($box_ids, WhatsappPriceUnitHelper::unset_ids($line_suffixes)), (string) $pending_customer_messages);
             $turn_block   = $amount_note === '' ? $turn_block : ($turn_block === '' ? $amount_note : $turn_block . "\n\n" . $amount_note);
+            $unit_note    = WhatsappPriceUnitHelper::note($line_suffixes);
+            $turn_block   = $unit_note === '' ? $turn_block : ($turn_block === '' ? $unit_note : $turn_block . "\n\n" . $unit_note);
             // K4: qué día y qué hora es en el comercio (y el horario de hoy y de mañana si está cargado), para no decir «mañana sábado» un miércoles.
             $fecha_note   = WhatsappContactoSinVentaHelper::nota_de_fecha_y_horario((int) $config->user_id, (string) $pending_customer_messages);
             $turn_block   = $fecha_note === '' ? $turn_block : ($turn_block === '' ? $fecha_note : $turn_block . "\n\n" . $fecha_note);
@@ -770,7 +776,7 @@ RULE;
             // T6 (asistente-diario-20261216, S13): la consulta ya prometida y todavía abierta no se repite turno tras turno.
             $consulta_note = $chat->exists && $chat->follow_up === WhatsappChat::FOLLOW_UP_CONSULTA && $this->agent_already_promised_a_consulta($history) ? self::CONSULTA_YA_AVISADA_NOTE : '';
             $turn_block   = $consulta_note === '' ? $turn_block : ($turn_block === '' ? $consulta_note : $turn_block . "\n\n" . $consulta_note);
-            $messages = $this->build_messages_payload($history, $articles, $owner_user, $config, $carried_articles, $photo_urls, $turn_block, $strict_mode, $agreed_articles, $sold_out_articles);
+            $messages = $this->build_messages_payload($history, $articles, $owner_user, $config, $carried_articles, $photo_urls, $turn_block, $strict_mode, $agreed_articles, $sold_out_articles, $line_suffixes);
 
             /*
              * Si el payload terminó llevando una foto (visión prendida y el cliente mandó una), se
@@ -2470,7 +2476,7 @@ RULE;
      *
      * @return array<int, array{role: string, content: string|array}>
      */
-    private function build_messages_payload($history_messages, array $articles, $owner_user = null, $config = null, array $carried_articles = [], array $photo_urls = [], string $promos_block = '', bool $strict = false, array $agreed_articles = [], array $sold_out_articles = []): array
+    private function build_messages_payload($history_messages, array $articles, $owner_user = null, $config = null, array $carried_articles = [], array $photo_urls = [], string $promos_block = '', bool $strict = false, array $agreed_articles = [], array $sold_out_articles = [], array $line_suffixes = []): array
     {
         // Con el interruptor apagado (el default) no se lee un solo archivo del disco y el
         // payload sale idéntico al de antes de esta misión: la imagen entra como el texto de su
@@ -2542,7 +2548,7 @@ RULE;
         // la nota de promos y combos. Se unen sólo los que no están vacíos.
         $catalog_block = '';
         if (! ($strict && empty($articles) && empty($carried_articles) && empty($agreed_articles) && empty($sold_out_articles))) {
-            $catalog_block = $this->build_catalog_block($articles, $owner_user, $carried_articles, $photo_urls, $agreed_articles, $sold_out_articles, count(self::human_replies_texts($history_messages)) > 0);
+            $catalog_block = $this->build_catalog_block($articles, $owner_user, $carried_articles, $photo_urls, $agreed_articles, $sold_out_articles, count(self::human_replies_texts($history_messages)) > 0, $line_suffixes);
         }
         if ($promos_block !== '') {
             $catalog_block = $catalog_block === '' ? $promos_block : $catalog_block . "\n\n" . $promos_block;
@@ -2921,7 +2927,7 @@ RULE;
      *
      * @return string
      */
-    private function build_catalog_block(array $articles, $owner_user = null, array $carried_articles = [], array $photo_urls = [], array $agreed_articles = [], array $sold_out_articles = [], bool $hay_persona_del_comercio = false): string
+    private function build_catalog_block(array $articles, $owner_user = null, array $carried_articles = [], array $photo_urls = [], array $agreed_articles = [], array $sold_out_articles = [], bool $hay_persona_del_comercio = false, array $line_suffixes = []): string
     {
         if (empty($articles) && empty($carried_articles) && empty($agreed_articles) && empty($sold_out_articles)) {
             return self::CATALOG_EMPTY;
@@ -2932,14 +2938,14 @@ RULE;
 
         $lines = [];
         foreach ($articles as $article) {
-            $lines[] = $this->format_article_line($article, $owner_user, $photo_urls, $boxes);
+            $lines[] = $this->format_article_line($article, $owner_user, $photo_urls, $boxes, $line_suffixes);
         }
 
         // Productos que ya se le ofrecieron al cliente (con stock), en su propia sección.
         if (! empty($agreed_articles)) {
             $lines[] = WhatsappTurnCatalogHelper::AGREED_HEADER;
             foreach ($agreed_articles as $article) {
-                $lines[] = $this->format_article_line($article, $owner_user, $photo_urls, $boxes);
+                $lines[] = $this->format_article_line($article, $owner_user, $photo_urls, $boxes, $line_suffixes);
             }
         }
 
@@ -2950,7 +2956,7 @@ RULE;
                 ? rtrim(WhatsappTurnCatalogHelper::SOLD_OUT_HEADER, '.') . '; ' . self::SOLD_OUT_HUMAN_CLAUSE . '.'
                 : WhatsappTurnCatalogHelper::SOLD_OUT_HEADER;
             foreach ($sold_out_articles as $article) {
-                $lines[] = $this->format_article_line($article, $owner_user, $photo_urls, $boxes) . WhatsappTurnCatalogHelper::SOLD_OUT_SUFFIX;
+                $lines[] = $this->format_article_line($article, $owner_user, $photo_urls, $boxes, $line_suffixes) . WhatsappTurnCatalogHelper::SOLD_OUT_SUFFIX;
             }
         }
 
@@ -2958,7 +2964,7 @@ RULE;
         if (! empty($carried_articles)) {
             $lines[] = WhatsappTurnCatalogHelper::CARRIED_HEADER;
             foreach ($carried_articles as $article) {
-                $lines[] = $this->format_article_line($article, $owner_user, $photo_urls, $boxes);
+                $lines[] = $this->format_article_line($article, $owner_user, $photo_urls, $boxes, $line_suffixes);
             }
         }
 
@@ -3019,10 +3025,11 @@ RULE;
      * @param \App\Models\User|null $owner_user Dueño del bot, para el link a su tienda online.
      * @param array<int,string>     $photo_urls id => URL de los artículos con foto cargada.
      * @param array<int,string>     $boxes      id => unidades de la caja (box_presentations_for_catalog()): esos llevan « | Precio por: caja de N» al final.
+     * @param array<int,string>     $line_suffixes id => sufijo ya escrito (unidad del precio, rubro) que se agrega al final de la línea.
      *
      * @return string
      */
-    private function format_article_line($article, $owner_user = null, array $photo_urls = [], array $boxes = []): string
+    private function format_article_line($article, $owner_user = null, array $photo_urls = [], array $boxes = [], array $line_suffixes = []): string
     {
         $name  = (string) $this->article_field($article, 'name', '');
         $price = $this->article_field($article, 'final_price', null);
@@ -3067,6 +3074,11 @@ RULE;
         // El precio es el de la caja, no el de la unidad (U8, G12). Va al FINAL: lo que viene antes no cambia.
         if ($article_id > 0 && isset($boxes[$article_id])) {
             $line .= ' | Precio por: caja de '.$boxes[$article_id];
+        }
+
+        // B3/B6 (asistente-diario-20261217): datos extra de la línea (unidad del precio, rubro), también al final.
+        if ($article_id > 0 && isset($line_suffixes[$article_id])) {
+            $line .= $line_suffixes[$article_id];
         }
 
         return $line;
