@@ -200,7 +200,8 @@ class EjecutorGenericoIaHelper
             } elseif (!empty($bebida_del_alta['cajas'])) {
                 if ($presentacion_guardada >= 2) {
                     $por_caja = isset($bebida_del_alta['botellas_por_caja']) ? (int) $bebida_del_alta['botellas_por_caja'] : 0;
-                    $oraciones_de_la_bebida[] = 'El stock se cargó en botellas: '.(int) $bebida_del_alta['cajas'].' cajas × '.$por_caja.' = '.((int) $bebida_del_alta['cajas'] * $por_caja).'.';
+                    // Ronda 2 de A4: sólo se afirma si el stock inicial quedó cargado de verdad (se decide después de completar()).
+                    $conversion_en_botellas = 'El stock se cargó en botellas: '.(int) $bebida_del_alta['cajas'].' cajas × '.$por_caja.' = '.((int) $bebida_del_alta['cajas'] * $por_caja).'.';
                     $oraciones_de_la_bebida[] = AltaBebidasIaHelper::texto_sin_cajas($por_caja, true, false, $presentacion_guardada);
                 } else {
                     $oraciones_de_la_bebida[] = 'La caja logística se usó solo para convertir este ingreso, no quedó configurada como presentación de venta.';
@@ -225,6 +226,23 @@ class EjecutorGenericoIaHelper
         if ($operacion === Catalogo::OP_ALTA && !empty($datos['extras']) && is_array($datos['extras'])) {
 
             $resultado = AltaDeArticuloConFotoIaHelper::completar($contexto, $resultado, $datos['extras']);
+        }
+
+        // Ronda 2 de A4: «El stock se cargó en botellas…» sólo si el stock inicial se cargó de verdad.
+        if (isset($conversion_en_botellas, $oraciones_de_la_bebida)) {
+
+            $stock_cargado = false;
+
+            foreach (isset($resultado['extras']['hechos']) ? $resultado['extras']['hechos'] : [] as $hecho) {
+
+                if (strpos((string) $hecho, 'stock inicial') === 0) {
+                    $stock_cargado = true;
+                }
+            }
+
+            if ($stock_cargado) {
+                array_unshift($oraciones_de_la_bebida, $conversion_en_botellas);
+            }
         }
 
         // A4: las oraciones de la bebida van después de «creado, con la descripción y…», cada una terminada en punto.
