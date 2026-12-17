@@ -1630,6 +1630,84 @@ class PropuestaVentaIaHelper
     }
 
     /**
+     * Resuelve el artículo de un renglón de la venta. Igual que siempre (resolver_articulo_como_antes()) salvo con UNA sola palabra que
+     * trae un dígito («001») —A9 de asistente-diario-20261217, ronda 2—: se busca también por IGUALDAD de código (de barras, de
+     * proveedor o sku). Uno solo y coincide con lo que se cobraba antes → ése. Uno solo que NO es el que se cobraba antes (el nombre
+     * exacto apunta a otro artículo) → se pregunta cuál, con esas opciones: nunca se cambia en silencio. Varios → se pregunta cuál.
+     * Ninguno → como siempre.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  array  $item
+     * @param  \App\Models\PriceType|null  $lista
+     * @return \App\Models\Article|array
+     */
+    public static function resolver_articulo(ContextoDeCargaIa $contexto, array $item, $lista)
+    {
+        $como_antes = self::resolver_articulo_como_antes($contexto, $item, $lista);
+
+        $articulo_id = EntradaDeCargaIa::valor($item, 'articulo_id');
+
+        if (!EntradaDeCargaIa::vacio($articulo_id) && is_numeric($articulo_id) && (int) $articulo_id > 0) {
+
+            return $como_antes;
+        }
+
+        $texto = EntradaDeCargaIa::texto($item, 'articulo');
+        $codigo_buscado = ConsultasSistemaIaHelper::codigo_buscado($texto);
+
+        if (is_null($codigo_buscado)) {
+
+            return $como_antes;
+        }
+
+        $exactos = Article::query()
+            ->where('user_id', $contexto->owner_id)
+            ->where('status', 'active')
+            ->where(function ($sub) use ($codigo_buscado) {
+                $sub->where('bar_code', $codigo_buscado)->orWhere('provider_code', $codigo_buscado)->orWhere('sku', $codigo_buscado);
+            })
+            ->orderBy('name')
+            ->orderBy('id')
+            ->limit(self::TOPE_CANDIDATOS + 1)
+            ->get(['id', 'user_id', 'name', 'bar_code', 'provider_code', 'stock', 'price', 'final_price', 'cost', 'costo_real', 'cost_in_dollars', 'presentacion', 'unidades_individuales', 'iva_id', 'status']);
+
+        if (count($exactos) === 0) {
+
+            return $como_antes;
+        }
+
+        $ids_exactos = $exactos->pluck('id')->map(function ($id) {
+            return (int) $id;
+        })->all();
+
+        $del_viejo = $como_antes instanceof Article && !in_array((int) $como_antes->id, $ids_exactos, true);
+
+        if (count($exactos) === 1 && !$del_viejo) {
+
+            return $exactos[0];
+        }
+
+        // Varios exactos, o el nombre exacto apunta a otro artículo que el del código: se pregunta con esas opciones.
+        $opciones_a_ofrecer = $del_viejo ? array_merge([$como_antes], $exactos->all()) : $exactos->all();
+
+        $opciones = [];
+
+        foreach (array_slice($opciones_a_ofrecer, 0, self::TOPE_CANDIDATOS) as $opcion) {
+
+            $resuelto = ArticlePricesHelper::resolver_precio_de_venta($opcion, $contexto->owner, is_null($lista) ? null : (int) $lista->id);
+
+            $opciones[] = [
+                'articulo_id' => (int) $opcion->id,
+                'nombre'      => (string) $opcion->name,
+                'precio'      => is_null($resuelto['final_price']) ? null : round((float) $resuelto['final_price'], 2),
+            ];
+        }
+
+        // 'por_igualdad': son coincidencias EXACTAS (de código o de nombre); quien las usa (la compra) sólo puede desempatar entre ellas.
+        return RespuestaDeCargaIa::faltan(['cuál de estos artículos es "' . $texto . '"'], ['articulos' => $opciones, 'por_igualdad' => true]);
+    }
+
+    /**
      * Un artículo del dueño a partir de un ítem: por `articulo_id` o por `articulo` (texto).
      *
      * El texto se busca como lo busca la pantalla y como lo hace
@@ -1646,7 +1724,7 @@ class PropuestaVentaIaHelper
      * @param  \App\Models\PriceType|null  $lista  Para el precio de cada opción cuando hay que preguntar.
      * @return \App\Models\Article|array
      */
-    protected static function resolver_articulo(ContextoDeCargaIa $contexto, array $item, $lista)
+    protected static function resolver_articulo_como_antes(ContextoDeCargaIa $contexto, array $item, $lista)
     {
         $columnas = ['id', 'user_id', 'name', 'bar_code', 'provider_code', 'stock', 'price', 'final_price', 'cost', 'costo_real', 'cost_in_dollars', 'presentacion', 'unidades_individuales', 'iva_id', 'status'];
 

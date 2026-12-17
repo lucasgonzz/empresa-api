@@ -1098,7 +1098,10 @@ class U284_Stock_desde_planilla_ejecucion_Test extends EmpresaTestCase
 
         $this->assertNotFalse($posicion, 'La herramienta está registrada.');
         $this->assertSame('poner_marca_de_agua', $nombres[$posicion - 1], 'Justo después de poner_marca_de_agua.');
-        $this->assertSame('proponer_compra_con_factura', $nombres[$posicion + 1], 'Antes de las del canal de WhatsApp (la primera es proponer_compra_con_factura).');
+        // asistente-diario-20261217 (tanda B): proponer_compra_con_articulos y proponer_equivalencia se suman detrás, al final de las comunes.
+        $this->assertSame('proponer_compra_con_articulos', $nombres[$posicion + 1], 'Detrás va proponer_compra_con_articulos (B1).');
+        $this->assertSame('proponer_equivalencia', $nombres[$posicion + 2], 'Y después proponer_equivalencia (B5).');
+        $this->assertSame('proponer_compra_con_factura', $nombres[$posicion + 3], 'Antes de las del canal de WhatsApp (la primera es proponer_compra_con_factura).');
 
         $this->assertContains(self::TOOL, \App\Services\AsistenteIa\Mcp\McpHerramientasHelper::EXCLUIDAS);
         $this->assertNotContains(self::TOOL, \App\Services\AsistenteIa\Mcp\McpHerramientasHelper::nombres());

@@ -10,6 +10,7 @@ use App\Http\Controllers\Helpers\asistente_ia\ArchivosAdjuntosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\AsistenteImagenHelper;
 use App\Http\Controllers\Helpers\asistente_ia\AudioDelMensajeIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ColumnasDeLaAppIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\ConfirmacionSinSaldoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\EjecutorAccionesIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\IaAppHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PedidosDeImagenIaHelper;
@@ -373,11 +374,58 @@ class AiConversationController extends Controller
         }
 
         if ($turno instanceof JsonResponse) {
-            return $turno;
+
+            /*
+             * A1 (asistente-diario-20261217): si el turno se cortó por el tope, un «sí» simple a una tarjeta vigente se
+             * ejecuta igual (no gasta IA). Acá, FUERA de la transacción de arriba: ejecutar adentro anidaría la venta en
+             * la transacción que tiene el hilo bloqueado. Misma respuesta 201.
+             */
+            return $this->con_la_confirmacion_del_corte($turno);
         }
 
         // Los workers pueden leer ambos mensajes apenas se encola el turno.
         return $this->despachar_turno($turno, $contenido);
+    }
+
+    /**
+     * El corte por tope del turno que se está guardando, si hubo: conversación, assistant y estado del tope.
+     *
+     * @var array|null
+     */
+    protected $corte_por_tope = null;
+
+    /**
+     * Si el turno se cortó por el tope y el mensaje era un «sí» simple a una tarjeta vigente, la ejecuta y reemplaza
+     * el texto del límite por el resultado seguido del límite. Si no, devuelve la respuesta tal cual.
+     *
+     * @param  \Illuminate\Http\JsonResponse  $respuesta  El 201 del corte, ya armado.
+     * @return \Illuminate\Http\JsonResponse
+     */
+    protected function con_la_confirmacion_del_corte(JsonResponse $respuesta)
+    {
+        $corte = $this->corte_por_tope;
+        $this->corte_por_tope = null;
+
+        if (is_null($corte)) {
+
+            return $respuesta;
+        }
+
+        $texto = ConfirmacionSinSaldoIaHelper::respuesta($corte['conversation'], $corte['assistant'], $corte['estado']);
+
+        if (is_null($texto)) {
+
+            return $respuesta;
+        }
+
+        $assistant = $corte['assistant'];
+        $assistant->contenido = $texto;
+        $assistant->save();
+
+        $datos = $respuesta->getData(true);
+        $datos['assistant_message'] = $assistant->fresh();
+
+        return response()->json($datos, 201);
     }
 
     /** @return array|JsonResponse Los mensajes guardados o una respuesta sin job. */
@@ -557,6 +605,9 @@ class AiConversationController extends Controller
          * de título. Sin tope configurado, estado()['supero'] es false y todo sigue como siempre.
          */
         if ($estado_del_tope['supero']) {
+            // A1: se guarda para resolver la confirmación del «sí» después de la transacción (ver send_message()).
+            $this->corte_por_tope = ['conversation' => $conversation, 'assistant' => $assistant_message, 'estado' => $estado_del_tope];
+
             /* El del tope diario («mañana se renueva») o el del mensual, según cuál se pasó. */
             $assistant_message->contenido = TopeDeTokensHelper::mensaje_limite($estado_del_tope);
             $assistant_message->estado = 'listo';

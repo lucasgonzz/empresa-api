@@ -35,6 +35,8 @@ use App\Http\Controllers\Helpers\asistente_ia\DestinatariosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\FormatoDeWhatsappIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\FormatoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\FotosDeLaConversacionIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\IgualQueOtroIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\ReferenciaALaFotoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\LinkDePdfIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\MencionesIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\OnboardingCierreFalsoIaHelper;
@@ -212,6 +214,15 @@ class AsistenteIaService
      * (FotosDeLaConversacionIaHelper::tanda_de no cambia).
      */
     const MINUTOS_HASTA_LA_TANDA = 30;
+
+    /**
+     * Los topes de arriba cuando el mensaje se refiere al listado de la foto («cuál sigue», «del listado que te pasé»):
+     * hasta 30 mensajes del dueño y 180 minutos (misión asistente-diario-20261217, A2). Ver
+     * ReferenciaALaFotoIaHelper.
+     */
+    const MAX_MENSAJES_CON_REFERENCIA_AL_LISTADO = 30;
+
+    const MINUTOS_CON_REFERENCIA_AL_LISTADO = 180;
 
     /**
      * El turno 'user' del sistema que va delante de los avisos con los que ARRANCA una conversación (misión
@@ -3029,7 +3040,7 @@ Qué podés afirmar:
   conversación. Nunca inventes números, precios, saldos, stock ni fechas.
 - El stock y las ventas cambian durante el día: si un número de stock no coincide con el que diste, primero consultá consultar_movimientos_de_stock y contá qué cambió (ingresos, ventas, con hora); recién si los movimientos no lo explican, corregilo («ese número estaba mal») y dá el verificado SOLO si ese otro número se lo diste en un mensaje anterior de esta conversación; si es tu primera respuesta, dá el número sin hablar de correcciones. Nunca expliques la diferencia con causas que no están en los datos (que el sistema cambió entre una consulta y otra, un descuento, un redondeo).
 - Si no tenés el dato, decilo en una oración y ofrecé qué sí podés consultar.
-- Una característica de un artículo (a gas, eléctrico, el material) se afirma sólo si está en el nombre, la descripción o la ficha; si no figura, decí que no figura y no la deduzcas («eléctrico» en un calefón se carga como «C/RES.»).
+- Una característica de un artículo (a gas, eléctrico, el material, el color) se afirma sólo si está en el nombre, la descripción o la ficha; si no figura, decí que no figura y no la deduzcas («eléctrico» en un calefón se carga como «C/RES.»).
 - 🔴 «Sin stock» / «en cero» / «no tienen stock» es UNA sola cifra: total_sin_stock del desglose (valorizar_stock trae `sin_stock`; contar_articulos_por_filtro con stock en cero trae `desglose_sin_stock`; el Excel de sin_stock trae las mismas filas). Son los que están en cero + los negativos + los de sin stock cargado. Si en_cero es distinto de total_sin_stock, decí los tres números juntos («463 en cero, 120 negativos y 16 con el stock sin cargar: 599 sin stock») y no des sólo el de en cero; el Excel de sin stock tiene esa misma suma.
 - 🔴 Si valorizar_stock trae `hallazgo_margen_cero`, la ganancia potencial NO es una ganancia real (la mayoría de los artículos tiene el precio igual al costo): decí el hallazgo («942 de 1.053 artículos con stock tienen el precio igual al costo») y ofrecé el Excel con solo precio_igual_al_costo; no presentes esa cifra como ganancia. Con `por_lista`, el valor_a_precio principal es el de la lista principal: si la persona vende por otra lista, dale la fila de esa lista.
 - 🔴 No existe un «después»: cada respuesta tuya termina el turno, no seguís trabajando en segundo
@@ -4046,6 +4057,7 @@ REGLAS;
   artículos", "cargame la factura de X por tanto", el total dictado sin foto) va con
   proponer_compra_sin_articulos: NO le pidas la foto de la factura. Pasale el total final y si es
   sin IVA o con qué alícuota (si no lo dijo, preguntalo). Siempre espera su sí, en todos los modos.
+- 🔴 Un PEDIDO a un proveedor con sus artículos ("pedile a X 18 de latex y 6 de sellador"): proponer_compra_con_articulos, con TODOS los renglones en UNA llamada y sin buscarlos antes. Queda «En proceso» y siempre espera su sí.
 - 🔴 Si la persona pide volver a cargar con OTRO proveedor una compra que acabás de crear ("volvé a
   cargarla con el proveedor X", "era de X"), se cambia el proveedor de ESA compra con
   proponer_cambio_de_proveedor_de_compra: no se crea otra compra ni se le pide la foto de nuevo.
@@ -4917,6 +4929,9 @@ CONFIRMACION;
 
         $turns = $this->con_las_fotos_de_la_ultima_tanda($conversation, $turns, $id_ultimo_user);
 
+        // A7 (asistente-diario-20261217): «el mismo costo que…» trae los datos de los artículos recientes de esta persona.
+        $turns = $this->con_la_nota_de_igual_que_otro($conversation, $turns);
+
         return $this->turnos_para_la_api($turns);
     }
 
@@ -4975,7 +4990,22 @@ CONFIRMACION;
             return $turns;
         }
 
+        /*
+         * Misión asistente-diario-20261217 (A2): si el mensaje se refiere al listado de la foto («del listado que te pasé»,
+         * «cuál artículo sigue», «vamos con otro artículo») los topes se abren (30 mensajes y 3 horas) y, si esta
+         * conversación no tiene la foto, se busca en la hermana más reciente. Sin esa referencia nada cambia: sigue la
+         * protección del caso del QR del 31/10 (3 mensajes y 30 minutos).
+         */
+        $se_refiere_al_listado = ReferenciaALaFotoIaHelper::se_refiere_al_listado($turns[$ultimo]['texto']);
+
+        $max_mensajes = $se_refiere_al_listado ? self::MAX_MENSAJES_CON_REFERENCIA_AL_LISTADO : self::MAX_MENSAJES_HASTA_LA_TANDA;
+        $max_minutos = $se_refiere_al_listado ? self::MINUTOS_CON_REFERENCIA_AL_LISTADO : self::MINUTOS_HASTA_LA_TANDA;
+
         $tanda = FotosDeLaConversacionIaHelper::tanda_de((int) $conversation->id, (int) $conversation->user_id, (int) $id_ultimo_user);
+
+        if (! count($tanda) && $se_refiere_al_listado) {
+            $tanda = $this->tanda_de_la_conversacion_hermana($conversation, (int) $id_ultimo_user, $max_minutos);
+        }
 
         if (! count($tanda)) {
             return $turns;
@@ -4987,17 +5017,20 @@ CONFIRMACION;
             $mensaje_de_la_tanda = max($mensaje_de_la_tanda, (int) $imagen->ai_message_id);
         }
 
-        $del_dueno_despues = AiMessage::where('ai_conversation_id', $conversation->id)
+        // Los mensajes del dueño después de la foto cuentan en la conversación donde está la foto.
+        $conversacion_de_la_tanda = (int) AiMessage::where('id', $mensaje_de_la_tanda)->value('ai_conversation_id');
+
+        $del_dueno_despues = AiMessage::where('ai_conversation_id', $conversacion_de_la_tanda)
             ->where('rol', 'user')
             ->where('id', '>', $mensaje_de_la_tanda)
             ->where('id', '<=', (int) $id_ultimo_user)
             ->count();
 
-        if ($del_dueno_despues > self::MAX_MENSAJES_HASTA_LA_TANDA) {
+        if ($del_dueno_despues > $max_mensajes) {
             return $turns;
         }
 
-        if ($this->la_tanda_quedo_lejos_en_el_tiempo($mensaje_de_la_tanda, (int) $id_ultimo_user)) {
+        if ($this->la_tanda_quedo_lejos_en_el_tiempo($mensaje_de_la_tanda, (int) $id_ultimo_user, $max_minutos)) {
             return $turns;
         }
 
@@ -5022,9 +5055,202 @@ CONFIRMACION;
          */
         $turns[$ultimo]['imagenes'] = $bloques;
         $turns[$ultimo]['texto'] = trim($turns[$ultimo]['texto'] . "\n"
-            . '[Van de nuevo, como referencia, las MISMAS fotos que mandó antes; no son nuevas: no digas que llegó otra planilla ni cambies lo ya acordado por releerlas.]');
+            . '[Van de nuevo, como referencia, las MISMAS fotos que mandó antes; no son nuevas: no digas que llegó otra planilla ni cambies lo ya acordado por releerlas.'
+            . ($se_refiere_al_listado ? ' Si pregunta cuál sigue, nombrá sólo renglones de esta transcripción; si no está, decilo.' : '')
+            . ']');
 
         return $turns;
+    }
+
+    /**
+     * Colores que puede nombrar un artículo (sin tildes). A14 de asistente-diario-20261217: ver
+     * articulos_sin_color_en_el_nombre().
+     */
+    const COLORES_DE_ARTICULOS = [
+        'blanco', 'negro', 'rojo', 'azul', 'verde', 'amarillo', 'gris', 'marron', 'violeta', 'rosa', 'rosado', 'celeste',
+        'beige', 'dorado', 'bordo', 'turquesa', 'lila', 'ebano', 'transparente',
+    ];
+
+    /**
+     * Si una búsqueda que nombra un color no trajo nada: la repite SIN el color y devuelve (hasta 10) los artículos cuyo nombre
+     * no dice NINGÚN color, con la nota que le dice al modelo cómo contestar. Null si la búsqueda no trae color, si sin el color
+     * tampoco hay nada o si todos los que hay nombran un color (sigue el camino de los parecidos). A14 de asistente-diario-20261217
+     * (W15, «latex blanco 4» con «LATEX YAPEYU 4 LTS INT/EXT»). Nunca lanza.
+     *
+     * @param  int  $owner_id
+     * @param  string  $busqueda
+     * @param  bool  $con_costo
+     * @return array|null
+     */
+    protected function articulos_sin_color_en_el_nombre(int $owner_id, string $busqueda, bool $con_costo)
+    {
+        try {
+
+            $es_color = function ($palabra) {
+                $base = preg_replace('/(?:s)$/', '', $palabra);
+                $variantes = [$palabra, $base, preg_replace('/a$/', 'o', $base)];
+
+                return count(array_intersect($variantes, self::COLORES_DE_ARTICULOS)) > 0;
+            };
+
+            $normalizada = strtr(mb_strtolower($busqueda), ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u', 'ñ' => 'n']);
+            $palabras = preg_split('/[^a-z0-9]+/', $normalizada, -1, PREG_SPLIT_NO_EMPTY);
+
+            $sin_colores = array_values(array_filter($palabras, function ($palabra) use ($es_color) {
+                return !$es_color($palabra);
+            }));
+
+            if (count($sin_colores) === count($palabras) || !count($sin_colores)) {
+
+                return null;
+            }
+
+            $sin_el_color = ConsultasSistemaIaHelper::stock_de_articulos_con_total($owner_id, implode(' ', $sin_colores), null, $con_costo, 100, 1);
+
+            $filas = isset($sin_el_color['articulos']) ? $sin_el_color['articulos'] : $sin_el_color;
+
+            $colores_pedidos = array_values(array_filter($palabras, function ($palabra) use ($es_color) {
+                return $es_color($palabra);
+            }));
+
+            $con_el_color_pedido = [];
+            $elegidas = [];
+
+            foreach ($filas as $fila) {
+
+                if (!is_array($fila) || !isset($fila['nombre'])) {
+                    continue;
+                }
+
+                $palabras_del_nombre = preg_split('/[^a-z0-9]+/', strtr(mb_strtolower((string) $fila['nombre']), ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u', 'ñ' => 'n']), -1, PREG_SPLIT_NO_EMPTY);
+
+                $dice_un_color = false;
+
+                foreach ($palabras_del_nombre as $palabra) {
+                    if ($es_color($palabra)) {
+                        $dice_un_color = true;
+
+                        // Ronda 2: un nombre con el color PEDIDO (en cualquier género o plural) nunca se descarta: es un resultado.
+                        foreach ($colores_pedidos as $pedido) {
+                            if (preg_replace('/(?:s)$/', '', preg_replace('/a$/', 'o', $palabra)) === preg_replace('/(?:s)$/', '', preg_replace('/a$/', 'o', $pedido))) {
+                                $con_el_color_pedido[] = $fila;
+                            }
+                        }
+
+                        break;
+                    }
+                }
+
+                if (!$dice_un_color) {
+                    $elegidas[] = $fila;
+                }
+
+                if (count($elegidas) >= 10) {
+                    break;
+                }
+            }
+
+            // Los que sí dicen el color pedido (otro género) son el resultado de la búsqueda, tal cual.
+            if (count($con_el_color_pedido)) {
+
+                return $con_el_color_pedido;
+            }
+
+            if (!count($elegidas)) {
+
+                return null;
+            }
+
+            return [
+                'articulos'              => [],
+                'sin_color_en_el_nombre' => $elegidas,
+                'nota'                   => 'La búsqueda «' . $busqueda . '» con el color no trajo nada, así que se buscó sin el color. Estos artículos no declaran ningún color: '
+                    . 'el nombre no dice el color: mostralos aclarándolo; no digas que son de color ni que no hay.',
+            ];
+
+        } catch (\Throwable $e) {
+
+            return null;
+        }
+    }
+
+    /**
+     * Si el último mensaje de la persona dice «igual que…» o «el mismo costo», le suma la nota con los datos de los
+     * artículos que el asistente dio de alta o editó con ella hace poco (IgualQueOtroIaHelper). Sin nota, los turnos quedan
+     * como estaban. Nunca lanza.
+     *
+     * @param  AiConversation  $conversation
+     * @param  array<int, array{role: string, texto: string, imagenes: array}>  $turns
+     * @return array<int, array{role: string, texto: string, imagenes: array}>
+     */
+    protected function con_la_nota_de_igual_que_otro(AiConversation $conversation, array $turns): array
+    {
+        $ultimo = count($turns) - 1;
+
+        if ($ultimo < 0 || $turns[$ultimo]['role'] !== 'user') {
+            return $turns;
+        }
+
+        $nota = IgualQueOtroIaHelper::nota($conversation, $turns[$ultimo]['texto']);
+
+        if ($nota !== '') {
+            $turns[$ultimo]['texto'] = trim($turns[$ultimo]['texto'] . "\n" . $nota);
+        }
+
+        return $turns;
+    }
+
+    /**
+     * La tanda de fotos de la conversación HERMANA más reciente que la tenga (misión asistente-diario-20261217, A2): las del
+     * mismo dueño, la MISMA persona y el mismo canal (FotosDeLaConversacionIaHelper::conversaciones_del_mismo_canal), con
+     * la foto mandada hace no más de $max_minutos minutos. Nunca la de otra persona, otro dueño u otro canal.
+     *
+     * @param  AiConversation  $conversation  La conversación actual (sin fotos propias).
+     * @param  int  $id_ultimo_user  Id del último mensaje del dueño que viaja al modelo.
+     * @param  int  $max_minutos  Antigüedad máxima de la foto respecto del último mensaje.
+     * @return array<int, \App\Models\AiMessageImagen>
+     */
+    protected function tanda_de_la_conversacion_hermana(AiConversation $conversation, $id_ultimo_user, $max_minutos): array
+    {
+        $contexto = ContextoDeCargaIa::de_la_conversacion($conversation);
+
+        $ids = FotosDeLaConversacionIaHelper::conversaciones_del_mismo_canal($contexto);
+
+        $revisadas = 0;
+
+        foreach ($ids as $id) {
+
+            if ((int) $id === (int) $conversation->id) {
+                continue;
+            }
+
+            // Acotado: sólo las hermanas más recientes.
+            if (++$revisadas > 5) {
+                break;
+            }
+
+            $ultimo_de_la_hermana = (int) AiMessage::where('ai_conversation_id', (int) $id)->max('id');
+
+            $tanda = FotosDeLaConversacionIaHelper::tanda_de((int) $id, (int) $conversation->user_id, $ultimo_de_la_hermana);
+
+            if (! count($tanda)) {
+                continue;
+            }
+
+            $mensaje_de_la_tanda = 0;
+
+            foreach ($tanda as $imagen) {
+                $mensaje_de_la_tanda = max($mensaje_de_la_tanda, (int) $imagen->ai_message_id);
+            }
+
+            if ($this->la_tanda_quedo_lejos_en_el_tiempo($mensaje_de_la_tanda, $id_ultimo_user, $max_minutos)) {
+                continue;
+            }
+
+            return $tanda;
+        }
+
+        return [];
     }
 
     /**
@@ -5039,7 +5265,7 @@ CONFIRMACION;
      * @param  int  $id_ultimo_user  Id del último mensaje del dueño que viaja al modelo.
      * @return bool
      */
-    protected function la_tanda_quedo_lejos_en_el_tiempo($mensaje_de_la_tanda, $id_ultimo_user): bool
+    protected function la_tanda_quedo_lejos_en_el_tiempo($mensaje_de_la_tanda, $id_ultimo_user, $max_minutos = self::MINUTOS_HASTA_LA_TANDA): bool
     {
         // Las dos fechas en una sola consulta, indexadas por id del mensaje.
         $fechas = AiMessage::whereIn('id', [(int) $mensaje_de_la_tanda, (int) $id_ultimo_user])
@@ -5053,7 +5279,7 @@ CONFIRMACION;
             return false;
         }
 
-        return Carbon::parse($de_la_tanda->created_at)->diffInMinutes(Carbon::parse($del_ultimo->created_at)) > self::MINUTOS_HASTA_LA_TANDA;
+        return Carbon::parse($de_la_tanda->created_at)->diffInMinutes(Carbon::parse($del_ultimo->created_at)) > $max_minutos;
     }
 
     /**
@@ -5404,8 +5630,22 @@ CONFIRMACION;
             return false;
         }
 
-        if (EnvioSinPropuestaIaHelper::el_turno_ya_armo_o_resolvio_algo($herramientas_pedidas)
-            || AiMessageAction::where('ai_message_id', $assistant_message->id)->exists()) {
+        /*
+         * A8 (asistente-diario-20261217): para la forma «Armé el alta… ¿La confirmo?» no alcanza con haber LLAMADO a un
+         * proponer_* (pudo volver con `faltan` o con un error y no dejar tarjeta): exige que haya una tarjeta de este
+         * mensaje. Para las demás formas, igual que siempre.
+         */
+        $afirma_haber_armado = CargaSinPropuestaIaHelper::afirma_haber_armado_una_carga($saneado);
+
+        if (AiMessageAction::where('ai_message_id', $assistant_message->id)->exists()
+            || (! $afirma_haber_armado && EnvioSinPropuestaIaHelper::el_turno_ya_armo_o_resolvio_algo($herramientas_pedidas))) {
+            return false;
+        }
+
+        // Ronda 2 de A8: una confirmación o cancelación CORRECTA del turno satisface la guarda, como en la base; sólo se descarta el
+        // proponer_* que volvió con faltan o error.
+        if ($afirma_haber_armado
+            && ($this->hubo_herramienta_ok('confirmar_carga_pendiente') || $this->hubo_herramienta_ok('cancelar_carga_pendiente'))) {
             return false;
         }
 
@@ -7409,6 +7649,15 @@ CONFIRMACION;
                         }
                     }
 
+
+                    // A14 (asistente-diario-20261217, W15; ronda 2): DESPUÉS de los parecidos y sólo si no hubo ninguno, con un color en la búsqueda: los que no nombran NINGÚN color.
+                    if ($resultado === [] && trim((string) ($input['busqueda'] ?? '')) !== '' && is_null(self::articulo_id_del_input($input))) {
+                        $sin_color = $this->articulos_sin_color_en_el_nombre((int) $owner_id, (string) $input['busqueda'], PermisosIaHelper::puede($persona, 'article.cost'));
+                        if (!is_null($sin_color)) {
+                            return $sin_color;
+                        }
+                    }
+
                     return $resultado;
                 },
             ],
@@ -8760,7 +9009,7 @@ CONFIRMACION;
              */
             [
                 'name' => 'consultar_equivalentes_y_vehiculos',
-                'description' => 'EQUIVALENTES, DESCRIPCIÓN COMPLETA Y VEHÍCULOS (Autopartes). POR ARTÍCULO (articulo, con un código o un nombre; o articulo_id): devuelve hasta 5 artículos con precio, stock, la DESCRIPCIÓN COMPLETA, sus códigos de referencia, los equivalentes (artículos que comparten un código de referencia) con precio y stock, para qué vehículos sirve (sirve_para) y lo_mencionan: los artículos del negocio cuya descripción nombra el código. 🔴 Una mención NO es un equivalente: no la presentes como tal ni la vincules desde el chat; si la persona quiere que lo sea, se vincula desde la ficha del artículo. POR VEHÍCULO (modelo, y si los dijo marca, anio, version, busqueda y con_stock): los artículos que sirven para ese vehículo, también los que heredan por equivalencia; sin anio busca en todos los años y lo dice. «Equivalente de X», «tenés algo para el código X», «sirve para un <vehículo>», «qué dice la descripción de X» → llamala en el mismo turno, sin ofrecer leer la descripción después ni decir que no hay búsqueda por vehículo. Si el negocio no tiene la extensión Autopartes la respuesta lo dice (ofrecé pedirlo a soporte) y trae igual la descripción y las menciones; si la tiene pero no cargó datos, dice dónde se cargan: nunca digas «el sistema no lo tiene». Si trae "faltan", preguntá eso; si trae "error", contá ese motivo tal cual.',
+                'description' => 'EQUIVALENTES, DESCRIPCIÓN COMPLETA Y VEHÍCULOS (Autopartes). POR ARTÍCULO (articulo, con un código o un nombre; o articulo_id): devuelve hasta 5 artículos con precio, stock, la DESCRIPCIÓN COMPLETA, sus códigos de referencia, los equivalentes (artículos que comparten un código de referencia) con precio y stock, para qué vehículos sirve (sirve_para) y lo_mencionan: los artículos del negocio cuya descripción nombra el código. 🔴 Una mención NO es un equivalente: no la presentes como tal ni la vincules por tu cuenta; si la persona dice que lo es y pide vincularlo, va proponer_equivalencia. POR VEHÍCULO (modelo, y si los dijo marca, anio, version, busqueda y con_stock): los artículos que sirven para ese vehículo, también los que heredan por equivalencia; sin anio busca en todos los años y lo dice. «Equivalente de X», «tenés algo para el código X», «sirve para un <vehículo>», «qué dice la descripción de X» → llamala en el mismo turno, sin ofrecer leer la descripción después ni decir que no hay búsqueda por vehículo. Si el negocio no tiene la extensión Autopartes la respuesta lo dice (ofrecé pedirlo a soporte) y trae igual la descripción y las menciones; si la tiene pero no cargó datos, dice dónde se cargan: nunca digas «el sistema no lo tiene». Si trae "faltan", preguntá eso; si trae "error", contá ese motivo tal cual.',
                 'input_schema' => [
                     'type' => 'object',
                     'properties' => [
