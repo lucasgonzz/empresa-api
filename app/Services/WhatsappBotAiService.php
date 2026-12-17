@@ -485,7 +485,7 @@ SUMMARY;
      * cliente que sólo agradece después de la despedida no necesita otra despedida. Parte FIJA del prompt, antes de las capas opcionales (no mueve el
      * prefijo que fijan los tests 21 y 28).
      */
-    private const NOT_A_CUSTOMER_RULE = 'Si quien escribe no es un cliente sino alguien que le ofrece algo al comercio (una visita, mercadería, servicios, un viajante o distribuidor), no le ofrezcas productos ni precios: agradecé en una frase y terminá con [CONSULTA:mensaje de proveedor o vendedor]. Si el cliente sólo agradece o se despide y vos ya te despediste, contestá con una sola palabra amable o nada más que un emoji; no vuelvas a despedirte ni preguntes nada.';
+    private const NOT_A_CUSTOMER_RULE = 'Si quien escribe no es un cliente sino alguien que le ofrece algo al comercio (una visita, mercadería, servicios, un viajante o distribuidor), no le ofrezcas productos ni precios: agradecé en una frase y terminá con [CONSULTA:mensaje de proveedor o vendedor]. No digas si el comercio necesita o no necesita algo: eso lo ve el equipo. Si el cliente sólo agradece o se despide y vos ya te despediste, contestá con una sola palabra amable o nada más que un emoji; no vuelvas a despedirte ni preguntes nada.';
 
     /**
      * R4a de asistente-diario-20261215-b (D1 mínimo): salvedad que se suma a la cabecera de la sección SIN STOCK cuando en el historial del turno escribió
