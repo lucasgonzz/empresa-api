@@ -2311,11 +2311,11 @@ class HerramientasDeCarga
             'name'         => 'proponer_equivalencia',
             'description'  => 'Arma la tarjeta para VINCULAR artículos como EQUIVALENTES (Autopartes): "sumá estas fichas como equivalentes del MH214". La base es el artículo al que se le suman (articulo o articulo_id) y equivalentes son los que se suman (nombre, código o id de cada uno, hasta 20). Sólo vincula artículos que la persona nombró o eligió: si un texto encaja con más de uno (dos fichas con el mismo código) la respuesta trae "faltan" con TODOS, con su id, y preguntás cuál; nunca elijas uno ni los vincules todos. La tarjeta dice el código que van a compartir y los demás artículos que ya lo tienen, que TAMBIÉN quedan equivalentes: contáselo. Una mención en la descripción NO es un equivalente. Necesita la extensión Autopartes y el permiso de editar artículos. 🔴 SIEMPRE espera el sí de la persona, en todos los modos. Si trae "error", contá ese motivo tal cual.',
             'input_schema' => ['type' => 'object', 'properties' => [
-                'articulo'     => ['type' => 'string', 'description' => 'La base: el código o el nombre del artículo al que se le suman los equivalentes (el que ya está en la equivalencia).'],
+                'articulo'     => ['type' => 'string', 'description' => 'La base: el código o el nombre del artículo al que se le suman los equivalentes (el que ya está en la equivalencia). Siempre se lee como código o nombre; para un id usá articulo_id.'],
                 'articulo_id'  => ['type' => 'integer', 'description' => 'El id de la base, si ya lo conocés.'],
                 'equivalentes' => [
                     'type'        => 'array',
-                    'description' => 'Los artículos que se suman (1 a 20): cada uno por su id o por su nombre o código tal como lo dijo la persona.',
+                    'description' => 'Los artículos que se suman (1 a 20): un TEXTO es siempre el nombre o el código tal como lo dijo la persona (aunque sean sólo dígitos); un id va como NÚMERO (sin comillas) y sólo si lo sacaste de una respuesta anterior.',
                     'items'       => ['type' => ['string', 'integer']],
                 ],
                 'reemplaza_a'  => ['type' => 'integer'],

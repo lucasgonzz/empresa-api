@@ -78,8 +78,9 @@ class PropuestaEquivalenciaIaHelper
         $candidatos = [];
 
         // La base.
+        // El id sólo entra por su propio campo (`articulo_id`): `articulo` es siempre un código o un nombre.
         $base_dicha = EntradaDeCargaIa::valor($input, 'articulo_id');
-        $base_dicha = EntradaDeCargaIa::vacio($base_dicha) ? EntradaDeCargaIa::texto($input, 'articulo') : $base_dicha;
+        $base_dicha = !EntradaDeCargaIa::vacio($base_dicha) && is_numeric($base_dicha) ? (int) $base_dicha : EntradaDeCargaIa::texto($input, 'articulo');
 
         $base = self::resolver($contexto, $base_dicha, 'el artículo al que se le suman los equivalentes');
 
@@ -166,7 +167,8 @@ class PropuestaEquivalenciaIaHelper
             }
         }
 
-        $demas = self::los_demas_que_quedan_equivalentes($dueno, $codigo, array_merge([(int) $base->id], array_keys($elegidos)));
+        $excluir = array_merge([(int) $base->id], array_keys($elegidos));
+        $demas = self::los_demas_que_quedan_equivalentes($dueno, $codigo, $excluir);
 
         $filas = [
             ['etiqueta' => 'Artículo base', 'valor' => $base->name],
@@ -200,7 +202,15 @@ class PropuestaEquivalenciaIaHelper
             $mensaje,
             AiMessageAction::TIPO_EQUIVALENCIA,
             'equivalencia:' . (int) $base->id . ':' . substr(md5(implode(',', $ids)), 0, 16),
-            ['base_id' => (int) $base->id, 'base' => (string) $base->name, 'equivalentes' => $orden, 'codigo' => $codigo],
+            [
+                'base_id'      => (int) $base->id,
+                'base'         => (string) $base->name,
+                'equivalentes' => $orden,
+                'codigo'       => $codigo,
+                // TODOS los que quedan equivalentes (la tarjeta muestra hasta 10 y el total): al ejecutar se vuelve a calcular y tiene que dar exactamente esto.
+                'excluir'      => array_map('intval', $excluir),
+                'demas_ids'    => $demas['ids'],
+            ],
             [
                 'titulo'    => 'Equivalencias de ' . $base->name,
                 'renglones' => $filas,
@@ -257,6 +267,25 @@ class PropuestaEquivalenciaIaHelper
                 $bloqueados[$id] = VehicleCompatibilityHelper::owned_article((int) $id, $dueno, true);
             }
 
+            // Con las filas bloqueadas se recalcula el código y el conjunto COMPLETO que va a quedar equivalente: tiene que ser exactamente lo que mostró la tarjeta.
+            $en_orden = [];
+
+            foreach ($otros as $id) {
+
+                $en_orden[] = $bloqueados[$id];
+            }
+
+            $codigo = self::codigo_a_compartir($dueno, $bloqueados[$base_id], $en_orden);
+            $demas = self::los_demas_que_quedan_equivalentes($dueno, $codigo, isset($datos['excluir']) && is_array($datos['excluir']) ? array_map('intval', $datos['excluir']) : $todos);
+
+            $guardados = isset($datos['demas_ids']) && is_array($datos['demas_ids']) ? array_map('intval', $datos['demas_ids']) : [];
+            sort($guardados);
+
+            if ($codigo !== (isset($datos['codigo']) ? (string) $datos['codigo'] : '') || $demas['ids'] !== $guardados) {
+
+                throw new AccionIaException(422, 'Desde que armé la tarjeta cambió lo que va a quedar equivalente (el código o los artículos que ya lo comparten). No se vinculó nada: pedime una tarjeta nueva.');
+            }
+
             foreach ($otros as $id) {
 
                 ArticleEquivalenceHelper::link($bloqueados[$base_id], $bloqueados[$id]);
@@ -309,11 +338,13 @@ class PropuestaEquivalenciaIaHelper
     }
 
     /**
-     * Un artículo del dueño a partir de un id o de un texto: por código exacto propio (de barras o de proveedor, normalizado) y después por nombre. Si el
-     * texto encaja con más de uno, vuelve `faltan` con todos (nunca se elige uno).
+     * Un artículo del dueño a partir de un id EXPLÍCITO (un número, o un objeto con `id`) o de un texto: por código exacto propio (de barras o de proveedor,
+     * normalizado) y después por nombre. Un texto —aunque sea numérico— se lee siempre como código o nombre, nunca como un id: si además es el id de otro
+     * artículo, o si no encaja con nada pero sí con un id, se pregunta. Si el texto encaja con más de uno vuelve `faltan` con todos (nunca se elige uno), y un
+     * número dicho que no figura entero en el nombre elegido (la medida) también se pregunta.
      *
      * @param  ContextoDeCargaIa  $contexto
-     * @param  mixed  $dicho  Un id o un texto.
+     * @param  mixed  $dicho  Un id (int), un objeto {id} o un texto.
      * @param  string  $que  Qué se está buscando, para preguntar.
      * @return \App\Models\Article|array
      */
@@ -321,12 +352,17 @@ class PropuestaEquivalenciaIaHelper
     {
         $dueno = (int) $contexto->owner_id;
 
-        if (is_int($dicho) || (is_string($dicho) && ctype_digit(trim($dicho)) && strlen(trim($dicho)) <= 9 && (int) $dicho > 0 && self::es_un_id($contexto, (int) $dicho))) {
+        if (is_array($dicho) && isset($dicho['id']) && is_numeric($dicho['id'])) {
 
-            $articulo = Article::where('user_id', $dueno)->where('id', (int) $dicho)->first(['id', 'name', 'bar_code', 'provider_code']);
+            $dicho = (int) $dicho['id'];
+        }
+
+        if (is_int($dicho)) {
+
+            $articulo = Article::where('user_id', $dueno)->where('id', $dicho)->first(['id', 'name', 'bar_code', 'provider_code']);
 
             return is_null($articulo)
-                ? RespuestaDeCargaIa::error('El artículo ' . (int) $dicho . ' no existe entre tus artículos.')
+                ? RespuestaDeCargaIa::error('El artículo ' . $dicho . ' no existe entre tus artículos.')
                 : $articulo;
         }
 
@@ -351,53 +387,89 @@ class PropuestaEquivalenciaIaHelper
             ->limit(self::TOPE_CANDIDATOS + 1)
             ->get(['id', 'name', 'bar_code', 'provider_code']);
 
+        $unico = null;
+        $varios = collect();
+        $motivo = '';
+
         if (count($por_codigo) === 1) {
 
-            return $por_codigo[0];
+            $unico = $por_codigo[0];
+
+        } elseif (count($por_codigo) > 1) {
+
+            $varios = $por_codigo;
+
+        } else {
+
+            // 2) Por nombre.
+            $por_nombre = Article::where('user_id', $dueno)
+                ->where('status', 'active')
+                ->where(function ($sub) use ($texto) {
+                    BusquedaPorPalabrasIaHelper::filtrar($sub, $texto, ['name']);
+                });
+
+            $por_nombre = BusquedaPorPalabrasIaHelper::ordenar_por_frase($por_nombre, $texto, ['name'])
+                ->orderBy('name')
+                ->limit(self::TOPE_CANDIDATOS + 1)
+                ->get(['id', 'name', 'bar_code', 'provider_code']);
+
+            $con_la_frase = BusquedaPorPalabrasIaHelper::por_frase($por_nombre, $texto, ['name']);
+
+            if (count($por_nombre) === 1 && (count($con_la_frase) || BusquedaPorPalabrasIaHelper::es_seguro((string) $por_nombre[0]->name, $texto))) {
+
+                // La medida dicha tiene que figurar entera en el nombre: «correa dentada 10» no es «CORREA DENTADA 1050».
+                $no_figuran = MedidaDichaIaHelper::numeros_que_no_figuran($texto, [(string) $por_nombre[0]->name]);
+
+                if (count($no_figuran)) {
+
+                    $varios = $por_nombre;
+                    $motivo = 'el número ' . implode(', ', $no_figuran) . ' que dijiste no figura como medida entera en "' . $por_nombre[0]->name . '": confirmá si es ése';
+
+                } else {
+
+                    $unico = $por_nombre[0];
+                }
+
+            } else {
+
+                $varios = $por_nombre;
+            }
         }
 
-        if (count($por_codigo) > 1) {
+        // Un texto numérico que además es el id de otro artículo tiene dos lecturas: se pregunta, nunca se elige en silencio.
+        if (ctype_digit($texto) && strlen($texto) <= 9 && (int) $texto > 0) {
 
-            return self::pregunta_por_varios($que, $texto, $por_codigo);
+            $por_id = Article::where('user_id', $dueno)->where('id', (int) $texto)->first(['id', 'name', 'bar_code', 'provider_code']);
+
+            if (!is_null($por_id)) {
+
+                if (!is_null($unico) && (int) $unico->id === (int) $por_id->id) {
+
+                    return $unico;
+                }
+
+                $lecturas = !is_null($unico) ? collect([$unico]) : $varios;
+
+                if (!$lecturas->contains('id', $por_id->id)) {
+
+                    $lecturas = $lecturas->concat([$por_id]);
+                }
+
+                return self::pregunta_por_varios($que, $texto, $lecturas, '"' . $texto . '" puede ser un código, un nombre o el id de un artículo: no elijo por mi cuenta');
+            }
         }
 
-        // 2) Por nombre.
-        $por_nombre = Article::where('user_id', $dueno)
-            ->where('status', 'active')
-            ->where(function ($sub) use ($texto) {
-                BusquedaPorPalabrasIaHelper::filtrar($sub, $texto, ['name']);
-            });
+        if (!is_null($unico)) {
 
-        $por_nombre = BusquedaPorPalabrasIaHelper::ordenar_por_frase($por_nombre, $texto, ['name'])
-            ->orderBy('name')
-            ->limit(self::TOPE_CANDIDATOS + 1)
-            ->get(['id', 'name', 'bar_code', 'provider_code']);
+            return $unico;
+        }
 
-        if (!count($por_nombre)) {
+        if (!count($varios)) {
 
             return RespuestaDeCargaIa::faltan(['qué artículo es "' . $texto . '" (no encontré ninguno con ese código ni con ese nombre)']);
         }
 
-        $con_la_frase = BusquedaPorPalabrasIaHelper::por_frase($por_nombre, $texto, ['name']);
-
-        if (count($por_nombre) === 1 && (count($con_la_frase) || BusquedaPorPalabrasIaHelper::es_seguro((string) $por_nombre[0]->name, $texto))) {
-
-            return $por_nombre[0];
-        }
-
-        return self::pregunta_por_varios($que, $texto, $por_nombre);
-    }
-
-    /**
-     * ¿Ese número es el id de un artículo del dueño? (Un texto de sólo dígitos también puede ser un código.)
-     *
-     * @param  ContextoDeCargaIa  $contexto
-     * @param  int  $id
-     * @return bool
-     */
-    protected static function es_un_id(ContextoDeCargaIa $contexto, $id)
-    {
-        return Article::where('user_id', (int) $contexto->owner_id)->where('id', (int) $id)->exists();
+        return self::pregunta_por_varios($que, $texto, $varios, $motivo);
     }
 
     /**
@@ -406,9 +478,10 @@ class PropuestaEquivalenciaIaHelper
      * @param  string  $que
      * @param  string  $texto
      * @param  \Illuminate\Support\Collection  $articulos
+     * @param  string  $motivo  Por qué se pregunta (si no, «hay N que encajan»).
      * @return array
      */
-    protected static function pregunta_por_varios($que, $texto, $articulos)
+    protected static function pregunta_por_varios($que, $texto, $articulos, $motivo = '')
     {
         $opciones = [];
 
@@ -422,7 +495,7 @@ class PropuestaEquivalenciaIaHelper
             ];
         }
 
-        return RespuestaDeCargaIa::faltan(['cuál de estos artículos es "' . $texto . '" (hay ' . count($opciones) . ' que encajan: no elijo uno por mi cuenta)'], ['articulos' => $opciones]);
+        return RespuestaDeCargaIa::faltan(['cuál de estos artículos es "' . $texto . '" (' . ($motivo !== '' ? $motivo : 'hay ' . count($opciones) . ' que encajan: no elijo uno por mi cuenta') . ')'], ['articulos' => $opciones]);
     }
 
     /**
@@ -498,13 +571,13 @@ class PropuestaEquivalenciaIaHelper
      * @param  int  $dueno
      * @param  string  $codigo
      * @param  array<int,int>  $excluir  La base y los que se suman.
-     * @return array{lista: array<int,string>, total: int}
+     * @return array{lista: array<int,string>, total: int, ids: array<int,int>}  `ids` son TODOS (ordenados), no sólo los que muestra la tarjeta.
      */
     protected static function los_demas_que_quedan_equivalentes($dueno, $codigo, array $excluir)
     {
         if ($codigo === '') {
 
-            return ['lista' => [], 'total' => 0];
+            return ['lista' => [], 'total' => 0, 'ids' => []];
         }
 
         $consulta = DB::table('article_reference_codes as c')
@@ -526,7 +599,10 @@ class PropuestaEquivalenciaIaHelper
             $lista[] = $fila->name . ' (' . $fila->id . ')';
         }
 
-        return ['lista' => $lista, 'total' => $total];
+        // Todos los ids, ordenados: es lo que se compara al ejecutar.
+        $ids = array_map('intval', (clone $consulta)->orderBy('a.id')->pluck('a.id')->all());
+
+        return ['lista' => $lista, 'total' => $total, 'ids' => $ids];
     }
 
     /**
