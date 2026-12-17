@@ -3231,6 +3231,34 @@ class HerramientasDeCarga
             return $respuesta;
         }
 
+        /*
+         * A3 (asistente-diario-20261217): un costo o precio leído de una FOTO que la persona no escribió ni aceptó no se
+         * guarda solo, en NINGÚN modo de confianza: la persona tiene que ver el número y decir que sí. Si el control
+         * falla (no se puede saber), tampoco se autoconfirma. Sólo mira las tarjetas de artículo (alta y edición).
+         */
+        if (in_array($tipo, [AiMessageAction::TIPO_ALTA, AiMessageAction::TIPO_EDICION], true) && !is_null($assistant_message)) {
+
+            try {
+
+                foreach (\App\Http\Controllers\Helpers\asistente_ia\PreciosDeLaFotoIaHelper::costos_sin_decir($conversation, $assistant_message) as $sin_decir) {
+
+                    if ((int) $sin_decir['tarjeta_id'] === (int) $respuesta['tarjeta_id']) {
+
+                        return $respuesta;
+                    }
+                }
+
+            } catch (\Throwable $e) {
+
+                Log::warning('HerramientasDeCarga: no se pudo controlar si el costo lo dijo la persona; la tarjeta espera el sí.', [
+                    'tarjeta_id' => (int) $respuesta['tarjeta_id'],
+                    'error'      => $e->getMessage(),
+                ]);
+
+                return $respuesta;
+            }
+        }
+
         try {
 
             $confirmada = ConfirmacionPorTextoIaHelper::confirmar_del_agente($conversation, (int) $respuesta['tarjeta_id']);
