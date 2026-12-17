@@ -179,13 +179,23 @@ class PropuestaCompraConArticulosIaHelper
         $total = 0.0;
         $motivo_sin_total = '';
 
+        /* Una bonificación del proveedor la aplica la compra al crearse: el total lo calcula Compras y la tarjeta no da uno que después no coincide. */
+        $bonificaciones = self::bonificaciones_del_proveedor($proveedor_ok);
+
+        if (count($bonificaciones)) {
+
+            $motivo_sin_total = 'el proveedor tiene bonificaciones cargadas (' . implode(', ', $bonificaciones) . ') que la compra aplica al crearse: el total lo calcula Compras';
+        }
+
         foreach ($unidos as $id => $junto) {
 
             $article = $junto['article'];
 
             $dictado = count($junto['costos']) ? array_values($junto['costos'])[0] : null;
-            $en_dolares = is_null($dictado) && !empty($article->cost_in_dollars);
+            // La moneda es la del artículo, como la pantalla: un costo dictado no la cambia.
+            $en_dolares = !empty($article->cost_in_dollars);
             $costo = !is_null($dictado) ? (float) $dictado : (((float) $article->cost) > 0 ? (float) $article->cost : null);
+            $presentacion = is_null($article->presentacion) ? 1.0 : (float) $article->presentacion;
 
             if (is_null($costo)) {
 
@@ -197,12 +207,14 @@ class PropuestaCompraConArticulosIaHelper
 
             } else {
 
-                $total += $junto['cantidad'] * $costo;
+                // La misma cuenta que la compra (NewProviderOrderHelper::get_total_article): cantidad × costo × presentación.
+                $total += $junto['cantidad'] * $costo * $presentacion;
             }
 
             $ids[] = (int) $id;
 
             $renglones[] = [
+                'presentacion' => $presentacion,
                 'article_id' => (int) $id,
                 'nombre'     => (string) $article->name,
                 'cantidad'   => round($junto['cantidad'], 2),
@@ -251,7 +263,8 @@ class PropuestaCompraConArticulosIaHelper
             [
                 'titulo'    => 'Pedido a ' . $nombre_proveedor,
                 'renglones' => $filas,
-                'aviso'     => 'Es un pedido: no suma stock ni deuda hasta que lo recibas en Compras.',
+                'aviso'     => 'Es un pedido: no suma stock ni deuda hasta que lo recibas en Compras.'
+                    . (count($bonificaciones) ? ' Ojo: el proveedor tiene bonificaciones cargadas (' . implode(', ', $bonificaciones) . ') y la compra las aplica al crearse.' : ''),
             ],
             EntradaDeCargaIa::valor($input, 'reemplaza_a')
         );
@@ -368,10 +381,10 @@ class PropuestaCompraConArticulosIaHelper
         $texto = 'Creé el pedido (Compra N° ' . $orden->num . ') a ' . $proveedor->name . ' con ' . count($payload) . ' artículo' . (count($payload) === 1 ? '' : 's')
             . ', en estado «En proceso». No sumó stock ni deuda: cuando llegue la mercadería, recibilo desde Compras.';
 
-        // Las bonificaciones del proveedor se precargan al crear, como en la pantalla: si el total cambió, se dice.
+        // Si la compra calculó otro total que la tarjeta, se dice tal cual (sin inventar la causa).
         if (isset($datos['total']) && !is_null($datos['total']) && abs((float) $orden->total - (float) $datos['total']) > 0.01) {
 
-            $texto .= ' El total de la compra quedó en ' . FormatoIaHelper::monto((float) $orden->total) . ' (con las bonificaciones del proveedor).';
+            $texto .= ' La compra calculó su total en ' . FormatoIaHelper::monto((float) $orden->total) . ' y la tarjeta decía ' . FormatoIaHelper::monto((float) $datos['total']) . '.';
         }
 
         return [
@@ -506,6 +519,32 @@ class PropuestaCompraConArticulosIaHelper
             return ['lectura' => $lectura, 'article' => null, 'costo' => $costo];
         }
 
+        // La moneda dicha tiene que ser la del artículo: nunca se pasa a pesos (o a dólares) en silencio.
+        $moneda = self::moneda_dicha(EntradaDeCargaIa::valor($item, 'moneda'));
+
+        if (!is_null($moneda) && $moneda !== (!empty($article->cost_in_dollars) ? 'dolares' : 'pesos')) {
+
+            $lectura['estado'] = 'con_problema';
+            $lectura['motivo'] = 'dijiste el costo en ' . $moneda . ' pero "' . $article->name . '" tiene su costo en ' . (!empty($article->cost_in_dollars) ? 'dólares' : 'pesos') . ': decime en qué moneda va';
+
+            return ['lectura' => $lectura, 'article' => null, 'costo' => $costo];
+        }
+
+        // Un número dicho que no figura entero en el nombre (o el código) elegido: «barniz marino 4» no es «BARNIZ MARINO 40L».
+        if ($texto !== '' && EntradaDeCargaIa::vacio(EntradaDeCargaIa::valor($item, 'articulo_id'))) {
+
+            $no_figuran = MedidaDichaIaHelper::numeros_que_no_figuran($texto, [(string) $article->name, (string) $article->bar_code, (string) $article->provider_code]);
+
+            if (count($no_figuran)) {
+
+                $lectura['estado'] = 'dudoso';
+                $lectura['motivo'] = 'el número ' . implode(', ', $no_figuran) . ' que dijiste no figura como medida entera en "' . $article->name . '": confirmá si es ése';
+                $lectura['candidatos'] = [['articulo_id' => (int) $article->id, 'nombre' => (string) $article->name, 'precio' => null]];
+
+                return ['lectura' => $lectura, 'article' => null, 'costo' => $costo];
+            }
+        }
+
         if ($sin_cantidad) {
 
             $lectura['estado'] = 'dudoso';
@@ -518,6 +557,29 @@ class PropuestaCompraConArticulosIaHelper
         $lectura['estado'] = 'seguro';
 
         return ['lectura' => $lectura, 'article' => $article, 'costo' => $costo];
+    }
+
+    /**
+     * La moneda que dijo la persona para un costo: 'pesos', 'dolares' o null si no dijo ninguna.
+     *
+     * @param  mixed  $valor
+     * @return string|null
+     */
+    protected static function moneda_dicha($valor)
+    {
+        if (EntradaDeCargaIa::vacio($valor)) {
+
+            return null;
+        }
+
+        $texto = mb_strtolower(trim((string) $valor), 'UTF-8');
+
+        if (preg_match('/usd|d[oó]lar|u\$s|us\$/u', $texto)) {
+
+            return 'dolares';
+        }
+
+        return preg_match('/peso|ars|\$/u', $texto) ? 'pesos' : null;
     }
 
     /**
@@ -567,6 +629,27 @@ class PropuestaCompraConArticulosIaHelper
         }
 
         return ['unico' => null, 'candidatos' => $lista];
+    }
+
+    /**
+     * Las bonificaciones porcentuales del proveedor («10 %»): las que la compra precarga como descuentos al crearse.
+     *
+     * @param  \App\Models\Provider  $proveedor
+     * @return array<int,string>
+     */
+    protected static function bonificaciones_del_proveedor(Provider $proveedor)
+    {
+        $lista = [];
+
+        foreach ($proveedor->provider_discounts as $descuento) {
+
+            if (!is_null($descuento->percentage) && $descuento->percentage !== '') {
+
+                $lista[] = rtrim(rtrim(number_format((float) $descuento->percentage, 2, ',', '.'), '0'), ',') . ' %';
+            }
+        }
+
+        return $lista;
     }
 
     /**
@@ -672,6 +755,12 @@ class PropuestaCompraConArticulosIaHelper
             return 'sin costo';
         }
 
-        return FormatoIaHelper::monto($renglon['costo'], !empty($renglon['en_dolares']) ? FormatoIaHelper::MONEDA_DOLARES : null) . ' c/u';
+        $unitario = !empty($renglon['en_dolares'])
+            ? 'USD ' . number_format((float) $renglon['costo'], 2, ',', '.')
+            : FormatoIaHelper::monto($renglon['costo']);
+
+        $presentacion = isset($renglon['presentacion']) ? (float) $renglon['presentacion'] : 1.0;
+
+        return $unitario . ' c/u' . ($presentacion != 1.0 ? ', por presentación de ' . self::numero($presentacion) : '');
     }
 }
