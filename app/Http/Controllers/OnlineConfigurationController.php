@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\Helpers\MetaPixelConfiguracionHelper;
+use App\Http\Controllers\Helpers\OnlineStoreSeoHelper;
 use App\Http\Controllers\Helpers\TenenciaDeLaTiendaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\AvisosDelDuenoIaHelper;
 use App\Exceptions\MailRechazadoPorElServidorException;
@@ -43,6 +44,7 @@ class OnlineConfigurationController extends Controller
         }
 
         $model = OnlineConfiguration::where('id', $id)->lockForUpdate()->first();
+        OnlineStoreSeoHelper::apply_request($model, $request, OnlineStoreSeoHelper::HOME_FIELDS);
         $this->guardar_contactos_whatsapp($model, $request);
         $this->guardar_textos_footer($model, $request);
         if ($request->has('reservar_stock_pedidos_web') && Schema::hasColumn('online_configurations', 'reservar_stock_pedidos_web')) {
@@ -165,16 +167,18 @@ class OnlineConfigurationController extends Controller
         // Recorte defensivo a 300 caracteres (coincide con el largo de la columna): un texto
         // pegado desde otro lado que exceda el límite no debe tirar un error de base de datos.
         // String vacío o solo espacios se normaliza a null (no queremos "" persistido).
-        $meta_description = $request->meta_description;
-        if (!is_null($meta_description)) {
-            $meta_description = trim($meta_description);
-            if ($meta_description === '') {
-                $meta_description = null;
-            } elseif (mb_strlen($meta_description) > 300) {
-                $meta_description = mb_substr($meta_description, 0, 300);
+        if ($request->has('meta_description')) {
+            $meta_description = $request->meta_description;
+            if (!is_null($meta_description)) {
+                $meta_description = trim($meta_description);
+                if ($meta_description === '') {
+                    $meta_description = null;
+                } elseif (mb_strlen($meta_description) > 300) {
+                    $meta_description = mb_substr($meta_description, 0, 300);
+                }
             }
+            $model->meta_description = $meta_description;
         }
-        $model->meta_description = $meta_description;
 
         $model->has_delivery                    = $request->has_delivery;
 

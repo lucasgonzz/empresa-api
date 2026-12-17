@@ -232,19 +232,18 @@ class Confirmacion_determinista_y_fotos_Test extends AsistenteWhatsappTestCase
     // ------------------------------------------------------------------------------------ A1
 
     /**
-     * 🔴 El caso de demo3: el modelo no llama a ninguna herramienta y la tarjeta queda confirmada
-     * igual, con la foto asignada de verdad. Y al modelo le llega la nota con el resultado real.
+     * El sí de WhatsApp asigna la foto y contesta con el resultado real sin consultar al modelo.
      *
      * @group asistente-whatsapp
      * @test
      */
-    public function un_dale_con_una_tarjeta_pendiente_la_confirma_aunque_el_modelo_no_llame_herramientas()
+    public function un_dale_por_whatsapp_confirma_la_tarjeta_y_contesta_sin_modelo()
     {
         $this->proveedor_que_solo_escribe();
 
         list($conversation, $contestando, $tarjeta_id, $articulo) = $this->escena_con_tarjeta('Dale');
 
-        (new AsistenteIaService())->responder($conversation, $contestando);
+        $texto = (new AsistenteIaService())->responder($conversation, $contestando);
 
         $this->anotar_archivos($articulo);
 
@@ -258,13 +257,8 @@ class Confirmacion_determinista_y_fotos_Test extends AsistenteWhatsappTestCase
             'La foto tiene que quedar colgada del artículo de verdad, no sólo en el texto.'
         );
 
-        Http::assertSentCount(1);
-
-        $nota = $this->ultimo_user_enviado();
-
-        $this->assertStringContainsString('[El sistema ya confirmó la tarjeta #' . $tarjeta_id, $nota);
-        $this->assertStringContainsString('Foto agregada al artículo', $nota, 'La nota lleva el resultado real de la ejecución.');
-        $this->assertStringContainsString('no la vuelvas a confirmar', $nota);
+        Http::assertNothingSent();
+        $this->assertStringContainsString('Foto agregada al artículo', $texto);
     }
 
     /**
@@ -368,7 +362,11 @@ class Confirmacion_determinista_y_fotos_Test extends AsistenteWhatsappTestCase
 
         $this->assertSame(AiMessageAction::ESTADO_CONFIRMADA, AiMessageAction::find($tarjeta_id)->estado_guardado());
         $this->assertSame(1, Image::where('imageable_type', 'article')->where('imageable_id', $articulo->id)->count());
-        $this->assertStringContainsString('[El sistema ya confirmó la tarjeta #' . $tarjeta_id, $this->ultimo_user_enviado());
+        $nota = $this->ultimo_user_enviado();
+        Http::assertSentCount(1);
+        $this->assertStringContainsString('[El sistema ya confirmó la tarjeta #' . $tarjeta_id, $nota);
+        $this->assertStringContainsString('Foto agregada al artículo', $nota);
+        $this->assertStringContainsString('no la vuelvas a confirmar', $nota);
     }
 
     /**
@@ -490,6 +488,10 @@ class Confirmacion_determinista_y_fotos_Test extends AsistenteWhatsappTestCase
 
         list($conversation, $contestando, $tarjeta_id, $articulo) = $this->escena_con_tarjeta('Dale');
 
+        // En el sistema se conserva el camino con modelo y su respaldo cuando falla.
+        $contestando->canal = AiMessage::CANAL_SISTEMA;
+        $contestando->save();
+
         $texto = (new AsistenteIaService())->responder($conversation, $contestando);
 
         $this->anotar_archivos($articulo);
@@ -497,6 +499,9 @@ class Confirmacion_determinista_y_fotos_Test extends AsistenteWhatsappTestCase
         $this->assertSame(AiMessageAction::ESTADO_CONFIRMADA, AiMessageAction::find($tarjeta_id)->estado_guardado());
         $this->assertStringContainsString('Foto agregada al artículo', $texto);
         $this->assertStringStartsWith('Listo', $texto);
+        Http::assertSent(static function ($http_request) {
+            return strpos($http_request->url(), 'api.deepseek.com') !== false;
+        });
     }
 
     // ------------------------------------------------------------------------------------ A2

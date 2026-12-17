@@ -24,6 +24,11 @@ class MercadoLibreConexionService
     /** Mensaje del 422 cuando la instalación no tiene las credenciales de la app de ML. */
     const MENSAJE_SIN_CREDENCIALES = 'Mercado Libre no está configurado en este sistema (faltan las credenciales de la app). Avisale a ComercioCity.';
 
+    /** Motivos de conexión que se guardan y se reutilizan en la ficha de la cuenta. */
+    const MENSAJE_REAUTORIZAR = 'Mercado Libre no pudo autorizar la conexión. Volvé a Mercado Libre → Cuenta y elegí Conectar o Reconectar con la cuenta titular.';
+    const MENSAJE_CONEXION_TEMPORAL = 'No se pudo conectar con Mercado Libre en este momento. Probá de nuevo en unos minutos desde Mercado Libre → Cuenta.';
+    const MENSAJE_CONEXION_FALLIDA = 'No se pudo completar la conexión con Mercado Libre. Volvé a intentar desde Mercado Libre → Cuenta. Si el problema sigue, avisale a ComercioCity.';
+
     /** Regla de hostname que valida el admin antes de reenviar (misma que Mercado Pago). */
     const REGEX_HOST = '/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/';
 
@@ -149,7 +154,7 @@ class MercadoLibreConexionService
         $cuenta['ultimo_poll_pedidos'] = isset($meli['ultimo_poll_pedidos']) ? $meli['ultimo_poll_pedidos'] : null;
 
         if ($connector->status === PlatformConnector::STATUS_ERROR) {
-            $cuenta['error_conexion'] = $connector->error_message ?: 'La conexión con Mercado Libre falló. Volvé a conectar la cuenta.';
+            $cuenta['error_conexion'] = $connector->mensaje_publico_de_error_mercado_libre();
 
             return $cuenta;
         }
@@ -174,7 +179,7 @@ class MercadoLibreConexionService
             $connector->refresh();
             if ($connector->status === PlatformConnector::STATUS_ERROR) {
                 $cuenta['conectado'] = false;
-                $cuenta['error_conexion'] = $connector->error_message;
+                $cuenta['error_conexion'] = $connector->mensaje_publico_de_error_mercado_libre();
             } else {
                 $cuenta['error_conexion'] = 'No se pudo consultar la cuenta en Mercado Libre en este momento. Probá de nuevo en unos minutos.';
             }
@@ -183,7 +188,7 @@ class MercadoLibreConexionService
         }
 
         if (!is_array($usuario)) {
-            $cuenta['error_conexion'] = 'Mercado Libre no devolvió los datos de la cuenta.';
+            $cuenta['error_conexion'] = 'Mercado Libre no devolvió los datos de la cuenta. Probá de nuevo en unos minutos desde Mercado Libre → Cuenta.';
 
             return $cuenta;
         }
@@ -256,20 +261,20 @@ class MercadoLibreConexionService
             return [null, []];
         }
 
-        $puede = (bool) $lista['allow'];
-        $motivos = [];
-
-        if (!$puede) {
-            $codigos = isset($lista['codes']) && is_array($lista['codes']) ? $lista['codes'] : [];
-            foreach ($codigos as $codigo) {
-                $motivos[] = 'Mercado Libre no te deja publicar todavía (código: '.$codigo.'). Entrá a tu cuenta de Mercado Libre para ver qué dato falta completar.';
-            }
-            if (count($motivos) === 0) {
-                $motivos[] = 'Mercado Libre no te deja publicar todavía. Entrá a tu cuenta de Mercado Libre para ver qué dato falta completar.';
-            }
+        if ($lista['allow']) {
+            return [true, []];
         }
 
-        return [$puede, $motivos];
+        $codigos = isset($lista['codes']) && is_array($lista['codes']) ? $lista['codes'] : [];
+        if (in_array('rejected_by_regulations', $codigos, true)) {
+            return [false, [
+                'Mercado Libre necesita que completes los datos de tu cuenta para poder publicar. Entrá a Mi cuenta → Configuración → Mis datos en Mercado Libre y seguí los pasos de validación.',
+            ]];
+        }
+
+        return [false, [
+            'Mercado Libre todavía no te deja publicar. Entrá a tu cuenta de Mercado Libre y revisá los datos pendientes y los avisos sobre tu cuenta.',
+        ]];
     }
 
     /**

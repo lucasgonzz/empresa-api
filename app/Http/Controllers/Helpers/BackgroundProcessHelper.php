@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Helpers;
 
 use App\Events\BackgroundProcessUpdated;
 use App\Models\BackgroundProcess;
+use App\Models\SyncFromMeliArticle;
+use App\Services\MercadoLibre\ErrorHandler as MercadoLibreErrorHandler;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
@@ -393,6 +395,12 @@ class BackgroundProcessHelper
      */
     public static function payload(BackgroundProcess $proceso)
     {
+        // Los procesos de importación anteriores podían guardar la excepción de la API directamente.
+        $error_message = $proceso->error_message;
+        if ($proceso->tipo === 'importacion_meli') {
+            $error_message = MercadoLibreErrorHandler::mensaje_del_historial($error_message);
+        }
+
         $payload = [
             'id'              => (int) $proceso->id,
             'uuid'            => $proceso->uuid,
@@ -409,7 +417,7 @@ class BackgroundProcessHelper
             'unidad'          => $proceso->unidad,
             'referencia_type' => $proceso->referencia_type,
             'referencia_id'   => is_null($proceso->referencia_id) ? null : (int) $proceso->referencia_id,
-            'error_message'   => is_null($proceso->error_message) ? null : Str::limit($proceso->error_message, 300, '…'),
+            'error_message'   => is_null($error_message) ? null : Str::limit($error_message, 300, '…'),
             'created_at'      => self::fecha($proceso->created_at),
             'started_at'      => self::fecha($proceso->started_at),
             'finished_at'     => self::fecha($proceso->finished_at),
@@ -862,7 +870,17 @@ class BackgroundProcessHelper
     {
         $cortos = [];
 
-        foreach ($modelo->getAttributes() as $clave => $valor) {
+        // Esta proyección trabaja sobre atributos crudos, incluidos los que Eloquent oculta.
+        $atributos = $modelo->getAttributes();
+        if ($modelo instanceof SyncFromMeliArticle) {
+            $atributos['error_message'] = MercadoLibreErrorHandler::mensaje_del_historial(
+                $atributos['error_message'] ?? null,
+                $atributos['error_message_crudo'] ?? null
+            );
+            unset($atributos['error_message_crudo']);
+        }
+
+        foreach ($atributos as $clave => $valor) {
             if (is_null($valor) || is_bool($valor) || is_int($valor) || is_float($valor)) {
                 $cortos[$clave] = $valor;
                 continue;

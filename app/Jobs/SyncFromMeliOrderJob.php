@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Models\SyncFromMeliOrder;
+use App\Services\MercadoLibre\ErrorHandler;
 use App\Services\MercadoLibre\OrderDownloaderService;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Bus\Queueable;
@@ -43,10 +44,19 @@ class SyncFromMeliOrderJob implements ShouldQueue
         try {
             $service = new OrderDownloaderService($sync_record->user_id);
             $service->get_all_orders($this->sync_from_meli_order_id);
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             Log::error('SyncFromMeliOrderJob: '.$e->getMessage(), [
                 'sync_from_meli_order_id' => $this->sync_from_meli_order_id,
             ]);
+
+            $sync_record->refresh();
+            if (!in_array($sync_record->status, ['error', 'exitosa'], true)) {
+                $sync_record->status = 'error';
+                $sync_record->error_message = ErrorHandler::mensaje_de_excepcion($e);
+                $sync_record->error_message_crudo = ErrorHandler::diagnostico_registrado($e->getMessage());
+                $sync_record->save();
+                ErrorHandler::notify_exception($sync_record->user_id, $e, 'No se pudieron importar los pedidos de Mercado Libre');
+            }
         }
     }
 }

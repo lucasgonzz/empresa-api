@@ -492,11 +492,86 @@ class PublicacionTest extends MercadoLibreTestCase
         $this->assertSame('error', $sync->status);
         $this->assertStringContainsString('no se publicó nada', $sync->error_message);
         $this->assertStringContainsString('son obligatorios para la categoría', $sync->error_message);
-        $this->assertStringContainsString('item.attribute.missing_required', $sync->error_message);
+        $this->assertStringContainsString('Modelo', $sync->error_message);
+        $this->assertStringNotContainsString('item.attribute.missing_required', $sync->error_message);
+        $this->assertStringContainsString('item.attribute.missing_required', $sync->error_message_crudo);
         $this->assertStringNotContainsString('Title is too long', $sync->error_message, 'Con errores, las advertencias no se mezclan.');
         $this->assertNull($article->fresh()->me_li_id);
 
         Notification::assertSentTo($this->owner, GlobalNotification::class);
+    }
+
+    public function test_el_alta_rechazada_no_muestra_el_cuerpo_invalido_en_el_modal_ni_en_el_historial()
+    {
+        $this->conector_ml();
+        $this->fake_ml($this->rutas_de_alta([
+            'POST items' => [400, 'respuesta no JSON, solo para diagnóstico'],
+        ]));
+
+        $article = $this->articulo_ml($this->categoria);
+        $sync = $this->sync_pendiente($article);
+        (new ProductService($this->owner->id))->sync_article($sync);
+
+        $sync->refresh();
+        $this->assertSame('error', $sync->status);
+        $this->assertStringContainsString('soporte', $sync->error_message);
+        $this->assertStringNotContainsString('solo para diagnóstico', $sync->error_message);
+        $this->assertStringContainsString('solo para diagnóstico', $sync->error_message_crudo);
+        $this->assertArrayNotHasKey('error_message_crudo', $sync->toArray());
+        Notification::assertSentTo($this->owner, GlobalNotification::class, function ($notification) {
+            $detalle = $notification->info_to_show[0]['parrafos'][0];
+
+            return strpos($detalle, 'soporte') !== false && strpos($detalle, 'solo para diagnóstico') === false;
+        });
+        $this->assertCount(1, $this->pedidos_ml('POST', 'items'));
+        $this->assertNull($article->fresh()->me_li_id);
+    }
+
+    /** @dataProvider datos_del_paquete_rechazado */
+    public function test_el_error_de_costo_de_envio_explica_como_reintentarlo(array $medidas, $usar_atributos, $indicacion)
+    {
+        $this->conector_ml();
+        $this->fake_ml($this->rutas_de_alta([
+            'POST items/validate' => [400, [
+                'message' => 'Validation error',
+                'cause' => [
+                    ['code' => 'shipping.lost_me1_by_user', 'message' => 'User has not mode me1', 'type' => 'warning'],
+                    ['code' => 'shipping.free_shipping.cost_exceeded', 'message' => 'Free shipping costs exceeds sale', 'type' => 'warning'],
+                ],
+            ]],
+        ]));
+
+        if ($usar_atributos) {
+            $this->agregar_atributos_de_paquete($this->categoria);
+        }
+
+        $article = $this->articulo_ml($this->categoria, $medidas);
+        $sync = $this->sync_pendiente($article);
+        (new ProductService($this->owner->id))->sync_article($sync);
+
+        $sync = $sync->fresh();
+        $this->assertSame('error', $sync->status);
+        $this->assertStringContainsString($indicacion, $sync->error_message);
+        $this->assertStringContainsString('Sincronizar ahora', $sync->error_message);
+        $this->assertStringNotContainsString('shipping.free_shipping.cost_exceeded', $sync->error_message);
+        $this->assertStringContainsString('shipping.free_shipping.cost_exceeded', $sync->error_message_crudo);
+        $this->assertCount(0, $this->pedidos_ml('POST', 'items'));
+        Notification::assertSentTo($this->owner, GlobalNotification::class);
+    }
+
+    /** Casos sin medidas, con medidas parciales y con los dos formatos completos que recibe ML. */
+    public static function datos_del_paquete_rechazado()
+    {
+        $medidas_completas = ['peso' => 0.35, 'alto' => 10, 'ancho' => 20, 'profundidad' => 30];
+        $completar = 'Cargá el peso (kg), alto, ancho y largo (cm)';
+        $revisar = 'Revisá el peso y las medidas del paquete, y el precio para Mercado Libre';
+
+        return [
+            'sin medidas' => [[], true, $completar],
+            'medida faltante' => [array_replace($medidas_completas, ['profundidad' => null]), true, $completar],
+            'dimensiones en shipping' => [$medidas_completas, false, $revisar],
+            'dimensiones como atributos' => [$medidas_completas, true, $revisar],
+        ];
     }
 
     /**
@@ -843,7 +918,9 @@ class PublicacionTest extends MercadoLibreTestCase
 
         $sync = $sync->fresh();
         $this->assertSame('error', $sync->status);
-        $this->assertStringContainsString('item.pictures.invalid', $sync->error_message);
+        $this->assertStringContainsString('fotos', $sync->error_message);
+        $this->assertStringNotContainsString('item.pictures.invalid', $sync->error_message);
+        $this->assertStringContainsString('item.pictures.invalid', $sync->error_message_crudo);
         $this->assertStringContainsString('stock', $sync->error_message);
 
         // Las fotos NO se dan por mandadas: el próximo intento las vuelve a mandar.

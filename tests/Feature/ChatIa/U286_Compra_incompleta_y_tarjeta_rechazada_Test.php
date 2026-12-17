@@ -511,8 +511,9 @@ class U286_Compra_incompleta_y_tarjeta_rechazada_Test extends EmpresaTestCase
     }
 
     /**
-     * CA12 (b): la nota NO viaja con una pregunta, con un sí (que confirma), sin tarjetas vivas, con una tarjeta ya
-     * resuelta o de hace más de 30 minutos, ni en el chat de pantalla.
+     * CA12 (b): la nota NO viaja con una pregunta, sin tarjetas vivas, con una tarjeta ya resuelta o de hace más de
+     * 30 minutos, ni en el chat de pantalla. Cada caso exige que el turno llame al modelo. El «Sí» de WhatsApp (que
+     * confirma) se prueba aparte, porque ese turno ya no llega al modelo.
      *
      * @test
      */
@@ -520,7 +521,6 @@ class U286_Compra_incompleta_y_tarjeta_rechazada_Test extends EmpresaTestCase
     {
         $casos = [
             'una pregunta'                  => ['¿Cuánto me debe Juan?', AiMessage::CANAL_WHATSAPP, AiMessageAction::ESTADO_PROPUESTA, 2],
-            'un sí'                         => ['Sí', AiMessage::CANAL_WHATSAPP, AiMessageAction::ESTADO_PROPUESTA, 2],
             'tarjeta ya confirmada'         => [self::PEDIDO_DEL_391, AiMessage::CANAL_WHATSAPP, AiMessageAction::ESTADO_CONFIRMADA, 2],
             'tarjeta ya cancelada'          => [self::PEDIDO_DEL_391, AiMessage::CANAL_WHATSAPP, AiMessageAction::ESTADO_CANCELADA, 2],
             'tarjeta de hace 40 minutos'    => [self::PEDIDO_DEL_391, AiMessage::CANAL_WHATSAPP, AiMessageAction::ESTADO_PROPUESTA, 40],
@@ -535,6 +535,35 @@ class U286_Compra_incompleta_y_tarjeta_rechazada_Test extends EmpresaTestCase
 
             $this->assertStringNotContainsString('sigue esperando la decisión', $viaja, 'Caso «' . $descripcion . '»: no tiene que viajar la nota.');
         }
+    }
+
+    /**
+     * CA12 (b'): el «Sí» de WhatsApp que intenta resolver la tarjeta viva se contesta desde el resultado, sin llamar
+     * al modelo: no sale ninguna llamada y, por lo tanto, tampoco viaja la nota de la tarjeta rechazada. Que la venta
+     * se registre de verdad lo cubre `ConfirmacionesWhatsAppSinModeloTest`; acá el fixture tiene el payload vacío y
+     * la confirmación puede dar un error determinista, y el turno igual tiene que cerrarse sin el modelo.
+     *
+     * @test
+     */
+    public function el_si_de_whatsapp_no_llama_al_modelo_ni_manda_la_nota()
+    {
+        list($conversation, $assistant) = $this->escena_del_eccole('Sí', AiMessage::CANAL_WHATSAPP, AiMessageAction::ESTADO_PROPUESTA, 2);
+
+        Http::fake([
+            '*' => Http::response(['error' => 'el turno no debería salir a la red'], 500),
+        ]);
+
+        $respuesta = (new AsistenteIaService())->responder($conversation, $assistant);
+
+        Http::assertNothingSent();
+
+        /*
+         * `responder` devuelve el texto y no lo guarda (lo persiste el job): la fila pendiente no sirve para
+         * afirmar nada, se mira lo que el servicio retornó.
+         */
+        $this->assertIsString($respuesta);
+        $this->assertNotSame('', trim($respuesta), 'El «Sí» se contesta desde el resultado, con un texto.');
+        $this->assertStringNotContainsString('sigue esperando la decisión', $respuesta, 'El «Sí» no lleva la nota de la tarjeta rechazada.');
     }
 
     /**

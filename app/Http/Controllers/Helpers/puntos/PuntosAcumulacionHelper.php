@@ -170,7 +170,14 @@ class PuntosAcumulacionHelper {
             return;
         }
 
-        $corresponde = self::corresponde_acumular($sale, $contexto);
+        $regla = null;
+        if (PuntosConfigHelper::uso_el_filtro($sistema)) {
+            $regla = array_key_exists('regla', $contexto ?? [])
+                ? $contexto['regla']
+                : PuntosReglaDeVentaHelper::regla_de($sale);
+        }
+
+        $corresponde = self::corresponde_acumular($sale, $contexto, $regla);
 
         /*
          * 🔴 `calcular_grupos()` devuelve SOLO los grupos con puntos > 0. Un array vacío
@@ -209,7 +216,13 @@ class PuntosAcumulacionHelper {
                 $sale->load('articles', 'discounts', 'surchages');
             }
 
-            $grupos = PuntosBaseHelper::calcular_grupos($sale, $sistema, self::factor_nc_del_contexto($sale, $contexto));
+            $grupos = PuntosBaseHelper::calcular_grupos(
+                $sale,
+                $sistema,
+                self::factor_nc_del_contexto($sale, $contexto),
+                $regla,
+                $contexto['cobro_vigente'] ?? null
+            );
         }
 
         self::aplicar_grupos($sale, $sistema, $grupos, $contexto);
@@ -222,7 +235,7 @@ class PuntosAcumulacionHelper {
      * @param  array|null        $contexto  Ver reconciliar_venta().
      * @return bool
      */
-    static function corresponde_acumular($sale, $contexto = null) {
+    static function corresponde_acumular($sale, $contexto = null, $regla = null) {
 
         if (is_null($sale->client_id) || !$sale->client_id) {
             return false;
@@ -235,6 +248,11 @@ class PuntosAcumulacionHelper {
          */
         if ($sale->to_check || $sale->checked) {
             return false;
+        }
+
+        // Una venta confirmada puede tener un cobro inmediato y su entrega aún pendiente.
+        if ($regla) {
+            return true;
         }
 
         if (SaleHelper::va_a_volver_a_la_cuenta_corriente($sale)) {
@@ -445,7 +463,8 @@ class PuntosAcumulacionHelper {
          * una fila de `current_acounts` acá, que es lo que hace que los jobs de fondo no se
          * pongan más lentos por existir este módulo.
          */
-        if (!PuntosConfigHelper::activo_para($credit_account->user_id)) {
+        $sistema = PuntosConfigHelper::programa_activo($credit_account->user_id);
+        if (!$sistema) {
             return;
         }
 
@@ -493,7 +512,12 @@ class PuntosAcumulacionHelper {
          */
         $movimientos_por_venta = self::mapas_de_movimientos($sale_ids);
 
-        $candidatas = self::ventas_a_reconciliar($sale_ids, $debitos_por_venta, $movimientos_por_venta);
+        $reglas = collect();
+        if (PuntosConfigHelper::uso_el_filtro($sistema)) {
+            $reglas = PuntosReglaDeVentaHelper::reglas_de($sale_ids, $credit_account->user_id);
+        }
+
+        $candidatas = self::ventas_a_reconciliar($sale_ids, $debitos_por_venta, $movimientos_por_venta, $reglas);
 
         if (!count($candidatas)) {
             return;
@@ -515,16 +539,20 @@ class PuntosAcumulacionHelper {
         }
 
         $factores_nc = PuntosBaseHelper::factores_nota_credito(array_keys($totales), $totales);
+        $cobros_vigentes = PuntosReglaDeVentaHelper::cobros_vigentes($reglas->pluck('cobro_current_acount_id')->filter()->unique()->all());
 
         foreach ($sales as $sale) {
 
             $sale_id = (int) $sale->id;
+            $regla = $reglas->get($sale_id);
 
             self::reconciliar_venta($sale, [
                 'articles_frescos' => true,
                 'debitos'          => array_key_exists($sale_id, $debitos_por_venta) ? $debitos_por_venta[$sale_id] : [],
                 'mapa'             => array_key_exists($sale_id, $movimientos_por_venta) ? $movimientos_por_venta[$sale_id] : self::mapa_vacio(),
                 'factor_nc'        => array_key_exists($sale_id, $factores_nc) ? $factores_nc[$sale_id] : 1,
+                'regla'            => $regla,
+                'cobro_vigente'    => $regla ? isset($cobros_vigentes[$regla->cobro_current_acount_id]) : null,
             ]);
         }
     }
@@ -588,13 +616,22 @@ class PuntosAcumulacionHelper {
      * @param  array  $movimientos_por_venta  sale_id => el mapa de mapa_de_movimientos().
      * @return array  Los sale_id a visitar.
      */
-    private static function ventas_a_reconciliar($sale_ids, $debitos_por_venta, $movimientos_por_venta) {
+    private static function ventas_a_reconciliar($sale_ids, $debitos_por_venta, $movimientos_por_venta, $reglas) {
 
         $candidatas = [];
 
         foreach ($sale_ids as $sale_id) {
 
             $sale_id = (int) $sale_id;
+            $regla = $reglas->get($sale_id);
+
+            if ($regla) {
+                // Revisa un cobro al vender borrado y cualquier lote que ya se haya emitido.
+                if ($regla->cobro_current_acount_id || self::tiene_lote_vivo($sale_id, $movimientos_por_venta)) {
+                    $candidatas[] = $sale_id;
+                }
+                continue;
+            }
 
             $debitos = array_key_exists($sale_id, $debitos_por_venta) ? $debitos_por_venta[$sale_id] : [];
 

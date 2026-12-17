@@ -725,6 +725,17 @@ class AsistenteIaService
          * carga — y se duplicaba. En ese caso la respuesta es el resultado de la carga, tal cual.
          */
         try {
+            /*
+             * En WhatsApp se responde desde el resultado de la ejecución. El job lo guarda y lo
+             * entrega igual que cualquier otro turno. Los pedidos pendientes conservan el modelo.
+             */
+            if ($es_whatsapp && ! is_null($confirmacion_determinista)) {
+                $respuesta = ConfirmacionDeterministaIaHelper::respuesta_para_whatsapp($conversation, $assistant_message, $confirmacion_determinista);
+                if (! is_null($respuesta)) {
+                    return $respuesta;
+                }
+            }
+
             return $this->responder_con_el_modelo($conversation, $assistant_message, $owner, $con_acciones, $es_whatsapp, $confirmacion_determinista, $es_app);
         } catch (\Throwable $e) {
             $respaldo = is_null($confirmacion_determinista)
@@ -735,7 +746,7 @@ class AsistenteIaService
                 throw $e;
             }
 
-            Log::warning('AsistenteIaService: el modelo falló después de una confirmación determinista; se contesta con el resultado.', [
+            Log::warning('AsistenteIaService: falló la respuesta después de una confirmación determinista; se contesta con el resultado.', [
                 'ai_conversation_id' => $conversation->id,
                 'tarjeta_id'         => $confirmacion_determinista['tarjeta_id'],
                 'error'              => $e->getMessage(),
@@ -801,7 +812,8 @@ class AsistenteIaService
          * Rama C, B2: un mensaje que no se entiende (audio sin transcribir o en otra escritura) lleva la nota de
          * pedir que lo repita; la guarda dura está en ConfirmacionPorTextoIaHelper::rechazo().
          */
-        if (\App\Http\Controllers\Helpers\asistente_ia\EntradaIninteligibleIaHelper::es_ininteligible($this->pedido_de_la_persona($conversation, $assistant_message))) {
+        $pedido_original = $this->pedido_de_la_persona($conversation, $assistant_message);
+        if (\App\Http\Controllers\Helpers\asistente_ia\EntradaIninteligibleIaHelper::es_ininteligible($pedido_original)) {
             $messages = $this->con_nota_en_el_ultimo_user($messages, \App\Http\Controllers\Helpers\asistente_ia\EntradaIninteligibleIaHelper::NOTA);
         }
 
@@ -845,13 +857,14 @@ class AsistenteIaService
         }
 
         /*
-         * Misión asistente-capacidades-y-hilos (22/9/2026): true en cuanto el modelo pide una tool
-         * de CARGA en este turno (`proponer_*` o `confirmar_carga_pendiente`). Desde esa vuelta en
-         * adelante el turno sigue con el modelo Profundo y NO vuelve al Ágil, incluido el texto
-         * final —que es justamente donde se decide pedir confirmación de más o inventar un número—.
-         * Una consulta de solo lectura nunca lo prende, así que nunca se encarece.
+         * En cargas supervisadas, una propuesta simple y verificada puede conservar el Ágil.
+         * Si aparece complejidad, el escalado a Profundo queda fijo para el resto del turno.
+         * Directo puede registrar dentro de la herramienta, por eso conserva su ruta histórica.
          */
-        $toco_una_carga = false;
+        $enrutamiento_de_carga = $con_acciones && !$lleva_imagenes && !$this->turno_desatendido
+            && ConfianzaDelAgenteIaHelper::guardada($owner) !== ConfianzaDelAgenteIaHelper::DIRECTO
+            ? new SimpleWriteRouting($pedido_original) : null;
+        $toco_una_carga = $enrutamiento_de_carga !== null && $enrutamiento_de_carga->needs_pro_for_request();
 
         /*
          * Si el sistema ya confirmó una carga por el sí de la persona, el turno ya "tocó" una carga:
@@ -1620,21 +1633,16 @@ class AsistenteIaService
                     if ($tipo === 'tool_use') {
                         $herramienta = (string) ($block['name'] ?? '');
                         $herramientas_pedidas[] = $herramienta;
-                        $historial_admite_otro_modelo = $historial_admite_otro_modelo && $this->es_lectura_sin_efectos($herramienta);
+                        $es_lectura = $this->es_lectura_sin_efectos($herramienta);
+                        $historial_admite_otro_modelo = $historial_admite_otro_modelo && $es_lectura;
+                        if (!$toco_una_carga && $enrutamiento_de_carga !== null) {
+                            $enrutamiento_de_carga->record_tool($herramienta, $es_lectura);
+                        }
                     } elseif (in_array($tipo, ['thinking', 'redacted_thinking'], true)) {
                         // Una firma opaca del modelo anterior no se reenvía a otra variante.
                         $historial_admite_otro_modelo = false;
                     }
                 }
-
-                /*
-                 * Antes de ejecutar nada: si entre lo que pidió hay una tool de carga, el turno
-                 * queda escalado y las vueltas que siguen van con el Profundo. Se mira acá y no
-                 * adentro de execute_tool_calls() porque el dato está en los bloques del assistant,
-                 * crudo y sin depender de lo que cada tool devuelva (una propuesta que contesta
-                 * "faltan" escala igual: el modelo ya está en una carga).
-                 */
-                $toco_una_carga = $toco_una_carga || $this->toca_una_carga($content_blocks);
 
                 /* Una ronda más ejecutada: habilita la llamada de cierre (ver el 🔴 del arranque de la vuelta). */
                 $rondas_de_herramientas++;
@@ -1647,10 +1655,16 @@ class AsistenteIaService
 
                 // Ejecutar cada tool_use y devolver los tool_result como mensaje user.
                 // El mensaje viaja para que las herramientas de carga cuelguen de él sus tarjetas.
+                $resultados_del_lote = $this->execute_tool_calls($content_blocks, $conversation, $assistant_message);
                 $messages[] = [
                     'role'    => 'user',
-                    'content' => $this->execute_tool_calls($content_blocks, $conversation, $assistant_message),
+                    'content' => $resultados_del_lote,
                 ];
+
+                // Las validaciones del servidor distinguen una propuesta simple de un pedido que requiere Pro.
+                $toco_una_carga = $toco_una_carga || ($enrutamiento_de_carga === null
+                    ? $this->toca_una_carga($content_blocks)
+                    : $enrutamiento_de_carga->needs_pro_after_tools($content_blocks, $resultados_del_lote, $conversation, $assistant_message));
 
                 continue;
             }

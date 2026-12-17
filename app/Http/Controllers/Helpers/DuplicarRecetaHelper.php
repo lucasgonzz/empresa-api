@@ -195,7 +195,8 @@ class DuplicarRecetaHelper
     {
         $user_id = $controller_instance->userId();
 
-        $nuevo = $original->replicate();
+        // El título y la descripción SEO identifican al artículo original.
+        $nuevo = $original->replicate(array_keys(OnlineStoreSeoHelper::ARTICLE_FIELDS));
 
         $nuevo->name = ucfirst($nombre_nuevo);
 
