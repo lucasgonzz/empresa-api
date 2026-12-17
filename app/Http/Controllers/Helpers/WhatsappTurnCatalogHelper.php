@@ -472,4 +472,52 @@ class WhatsappTurnCatalogHelper
 
         return $resolved;
     }
+
+    /**
+     * Nota del turno cuando el pedido es de varios productos y las líneas del catálogo llevan su rubro (misión asistente-diario-20261217, B6).
+     */
+    const RUBRO_NOTE = '[Nota interna del sistema, el cliente no la ve] Pidió varios productos y cada línea del catálogo dice su «Rubro». Los productos de un mismo pedido suelen ser del mismo trabajo: si para alguno sólo hay artículos de otro rubro, no se los ofrezcas como si fueran lo que pidió; preguntale si es eso, o buscalo con [BUSCAR:<producto>].';
+
+    /**
+     * El sufijo « | Rubro: <categoría>» de cada artículo del catálogo que tiene categoría (una consulta acotada al dueño). Sin categoría, sin sufijo.
+     *
+     * Sólo se pide para un pedido de VARIOS productos (misión asistente-diario-20261217, B6, W14): el modelo no tenía con qué ver que el «enchufe macho» que se le
+     * ofrecía era de plomería y el resto del pedido, de electricidad.
+     *
+     * @param  array  $articles  Los artículos del catálogo del turno (stdClass o array con id).
+     * @param  int  $owner_id  Dueño del catálogo.
+     * @return array<int,string>  id del artículo => sufijo.
+     */
+    public static function category_suffixes(array $articles, int $owner_id): array
+    {
+        $ids = [];
+        foreach ($articles as $article) {
+            $id = (int) (is_array($article) ? (isset($article['id']) ? $article['id'] : 0) : (isset($article->id) ? $article->id : 0));
+            if ($id > 0) {
+                $ids[$id] = $id;
+            }
+        }
+
+        if (empty($ids)) {
+            return [];
+        }
+
+        $rows = DB::table('articles as a')
+            ->join('categories as c', function ($join) {
+                $join->on('c.id', '=', 'a.category_id')->on('c.user_id', '=', 'a.user_id');
+            })
+            ->whereNull('c.deleted_at')
+            ->where('a.user_id', $owner_id)
+            ->whereIn('a.id', array_values($ids))
+            ->get(['a.id', 'c.name']);
+
+        $suffixes = [];
+        foreach ($rows as $row) {
+            if (trim((string) $row->name) !== '') {
+                $suffixes[(int) $row->id] = ' | Rubro: ' . trim((string) $row->name);
+            }
+        }
+
+        return $suffixes;
+    }
 }

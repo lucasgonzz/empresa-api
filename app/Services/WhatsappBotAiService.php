@@ -664,6 +664,7 @@ RULE;
             $pending_customer_messages = $this->pending_customer_messages_body($history);
 
             $articles = [];
+            $several_items = false;
             if ($pending_customer_messages !== '') {
                 // Un solo producto: la misma llamada única de siempre. Varios: una búsqueda por ítem y unión
                 // en ronda con tope (WhatsappMultiItemSearchHelper), para no perder los últimos productos.
@@ -674,6 +675,7 @@ RULE;
                     self::RAG_LIMIT
                 );
                 $articles = $multi_item_search['articles'];
+                $several_items = $multi_item_search['items'] >= 2;
                 if ($multi_item_search['items'] >= 2) {
                     Log::info('WhatsappBotAiService: pedido de varios productos, búsqueda por ítem.', ['whatsapp_chat_id' => $chat->id, 'items' => $multi_item_search['items'], 'articles' => count($articles)]);
                 }
@@ -763,10 +765,19 @@ RULE;
             // B3 (W11): la unidad del precio de cada línea del catálogo; los artículos de caja o con la unidad sin cargar nunca llevan cuenta.
             $box_ids      = array_keys($this->box_presentations_for_catalog($catalog_articles, $owner_user));
             $line_suffixes = WhatsappPriceUnitHelper::suffixes($catalog_articles, (int) $chat->user_id, $box_ids);
+            // B6 (W14): en un pedido de varios productos, cada línea dice su rubro y el turno lleva la nota para no ofrecer lo de otro trabajo.
+            $rubro_note   = '';
+            if ($several_items) {
+                foreach (WhatsappTurnCatalogHelper::category_suffixes($catalog_articles, (int) $chat->user_id) as $rubro_id => $rubro_suffix) {
+                    $line_suffixes[$rubro_id] = (isset($line_suffixes[$rubro_id]) ? $line_suffixes[$rubro_id] : '') . $rubro_suffix;
+                    $rubro_note = WhatsappTurnCatalogHelper::RUBRO_NOTE;
+                }
+            }
             $amount_note  = WhatsappAmountNoteHelper::note($history, $agreed_articles, array_merge($box_ids, WhatsappPriceUnitHelper::unset_ids($line_suffixes)), (string) $pending_customer_messages);
             $turn_block   = $amount_note === '' ? $turn_block : ($turn_block === '' ? $amount_note : $turn_block . "\n\n" . $amount_note);
             $unit_note    = WhatsappPriceUnitHelper::note($line_suffixes);
             $turn_block   = $unit_note === '' ? $turn_block : ($turn_block === '' ? $unit_note : $turn_block . "\n\n" . $unit_note);
+            $turn_block   = $rubro_note === '' ? $turn_block : ($turn_block === '' ? $rubro_note : $turn_block . "\n\n" . $rubro_note);
             // K4: qué día y qué hora es en el comercio (y el horario de hoy y de mañana si está cargado), para no decir «mañana sábado» un miércoles.
             $fecha_note   = WhatsappContactoSinVentaHelper::nota_de_fecha_y_horario((int) $config->user_id, (string) $pending_customer_messages);
             $turn_block   = $fecha_note === '' ? $turn_block : ($turn_block === '' ? $fecha_note : $turn_block . "\n\n" . $fecha_note);
