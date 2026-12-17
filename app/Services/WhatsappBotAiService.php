@@ -760,7 +760,6 @@ RULE;
             // K1: el pedido que armó el sistema en su último detalle viaja como nota interna, para que «te faltó el rutini» se rearme desde los renglones.
             $order_note   = WhatsappOrderTotalHelper::previous_order_note($history, (int) $chat->user_id);
             $turn_block   = $order_note === '' ? $promos_layer['block'] : ($promos_layer['block'] === '' ? $order_note : $promos_layer['block'] . "\n\n" . $order_note);
-            // B2 (asistente-diario-20261217, W13): si el cliente pregunta un precio, la cuenta de lo ofrecido por la cantidad dicha, hecha por el servidor.
             // B3 (W11): la unidad del precio de cada línea del catálogo.
             $box_ids      = array_keys($this->box_presentations_for_catalog($catalog_articles, $owner_user));
             $line_suffixes = WhatsappPriceUnitHelper::suffixes($catalog_articles, (int) $chat->user_id, $box_ids);

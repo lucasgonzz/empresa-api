@@ -949,4 +949,38 @@ class W09_Compra_con_articulos_Test extends EmpresaTestCase
 
         $this->assertTrue(!empty($entera['ok']), 'Con la medida entera se toma: ' . json_encode($entera, JSON_UNESCAPED_UNICODE));
     }
+
+    /**
+     * Retoques de B1 — «u$d», «u$s», «usd», «us$» y «dólar/es» son dólares; sólo «pesos», «$» y «ars» son pesos; cualquier otro texto es como si no se hubiera dicho
+     * (queda la moneda del artículo). Y la pregunta por costos distintos del mismo artículo nombra la moneda.
+     *
+     * @test
+     */
+    public function test_r3_la_moneda_dicha_se_lee_estricta_y_la_pregunta_nombra_la_moneda()
+    {
+        $en_pesos = $this->crear_articulo('zz-w09 LECTURA DE MONEDA', 9000, $this->proveedor);
+
+        foreach (['u$d' => 'USD', 'u$s' => 'USD', 'usd' => 'USD', 'us$' => 'USD', 'dólares' => 'USD', 'pesos' => '$ 95', '$' => '$ 95', 'ars' => '$ 95', 'bitcoin' => '$ 95', 'u$' => '$ 95'] as $dicho => $esperado) {
+
+            list($conversation, $assistant) = $this->conversacion('Pedile 2 a 95');
+
+            $respuesta = $this->proponer($conversation, $assistant, $this->input([['articulo' => $en_pesos->name, 'cantidad' => 2, 'costo' => 95, 'moneda' => $dicho]]));
+
+            $this->assertTrue(!empty($respuesta['ok']), '«' . $dicho . '»: ' . json_encode($respuesta, JSON_UNESCAPED_UNICODE));
+            $this->assertStringContainsString($esperado . ($esperado === 'USD' ? ' 95,00 c/u' : ' c/u'), $this->tarjeta_como_texto($respuesta['tarjeta_id']), '«' . $dicho . '» se lee como ' . $esperado);
+        }
+
+        list($conversation_b, $assistant_b) = $this->conversacion('Pedile 2 a 95 pesos y 2 a 95 dólares');
+
+        $dos = $this->proponer($conversation_b, $assistant_b, $this->input([
+            ['articulo' => $en_pesos->name, 'cantidad' => 2, 'costo' => 95, 'moneda' => 'pesos'],
+            ['articulo' => $en_pesos->name, 'cantidad' => 2, 'costo' => 95, 'moneda' => 'usd'],
+        ]));
+
+        $this->assertFalse(!empty($dos['ok']));
+
+        $pregunta = json_encode($dos['faltan'], JSON_UNESCAPED_UNICODE);
+
+        $this->assertStringContainsString('$ 95 y USD 95,00', $pregunta, 'La pregunta nombra la moneda de cada costo.');
+    }
 }

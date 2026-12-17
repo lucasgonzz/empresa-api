@@ -167,7 +167,19 @@ class PropuestaCompraConArticulosIaHelper
 
             if (count($junto['costos']) > 1) {
 
-                $faltan[] = 'qué costo va para "' . $junto['article']->name . '": lo dictaste más de una vez con costos distintos (' . implode(' y ', array_map([FormatoIaHelper::class, 'monto'], array_values($junto['costos']))) . ')';
+                // Cada costo con su moneda («$ 95 y USD 95»): la dicha o, si no la dijo, la del artículo.
+                $dichos = [];
+
+                foreach ($junto['costos'] as $llave => $costo_dicho) {
+
+                    $en_usd = isset($junto['monedas'][$llave]) && !is_null($junto['monedas'][$llave])
+                        ? $junto['monedas'][$llave] === 'dolares'
+                        : !empty($junto['article']->cost_in_dollars);
+
+                    $dichos[] = $en_usd ? 'USD ' . number_format((float) $costo_dicho, 2, ',', '.') : FormatoIaHelper::monto($costo_dicho);
+                }
+
+                $faltan[] = 'qué costo va para "' . $junto['article']->name . '": lo dictaste más de una vez con costos distintos (' . implode(' y ', $dichos) . ')';
             }
         }
 
@@ -580,12 +592,13 @@ class PropuestaCompraConArticulosIaHelper
 
         $texto = mb_strtolower(trim((string) $valor), 'UTF-8');
 
-        if (preg_match('/usd|d[oó]lar|u\$s|us\$/u', $texto)) {
+        // Sólo estas formas cuentan; «u$d» es dólares y cualquier otro texto es como si no se hubiera dicho.
+        if (preg_match('/^(?:u\$d|u\$s|usd|us\$|d[oó]lar(?:es)?)$/u', $texto)) {
 
             return 'dolares';
         }
 
-        return preg_match('/peso|ars|\$/u', $texto) ? 'pesos' : null;
+        return preg_match('/^(?:pesos?|\$|ars)$/u', $texto) ? 'pesos' : null;
     }
 
     /**
