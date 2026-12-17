@@ -276,9 +276,10 @@ class W17_14_Color_y_gasto_de_la_tarea_Test extends AgendaTestCase
 
         list($cuerpo) = $this->correr('consultar_stock_de_articulos', ['busqueda' => 'latex blanco 4']);
 
-        $filas = isset($cuerpo['articulos']) ? $cuerpo['articulos'] : $cuerpo;
-
-        $this->assertContains('LATEX BLANCA 4 LTS', $this->nombres($filas), json_encode($cuerpo, JSON_UNESCAPED_UNICODE));
+        // Corre DESPUÉS de los parecidos (que ofrecen la «BLANCA»): el nombre con el color pedido nunca desaparece del resultado
+        // ni se lo trata como «sin color en el nombre».
+        $this->assertStringContainsString('LATEX BLANCA 4 LTS', json_encode($cuerpo, JSON_UNESCAPED_UNICODE));
+        $this->assertArrayNotHasKey('sin_color_en_el_nombre', $cuerpo);
     }
 
     /**

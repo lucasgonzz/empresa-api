@@ -5108,9 +5108,8 @@ CONFIRMACION;
      * articulos_sin_color_en_el_nombre().
      */
     const COLORES_DE_ARTICULOS = [
-        'blanco', 'negro', 'rojo', 'azul', 'verde', 'amarillo', 'gris', 'marron', 'naranja', 'violeta', 'rosa', 'rosado', 'celeste',
-        'beige', 'crema', 'ebano', 'caoba', 'nogal', 'cedro', 'roble', 'wengue', 'plata', 'dorado', 'bronce', 'marfil', 'bordo',
-        'turquesa', 'lila', 'habano', 'cielo', 'transparente', 'incoloro', 'cristal', 'natural', 'grafito', 'arena', 'ocre', 'colorado',
+        'blanco', 'negro', 'rojo', 'azul', 'verde', 'amarillo', 'gris', 'marron', 'violeta', 'rosa', 'rosado', 'celeste',
+        'beige', 'dorado', 'bordo', 'turquesa', 'lila', 'ebano', 'transparente',
     ];
 
     /**
@@ -5151,6 +5150,11 @@ CONFIRMACION;
 
             $filas = isset($sin_el_color['articulos']) ? $sin_el_color['articulos'] : $sin_el_color;
 
+            $colores_pedidos = array_values(array_filter($palabras, function ($palabra) use ($es_color) {
+                return $es_color($palabra);
+            }));
+
+            $con_el_color_pedido = [];
             $elegidas = [];
 
             foreach ($filas as $fila) {
@@ -5166,6 +5170,14 @@ CONFIRMACION;
                 foreach ($palabras_del_nombre as $palabra) {
                     if ($es_color($palabra)) {
                         $dice_un_color = true;
+
+                        // Ronda 2: un nombre con el color PEDIDO (en cualquier género o plural) nunca se descarta: es un resultado.
+                        foreach ($colores_pedidos as $pedido) {
+                            if (preg_replace('/(?:s)$/', '', preg_replace('/a$/', 'o', $palabra)) === preg_replace('/(?:s)$/', '', preg_replace('/a$/', 'o', $pedido))) {
+                                $con_el_color_pedido[] = $fila;
+                            }
+                        }
+
                         break;
                     }
                 }
@@ -5177,6 +5189,12 @@ CONFIRMACION;
                 if (count($elegidas) >= 10) {
                     break;
                 }
+            }
+
+            // Los que sí dicen el color pedido (otro género) son el resultado de la búsqueda, tal cual.
+            if (count($con_el_color_pedido)) {
+
+                return $con_el_color_pedido;
             }
 
             if (!count($elegidas)) {
@@ -7664,19 +7682,20 @@ CONFIRMACION;
                         isset($input['pagina']) ? (int) $input['pagina'] : 1
                     );
 
-                    // A14 (asistente-diario-20261217, W15): sin resultados con un color en la búsqueda, los que no nombran NINGÚN color.
-                    if ($resultado === [] && trim((string) ($input['busqueda'] ?? '')) !== '' && is_null(self::articulo_id_del_input($input))) {
-                        $sin_color = $this->articulos_sin_color_en_el_nombre((int) $owner_id, (string) $input['busqueda'], PermisosIaHelper::puede($persona, 'article.cost'));
-                        if (!is_null($sin_color)) {
-                            return $sin_color;
-                        }
-                    }
-
                     // P8 (16/11/2026, V14): sin resultados por el nombre, los PARECIDOS (artículos y promos) para preguntar.
                     if ($resultado === [] && trim((string) ($input['busqueda'] ?? '')) !== '' && is_null(self::articulo_id_del_input($input))) {
                         $parecidos = \App\Http\Controllers\Helpers\asistente_ia\BusquedaPorPalabrasIaHelper::parecidos_de_articulos((int) $owner_id, (string) $input['busqueda']);
                         if (count($parecidos)) {
                             return \App\Http\Controllers\Helpers\asistente_ia\BusquedaPorPalabrasIaHelper::sin_resultados_con_parecidos($parecidos, (string) $input['busqueda'], 'artículos');
+                        }
+                    }
+
+
+                    // A14 (asistente-diario-20261217, W15; ronda 2): DESPUÉS de los parecidos y sólo si no hubo ninguno, con un color en la búsqueda: los que no nombran NINGÚN color.
+                    if ($resultado === [] && trim((string) ($input['busqueda'] ?? '')) !== '' && is_null(self::articulo_id_del_input($input))) {
+                        $sin_color = $this->articulos_sin_color_en_el_nombre((int) $owner_id, (string) $input['busqueda'], PermisosIaHelper::puede($persona, 'article.cost'));
+                        if (!is_null($sin_color)) {
+                            return $sin_color;
                         }
                     }
 
