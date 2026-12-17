@@ -1802,10 +1802,25 @@ class ProductService extends MercadoLibreService
         if ($category) {
             $automaticos = MeliAttribute::where('meli_category_id', $category->id)
                 ->whereIn('meli_id', array_merge(['BRAND', 'GTIN', 'SELLER_SKU'], MercadoLibreArticuloService::ATRIBUTOS_DE_PAQUETE))
-                ->pluck('meli_id')
-                ->all();
+                ->with('meli_attributes_tags')
+                ->get(['id', 'meli_id']);
 
-            foreach ($automaticos as $meli_id) {
+            foreach ($automaticos as $automatico) {
+                $meli_id = $automatico->meli_id;
+
+                // Mercado Libre ignora este dato en categorías de solo lectura. Si la categoría
+                // lo exige, también de forma condicional, se conserva la validación del código.
+                if ($meli_id === 'GTIN') {
+                    $tags = CategoryService::tags_activos($automatico);
+                    if (in_array('read_only', $tags, true)
+                        && !CategoryService::es_requerido($tags)
+                        && !in_array('conditional_required', $tags, true)) {
+                        unset($por_id[$meli_id]);
+
+                        continue;
+                    }
+                }
+
                 if (isset($por_id[$meli_id])) {
                     continue;
                 }
