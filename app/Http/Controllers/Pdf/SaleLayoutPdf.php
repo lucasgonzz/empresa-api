@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Pdf;
 
 use App\Http\Controllers\Helpers\GeneralHelper;
 use App\Http\Controllers\Helpers\Numbers;
+use App\Http\Controllers\Helpers\PdfDocument\LineDiscountUnitPriceHelper;
 use App\Http\Controllers\Helpers\PdfNegritaHelper;
 use App\Http\Controllers\Helpers\PdfLayout\CamposDeVentaPdf;
 use App\Http\Controllers\Helpers\PdfLayout\CatalogoDeCamposPdf;
@@ -60,6 +61,9 @@ require_once(__DIR__.'/../CommonLaravel/fpdf/fpdf.php');
  */
 class SaleLayoutPdf extends fpdf
 {
+    /** @var bool Opción del negocio (misión soporte-t205-m77): la columna Precio sale con el descuento del renglón. Se calcula una vez por PDF. */
+    private $line_discount_in_unit_price = false;
+
     /** Separación entre el encabezado y la zona de arriba (mm). */
     const SEPARACION_DE_LA_ZONA_SUPERIOR = 2;
 
@@ -171,6 +175,8 @@ class SaleLayoutPdf extends fpdf
         $this->sale = $sale;
         $this->perfil = $perfil;
         $this->user = User::find($sale->user_id);
+        // Opción del negocio: precio unitario con el descuento del renglón (se lee una vez por PDF, nunca por proceso).
+        $this->line_discount_in_unit_price = LineDiscountUnitPriceHelper::enabled_for_user($sale->user_id);
 
         /**
          * Hoja y geometría (plan §4.1): página W × H vertical, margen M (0..20) en los cuatro
@@ -881,6 +887,7 @@ class SaleLayoutPdf extends fpdf
             'afip_helper' => $this->afip_helper,
             'numbers' => Numbers::class,
             'general_helper' => GeneralHelper::class,
+            'line_discount_in_unit_price' => $this->line_discount_in_unit_price,
         ]);
     }
 

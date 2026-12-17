@@ -9,6 +9,7 @@ use App\Http\Controllers\Helpers\AfipHelper;
 use App\Http\Controllers\Helpers\ArticleHelper;
 use App\Http\Controllers\Helpers\GeneralHelper as GH;
 use App\Http\Controllers\Helpers\Numbers;
+use App\Http\Controllers\Helpers\PdfDocument\LineDiscountUnitPriceHelper;
 use App\Http\Controllers\Helpers\PdfArticleHelper;
 use App\Http\Controllers\Helpers\PdfPrintArticles;
 use App\Http\Controllers\Helpers\SaleHelper;
@@ -34,6 +35,9 @@ require_once(__DIR__.'/../CommonLaravel/fpdf/fpdf.php');
 // Este se usa para las ventas
 class SaleAfipTicketPdf extends fpdf {
 
+	/** @var bool Opción del negocio (misión soporte-t205-m77): con perfil de columnas, la columna Precio sale con el descuento del renglón. Se calcula una vez por PDF. */
+	private $line_discount_in_unit_price = false;
+
 	/** $emitir = false: arma el PDF sin emitirlo (lo emite quien llama, con nombre sugerido; ticket 205). */
 	function __construct($afip_ticket, $pdf_column_profile_id = null, $emitir = true) {
 		parent::__construct();
@@ -46,6 +50,8 @@ class SaleAfipTicketPdf extends fpdf {
 		$this->borders = 'B';
         $this->printing_duplicate = false;
         $this->user = $this->sale->user;
+        // Opción del negocio: precio unitario con el descuento del renglón (una vez por PDF; sólo la usa la rama con perfil).
+        $this->line_discount_in_unit_price = LineDiscountUnitPriceHelper::enabled_for_user($this->sale->user_id);
         /**
          * Helper compartido para lógica fiscal AFIP reutilizable entre PDFs.
          */
@@ -949,6 +955,7 @@ class SaleAfipTicketPdf extends fpdf {
 			'general_helper' => GH::class,
 			'user_helper' => UserHelper::class,
 			'user' => $this->user,
+			'line_discount_in_unit_price' => $this->line_discount_in_unit_price,
 		]);
 	}
 
