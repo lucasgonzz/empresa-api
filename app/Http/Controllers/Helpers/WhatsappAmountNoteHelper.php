@@ -12,22 +12,21 @@ use Illuminate\Support\Str;
  * el modelo reciba la cuenta hecha y sepa que va la marca. Acá no hay reintento ni se agrega un total (eso fue R4 y se retiró): sólo una nota interna del turno. El
  * número que ve el cliente sale siempre de `[TOTAL]`, que pasa por la reconciliación (si falta un producto, «Subtotal parcial»).
  *
- * 🔴 ANTE LA DUDA, SIN CUENTA. La nota sale sólo si el cliente pregunta un precio o un importe en lo que todavía no se le contestó, y sólo con artículos ya
- * ofrecidos, con stock y con precio, que no se venden por caja y cuya unidad del precio se conoce. Las cantidades son enteros de 2 a 9999 de los últimos 8 mensajes
- * del cliente, sin las medidas («150 mm», «20 cm», «25 kg»), los decimales, las fracciones, las horas, «3x50», la plata («$5000», «24 mil pesos») ni «a las 18».
+ * 🔴 LISTA DE ADMISIÓN (ronda 2). Ante la duda, sin cuenta: la nota sale sólo con UN artículo ya ofrecido (con stock y precio, que no se vende por caja ni tiene la
+ * unidad del precio sin cargar) y UNA sola cantidad escrita de forma inequívoca en los últimos 8 mensajes del cliente:
+ *  - «bolsa|paquete|caja|blister|pack de N» (con o sin «unidades»);
+ *  - «N unidades|u|uds»;
+ *  - «N <palabra que identifica a ese artículo>» pegadas («100 precintos»);
+ *  - «<medida con unidad> x N» («150 mm x 100»).
+ * Cualquier otro número en esos mensajes que no sea plata («$5000», «24 mil pesos») o una medida con unidad («150 mm») vuelve ambigua la cuenta y no hay nota:
+ * «60 x 60 cm», «Av. X 123», «60 dientes», «30%», «3 cuotas», «codigo 4521», un teléfono, «entre las 9 y las 13», «disco de 115», «10 personas», «3" y media».
  *
  * PHP 7.4: sin match, sin str_contains, sin argumentos nombrados, sin union types.
  */
 class WhatsappAmountNoteHelper
 {
-    /** Cuántos mensajes recientes del cliente se miran para sacar las cantidades. */
+    /** Cuántos mensajes recientes del cliente se miran para sacar la cantidad. */
     const MESSAGES_LOOKED_AT = 8;
-
-    /** Cuántos artículos ofrecidos entran en la cuenta. */
-    const MAX_ARTICLES = 3;
-
-    /** Cuántas cantidades (las más recientes) entran en la cuenta. */
-    const MAX_QUANTITIES = 2;
 
     /** Cantidad mínima y máxima que se toma por buena. */
     const MIN_QUANTITY = 2;
@@ -36,25 +35,8 @@ class WhatsappAmountNoteHelper
     /** Frases con las que el cliente pregunta un precio o un importe (sobre el texto sin tildes ni mayúsculas). */
     const PRICE_QUESTION = '/\b(cuanto|precio|precios|importe|sale|salen|cuesta|cuestan|vale|valen|costo|total|presupuesto|cotizacion|cotizar|cotizame)\b/u';
 
-    /** Lo que, escrito pegado a un número, lo vuelve una medida, una hora o plata y no una cantidad de productos. */
-    const NOT_A_QUANTITY_PATTERNS = [
-        // Plata: «$5000», «$ 1.500».
-        '/\$\s*\d[\d.,]*/u',
-        // Plata dicha: «24 mil», «5 pesos», «3 lucas».
-        '/\b\d[\d.,]*\s*(?:mil|pesos|pesitos|lucas|k)\b/u',
-        // Hora: «18:30», «a las 18», «18hs».
-        '/\b\d{1,2}:\d{2}\b/u',
-        '/\ba las \d{1,2}\b/u',
-        // Medidas: un número seguido de su unidad.
-        '/\b\d[\d.,]*\s*(?:mm|cm|mts|mt|m|metros?|pulgadas?|pulg|kg|kgs|kilos?|gr|grs|gramos?|g|l|lts|litros?|w|watts?|v|volts?|a|amp|hs|hrs|h|micr|micrones?|cc|ml)\b/u',
-        // Ancho por largo: «3x50», «3 x 50».
-        '/\b\d+\s*x\s*\d+\b/u',
-        // Decimales y fracciones: «2,5», «2.5», «3/4».
-        '/\b\d+[.,]\d+\b/u',
-        '/\b\d+\s*\/\s*\d+\b/u',
-        // Miles con punto: «24.000».
-        '/\b\d{1,3}(?:\.\d{3})+\b/u',
-    ];
+    /** La unidad de una medida («150 mm», «20 cm», «25 kg», «3 pulgadas»), para reconocer un número que es una medida y no una cantidad. */
+    const MEASURE_UNITS = 'mm|cm|mts|mt|m|metros?|pulgadas?|pulg|"|kg|kgs|kilos?|gr|grs|gramos?|g|l|lts|litros?|w|watts?|v|volts?|amp|micr|micrones?|cc|ml';
 
     /**
      * La nota interna del turno con la cuenta hecha, o '' si no corresponde.
@@ -67,45 +49,29 @@ class WhatsappAmountNoteHelper
      */
     public static function note($history, array $agreed_articles, array $excluded_ids, string $pending_customer_text): string
     {
-        if (empty($agreed_articles) || ! self::asks_a_price($pending_customer_text)) {
+        // Un solo artículo posible: con dos, la cantidad podría ser de cualquiera.
+        if (count($agreed_articles) !== 1 || ! self::asks_a_price($pending_customer_text)) {
             return '';
         }
 
-        $quantities = self::recent_quantities($history);
-        if (empty($quantities)) {
+        $article = reset($agreed_articles);
+        $id      = (int) self::field($article, 'id');
+        $price   = (float) self::field($article, 'final_price');
+        $stock   = self::field($article, 'stock');
+        $name    = trim((string) self::field($article, 'name'));
+
+        if ($id <= 0 || $price <= 0 || $name === '' || in_array($id, $excluded_ids, true) || (! is_null($stock) && (float) $stock <= 0)) {
             return '';
         }
 
-        $lines = [];
-        $used  = 0;
-
-        foreach ($agreed_articles as $article) {
-            if ($used >= self::MAX_ARTICLES) {
-                break;
-            }
-
-            $id    = (int) self::field($article, 'id');
-            $price = (float) self::field($article, 'final_price');
-            $stock = self::field($article, 'stock');
-
-            if ($id <= 0 || $price <= 0 || in_array($id, $excluded_ids, true) || (! is_null($stock) && (float) $stock <= 0)) {
-                continue;
-            }
-
-            $used++;
-
-            foreach ($quantities as $quantity) {
-                $lines[] = '- ' . $quantity . ' × ' . trim((string) self::field($article, 'name')) . ' (Ref art' . $id . ') = ' . self::money($price * $quantity);
-            }
-        }
-
-        if (empty($lines)) {
+        $quantity = self::unambiguous_quantity($history, $name);
+        if ($quantity === 0) {
             return '';
         }
 
-        return "[Nota interna del sistema, el cliente no la ve] El cliente preguntó un precio o un importe. Cuentas hechas por el sistema con el precio del catálogo (usá la que corresponda a lo que pidió):\n"
-            . implode("\n", $lines)
-            . "\nCada cuenta es el importe de ESE producto, no el del pedido. Para darle un importe al cliente mandá la marca [TOTAL:...] con TODO el pedido y el sistema escribe las cuentas: no escribas importes vos. Si el cliente dijo un importe distinto, corregilo con estos números. No digas que el importe lo confirma el equipo.";
+        return "[Nota interna del sistema, el cliente no la ve] El cliente preguntó un precio o un importe. Cuenta hecha por el sistema con el precio del catálogo: es el importe de ESE producto si el cliente pide esa cantidad:\n"
+            . '- ' . $quantity . ' × ' . $name . ' (Ref art' . $id . ') = ' . self::money($price * $quantity)
+            . "\nEs la cuenta de ese producto, no la del pedido. Para darle un importe al cliente mandá la marca [TOTAL:...] con TODO el pedido y el sistema escribe las cuentas: no escribas importes vos. Si todavía falta algo del pedido, el total con envío lo confirma el equipo; el importe de este producto, no.";
     }
 
     /**
@@ -120,12 +86,14 @@ class WhatsappAmountNoteHelper
     }
 
     /**
-     * Las cantidades más recientes que dijo el cliente: enteros de 2 a 9999 de sus últimos mensajes, sin medidas, plata, horas ni fracciones.
+     * La ÚNICA cantidad escrita de forma inequívoca en los últimos mensajes del cliente, o 0 si no hay ninguna, hay dos distintas o queda algún otro número que
+     * no es plata ni una medida con unidad.
      *
      * @param  \Illuminate\Support\Collection<int, \App\Models\WhatsappChatMessage>  $history
-     * @return array<int,int>  De la más reciente a la más vieja, sin repetidos, hasta MAX_QUANTITIES.
+     * @param  string  $article_name  Nombre del artículo (sus palabras identifican el «N <palabra>»).
+     * @return int
      */
-    public static function recent_quantities($history): array
+    public static function unambiguous_quantity($history, string $article_name): int
     {
         $bodies = [];
         foreach ($history as $message) {
@@ -134,31 +102,72 @@ class WhatsappAmountNoteHelper
             }
         }
 
+        $word = self::identifying_words_pattern($article_name);
+        $units = self::MEASURE_UNITS;
+
+        // Las formas admitidas: patrón y grupo con la cantidad. Se sacan del texto a medida que se encuentran.
+        $admitted = [
+            '/\b\d+\s*(?:' . $units . ')\s*x\s*(\d+)\b/u',
+            '/\b(?:bolsa|paquete|caja|blister|pack)s?\s+de\s+(\d+)(?:\s+(?:unidades|unidad|uds|u))?\b/u',
+            '/\b(\d+)\s*(?:unidades|unidad|uds|u)\b/u',
+        ];
+
+        if ($word !== '') {
+            $admitted[] = '/\b(\d+)\s+(?:' . $word . ')\b/u';
+        }
+
         $found = [];
 
-        foreach (array_reverse(array_slice($bodies, -self::MESSAGES_LOOKED_AT)) as $body) {
+        foreach (array_slice($bodies, -self::MESSAGES_LOOKED_AT) as $body) {
             $text = ' ' . self::normalize($body) . ' ';
 
-            foreach (self::NOT_A_QUANTITY_PATTERNS as $pattern) {
-                $text = (string) preg_replace($pattern, ' ', $text);
-            }
-
-            if (preg_match_all('/\b\d+\b/u', $text, $matches)) {
-                // Dentro de un mensaje, la última cantidad dicha es la más reciente.
-                foreach (array_reverse($matches[0]) as $digits) {
-                    $quantity = (int) $digits;
-                    if ($quantity >= self::MIN_QUANTITY && $quantity <= self::MAX_QUANTITY && ! in_array($quantity, $found, true)) {
-                        $found[] = $quantity;
+            foreach ($admitted as $pattern) {
+                if (preg_match_all($pattern, $text, $matches)) {
+                    foreach ($matches[1] as $digits) {
+                        $found[] = (int) $digits;
                     }
+                    $text = (string) preg_replace($pattern, ' ', $text);
                 }
             }
 
-            if (count($found) >= self::MAX_QUANTITIES) {
-                break;
+            // Lo que no es una cantidad pero tampoco confunde: plata y medidas con su unidad.
+            foreach (['/\$\s*\d[\d.,]*/u', '/\b\d[\d.,]*\s*(?:mil|pesos|pesitos|lucas)\b/u', '/\b\d[\d.,]*\s*(?:' . $units . ')(?![a-z])/u'] as $harmless) {
+                $text = (string) preg_replace($harmless, ' ', $text);
+            }
+
+            // Cualquier otro número vuelve ambigua la cuenta.
+            if (preg_match('/\d/', $text)) {
+                return 0;
             }
         }
 
-        return array_slice($found, 0, self::MAX_QUANTITIES);
+        $found = array_values(array_unique($found));
+
+        if (count($found) !== 1 || $found[0] < self::MIN_QUANTITY || $found[0] > self::MAX_QUANTITY) {
+            return 0;
+        }
+
+        return $found[0];
+    }
+
+    /**
+     * Las palabras que identifican al artículo (las de su nombre de 4 letras o más, sin unidades ni envases), como alternativa de un patrón, con su plural.
+     *
+     * @param  string  $name
+     * @return string  '' si no tiene ninguna.
+     */
+    protected static function identifying_words_pattern(string $name): string
+    {
+        $skip  = array_merge(WhatsappMultiItemSearchHelper::UNIT_WORDS, WhatsappOrderRetentionHelper::GENERIC_WORDS);
+        $words = [];
+
+        foreach (preg_split('/[^a-z]+/', self::normalize($name), -1, PREG_SPLIT_NO_EMPTY) as $token) {
+            if (strlen($token) >= 4 && ! in_array($token, $skip, true)) {
+                $words[] = preg_quote(preg_replace('/(?:es|s)$/', '', $token), '/') . '(?:es|s)?';
+            }
+        }
+
+        return implode('|', array_unique($words));
     }
 
     /**
