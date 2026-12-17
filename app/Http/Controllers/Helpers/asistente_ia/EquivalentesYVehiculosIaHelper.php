@@ -309,7 +309,7 @@ class EquivalentesYVehiculosIaHelper
     }
 
     /** Lo que se aclara de una mención: no es un equivalente, ni se vincula desde acá. */
-    const NOTA_DE_MENCIONES = 'Una mención en la descripción NO es un equivalente: sólo quiere decir que el texto nombra el código. No la presentes como tal ni la vincules desde el chat: si la persona quiere que lo sea, se vincula desde la ficha del artículo.';
+    const NOTA_DE_MENCIONES = 'Una mención en la descripción NO es un equivalente: sólo quiere decir que el texto nombra el código. No la presentes como tal ni la vincules por tu cuenta: si la persona dice que lo es y pide vincularlo, va proponer_equivalencia.';
 
     /** Cuántas fichas candidatas se traen como máximo para verificar el código con borde. */
     const TOPE_DE_CANDIDATAS_A_REVISAR = 200;

@@ -210,7 +210,7 @@ class U200_Destacado_de_articulo_por_asistente_Test extends TestCase
     {
         $this->assertTrue(HerramientasDeCarga::maneja('proponer_destacado_articulo'));
         // (asistente-diario-20261216, T1: proponer_ajuste_de_stock_por_planilla va al final de las comunes: -5 → -6.) Detrás va proponer_cambios_en_presupuesto (asistente-diario-20261204, U4): esta sigue en su lugar, la anteúltima antes de las tres de foto de asistente-diario-20261213.
-        $this->assertSame('proponer_destacado_articulo', HerramientasDeCarga::nombres()[count(HerramientasDeCarga::nombres()) - 7]);
+        $this->assertSame('proponer_destacado_articulo', HerramientasDeCarga::nombres()[count(HerramientasDeCarga::nombres()) - 8]);
 
         // La pantalla: GET api/article/set-featured/{id} alterna con la misma cuenta del helper.
         $uno = $this->articulo('Zz Estrella Uno U200');

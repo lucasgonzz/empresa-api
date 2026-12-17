@@ -50,6 +50,8 @@ class ProgresoIaHelper
         'proponer_cambios_en_presupuesto'           => 'Armando los cambios del presupuesto…',
         // Misión asistente-diario-20261217 (B1): el pedido a un proveedor.
         'proponer_compra_con_articulos'             => 'Armando el pedido al proveedor…',
+        // Misión asistente-diario-20261217 (B5): las equivalencias.
+        'proponer_equivalencia'                     => 'Armando las equivalencias…',
         'consultar_clientes'                        => 'Buscando los clientes…',
         'consultar_movimientos_de_cuenta_corriente' => 'Revisando la cuenta corriente…',
         'consultar_cuentas_corrientes'              => 'Revisando las cuentas corrientes…',

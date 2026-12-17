@@ -241,6 +241,12 @@ class AiMessageAction extends Model
     const TIPO_COMPRA_CON_ARTICULOS = 'compra_con_articulos';
 
     /**
+     * Vincular artículos como equivalentes (extensión Autopartes, PropuestaEquivalenciaIaHelper). 🔴 Está en HerramientasDeCarga::NUNCA_AUTO_CONFIRMABLES:
+     * sumar un artículo lo hace equivalente a todos los que ya comparten el código.
+     */
+    const TIPO_EQUIVALENCIA = 'equivalencia';
+
+    /**
      * Cambiarle el proveedor a una compra que el agente acaba de crear («volvé a cargarla con otro
      * proveedor»), en vez de crear otra (CambioDeProveedorDeCompraIaHelper). Mueve el movimiento de
      * cuenta corriente de un proveedor al otro: se ejecuta solo con el dueño en "directo".

@@ -24,6 +24,7 @@ use App\Http\Controllers\Helpers\asistente_ia\PropuestaComboIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaCompraConFacturaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaCompraConArticulosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaCompraSinArticulosIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\PropuestaEquivalenciaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaDisenoPdfIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaEnvioComprobanteIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaFotoArticuloIaHelper;
@@ -292,6 +293,8 @@ class HerramientasDeCarga
         AiMessageAction::TIPO_COMPRA_SIN_ARTICULOS,
         /* 🔴 El pedido a un proveedor con artículos (misión asistente-diario-20261217, B1): son cantidades dictadas por audio; un solo sí para todo el pedido. */
         AiMessageAction::TIPO_COMPRA_CON_ARTICULOS,
+        /* 🔴 Vincular equivalentes (B5): sumar un artículo lo hace equivalente a todos los que comparten el código; «jamás intentes adivinar». */
+        AiMessageAction::TIPO_EQUIVALENCIA,
         /*
          * 🔴 El ajuste de stock por lote (misión asistente-diario-20261116, rama B, 30/10 #2): deja el stock
          * de muchos artículos en un número de un saque, como la actualización masiva. La persona mira la
@@ -2299,6 +2302,25 @@ class HerramientasDeCarga
             ], 'required' => ['proveedor', 'items']],
         ];
 
+        /*
+         * Misión asistente-diario-20261217 (tanda B, B5), detrás de B1 y AL FINAL de las comunes: vincular artículos como equivalentes (Autopartes). Ver
+         * PropuestaEquivalenciaIaHelper.
+         */
+        $definiciones[] = [
+            'name'         => 'proponer_equivalencia',
+            'description'  => 'Arma la tarjeta para VINCULAR artículos como EQUIVALENTES (Autopartes): "sumá estas fichas como equivalentes del MH214". La base es el artículo al que se le suman (articulo o articulo_id) y equivalentes son los que se suman (nombre, código o id de cada uno, hasta 20). Sólo vincula artículos que la persona nombró o eligió: si un texto encaja con más de uno (dos fichas con el mismo código) la respuesta trae "faltan" con TODOS, con su id, y preguntás cuál; nunca elijas uno ni los vincules todos. La tarjeta dice el código que van a compartir y los demás artículos que ya lo tienen, que TAMBIÉN quedan equivalentes: contáselo. Una mención en la descripción NO es un equivalente. Necesita la extensión Autopartes y el permiso de editar artículos. 🔴 SIEMPRE espera el sí de la persona, en todos los modos. Si trae "error", contá ese motivo tal cual.',
+            'input_schema' => ['type' => 'object', 'properties' => [
+                'articulo'     => ['type' => 'string', 'description' => 'La base: el código o el nombre del artículo al que se le suman los equivalentes (el que ya está en la equivalencia).'],
+                'articulo_id'  => ['type' => 'integer', 'description' => 'El id de la base, si ya lo conocés.'],
+                'equivalentes' => [
+                    'type'        => 'array',
+                    'description' => 'Los artículos que se suman (1 a 20): cada uno por su id o por su nombre o código tal como lo dijo la persona.',
+                    'items'       => ['type' => ['string', 'integer']],
+                ],
+                'reemplaza_a'  => ['type' => 'integer'],
+            ], 'required' => ['equivalentes']],
+        ];
+
         if ($con_whatsapp) {
 
             foreach (self::definiciones_de_whatsapp() as $definicion) {
@@ -2986,6 +3008,10 @@ class HerramientasDeCarga
             // 🔴 SIN la auto-confirmación, a propósito (ver NUNCA_AUTO_CONFIRMABLES): son cantidades dictadas por audio.
             case 'proponer_compra_con_articulos':
                 return self::resultado(PropuestaCompraConArticulosIaHelper::proponer($contexto, $assistant_message, $input));
+
+            // 🔴 SIN la auto-confirmación, a propósito (ver NUNCA_AUTO_CONFIRMABLES).
+            case 'proponer_equivalencia':
+                return self::resultado(PropuestaEquivalenciaIaHelper::proponer($contexto, $assistant_message, $input));
 
             case 'proponer_cambio_de_proveedor_de_compra':
                 return self::resultado(self::quizas_auto_confirmar(

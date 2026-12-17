@@ -95,6 +95,8 @@ class AccionesHechasPorElAsistenteIaHelper
         AiMessageAction::TIPO_COMPRA_CON_FACTURA   => 'compra con factura',
         // Misión asistente-diario-20261217 (B1).
         AiMessageAction::TIPO_COMPRA_CON_ARTICULOS => 'pedido a un proveedor',
+        // Misión asistente-diario-20261217 (B5).
+        AiMessageAction::TIPO_EQUIVALENCIA         => 'equivalencias entre artículos',
         AiMessageAction::TIPO_ALTA                 => 'alta',
         AiMessageAction::TIPO_EDICION              => 'edición',
         AiMessageAction::TIPO_BAJA                 => 'baja',

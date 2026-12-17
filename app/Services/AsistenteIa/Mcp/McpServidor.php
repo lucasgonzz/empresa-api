@@ -84,6 +84,8 @@ class McpServidor
         AiMessageAction::TIPO_AJUSTE_STOCK_PLANILLA => 'cargar el stock de muchos artículos desde una planilla',
         // Misión asistente-diario-20261217 (B1): el pedido a un proveedor con sus artículos.
         AiMessageAction::TIPO_COMPRA_CON_ARTICULOS  => 'un pedido a un proveedor con sus artículos',
+        // Misión asistente-diario-20261217 (B5): vincular equivalentes.
+        AiMessageAction::TIPO_EQUIVALENCIA          => 'vincular artículos como equivalentes',
     ];
 
     /**
