@@ -384,9 +384,10 @@ class BusquedaHibridaDeArticulosHelper
      * ¿El nombre coincide ENTERO con la consulta? Sí si todas sus palabras significativas encajan con
      * alguna palabra de la consulta (`misma_palabra`), o sea que el nombre no trae palabras de más
      * («Luigi Bosca Malbec» para «luigi bosca malbec»; no «Luigi Bosca Finca Los Nobles Malbec»).
-     * Palabras significativas = de letras, de 4 o más letras y que no sean conectores: los números y
-     * medidas («750ml»), las palabras de 1-3 letras («DOC», «los») y los conectores no cuentan, como en
-     * `palabras_de_producto`. Un nombre sin ninguna palabra significativa no es exacto.
+     * Palabras significativas = de letras, de 4 o más letras y que no sean conectores; las palabras de
+     * 1-3 letras («DOC», «los») y los conectores no cuentan, como en `palabras_de_producto`. Los números y
+     * medidas («4», «750ml», «1.5l») no suman, pero si el nombre trae uno que no encaja con ninguna palabra
+     * de la consulta, el nombre NO es exacto (otra medida es otro producto). Un nombre sin ninguna palabra significativa no es exacto.
      *
      * @param array<int, string> $tokens_del_nombre Tokens del nombre del candidato.
      * @param array<int, string> $palabras          Palabras de la consulta.
@@ -397,6 +398,22 @@ class BusquedaHibridaDeArticulosHelper
         $significativas = 0;
 
         foreach ($tokens_del_nombre as $token) {
+            // Número o medida («4», «750ml», «1.5l»): si no encaja con ninguna palabra de la consulta, la
+            // medida es otra y el nombre no es exacto; si encaja, no suma a las significativas.
+            if (preg_match('/\d/', $token) === 1) {
+                $medida_encaja = false;
+                foreach ($palabras as $palabra) {
+                    if (self::misma_palabra($palabra, $token)) {
+                        $medida_encaja = true;
+                        break;
+                    }
+                }
+                if (! $medida_encaja) {
+                    return false;
+                }
+                continue;
+            }
+
             if (! self::es_de_letras($token) || strlen($token) < 4 || in_array($token, self::CONECTORES, true)) {
                 continue;
             }
