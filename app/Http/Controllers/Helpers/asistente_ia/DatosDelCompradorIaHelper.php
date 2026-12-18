@@ -41,12 +41,31 @@ class DatosDelCompradorIaHelper
     /**
      * El teléfono del comprador, o null si no lo cargó.
      *
+     * Misión asistente-diario-20261218 (X4-display): si el guardado dejó el prefijo pegado dos veces
+     * («+549+543407669807»), se muestra lo que va desde el ÚLTIMO «+» («+543407669807», lo que tipeó el comprador).
+     * Es sólo para mostrar: no escribe la base y un teléfono con un solo «+» (o ninguno) sale tal cual.
+     *
      * @param  \App\Models\Order  $pedido
      * @return string|null
      */
     public static function telefono(Order $pedido)
     {
-        return self::texto_o_null(is_null($pedido->buyer) ? null : $pedido->buyer->phone);
+        $telefono = self::texto_o_null(is_null($pedido->buyer) ? null : $pedido->buyer->phone);
+
+        if (is_null($telefono)) {
+
+            return null;
+        }
+
+        // Posición del último «+»; con más de uno, el texto se queda con lo que va desde ahí.
+        $ultimo_mas = strrpos($telefono, '+');
+
+        if ($ultimo_mas !== false && substr_count($telefono, '+') > 1) {
+
+            return substr($telefono, $ultimo_mas);
+        }
+
+        return $telefono;
     }
 
     /**

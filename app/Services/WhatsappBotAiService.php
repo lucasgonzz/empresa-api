@@ -9,6 +9,7 @@ use App\Http\Controllers\Helpers\WhatsappAgentPromosHelper;
 use App\Http\Controllers\Helpers\WhatsappContactoSinVentaHelper;
 use App\Http\Controllers\Helpers\WhatsappMultiItemSearchHelper;
 use App\Http\Controllers\Helpers\WhatsappOrderRetentionHelper;
+use App\Http\Controllers\Helpers\WhatsappPriceUnitHelper;
 use App\Http\Controllers\Helpers\WhatsappOrderTotalHelper;
 use App\Http\Controllers\Helpers\WhatsappTurnCatalogHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ModelosIaHelper;
@@ -456,7 +457,7 @@ SUMMARY;
      * productos con los precios del catálogo (`WhatsappOrderTotalHelper`). Va en la parte fija, junto a las marcas, por el mismo
      * motivo que la de J6: una capa al final movería el cierre del prompt de todos los negocios.
      */
-    private const ORDER_TOTAL_RULE = 'Si el cliente pide el total o un presupuesto, o armás un pedido con productos del catálogo de abajo, no escribas la lista de productos ni sumes vos: escribí una frase corta y terminá con una línea [TOTAL:art<Ref>x<cantidad>, art<Ref>x<cantidad>, ...] con TODOS los productos que lleva el pedido hasta ahora (no sólo los de este mensaje), usando la Ref de cada producto del catálogo. El sistema agrega debajo el detalle con los precios y el subtotal de productos, aunque el envío todavía no esté definido: no escribas ningún total ni subtotal vos. En los productos que dicen «Precio por: caja de N» la cantidad de la marca es en CAJAS; si el cliente pidió unidades sueltas de un producto que sólo se vende por caja, no lo pongas en la marca y dejá esa consulta marcada con [CONSULTA:...]. Si el pedido incluye una promo o un combo, no uses la marca: dejá la cotización marcada con [CONSULTA:cotizar promo o combo]. Si el cliente dice que falta algo o cambia una cantidad, volvé a mandar la marca con el pedido completo. Si un producto del pedido todavía no está definido (por ejemplo falta elegir la variante), no lo inventes ni lo saques: ponelo en la marca como ?<lo que pidió el cliente> y preguntá. Es una marca interna: se saca del mensaje, no la menciones.';
+    private const ORDER_TOTAL_RULE = 'Si el cliente pide el total o un presupuesto, o armás un pedido con productos del catálogo de abajo, no escribas la lista de productos ni sumes vos: escribí una frase corta y terminá con una línea [TOTAL:art<Ref>x<cantidad>, art<Ref>x<cantidad>, ...] con TODOS los productos que lleva el pedido hasta ahora (no sólo los de este mensaje), usando la Ref de cada producto del catálogo. El sistema agrega debajo el detalle con los precios y el subtotal de productos, aunque el envío todavía no esté definido: no escribas ningún total ni subtotal vos. En los productos que dicen «Precio por: caja de N» la cantidad de la marca es en CAJAS; si el cliente pidió unidades sueltas de un producto que sólo se vende por caja, no lo pongas en la marca y dejá esa consulta marcada con [CONSULTA:...]. Si el pedido incluye una promo o un combo, no uses la marca: dejá la cotización marcada con [CONSULTA:cotizar promo o combo]. Si el cliente dice que falta algo o cambia una cantidad, volvé a mandar la marca con el pedido completo. Si el producto se vende por unidad y el cliente pide «una bolsa» o «un paquete» de N que no existe como producto aparte en el catálogo, no es un producto sin definir: va en la marca con la cantidad N. Si un producto del pedido todavía no está definido (por ejemplo falta elegir la variante), no lo inventes ni lo saques: ponelo en la marca como ?<lo que pidió el cliente> y preguntá. Es una marca interna: se saca del mensaje, no la menciones.';
 
     /** La marca [BUSCAR:<producto>] con la tolerancia de las otras marcas (letras separadas, markdown, cierre faltante). Grupo 1 = lo que se busca. */
     private const SEARCH_MARKER_PATTERN = '/\s*[*_`]*\[\s*B\s*U\s*S\s*C\s*A\s*R\s*:([^\[\]\n]*)\]*[*_`]*/iu';
@@ -483,7 +484,7 @@ SUMMARY;
      * cliente que sólo agradece después de la despedida no necesita otra despedida. Parte FIJA del prompt, antes de las capas opcionales (no mueve el
      * prefijo que fijan los tests 21 y 28).
      */
-    private const NOT_A_CUSTOMER_RULE = 'Si quien escribe no es un cliente sino alguien que le ofrece algo al comercio (una visita, mercadería, servicios, un viajante o distribuidor), no le ofrezcas productos ni precios: agradecé en una frase y terminá con [CONSULTA:mensaje de proveedor o vendedor]. Si el cliente sólo agradece o se despide y vos ya te despediste, contestá con una sola palabra amable o nada más que un emoji; no vuelvas a despedirte ni preguntes nada.';
+    private const NOT_A_CUSTOMER_RULE = 'Si quien escribe no es un cliente sino alguien que le ofrece algo al comercio (una visita, mercadería, servicios, un viajante o distribuidor), no le ofrezcas productos ni precios: agradecé en una frase y terminá con [CONSULTA:mensaje de proveedor o vendedor]. No digas si el comercio necesita o no necesita algo: eso lo ve el equipo. Si el cliente sólo agradece o se despide y vos ya te despediste, contestá con una sola palabra amable o nada más que un emoji; no vuelvas a despedirte ni preguntes nada.';
 
     /**
      * R4a de asistente-diario-20261215-b (D1 mínimo): salvedad que se suma a la cabecera de la sección SIN STOCK cuando en el historial del turno escribió
@@ -662,6 +663,7 @@ RULE;
             $pending_customer_messages = $this->pending_customer_messages_body($history);
 
             $articles = [];
+            $several_items = false;
             if ($pending_customer_messages !== '') {
                 // Un solo producto: la misma llamada única de siempre. Varios: una búsqueda por ítem y unión
                 // en ronda con tope (WhatsappMultiItemSearchHelper), para no perder los últimos productos.
@@ -672,6 +674,7 @@ RULE;
                     self::RAG_LIMIT
                 );
                 $articles = $multi_item_search['articles'];
+                $several_items = $multi_item_search['items'] >= 2;
                 if ($multi_item_search['items'] >= 2) {
                     Log::info('WhatsappBotAiService: pedido de varios productos, búsqueda por ítem.', ['whatsapp_chat_id' => $chat->id, 'items' => $multi_item_search['items'], 'articles' => count($articles)]);
                 }
@@ -757,6 +760,20 @@ RULE;
             // K1: el pedido que armó el sistema en su último detalle viaja como nota interna, para que «te faltó el rutini» se rearme desde los renglones.
             $order_note   = WhatsappOrderTotalHelper::previous_order_note($history, (int) $chat->user_id);
             $turn_block   = $order_note === '' ? $promos_layer['block'] : ($promos_layer['block'] === '' ? $order_note : $promos_layer['block'] . "\n\n" . $order_note);
+            // B3 (W11): la unidad del precio de cada línea del catálogo.
+            $box_ids      = array_keys($this->box_presentations_for_catalog($catalog_articles, $owner_user));
+            $line_suffixes = WhatsappPriceUnitHelper::suffixes($catalog_articles, (int) $chat->user_id, $box_ids);
+            // B6 (W14): en un pedido de varios productos, cada línea dice su rubro y el turno lleva la nota para no ofrecer lo de otro trabajo.
+            $rubro_note   = '';
+            if ($several_items) {
+                foreach (WhatsappTurnCatalogHelper::category_suffixes($catalog_articles, (int) $chat->user_id) as $rubro_id => $rubro_suffix) {
+                    $line_suffixes[$rubro_id] = (isset($line_suffixes[$rubro_id]) ? $line_suffixes[$rubro_id] : '') . $rubro_suffix;
+                    $rubro_note = WhatsappTurnCatalogHelper::RUBRO_NOTE;
+                }
+            }
+            $unit_note    = WhatsappPriceUnitHelper::note($line_suffixes);
+            $turn_block   = $unit_note === '' ? $turn_block : ($turn_block === '' ? $unit_note : $turn_block . "\n\n" . $unit_note);
+            $turn_block   = $rubro_note === '' ? $turn_block : ($turn_block === '' ? $rubro_note : $turn_block . "\n\n" . $rubro_note);
             // K4: qué día y qué hora es en el comercio (y el horario de hoy y de mañana si está cargado), para no decir «mañana sábado» un miércoles.
             $fecha_note   = WhatsappContactoSinVentaHelper::nota_de_fecha_y_horario((int) $config->user_id, (string) $pending_customer_messages);
             $turn_block   = $fecha_note === '' ? $turn_block : ($turn_block === '' ? $fecha_note : $turn_block . "\n\n" . $fecha_note);
@@ -766,7 +783,7 @@ RULE;
             // T6 (asistente-diario-20261216, S13): la consulta ya prometida y todavía abierta no se repite turno tras turno.
             $consulta_note = $chat->exists && $chat->follow_up === WhatsappChat::FOLLOW_UP_CONSULTA && $this->agent_already_promised_a_consulta($history) ? self::CONSULTA_YA_AVISADA_NOTE : '';
             $turn_block   = $consulta_note === '' ? $turn_block : ($turn_block === '' ? $consulta_note : $turn_block . "\n\n" . $consulta_note);
-            $messages = $this->build_messages_payload($history, $articles, $owner_user, $config, $carried_articles, $photo_urls, $turn_block, $strict_mode, $agreed_articles, $sold_out_articles);
+            $messages = $this->build_messages_payload($history, $articles, $owner_user, $config, $carried_articles, $photo_urls, $turn_block, $strict_mode, $agreed_articles, $sold_out_articles, $line_suffixes);
 
             /*
              * Si el payload terminó llevando una foto (visión prendida y el cliente mandó una), se
@@ -1068,14 +1085,22 @@ RULE;
     private function search_result_note(array $terminos, WhatsappChat $chat, $owner_user): string
     {
         $secciones = [];
+        $sufijos   = [];
 
         foreach ($terminos as $termino) {
-            $encontrados = (new ArticleEmbeddingService())->search_hybrid_articles($termino, (int) $chat->user_id, self::SEARCH_RESULTS_PER_TERM)->all();
+            $encontrados = array_slice((new ArticleEmbeddingService())->search_hybrid_articles($termino, (int) $chat->user_id, self::SEARCH_RESULTS_PER_TERM)->all(), 0, self::SEARCH_RESULTS_PER_TERM);
 
-            $secciones[] = 'Buscaste «' . $termino . '»:' . "\n" . $this->build_catalog_block(array_slice($encontrados, 0, self::SEARCH_RESULTS_PER_TERM), $owner_user);
+            // B3 (W11): lo que llega por [BUSCAR] también dice la unidad del precio.
+            $sufijos_del_termino = WhatsappPriceUnitHelper::suffixes($encontrados, (int) $chat->user_id, array_keys($this->box_presentations_for_catalog($encontrados, $owner_user)));
+            $sufijos            += $sufijos_del_termino;
+
+            $secciones[] = 'Buscaste «' . $termino . '»:' . "\n" . $this->build_catalog_block($encontrados, $owner_user, [], [], [], [], false, $sufijos_del_termino);
         }
 
+        $nota_de_unidad = WhatsappPriceUnitHelper::note($sufijos);
+
         return '[Nota interna del sistema, el cliente no la ve] Resultado de la búsqueda que pediste:' . "\n" . implode("\n\n", $secciones) . "\n"
+            . ($nota_de_unidad === '' ? '' : $nota_de_unidad . "\n")
             . 'Contestale ahora al cliente: si el producto está, su precio y stock; si hay parecidos que sirven, ofrecelos; si no está, decí que no lo encontrás cargado. Si hace falta que una persona lo confirme, terminá con [CONSULTA:<qué hay que confirmar>]. No uses [BUSCAR] otra vez ni prometas verificar después.';
     }
 
@@ -2466,7 +2491,7 @@ RULE;
      *
      * @return array<int, array{role: string, content: string|array}>
      */
-    private function build_messages_payload($history_messages, array $articles, $owner_user = null, $config = null, array $carried_articles = [], array $photo_urls = [], string $promos_block = '', bool $strict = false, array $agreed_articles = [], array $sold_out_articles = []): array
+    private function build_messages_payload($history_messages, array $articles, $owner_user = null, $config = null, array $carried_articles = [], array $photo_urls = [], string $promos_block = '', bool $strict = false, array $agreed_articles = [], array $sold_out_articles = [], array $line_suffixes = []): array
     {
         // Con el interruptor apagado (el default) no se lee un solo archivo del disco y el
         // payload sale idéntico al de antes de esta misión: la imagen entra como el texto de su
@@ -2538,7 +2563,7 @@ RULE;
         // la nota de promos y combos. Se unen sólo los que no están vacíos.
         $catalog_block = '';
         if (! ($strict && empty($articles) && empty($carried_articles) && empty($agreed_articles) && empty($sold_out_articles))) {
-            $catalog_block = $this->build_catalog_block($articles, $owner_user, $carried_articles, $photo_urls, $agreed_articles, $sold_out_articles, count(self::human_replies_texts($history_messages)) > 0);
+            $catalog_block = $this->build_catalog_block($articles, $owner_user, $carried_articles, $photo_urls, $agreed_articles, $sold_out_articles, count(self::human_replies_texts($history_messages)) > 0, $line_suffixes);
         }
         if ($promos_block !== '') {
             $catalog_block = $catalog_block === '' ? $promos_block : $catalog_block . "\n\n" . $promos_block;
@@ -2917,7 +2942,7 @@ RULE;
      *
      * @return string
      */
-    private function build_catalog_block(array $articles, $owner_user = null, array $carried_articles = [], array $photo_urls = [], array $agreed_articles = [], array $sold_out_articles = [], bool $hay_persona_del_comercio = false): string
+    private function build_catalog_block(array $articles, $owner_user = null, array $carried_articles = [], array $photo_urls = [], array $agreed_articles = [], array $sold_out_articles = [], bool $hay_persona_del_comercio = false, array $line_suffixes = []): string
     {
         if (empty($articles) && empty($carried_articles) && empty($agreed_articles) && empty($sold_out_articles)) {
             return self::CATALOG_EMPTY;
@@ -2928,14 +2953,14 @@ RULE;
 
         $lines = [];
         foreach ($articles as $article) {
-            $lines[] = $this->format_article_line($article, $owner_user, $photo_urls, $boxes);
+            $lines[] = $this->format_article_line($article, $owner_user, $photo_urls, $boxes, $line_suffixes);
         }
 
         // Productos que ya se le ofrecieron al cliente (con stock), en su propia sección.
         if (! empty($agreed_articles)) {
             $lines[] = WhatsappTurnCatalogHelper::AGREED_HEADER;
             foreach ($agreed_articles as $article) {
-                $lines[] = $this->format_article_line($article, $owner_user, $photo_urls, $boxes);
+                $lines[] = $this->format_article_line($article, $owner_user, $photo_urls, $boxes, $line_suffixes);
             }
         }
 
@@ -2946,7 +2971,7 @@ RULE;
                 ? rtrim(WhatsappTurnCatalogHelper::SOLD_OUT_HEADER, '.') . '; ' . self::SOLD_OUT_HUMAN_CLAUSE . '.'
                 : WhatsappTurnCatalogHelper::SOLD_OUT_HEADER;
             foreach ($sold_out_articles as $article) {
-                $lines[] = $this->format_article_line($article, $owner_user, $photo_urls, $boxes) . WhatsappTurnCatalogHelper::SOLD_OUT_SUFFIX;
+                $lines[] = $this->format_article_line($article, $owner_user, $photo_urls, $boxes, $line_suffixes) . WhatsappTurnCatalogHelper::SOLD_OUT_SUFFIX;
             }
         }
 
@@ -2954,7 +2979,7 @@ RULE;
         if (! empty($carried_articles)) {
             $lines[] = WhatsappTurnCatalogHelper::CARRIED_HEADER;
             foreach ($carried_articles as $article) {
-                $lines[] = $this->format_article_line($article, $owner_user, $photo_urls, $boxes);
+                $lines[] = $this->format_article_line($article, $owner_user, $photo_urls, $boxes, $line_suffixes);
             }
         }
 
@@ -3015,10 +3040,11 @@ RULE;
      * @param \App\Models\User|null $owner_user Dueño del bot, para el link a su tienda online.
      * @param array<int,string>     $photo_urls id => URL de los artículos con foto cargada.
      * @param array<int,string>     $boxes      id => unidades de la caja (box_presentations_for_catalog()): esos llevan « | Precio por: caja de N» al final.
+     * @param array<int,string>     $line_suffixes id => sufijo ya escrito (unidad del precio, rubro) que se agrega al final de la línea.
      *
      * @return string
      */
-    private function format_article_line($article, $owner_user = null, array $photo_urls = [], array $boxes = []): string
+    private function format_article_line($article, $owner_user = null, array $photo_urls = [], array $boxes = [], array $line_suffixes = []): string
     {
         $name  = (string) $this->article_field($article, 'name', '');
         $price = $this->article_field($article, 'final_price', null);
@@ -3063,6 +3089,11 @@ RULE;
         // El precio es el de la caja, no el de la unidad (U8, G12). Va al FINAL: lo que viene antes no cambia.
         if ($article_id > 0 && isset($boxes[$article_id])) {
             $line .= ' | Precio por: caja de '.$boxes[$article_id];
+        }
+
+        // B3/B6 (asistente-diario-20261217): datos extra de la línea (unidad del precio, rubro), también al final.
+        if ($article_id > 0 && isset($line_suffixes[$article_id])) {
+            $line .= $line_suffixes[$article_id];
         }
 
         return $line;

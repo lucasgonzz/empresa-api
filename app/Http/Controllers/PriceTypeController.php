@@ -39,6 +39,10 @@ class PriceTypeController extends Controller
          */
         $notifications = [];
 
+        // Normaliza y autoriza la nueva preferencia antes de guardar la lista.
+        $default_use_provider_margin = PriceTypeHelper::resolve_default_provider_margin(
+            $request->input('default_use_provider_margin')
+        );
         $attributes = [
             'name'                  => $request->name,
             'percentage'            => $request->percentage,
@@ -59,6 +63,7 @@ class PriceTypeController extends Controller
             'catalogo_restringido_en_tienda' => $request->has('catalogo_restringido_en_tienda')
                 ? CatalogoPorListaHelper::interruptor_de_lista($request->input('catalogo_restringido_en_tienda'))
                 : null,
+            'default_use_provider_margin' => $default_use_provider_margin ?? 0,
             'user_id'               => $this->userId(),
         ];
 
@@ -204,9 +209,18 @@ class PriceTypeController extends Controller
          */
         $notifications = [];
 
-        $model = $request->exists('orden_listas')
+        // Los pedidos del nuevo campo sólo operan sobre listas propias, antes de cualquier escritura.
+        $model = $request->exists('orden_listas') || $request->exists('default_use_provider_margin')
             ? PriceType::where('user_id', $this->userId())->findOrFail($id)
             : PriceType::find($id);
+
+        $default_use_provider_margin = PriceTypeHelper::resolve_default_provider_margin(
+            $request->input('default_use_provider_margin'), $model
+        );
+        if (!is_null($default_use_provider_margin)) {
+            $model->default_use_provider_margin = $default_use_provider_margin;
+        }
+
         // El margen GUARDADO antes de este request: contra él se mide "coinciden con el actual"
         // al sincronizar, y con él decide el camino de compatibilidad del SPA viejo.
         $old_percentage = $model->percentage;

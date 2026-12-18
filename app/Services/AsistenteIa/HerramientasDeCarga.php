@@ -22,7 +22,10 @@ use App\Http\Controllers\Helpers\asistente_ia\PropuestaCuotasTiendaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaDestacadoArticuloIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaComboIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaCompraConFacturaIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\PropuestaCompraConArticulosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaCompraSinArticulosIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\PropuestaEquivalenciaIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\ProveedoresBorradosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaDisenoPdfIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaEnvioComprobanteIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaFotoArticuloIaHelper;
@@ -289,6 +292,12 @@ class HerramientasDeCarga
          * de más: la persona ve el total, el IVA y la cuenta corriente, y confirma ella.
          */
         AiMessageAction::TIPO_COMPRA_SIN_ARTICULOS,
+        /* 🔴 El pedido a un proveedor con artículos (misión asistente-diario-20261217, B1): son cantidades dictadas por audio; un solo sí para todo el pedido. */
+        AiMessageAction::TIPO_COMPRA_CON_ARTICULOS,
+        /* 🔴 Vincular equivalentes (B5): sumar un artículo lo hace equivalente a todos los que comparten el código; «jamás intentes adivinar». */
+        AiMessageAction::TIPO_EQUIVALENCIA,
+        /* 🔴 Restaurar un proveedor borrado (misión asistente-diario-20261218, X1): puede duplicar un nombre; la persona dice sí. */
+        AiMessageAction::TIPO_RESTAURAR_PROVEEDOR,
         /*
          * 🔴 El ajuste de stock por lote (misión asistente-diario-20261116, rama B, 30/10 #2): deja el stock
          * de muchos artículos en un número de un saque, como la actualización masiva. La persona mira la
@@ -644,7 +653,7 @@ class HerramientasDeCarga
             ],
             [
                 'name'         => 'proponer_marcar_tarea_hecha',
-                'description'  => 'Arma la tarjeta para marcar como hecha una tarea de la agenda, para que la persona la confirme: NO la marca. Si la tarea tiene gasto asociado hay que decir cómo se pagó (o sin_gasto si no se registra el gasto); sin monto se usa el estimado de la tarea. Si la respuesta trae "faltan", preguntá eso. Si trae "error" con opciones.tareas, ese tarea_id no era de ninguna tarea y no se armó nada: no se lo cuentes a la persona; elegí de esa lista la que pidió (o buscala con consultar_tareas por su texto) y volvé a llamar ahora con su tarea_id. Si trae "duda", el número también era el de una tarjeta: hacé lo que dice. Con otro "error", contá ese motivo tal cual.',
+                'description'  => 'Arma la tarjeta para marcar como hecha una tarea de la agenda, para que la persona la confirme: NO la marca. Si la persona no nombró un gasto, llamala sólo con tarea_id: si la tarea tiene un gasto asociado, la respuesta te lo pide en "faltan" (cómo se pagó, o sin_gasto si no se registra). Nunca preguntes por el gasto antes de llamarla. Sin monto se usa el estimado de la tarea. Si la respuesta trae "faltan", preguntá eso. Si trae "error" con opciones.tareas, ese tarea_id no era de ninguna tarea y no se armó nada: no se lo cuentes a la persona; elegí de esa lista la que pidió (o buscala con consultar_tareas por su texto) y volvé a llamar ahora con su tarea_id. Si trae "duda", el número también era el de una tarjeta: hacé lo que dice. Con otro "error", contá ese motivo tal cual.',
                 'input_schema' => [
                     'type'       => 'object',
                     'properties' => [
@@ -2272,6 +2281,67 @@ class HerramientasDeCarga
             ], 'required' => []],
         ];
 
+        /*
+         * Misión asistente-diario-20261217 (tanda B, B1), AL FINAL de las comunes por la regla del prefijo del caché: el pedido a un proveedor con todos sus
+         * artículos, en una sola llamada. Ver PropuestaCompraConArticulosIaHelper.
+         */
+        $definiciones[] = [
+            'name'         => 'proponer_compra_con_articulos',
+            'description'  => 'Arma UNA tarjeta con el PEDIDO a un proveedor y TODOS sus artículos con sus cantidades ("pedile a X 18 de latex, 6 de sellador…", un pedido dictado por audio). Mandá TODOS los renglones en UNA sola llamada y NO los busques antes de a uno: el sistema los encuentra (también entre los artículos de ese proveedor). Queda como pedido «En proceso» en Compras: no suma stock ni deuda ni cambia costos hasta que se lo recibe. Para cargar la factura de una compra ya hecha están proponer_compra_sin_articulos y proponer_compra_con_factura, no esta. Si algo no se pudo resolver (proveedor, renglón ambiguo o no encontrado, cantidad que falta) la respuesta trae "faltan" con TODO junto, la lectura de los renglones y los ya resueltos: preguntá eso de una vez y volvé a llamar con los renglones resueltos por articulo_id. 🔴 SIEMPRE espera el sí de la persona, en todos los modos. Si trae "error", contá ese motivo tal cual.',
+            'input_schema' => ['type' => 'object', 'properties' => [
+                'proveedor'   => ['type' => 'string', 'description' => 'El proveedor, tal como lo dijo la persona. No se da de alta uno nuevo desde un pedido.'],
+                'items'       => [
+                    'type'        => 'array',
+                    'description' => 'Todos los renglones del pedido (1 a 50), en esta única llamada.',
+                    'items'       => ['type' => 'object', 'properties' => [
+                        'articulo'    => ['type' => 'string', 'description' => 'El artículo como lo dijo la persona. Si ya tenés su articulo_id (de una respuesta anterior), mandá ese.'],
+                        'articulo_id' => ['type' => 'integer', 'description' => 'El id del artículo, si ya lo conocés.'],
+                        'cantidad'    => ['type' => 'number', 'description' => 'Cuántas unidades pidió. Obligatoria: si no la dijo, no la inventes ni pongas 1.'],
+                        'costo'       => ['type' => 'number', 'description' => 'Opcional: el costo unitario SIN IVA, sólo si la persona lo dictó. Sin esto va el costo del sistema.'],
+                        'moneda'      => ['type' => 'string', 'description' => 'Opcional: la moneda del costo dictado ("pesos" o "dolares"), sólo si la persona la dijo: se respeta en ese renglón (la tarjeta avisa si difiere de la del artículo). Si no la dijo, no la mandes.'],
+                    ], 'required' => ['cantidad']],
+                ],
+                'sucursal'    => ['type' => 'string', 'description' => 'Sucursal, solo si la persona la nombró. Nunca la preguntes.'],
+                'reemplaza_a' => ['type' => 'integer'],
+            ], 'required' => ['proveedor', 'items']],
+        ];
+
+        /*
+         * Misión asistente-diario-20261217 (tanda B, B5), detrás de B1 y AL FINAL de las comunes: vincular artículos como equivalentes (Autopartes). Ver
+         * PropuestaEquivalenciaIaHelper.
+         */
+        $definiciones[] = [
+            'name'         => 'proponer_equivalencia',
+            'description'  => 'Arma la tarjeta para VINCULAR artículos como EQUIVALENTES (Autopartes): "sumá estas fichas como equivalentes del MH214". La base es el artículo al que se le suman (articulo o articulo_id) y equivalentes son los que se suman (nombre, código o id de cada uno, hasta 20). Sólo vincula artículos que la persona nombró o eligió: si un texto encaja con más de uno (dos fichas con el mismo código) la respuesta trae "faltan" con TODOS, con su id, y preguntás cuál; nunca elijas uno ni los vincules todos. La tarjeta dice el código que van a compartir y los demás artículos que ya lo tienen, que TAMBIÉN quedan equivalentes: contáselo. Una mención en la descripción NO es un equivalente. Necesita la extensión Autopartes y el permiso de editar artículos. 🔴 SIEMPRE espera el sí de la persona, en todos los modos. Si trae "error", contá ese motivo tal cual.',
+            'input_schema' => ['type' => 'object', 'properties' => [
+                'articulo'     => ['type' => 'string', 'description' => 'La base: el código o el nombre del artículo al que se le suman los equivalentes (el que ya está en la equivalencia). Siempre se lee como código o nombre; para un id usá articulo_id.'],
+                'articulo_id'  => ['type' => 'integer', 'description' => 'El id de la base, si ya lo conocés.'],
+                'equivalentes' => [
+                    'type'        => 'array',
+                    'description' => 'Los artículos que se suman (1 a 20): un TEXTO es siempre el nombre o el código tal como lo dijo la persona (aunque sean sólo dígitos); un id va como NÚMERO (sin comillas) y sólo si lo sacaste de una respuesta anterior.',
+                    'items'       => ['type' => ['string', 'integer']],
+                ],
+                'reemplaza_a'  => ['type' => 'integer'],
+            ], 'required' => ['equivalentes']],
+        ];
+
+        /* Misión asistente-diario-20261218 (X1), al final de las comunes: los proveedores borrados y su restauración. Ver ProveedoresBorradosIaHelper. */
+        $definiciones[] = [
+            'name'         => 'consultar_proveedores_borrados',
+            'description'  => 'Proveedores BORRADOS del negocio (no aparecen en consultar_proveedores): cuándo se borró cada uno, quién lo borró si quedó registrado y si ya hay otro activo con el mismo nombre. Usala cuando digan que se borró, eliminó o desapareció un proveedor, o pidan recuperarlo o saber cuándo pasó. Para restaurar uno, proponer_restaurar_proveedor.',
+            'input_schema' => ['type' => 'object', 'properties' => [
+                'busqueda' => ['type' => 'string', 'description' => 'Nombre o parte del nombre del proveedor. Cadena vacía trae los últimos borrados.'],
+            ], 'required' => ['busqueda']],
+        ];
+        $definiciones[] = [
+            'name'         => 'proponer_restaurar_proveedor',
+            'description'  => 'Arma la tarjeta para RESTAURAR un proveedor borrado (vuelve con su cuenta corriente). Pedí antes el id con consultar_proveedores_borrados. Si ya hay otro activo con el mismo nombre, la tarjeta lo avisa: contáselo. 🔴 SIEMPRE espera el sí de la persona. Si trae "error", contá ese motivo tal cual.',
+            'input_schema' => ['type' => 'object', 'properties' => [
+                'proveedor_id' => ['type' => 'integer', 'description' => 'El id del proveedor borrado (de consultar_proveedores_borrados).'],
+                'reemplaza_a'  => ['type' => 'integer'],
+            ], 'required' => ['proveedor_id']],
+        ];
+
         if ($con_whatsapp) {
 
             foreach (self::definiciones_de_whatsapp() as $definicion) {
@@ -2425,7 +2495,7 @@ class HerramientasDeCarga
 
         // U6 (misión asistente-diario-20261205, F5): un presupuesto que salió con «faltan» deja guardados, en el mensaje del
         // asistente, los renglones que sí se resolvieron: el turno siguiente los ve en el historial y los manda por id.
-        if ((string) $tool_name === 'proponer_presupuesto' && $assistant_message instanceof AiMessage) {
+        if (in_array((string) $tool_name, ['proponer_presupuesto', 'proponer_compra_con_articulos'], true) && $assistant_message instanceof AiMessage) {
             self::guardar_renglones_resueltos($respuesta, $conversation, $assistant_message);
         }
 
@@ -2956,6 +3026,21 @@ class HerramientasDeCarga
              * en "directo" se hace en el acto (como un pago, mueve plata entre cuentas corrientes y el
              * dueño pidió que todo se haga solo); en "resuelto" y "cauteloso" deja tarjeta.
              */
+            // 🔴 SIN la auto-confirmación, a propósito (ver NUNCA_AUTO_CONFIRMABLES): son cantidades dictadas por audio.
+            case 'proponer_compra_con_articulos':
+                return self::resultado(PropuestaCompraConArticulosIaHelper::proponer($contexto, $assistant_message, $input));
+
+            // 🔴 SIN la auto-confirmación, a propósito (ver NUNCA_AUTO_CONFIRMABLES).
+            case 'proponer_equivalencia':
+                return self::resultado(PropuestaEquivalenciaIaHelper::proponer($contexto, $assistant_message, $input));
+
+            // Misión asistente-diario-20261218 (X1): los proveedores borrados. 🔴 SIN la auto-confirmación (ver NUNCA_AUTO_CONFIRMABLES).
+            case 'consultar_proveedores_borrados':
+                return self::resultado(ProveedoresBorradosIaHelper::consultar($contexto, EntradaDeCargaIa::texto($input, 'busqueda')));
+
+            case 'proponer_restaurar_proveedor':
+                return self::resultado(ProveedoresBorradosIaHelper::proponer($contexto, $assistant_message, $input));
+
             case 'proponer_cambio_de_proveedor_de_compra':
                 return self::resultado(self::quizas_auto_confirmar(
                     $contexto,

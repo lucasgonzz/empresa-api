@@ -138,6 +138,14 @@ class AvisosDelDuenoIaHelper
     const LARGO_MAXIMO_DEL_AVISO = 3500;
 
     /**
+     * Misión asistente-diario-20261218 (X2): resultado de sin_saldo_de_ia() por dueño, válido durante UNA llamada a
+     * pendientes() (que lo reinicia). Evita repetir las consultas del estado del plan en cada aviso del mismo sondeo.
+     *
+     * @var array<int, bool>
+     */
+    protected static $memo_sin_saldo = [];
+
+    /**
      * true si la base ya tiene las columnas de las preferencias (un upgrade a medio correr no rompe nada).
      *
      * @return bool
@@ -407,6 +415,37 @@ class AvisosDelDuenoIaHelper
     }
 
     /**
+     * Misión asistente-diario-20261218 (X2): true si al dueño ya no le contesta el asistente porque superó algún tope del plan
+     * de IA. Es la MISMA condición con la que se corta la respuesta del chat (AdminSync\AsistenteController: `estado()['supero']`):
+     * tope de gasto o de tokens del mes, o de interacciones del día. Sirve para que un aviso automático no ofrezca una ayuda
+     * («te ayudo», «preguntame») que no va a llegar. No consume IA: sólo lee consumos. Ante cualquier error devuelve false
+     * (se conserva el texto de siempre). El resultado se guarda por dueño durante una llamada a pendientes().
+     *
+     * @param  \App\Models\User  $dueno
+     * @return bool
+     */
+    protected static function sin_saldo_de_ia(User $dueno): bool
+    {
+        $id = (int) $dueno->id;
+
+        if (!isset(self::$memo_sin_saldo[$id])) {
+
+            try {
+
+                $estado = TopeDeTokensHelper::estado($dueno);
+
+                self::$memo_sin_saldo[$id] = !empty($estado['supero']);
+
+            } catch (\Throwable $e) {
+
+                self::$memo_sin_saldo[$id] = false;
+            }
+        }
+
+        return self::$memo_sin_saldo[$id];
+    }
+
+    /**
      * Los avisos del dueño que tocan ahora, con el momento de cada uno para ordenarlos con los recordatorios.
      * Vacío si no prendió ninguno. Nunca lanza.
      *
@@ -427,6 +466,9 @@ class AvisosDelDuenoIaHelper
 
             $ahora = Carbon::now();
             $conversacion_id = $conversacion instanceof AiConversation ? (int) $conversacion->id : null;
+
+            // Misión asistente-diario-20261218 (X2): el estado del plan de IA se mira una sola vez por llamada, y sólo si hay un aviso para armar.
+            self::$memo_sin_saldo = [];
 
             $avisos = [];
 
@@ -560,7 +602,7 @@ class AvisosDelDuenoIaHelper
                     self::PREFIJO_PEDIDO . (int) $pedido->id . '-' . $momento->timestamp,
                     $momento,
                     self::detalle_del_pedido($pedido),
-                    self::texto_del_pedido($pedido)
+                    self::texto_del_pedido($pedido, self::sin_saldo_de_ia($dueno))
                 ) + [
                     /* Ventana de 24 h cerrada: el admin manda la plantilla de tareas con este resumen como variable. */
                     'plantilla' => 'tarea_del_asistente',
@@ -599,20 +641,21 @@ class AvisosDelDuenoIaHelper
      * «… y K artículos más».
      *
      * @param  \App\Models\Order  $pedido
+     * @param  bool  $sin_saldo  true si el plan de IA está agotado: el resto de los renglones se ve en el sistema (X2).
      * @return string
      */
-    protected static function texto_del_pedido(Order $pedido): string
+    protected static function texto_del_pedido(Order $pedido, bool $sin_saldo = false): string
     {
         $renglones = self::renglones_del_pedido($pedido);
 
         // Cuántos renglones se muestran: arranca en el tope y baja de a uno hasta que el texto entra.
         $visibles = min(count($renglones), self::RENGLONES_DEL_AVISO);
-        $texto = self::armar_texto_del_pedido($pedido, $renglones, $visibles);
+        $texto = self::armar_texto_del_pedido($pedido, $renglones, $visibles, $sin_saldo);
 
         while ($visibles > 0 && mb_strlen($texto) > self::LARGO_MAXIMO_DEL_AVISO) {
 
             $visibles--;
-            $texto = self::armar_texto_del_pedido($pedido, $renglones, $visibles);
+            $texto = self::armar_texto_del_pedido($pedido, $renglones, $visibles, $sin_saldo);
         }
 
         // Último recurso (datos enormes aun sin renglones): se corta para no pasar el límite de WhatsApp.
@@ -630,9 +673,10 @@ class AvisosDelDuenoIaHelper
      * @param  \App\Models\Order  $pedido
      * @param  array<int, array{0: string, 1: mixed, 2: mixed}>  $renglones  [nombre, cantidad, precio unitario].
      * @param  int  $visibles  Cuántos renglones se listan.
+     * @param  bool  $sin_saldo  true si el plan de IA está agotado: no se ofrece contestar desde el chat (X2).
      * @return string
      */
-    protected static function armar_texto_del_pedido(Order $pedido, array $renglones, int $visibles): string
+    protected static function armar_texto_del_pedido(Order $pedido, array $renglones, int $visibles, bool $sin_saldo = false): string
     {
         $telefono = DatosDelCompradorIaHelper::telefono($pedido);
         $email = DatosDelCompradorIaHelper::email($pedido);
@@ -672,7 +716,7 @@ class AvisosDelDuenoIaHelper
 
         if ($faltan > 0) {
 
-            $lineas[] = '… y ' . $faltan . ' ' . ($faltan === 1 ? 'artículo' : 'artículos') . ' más (respondeme y te paso el resto).';
+            $lineas[] = '… y ' . $faltan . ' ' . ($faltan === 1 ? 'artículo' : 'artículos') . ' más ' . ($sin_saldo ? '(los ves en el sistema).' : '(respondeme y te paso el resto).');
         }
 
         $lineas[] = 'Total: *' . self::pesos(OrderHelper::get_total($pedido)) . '*';
@@ -831,7 +875,7 @@ class AvisosDelDuenoIaHelper
                     continue;
                 }
 
-                $resumen = self::resumen_de_la_hora($dueno, $horas, $desde, $momento, $cursor);
+                $resumen = self::resumen_de_la_hora($dueno, $horas, $desde, $momento, $cursor, self::sin_saldo_de_ia($dueno));
 
                 if (is_null($resumen)) {
                     continue;
@@ -953,9 +997,10 @@ class AvisosDelDuenoIaHelper
      * El detalle y el texto del resumen de una hora fija, o null si no entró ningún pedido.
      *
      * @param  array<int, string>  $horas
+     * @param  bool  $sin_saldo  true si el plan de IA está agotado: el cierre manda al sistema en vez de ofrecer el detalle por chat (X2).
      * @return array{detalle: string, texto: string, hasta_id: int}|null
      */
-    protected static function resumen_de_la_hora(User $dueno, array $horas, Carbon $desde, Carbon $momento, $cursor)
+    protected static function resumen_de_la_hora(User $dueno, array $horas, Carbon $desde, Carbon $momento, $cursor, bool $sin_saldo = false)
     {
         $inicio = self::hora_fija_anterior($horas, $momento);
 
@@ -999,7 +1044,7 @@ class AvisosDelDuenoIaHelper
             return [
                 'detalle'  => 'Pedido N° ' . self::numero_del_pedido($pedido) . ' de la tienda: ' . self::comprador($pedido) . ', ' . self::pesos($total),
                 'texto'    => '🛒 Revisé la tienda a las ' . $momento->format('H:i') . ': entró *1 pedido nuevo* ' . $desde_las . ":\n"
-                    . implode("\n", $renglones) . "\nSi querés el detalle, preguntame.",
+                    . implode("\n", $renglones) . "\n" . ($sin_saldo ? 'El detalle lo ves en el sistema.' : 'Si querés el detalle, preguntame.'),
                 'hasta_id' => $hasta_id,
             ];
         }
@@ -1007,7 +1052,8 @@ class AvisosDelDuenoIaHelper
         return [
             'detalle'  => $cuantos . ' pedidos nuevos en la tienda ' . $desde_las . ', ' . self::pesos($total) . ' en total',
             'texto'    => '🛒 Revisé la tienda a las ' . $momento->format('H:i') . ': entraron *' . $cuantos . ' pedidos nuevos* ' . $desde_las
-                . ' (' . self::pesos($total) . " en total):\n" . implode("\n", $renglones) . "\nSi querés el detalle de alguno, preguntame.",
+                . ' (' . self::pesos($total) . " en total):\n" . implode("\n", $renglones)
+                . "\n" . ($sin_saldo ? 'El detalle de cada uno lo ves en el sistema.' : 'Si querés el detalle de alguno, preguntame.'),
             'hasta_id' => $hasta_id,
         ];
     }
@@ -1142,7 +1188,7 @@ class AvisosDelDuenoIaHelper
             self::PREFIJO_STOCK . $hasta_id,
             $momento,
             self::detalle_de_stock($articulos),
-            self::texto_de_stock($articulos)
+            self::texto_de_stock($articulos, self::sin_saldo_de_ia($dueno))
         );
 
         Cache::put($clave_ofrecido, ['hasta_id' => $hasta_id, 'momento' => $momento->format('Y-m-d H:i:s'), 'item' => $item], Carbon::now()->addDay());
@@ -1231,17 +1277,18 @@ class AvisosDelDuenoIaHelper
 
     /**
      * @param  array<int, \App\Models\Article>  $articulos
+     * @param  bool  $sin_saldo  true si el plan de IA está agotado: se dice que se repone desde el sistema en vez de ofrecer ayuda (X2).
      * @return string
      */
-    protected static function texto_de_stock(array $articulos): string
+    protected static function texto_de_stock(array $articulos, bool $sin_saldo = false): string
     {
         if (count($articulos) === 1) {
 
             return '📦 Se quedó sin stock *' . self::nombre_corto((string) $articulos[0]->name) . '* (stock ' . self::cantidad($articulos[0]->stock) . ').'
-                . "\nSi querés, te ayudo a reponerlo.";
+                . "\n" . ($sin_saldo ? 'Podés reponerlo desde el sistema.' : 'Si querés, te ayudo a reponerlo.');
         }
 
-        return '📦 Se quedaron sin stock: ' . self::lista_de_nombres($articulos) . ".\nSi querés, te ayudo a reponerlos.";
+        return '📦 Se quedaron sin stock: ' . self::lista_de_nombres($articulos) . ".\n" . ($sin_saldo ? 'Podés reponerlos desde el sistema.' : 'Si querés, te ayudo a reponerlos.');
     }
 
     /** «A, B, C y N más» con ARTICULOS_NOMBRADOS nombres como mucho. */

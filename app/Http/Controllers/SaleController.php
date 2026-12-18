@@ -29,6 +29,7 @@ use App\Http\Controllers\Helpers\comisiones\ventasTerminadas\VentaTerminadaComis
 use App\Http\Controllers\Helpers\sale\AcopioHelper;
 use App\Http\Controllers\Helpers\sale\CambioDeCuentaDeVentaHelper;
 use App\Http\Controllers\Helpers\sale\SalePdfFileNameHelper;
+use App\Http\Controllers\Helpers\sale\SaleRepricingHelper;
 use App\Http\Controllers\Helpers\sale\DescuentosEnPreciosEsquemaHelper;
 use App\Http\Controllers\Helpers\sale\ForzarTotalEsquemaHelper;
 use App\Http\Controllers\Helpers\sale\GuardadaOfflineEsquemaHelper;
@@ -1050,6 +1051,24 @@ class SaleController extends Controller
         if (!is_null($moneda_y_cotizacion['error'])) {
 
             return response()->json($moneda_y_cotizacion['error'], 422);
+        }
+
+        /*
+         * Cambio de lista en bloque de una venta de pedido web (misión soporte-t205-m68). Sólo si la
+         * SPA lo declara con `cambio_de_lista_de_precios`; sin la clave NO se valida nada y el update
+         * es el de siempre. Se resuelve ACÁ, antes de la transacción y sin escribir: el 403/422 es una
+         * respuesta y la venta queda intacta (nunca un cambio parcial de lista).
+         */
+        if ($request->boolean('cambio_de_lista_de_precios')) {
+
+            $error_cambio_de_lista = SaleRepricingHelper::validate_list_change($request, $sale_a_actualizar, $this->user(false), $this->user(), $moneda_y_cotizacion['moneda_id']);
+
+            if (!is_null($error_cambio_de_lista)) {
+
+                Log::info('update sale id '.$id.': cambio de lista rechazado ('.$error_cambio_de_lista['body']['motivo'].').');
+
+                return response()->json($error_cambio_de_lista['body'], $error_cambio_de_lista['status']);
+            }
         }
 
         /*

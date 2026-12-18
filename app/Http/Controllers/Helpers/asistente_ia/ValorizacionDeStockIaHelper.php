@@ -347,6 +347,19 @@ class ValorizacionDeStockIaHelper
         // artículos de este proveedor» (antes la armaba con números de otras consultas y no conciliaban).
         $considerados = (int) self::con_el_stock(clone $preparado['base_filtrada'], $preparado)->count();
 
+        /*
+         * A10 (asistente-diario-20261217, W24): sobre TODOS los considerados (no sólo los de la lista ni los del recorte
+         * `solo`), cuántos tienen un mínimo cargado, cuántos están por debajo de él y cuántos no tienen stock. «Sin stock»
+         * no es «bajo el mínimo»: un artículo en cero sin mínimo cargado no está por debajo de nada.
+         */
+        $de_los_minimos = self::con_el_stock(clone $preparado['base_filtrada'], $preparado)
+            ->selectRaw(
+                'COALESCE(SUM(CASE WHEN ' . $minimo . ' > 0 THEN 1 ELSE 0 END), 0) as con_minimo_cargado,'
+                . ' COALESCE(SUM(CASE WHEN ' . $bajo_minimo . ' THEN 1 ELSE 0 END), 0) as bajo_el_minimo,'
+                . ' COALESCE(SUM(CASE WHEN ' . $sin_stock . ' THEN 1 ELSE 0 END), 0) as sin_stock'
+            )
+            ->first();
+
         $filas_crudas = (clone $consulta)
             ->selectRaw(
                 'articles.id as id, articles.name as nombre, articles.bar_code as codigo, providers.name as proveedor,'
@@ -389,7 +402,12 @@ class ValorizacionDeStockIaHelper
             'faltantes'        => $filas,
             'nota'             => 'articulos y total_faltante son de TODOS los que cumplen, no solo de las filas que vienen. faltan es mínimo menos stock; es null cuando el artículo no tiene mínimo cargado'
                 . (is_null($preparado['deposito']) ? ' (sin depósito se usa el mínimo del artículo)' : ' en ese depósito (el mínimo global del artículo no se usa para un depósito)')
-                . '. Contestá con estos números, sin sumar ni recalcular. Decí siempre el alcance (deposito) y de cuántos artículos sale (articulos_considerados): la cantidad de artículos del proveedor es articulos_considerados, no la saques de otra consulta.',
+                . '. Contestá con estos números, sin sumar ni recalcular. Decí siempre el alcance (deposito) y de cuántos artículos sale (articulos_considerados): la cantidad de artículos del proveedor es articulos_considerados, no la saques de otra consulta.'
+                . ' Si preguntan por los mínimos, decí primero cuántos de los considerados tienen mínimo cargado (con_minimo_cargado) y cuáles están por debajo (bajo_el_minimo); sin stock no es bajo el mínimo (sin_stock se cuenta aparte).',
+            // A10: los tres sobre todos los considerados.
+            'con_minimo_cargado' => (int) $de_los_minimos->con_minimo_cargado,
+            'bajo_el_minimo'     => (int) $de_los_minimos->bajo_el_minimo,
+            'sin_stock'          => (int) $de_los_minimos->sin_stock,
         ];
 
         // L3: el resumen general suma cuántos artículos faltan por proveedor y dice qué hacer con él.

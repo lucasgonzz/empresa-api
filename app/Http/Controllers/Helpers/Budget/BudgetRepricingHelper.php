@@ -3,7 +3,9 @@
 namespace App\Http\Controllers\Helpers\Budget;
 
 use App\Http\Controllers\Helpers\VenderSearchHelper;
+use App\Http\Controllers\Helpers\sale\SaleRepricingHelper;
 use App\Models\Article;
+use App\Models\User;
 
 /**
  * Misión soporte-t205-m62 (ticket #205): trae los artículos VIGENTES del catálogo de los renglones
@@ -54,9 +56,12 @@ class BudgetRepricingHelper
      * @param  mixed  $rows      Renglones pedidos: `[{article_id, article_variant_id}]` (variante
      *                           0 o null = sin variante). Si no es una lista, se trata como vacía.
      * @param  int    $owner_id  Dueño de los artículos (un empleado usa el de su dueño).
-     * @return array  `[{article_id, article_variant_id, articulo, motivo}]`
+     * @param  int|null  $price_type_id  Lista elegida (misión m68). Con ella, cada fila suma
+     *                           `precio_en_lista`; sin ella la respuesta es la de siempre.
+     * @param  int|null  $moneda_id  Moneda de la venta (nulo o 0 = pesos); sólo se usa con lista.
+     * @return array  `[{article_id, article_variant_id, articulo, motivo[, precio_en_lista]}]`
      */
-    public static function rows_for_repricing($rows, $owner_id)
+    public static function rows_for_repricing($rows, $owner_id, $price_type_id = null, $moneda_id = null)
     {
         if (!is_array($rows) || count($rows) === 0) {
             return [];
@@ -83,6 +88,9 @@ class BudgetRepricingHelper
                             ->get()
                             ->keyBy('id');
         }
+
+        // Dueño, sólo si hay lista: decide si el negocio vende en dólares (precio comprobable).
+        $owner = is_null($price_type_id) ? null : User::find($owner_id);
 
         // Respuesta, una fila por renglón pedido.
         $response = [];
@@ -113,6 +121,18 @@ class BudgetRepricingHelper
             }
 
             $response[] = self::build_response_row($article_id, $variant_id, VenderSearchHelper::build_row($article, $variant), null);
+        }
+
+        // Con lista (misión m68) cada fila dice si el artículo tiene precio comprobable en ella.
+        if (!is_null($price_type_id)) {
+
+            foreach ($response as $index => $response_row) {
+
+                $article = $response_row['motivo'] === null ? $articles->get($response_row['article_id']) : null;
+
+                $response[$index]['precio_en_lista'] = !is_null($article)
+                    && SaleRepricingHelper::has_price_in_list($article, $price_type_id, $moneda_id, $owner);
+            }
         }
 
         return $response;

@@ -275,15 +275,73 @@ class EntregaDeResultadosDeTareasIaHelper
 
             $texto = implode(self::SEPARADOR, $partes);
 
-            if ($respuesta_corta !== '') {
+            /*
+             * A11 (asistente-diario-20261217, W22; reducida en la ronda 2): si la ÚLTIMA oración de la respuesta termina en «?» y es
+             * idéntica (salvo espacios) a una oración del resultado que ENTRÓ arriba, no se repite. Nada más se borra. Si no
+             * queda nada, sale sólo el resultado.
+             */
+            $respuesta_final = self::sin_lo_ya_antepuesto($respuesta_corta, $partes);
 
-                $texto .= self::SEPARADOR . $respuesta_corta;
+            if ($respuesta_final !== '') {
+
+                $texto .= self::SEPARADOR . $respuesta_final;
             }
 
             return ['texto' => $texto, 'entregadas' => $candidatos];
         }
 
         return $sin_resultados;
+    }
+
+    /**
+     * La respuesta del modelo sin su ÚLTIMA oración, si termina en «?» y es idéntica carácter por carácter (salvo los espacios) a
+     * una oración de lo que se muestra de los resultados. Nada más se borra ni se normaliza (ronda 2 de A11: reducida a lo
+     * mínimo). Nunca lanza: ante cualquier falla devuelve la respuesta como vino.
+     *
+     * @param  string  $respuesta  Lo que contestó el modelo (ya sin espacios de los costados).
+     * @param  array<int, string>  $mostrado  Los textos de los resultados tal como entraron en el mensaje.
+     * @return string
+     */
+    protected static function sin_lo_ya_antepuesto($respuesta, array $mostrado): string
+    {
+        try {
+
+            $oraciones = VeracidadDelTurnoIaHelper::oraciones($respuesta);
+
+            if (!count($oraciones)) {
+
+                return $respuesta;
+            }
+
+            $ultima = $oraciones[count($oraciones) - 1];
+
+            if (mb_substr(rtrim($ultima), -1) !== '?') {
+
+                return $respuesta;
+            }
+
+            $sin_espacios = function ($texto) {
+                return (string) preg_replace('/\s+/u', '', $texto);
+            };
+
+            $buscada = $sin_espacios($ultima);
+
+            foreach (VeracidadDelTurnoIaHelper::oraciones(implode("\n", $mostrado)) as $ya_dicha) {
+
+                if ($sin_espacios($ya_dicha) === $buscada) {
+
+                    $posicion = mb_strrpos($respuesta, $ultima);
+
+                    return $posicion === false ? $respuesta : trim(mb_substr($respuesta, 0, $posicion));
+                }
+            }
+
+            return $respuesta;
+
+        } catch (\Throwable $e) {
+
+            return $respuesta;
+        }
     }
 
     /**
