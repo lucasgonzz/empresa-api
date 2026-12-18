@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Controllers\Helpers\AssignedClientsScopeHelper;
 use App\Http\Controllers\Helpers\CreditAccountHelper;
 use App\Http\Controllers\Helpers\UserHelper;
 use App\Http\Controllers\Helpers\currentAcount\CuentaCorrientePeriodoHelper;
@@ -13,6 +14,12 @@ class CreditAccountController extends Controller
 {
 
     function index(Request $request, $credit_account_id, $cantidad_movimientos) {
+
+        // Misión soporte-t241-m78: la cuenta de un cliente que no es de los asignados al empleado limitado
+        // responde igual que una cuenta inexistente (404), antes de leer un solo movimiento.
+        if (!AssignedClientsScopeHelper::can_see_credit_account($credit_account_id)) {
+            return AssignedClientsScopeHelper::not_found_response('Cuenta corriente no encontrada.');
+        }
 
         $with = [
             'current_acount_payment_methods',
@@ -121,6 +128,10 @@ class CreditAccountController extends Controller
      * limite_credito null o '' => se borra el límite (vuelve al comportamiento sin tope).
      */
     public function update_limite_credito(Request $request) {
+        // Misión soporte-t241-m78: el empleado limitado a sus clientes asignados sólo consulta; no cambia límites de crédito.
+        if ($denied = AssignedClientsScopeHelper::deny_write_response()) {
+            return $denied;
+        }
 
         $model_name = $request->model_name;
 

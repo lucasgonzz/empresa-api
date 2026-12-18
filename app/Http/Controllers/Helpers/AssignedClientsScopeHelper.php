@@ -364,10 +364,36 @@ class AssignedClientsScopeHelper
             $short = strtolower(substr($short, strrpos($short, '\\') + 1));
         }
 
-        // `CurrentAcount` y `current_acount`: se compara sin guiones bajos.
-        $short = str_replace('_', '', $short);
+        // `CurrentAcount`, `current_acount` y `current-acount`: se compara sin guiones.
+        $short = str_replace(['_', '-'], '', $short);
 
         return in_array($short, ['client', 'currentacount', 'creditaccount'], true);
+    }
+
+    /**
+     * Acota una consulta de un modelo genérico (por su clase) a lo que el empleado limitado puede ver. Sólo actúa
+     * sobre `Client`, `CurrentAcount` y `CreditAccount`; con cualquier otro modelo, o sin estar limitado, devuelve la
+     * consulta intacta.
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder  $query
+     * @param  string                                    $model_class  Clase con namespace (`GeneralHelper::getModelName()`).
+     * @return \Illuminate\Database\Eloquent\Builder
+     */
+    public static function scope_for_model($query, $model_class)
+    {
+        if ($model_class === Client::class) {
+            return self::scope_clients($query);
+        }
+
+        if ($model_class === CurrentAcount::class) {
+            return self::scope_current_acounts($query);
+        }
+
+        if ($model_class === CreditAccount::class) {
+            return self::scope_credit_accounts($query);
+        }
+
+        return $query;
     }
 
     /**

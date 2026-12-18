@@ -10,6 +10,7 @@ use App\Http\Controllers\AfipConstanciaInscripcionController;
 use App\Http\Controllers\CommonLaravel\Helpers\GeneralHelper;
 use App\Http\Controllers\CommonLaravel\ImageController;
 use App\Http\Controllers\CommonLaravel\SearchController;
+use App\Http\Controllers\Helpers\AssignedClientsScopeHelper;
 use App\Http\Controllers\Helpers\CreditAccountHelper;
 use App\Http\Controllers\Helpers\PriceTypeHelper;
 use App\Http\Controllers\Helpers\UserHelper;
@@ -36,7 +37,8 @@ class ClientController extends Controller
             $per_page = 2000;
         }
 
-        $models = Client::where('user_id', $this->userId())
+        // Misión soporte-t241-m78: el empleado limitado a sus clientes asignados sólo recibe los suyos (los demás, igual que hoy).
+        $models = AssignedClientsScopeHelper::scope_clients(Client::where('user_id', $this->userId()))
                             ->orderBy('created_at', 'DESC')
                             ->withAll()
                             ->paginate($per_page);
@@ -67,6 +69,10 @@ class ClientController extends Controller
 
         $models = SincronizacionOfflineClientesHelper::consulta_de_vivos($this->userId(), $request->input('updated_after'))
                             ->paginate(SincronizacionOfflineClientesHelper::per_page($request));
+
+        // Misión soporte-t241-m78: catálogo para elegir cliente al vender. El limitado ve a todos (como hoy) pero sin
+        // los saldos de los que no tiene asignados; el resto de las personas recibe la página intacta.
+        AssignedClientsScopeHelper::strip_foreign_balances($models);
 
         return response()->json(['models' => $models, 'sincronizado_hasta' => $sincronizado_hasta], 200);
     }
@@ -155,7 +161,8 @@ class ClientController extends Controller
     }  
 
     public function show($id) {
-        $model = Client::where('user_id', $this->userId())->withAll()->findOrFail($id);
+        // Misión soporte-t241-m78: un cliente no asignado al empleado limitado da 404 (como un id inexistente).
+        $model = AssignedClientsScopeHelper::scope_clients(Client::where('user_id', $this->userId()))->withAll()->findOrFail($id);
 
         return response()->json(['model' => $model], 200);
     }
@@ -185,6 +192,11 @@ class ClientController extends Controller
     }
 
     public function update(Request $request, $id) {
+        // Misión soporte-t241-m78: el empleado limitado sólo consulta; no edita clientes.
+        if ($denied = AssignedClientsScopeHelper::deny_write_response()) {
+            return $denied;
+        }
+
         $model = Client::where('user_id', $this->userId())->findOrFail($id);
         $model->name                        = $request->name;
         $model->email                       = $request->email;
@@ -227,6 +239,11 @@ class ClientController extends Controller
      * @return \Illuminate\Http\JsonResponse Respuesta JSON con el cliente actualizado o error.
      */
     public function update_phone(Request $request, $id) {
+        // Misión soporte-t241-m78: el empleado limitado sólo consulta; no cambia teléfonos.
+        if ($denied = AssignedClientsScopeHelper::deny_write_response()) {
+            return $denied;
+        }
+
         // Buscar el cliente por ID.
         $model = Client::find($id);
 
@@ -252,6 +269,11 @@ class ClientController extends Controller
     }
 
     public function destroy($id) {
+        // Misión soporte-t241-m78: el empleado limitado sólo consulta; no elimina clientes.
+        if ($denied = AssignedClientsScopeHelper::deny_write_response()) {
+            return $denied;
+        }
+
         $model = Client::find($id);
         $model->delete();
         ImageController::deleteModelImages($model);
@@ -260,6 +282,11 @@ class ClientController extends Controller
     }
 
     function import(Request $request) {
+        // Misión soporte-t241-m78: el empleado limitado sólo consulta; no importa clientes.
+        if ($denied = AssignedClientsScopeHelper::deny_write_response()) {
+            return $denied;
+        }
+
         $columns = GeneralHelper::getImportColumns($request);
 
         /*
@@ -295,6 +322,11 @@ class ClientController extends Controller
      * @return \Illuminate\Http\JsonResponse
      */
     function export() {
+        // Misión soporte-t241-m78: el Excel de clientes lleva los saldos de todos; el empleado limitado no lo exporta.
+        if ($denied = AssignedClientsScopeHelper::deny_write_response()) {
+            return $denied;
+        }
+
         $export_history = ExportHistoryHelper::create_pending(
             $this->userId(),
             $this->userId(false),
@@ -409,7 +441,8 @@ class ClientController extends Controller
                 return ctype_digit($id) && (int) $id > 0;
             }));
 
-            $models = Client::where('user_id', $user_id)
+            // Misión soporte-t241-m78: los ids que el empleado limitado no tiene asignados se ignoran como ajenos.
+            $models = AssignedClientsScopeHelper::scope_clients(Client::where('user_id', $user_id))
                 ->whereIn('id', $ids)
                 ->with('seller')
                 ->get();

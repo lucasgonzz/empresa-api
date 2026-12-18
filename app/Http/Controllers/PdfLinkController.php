@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Controllers\Helpers\AssignedClientsScopeHelper;
 use App\Http\Controllers\Helpers\PdfLinkHelper;
 
 /**
@@ -38,6 +39,16 @@ class PdfLinkController extends Controller
         $sesion = $this->user();
 
         if (is_null($sesion)) {
+            return $this->no_encontrado();
+        }
+
+        // Misión soporte-t241-m78: el link firmado de la cuenta o del movimiento de un cliente que no es de los
+        // asignados al empleado limitado responde igual que «no encontrado».
+        if ($tipo === 'credit_account' && !AssignedClientsScopeHelper::can_see_credit_account($id)) {
+            return $this->no_encontrado();
+        }
+
+        if ($tipo === 'current_acount' && !AssignedClientsScopeHelper::can_see_current_acount($id)) {
             return $this->no_encontrado();
         }
 
