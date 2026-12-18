@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Helpers\providerOrder;
 
+use App\Models\CreditAccount;
 use App\Models\ProviderOrderAfipTicket;
 use App\Models\ProviderOrderAfipTicketIva;
 use Illuminate\Support\Facades\DB;
@@ -373,6 +374,10 @@ class MovedPurchaseInvoiceRepairHelper
             return self::with_state($case, 'AMBIGUO:sin_cuenta_corriente');
         }
 
+        if (self::current_acount_in_other_account($origen_order) || self::current_acount_in_other_account($destino_order)) {
+            return self::with_state($case, 'AMBIGUO:cuenta_corriente_en_otra_cuenta');
+        }
+
         if (self::is_automatic_mode($origen_order) || self::is_automatic_mode($destino_order)) {
             return self::with_state($case, 'AMBIGUO:modo_automatico');
         }
@@ -497,8 +502,14 @@ class MovedPurchaseInvoiceRepairHelper
     }
 
     /**
-     * ¿Hay auditoría posterior a la reubicación que cambie el importe de la factura o de sus
-     * alícuotas actuales?
+     * ¿Hay auditoría posterior a la reubicación que cambie de VERDAD el importe de la factura o de
+     * sus alícuotas actuales?
+     *
+     * Una fila posterior solo cuenta si el valor viejo y el nuevo difieren. El PUT real del defecto
+     * deja una segunda fila de `guardar_totales()` con total y total_iva de igual valor y distinta
+     * representación ("124000.00" contra 124000): eso NO es un cambio de importe (misión
+     * soporte-t243-m79, ronda 2). Las alícuotas borradas o agregadas después sí cuentan; las
+     * `updated` solo si algún valor cambió.
      *
      * @param  int    $ticket_id
      * @param  int    $move_audit_id  Id de la fila de auditoría de la reubicación.
@@ -514,7 +525,15 @@ class MovedPurchaseInvoiceRepairHelper
             }
 
             foreach (self::AMOUNT_KEYS as $key) {
-                if (array_key_exists($key, $entry['new']) || array_key_exists($key, $entry['old'])) {
+
+                if (!array_key_exists($key, $entry['new']) && !array_key_exists($key, $entry['old'])) {
+                    continue;
+                }
+
+                $old_value = array_key_exists($key, $entry['old']) ? $entry['old'][$key] : null;
+                $new_value = array_key_exists($key, $entry['new']) ? $entry['new'][$key] : null;
+
+                if (self::value_really_differs($key, $old_value, $new_value)) {
                     return true;
                 }
             }
@@ -526,11 +545,64 @@ class MovedPurchaseInvoiceRepairHelper
             return false;
         }
 
-        return DB::table('audit_logs')
+        $iva_rows = DB::table('audit_logs')
             ->where('auditable_type', self::TICKET_IVA_TYPE)
             ->whereIn('auditable_id', $iva_ids)
             ->where('id', '>', $move_audit_id)
-            ->exists();
+            ->get();
+
+        foreach ($iva_rows as $row) {
+
+            // Alta o baja de una alícuota después de la reubicación: cambia el desglose.
+            if ($row->event !== 'updated') {
+                return true;
+            }
+
+            $old_values = self::decode_values($row->old_values);
+            $new_values = self::decode_values($row->new_values);
+
+            foreach (array_unique(array_merge(array_keys($old_values), array_keys($new_values))) as $key) {
+
+                $old_value = array_key_exists($key, $old_values) ? $old_values[$key] : null;
+                $new_value = array_key_exists($key, $new_values) ? $new_values[$key] : null;
+
+                if (self::value_really_differs($key, $old_value, $new_value)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * ¿El valor viejo y el nuevo de una columna auditada son realmente distintos?
+     *
+     * Los importes se comparan como números redondeados a 2 decimales (la precisión de las columnas
+     * `decimal(x,2)`): "124000.00" y 124000 son lo mismo. Decisión: para un importe, null y 0 se
+     * consideran iguales (no hay plata de por medio; `total` nace null y pasa a 0 sin que cambie el
+     * importe). `code` se compara como texto exacto, y null como vacío. Cualquier otra columna (por
+     * ejemplo `iva_id` de una alícuota) se compara como texto, salvo que ambos lados sean números.
+     *
+     * @param  string  $key
+     * @param  mixed   $old_value
+     * @param  mixed   $new_value
+     * @return bool
+     */
+    protected static function value_really_differs($key, $old_value, $new_value)
+    {
+        if ($key === 'code') {
+            return (string) $old_value !== (string) $new_value;
+        }
+
+        $old_is_number = is_null($old_value) || $old_value === '' || is_numeric($old_value);
+        $new_is_number = is_null($new_value) || $new_value === '' || is_numeric($new_value);
+
+        if ($old_is_number && $new_is_number) {
+            return round((float) $old_value, 2) !== round((float) $new_value, 2);
+        }
+
+        return (string) (is_array($old_value) ? json_encode($old_value) : $old_value) !== (string) (is_array($new_value) ? json_encode($new_value) : $new_value);
     }
 
     /**
@@ -586,6 +658,39 @@ class MovedPurchaseInvoiceRepairHelper
         }
 
         return !DB::table('current_acounts')->where('provider_order_id', $order->id)->exists();
+    }
+
+    /**
+     * ¿El movimiento de cuenta corriente de la compra está en OTRA cuenta de crédito que la que le
+     * toca (proveedor y moneda de la compra)? Es la condición en la que `check_cambio_moneda()`, dentro
+     * del recálculo, borra el movimiento y crea uno nuevo con `UserHelper::userId()` (sin sesión es
+     * `config('app.USER_ID')`, el dueño equivocado). Se replica la misma consulta de solo lectura:
+     * la cuenta esperada es la de `set_credit_account()` y el movimiento tiene que estar en ella; si
+     * la cuenta ni existe, el recálculo fallaría. Solo aplica a compras que generan cuenta corriente
+     * (y que ya tienen movimiento: sin él manda `sin_cuenta_corriente`).
+     *
+     * @param  object|null  $order  Fila de provider_orders.
+     * @return bool
+     */
+    protected static function current_acount_in_other_account($order)
+    {
+        if (is_null($order) || (int) $order->generate_current_acount !== 1) {
+            return false;
+        }
+
+        $expected = CreditAccount::where('model_name', 'provider')
+                                    ->where('model_id', $order->provider_id)
+                                    ->where('moneda_id', $order->moneda_id)
+                                    ->first();
+
+        if (is_null($expected)) {
+            return true;
+        }
+
+        return !DB::table('current_acounts')
+                    ->where('provider_order_id', $order->id)
+                    ->where('credit_account_id', $expected->id)
+                    ->exists();
     }
 
     /**
@@ -834,11 +939,12 @@ class MovedPurchaseInvoiceRepairHelper
     /**
      * Qué haría la reversión de un respaldo, caso por caso (solo lectura).
      *
-     * Por caso: la factura está en el origen -> vuelve al destino ('revertir'); ya está en el
-     * destino -> 'ya_revertido'; en cualquier otro lado o borrada -> 'no_se_toca'.
+     * Por caso: la factura está en el origen y la compra de destino sigue existiendo y es del dueño
+     * del respaldo -> vuelve al destino ('revertir'); ya está en el destino -> 'ya_revertido'; en
+     * cualquier otro lado, borrada, o con el destino borrado o ajeno -> 'no_se_toca' (con su `motivo`).
      *
      * @param  array  $backup  Respaldo ya validado.
-     * @return array  Cada entrada: factura_id, accion, origen, destino, actual.
+     * @return array  Cada entrada: factura_id, accion, origen, destino, actual, motivo.
      */
     public static function revert_plan(array $backup)
     {
@@ -850,15 +956,26 @@ class MovedPurchaseInvoiceRepairHelper
             $actual = is_null($ticket) ? null : self::normalize_id($ticket->provider_order_id);
             $origen = self::normalize_id($case['origen']);
             $destino = self::normalize_id($case['destino']);
+            $reason = '';
 
             if (is_null($ticket)) {
                 $action = 'no_se_toca';
+                $reason = 'la factura ya no existe';
             } elseif ($actual === $origen) {
-                $action = 'revertir';
+
+                // Devolverla al destino solo si esa compra sigue existiendo y es del dueño.
+                if (!is_null($destino) && !self::order_belongs_to_owner($destino, $backup['negocio'])) {
+                    $action = 'no_se_toca';
+                    $reason = 'la compra de destino ' . $destino . ' ya no existe o no es del dueño del respaldo';
+                } else {
+                    $action = 'revertir';
+                }
+
             } elseif ($actual === $destino) {
                 $action = 'ya_revertido';
             } else {
                 $action = 'no_se_toca';
+                $reason = 'no está ni en el origen ni en el destino del respaldo';
             }
 
             $plan[] = [
@@ -867,10 +984,48 @@ class MovedPurchaseInvoiceRepairHelper
                 'origen'     => $origen,
                 'destino'    => $destino,
                 'actual'     => $actual,
+                'motivo'     => $reason,
             ];
         }
 
         return $plan;
+    }
+
+    /**
+     * ¿La compra existe y es de este dueño?
+     *
+     * @param  int  $order_id
+     * @param  int  $owner_id
+     * @return bool
+     */
+    protected static function order_belongs_to_owner($order_id, $owner_id)
+    {
+        return DB::table('provider_orders')
+                    ->where('id', $order_id)
+                    ->where('user_id', (int) $owner_id)
+                    ->exists();
+    }
+
+    /**
+     * Después de una falla al aplicar: ¿ninguna de las facturas se movió? (Cada una sigue en el destino
+     * donde la simulación la vio.) Si es así la transacción se deshizo entera y el respaldo no
+     * corresponde a nada aplicado.
+     *
+     * @param  array  $reparable_cases
+     * @return bool
+     */
+    public static function nothing_was_applied(array $reparable_cases)
+    {
+        foreach ($reparable_cases as $case) {
+
+            $current = DB::table('provider_order_afip_tickets')->where('id', $case['factura_id'])->value('provider_order_id');
+
+            if (self::normalize_id($current) !== self::normalize_id($case['destino'])) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

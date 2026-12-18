@@ -92,6 +92,14 @@ class RepairMovedPurchaseInvoices extends Command
         $huella      = (string) $this->option('huella');
         $backup_path = (string) $this->option('respaldo');
 
+        // Fechas del rango: se validan antes de leer o escribir nada.
+        $from = $this->date_option('desde');
+        $to   = $this->date_option('hasta');
+
+        if (!is_null($from) && !is_null($to) && strcmp($from, $to) > 0) {
+            throw new RuntimeException('--desde (' . $from . ') no puede ser posterior a --hasta (' . $to . '). No se modificó nada.');
+        }
+
         // Guardas de --aplicar: todas antes de leer o escribir nada.
         if ($apply) {
 
@@ -112,8 +120,6 @@ class RepairMovedPurchaseInvoices extends Command
             $this->assert_owner($owner_id);
         }
 
-        $from       = $this->option('desde') ?: null;
-        $to         = $this->option('hasta') ?: null;
         $ticket_ids = $this->ticket_ids();
 
         // Informes por dueño.
@@ -178,7 +184,24 @@ class RepairMovedPurchaseInvoices extends Command
 
         $this->line('Respaldo escrito en ' . $backup_path);
 
-        $result = MovedPurchaseInvoiceRepairHelper::apply_cases($all_reparable);
+        try {
+
+            $result = MovedPurchaseInvoiceRepairHelper::apply_cases($all_reparable);
+
+        } catch (\Throwable $e) {
+
+            // Decisión: si la transacción falló y ninguna factura se movió, el respaldo no
+            // corresponde a nada aplicado: se borra para no dejar un archivo que parezca una
+            // reparación hecha. Si alguna se movió (no debería: es una sola transacción) se conserva.
+            if (MovedPurchaseInvoiceRepairHelper::nothing_was_applied($all_reparable)) {
+
+                @unlink($backup_path);
+
+                throw new RuntimeException('Falló al aplicar y se deshizo todo: ' . $e->getMessage() . ' No se aplicó ningún cambio y se borró el respaldo ' . $backup_path . '.');
+            }
+
+            throw new RuntimeException('Falló al aplicar: ' . $e->getMessage() . ' Revisá las facturas: el respaldo ' . $backup_path . ' se conserva para poder revertir.');
+        }
 
         $this->print_before_after($result);
 
@@ -226,7 +249,7 @@ class RepairMovedPurchaseInvoices extends Command
             } elseif ($item['accion'] === 'ya_revertido') {
                 $this->line('factura=' . $item['factura_id'] . ': ya revertido (está en la compra ' . $item['destino'] . ')');
             } else {
-                $this->line('factura=' . $item['factura_id'] . ': no se toca (está en ' . (is_null($item['actual']) ? 'ninguna compra o no existe' : 'la compra ' . $item['actual']) . ', ni en el origen ni en el destino del respaldo)');
+                $this->line('factura=' . $item['factura_id'] . ': no se toca (' . $item['motivo'] . '; está en ' . (is_null($item['actual']) ? 'ninguna compra o no existe' : 'la compra ' . $item['actual']) . ')');
             }
         }
 
@@ -291,6 +314,33 @@ class RepairMovedPurchaseInvoices extends Command
         if (!is_dir(dirname($path)) || !is_writable(dirname($path))) {
             throw new RuntimeException('No se puede escribir en la carpeta de --respaldo (' . dirname($path) . '). No se modificó nada.');
         }
+    }
+
+    /**
+     * Valor de una opción de fecha (`desde` o `hasta`), validado: formato AAAA-MM-DD y fecha real.
+     *
+     * @param  string  $name  Nombre de la opción, sin los guiones.
+     * @return string|null  La fecha, o null si no se pasó.
+     *
+     * @throws \RuntimeException Si no es una fecha AAAA-MM-DD válida.
+     */
+    protected function date_option($name)
+    {
+        $raw = $this->option($name);
+
+        if ($raw === null || $raw === '') {
+            return null;
+        }
+
+        $raw = (string) $raw;
+
+        $date = preg_match('/^\d{4}-\d{2}-\d{2}$/D', $raw) ? \DateTime::createFromFormat('!Y-m-d', $raw) : false;
+
+        if ($date === false || $date->format('Y-m-d') !== $raw) {
+            throw new RuntimeException('--' . $name . ' tiene que ser una fecha real con formato AAAA-MM-DD (por ejemplo 2026-12-18). Recibí "' . $raw . '". No se modificó nada.');
+        }
+
+        return $raw;
     }
 
     /**
