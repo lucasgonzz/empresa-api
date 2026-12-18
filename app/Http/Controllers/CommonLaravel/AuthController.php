@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\CommonLaravel;
 
 use App\Http\Controllers\Controller;
+use App\Http\Controllers\Helpers\AssignedClientsScopeHelper;
 use App\Http\Controllers\Helpers\ActualizacionDelSistemaHelper;
 use App\Http\Controllers\Helpers\SistemaBloqueadoHelper;
 use App\Http\Controllers\Helpers\DemoIngresoTokenHelper;
@@ -315,6 +316,22 @@ class AuthController extends Controller
          * Clave nueva y opcional: un SPA viejo la ignora.
          */
         $user->solo_lista_precio_final = !is_null(PriceTypeHelper::lista_precio_final_unica($user));
+
+        /*
+         * Misión soporte-t241-m78 (consulta de cuentas corrientes limitada a los clientes asignados): si el empleado
+         * está limitado, el payload de la sesión lleva la clave `assigned_clients_scope` y los permisos EFECTIVOS
+         * (se le agrega `client.index` y se le quitan los de editar/importar/exportar clientes y planes de pago),
+         * así la SPA arma menú, ruta y botones con los `can()` de siempre. Es sólo el payload: la relación se
+         * reemplaza en memoria y NUNCA se guarda, `permission_empresa_user` no cambia. Quien no está limitado
+         * (dueño, administrador, opción apagada, sin el permiso) recibe el payload idéntico al de hoy.
+         */
+        $effective_permissions = AssignedClientsScopeHelper::effective_permissions_for_session($user);
+
+        if (!is_null($effective_permissions)) {
+            $user->setRelation('permissions', $effective_permissions);
+            $user->assigned_clients_scope = true;
+        }
+
         return $user;
     }
 
