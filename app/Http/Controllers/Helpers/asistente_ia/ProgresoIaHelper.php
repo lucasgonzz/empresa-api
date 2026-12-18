@@ -52,6 +52,9 @@ class ProgresoIaHelper
         'proponer_compra_con_articulos'             => 'Armando el pedido al proveedor…',
         // Misión asistente-diario-20261217 (B5): las equivalencias.
         'proponer_equivalencia'                     => 'Armando las equivalencias…',
+        // Misión asistente-diario-20261218 (X1): los proveedores borrados.
+        'consultar_proveedores_borrados'            => 'Buscando proveedores borrados…',
+        'proponer_restaurar_proveedor'              => 'Armando la restauración…',
         'consultar_clientes'                        => 'Buscando los clientes…',
         'consultar_movimientos_de_cuenta_corriente' => 'Revisando la cuenta corriente…',
         'consultar_cuentas_corrientes'              => 'Revisando las cuentas corrientes…',

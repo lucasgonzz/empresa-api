@@ -86,6 +86,8 @@ class McpServidor
         AiMessageAction::TIPO_COMPRA_CON_ARTICULOS  => 'un pedido a un proveedor con sus artículos',
         // Misión asistente-diario-20261217 (B5): vincular equivalentes.
         AiMessageAction::TIPO_EQUIVALENCIA          => 'vincular artículos como equivalentes',
+        // Misión asistente-diario-20261218 (X1): restaurar un proveedor borrado.
+        AiMessageAction::TIPO_RESTAURAR_PROVEEDOR   => 'restaurar un proveedor borrado',
     ];
 
     /**
