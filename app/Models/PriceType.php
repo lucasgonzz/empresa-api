@@ -8,6 +8,11 @@ class PriceType extends Model
 {
     protected $guarded = [];
 
+    // Las listas nuevas, también las que nacen fuera del ABM, arrancan con la opción apagada.
+    protected $attributes = ['default_use_provider_margin' => false];
+
+    protected $casts = ['default_use_provider_margin' => 'boolean'];
+
     protected $appends = ['supports_article_price_type_provider_margin'];
 
     /** Anuncia al formulario que esta API admite el margen del proveedor por lista y artículo. */
