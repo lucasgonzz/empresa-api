@@ -408,10 +408,15 @@ class SearchController extends Controller
         $columnas_del_modelo = ColumnFiltersHelper::columnas_de_la_tabla($model_name);
         $props_validas = [];
 
+        // ¿Es el limitado buscando clientes? Entonces vale la lista blanca de columnas (misión soporte-t241).
+        $limitado_sobre_clientes = $model_name === Client::class && AssignedClientsScopeHelper::is_limited();
+
         foreach ((array) $request->props_to_filter as $prop_pedida) {
             $columna = ColumnFiltersHelper::columna_valida($prop_pedida, $columnas_del_modelo);
 
-            if (!is_null($columna)) {
+            // Limitado sobre clientes: sólo columnas de identificación (lista blanca); el resto se descarta.
+            if (!is_null($columna)
+                && !($limitado_sobre_clientes && !AssignedClientsScopeHelper::is_catalog_column($columna))) {
                 $props_validas[] = $columna;
             }
         }
@@ -460,7 +465,9 @@ class SearchController extends Controller
 
         });
 
-        if (isset($request->depends_on_key)) {
+        // El limitado sobre clientes sólo puede depender de una columna de identificación (comparación exacta).
+        if (isset($request->depends_on_key)
+            && (!$limitado_sobre_clientes || AssignedClientsScopeHelper::is_catalog_column($request->depends_on_key))) {
             $models->where($request->depends_on_key, $request->depends_on_value);
         }
 
@@ -706,11 +713,24 @@ class SearchController extends Controller
         $ordenar_por_saldo_prohibido = false;
 
         if ($es_catalogo_de_clientes) {
-            $props = AssignedClientsScopeHelper::without_balance_criteria($props);
-            $relation_props = AssignedClientsScopeHelper::without_balance_criteria($relation_props);
-            $extra_filters = AssignedClientsScopeHelper::without_balance_criteria($extra_filters);
-            $column_filters = AssignedClientsScopeHelper::without_balance_criteria($column_filters);
+            // ¿El pedido buscaba el texto sólo por relaciones (sin props propias)? Las relaciones se descartan del
+            // todo, así que ese pedido no tiene dónde buscar y no debe devolver el catálogo entero.
+            $pidio_solo_relaciones = !empty($relation_props) && empty($props);
+
+            // Lista blanca: sólo columnas de identificación; sin relaciones (podrían llegar a los saldos).
+            $props = AssignedClientsScopeHelper::only_identification_criteria($props);
+            $extra_filters = AssignedClientsScopeHelper::only_identification_criteria($extra_filters);
+            $column_filters = AssignedClientsScopeHelper::only_identification_criteria($column_filters);
             $ordenar_por_saldo_prohibido = AssignedClientsScopeHelper::is_limited();
+
+            if ($ordenar_por_saldo_prohibido) {
+                $relation_props = [];
+
+                // Texto buscado sólo por relaciones: no matchea nada.
+                if ($pidio_solo_relaciones && $query_value !== '') {
+                    $models = $models->whereRaw('1 = 0');
+                }
+            }
         }
 
         // withAll() solo si el modelo lo define. De los ~273 modelos en app/Models, solo ~197
@@ -927,7 +947,7 @@ class SearchController extends Controller
 
         $order_by = trim((string) $request->input('order_by', ''));
         if ($order_by === '' || !Schema::hasColumn($table, $order_by)
-            || ($ordenar_por_saldo_prohibido && AssignedClientsScopeHelper::is_balance_column($order_by))) {
+            || ($ordenar_por_saldo_prohibido && !AssignedClientsScopeHelper::is_catalog_column($order_by))) {
             // Sin valor, o columna que no existe en la tabla real: se cae al comportamiento de
             // siempre (created_at) sin lanzar error, para que el buscador nunca rompa por una key
             // rara mandada desde el front.
