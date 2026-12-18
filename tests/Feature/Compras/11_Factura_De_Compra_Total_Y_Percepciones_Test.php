@@ -1094,16 +1094,19 @@ class Factura_De_Compra_Total_Y_Percepciones_Test extends ComprasTestCase
     }
 
     /**
-     * Test 15 — Mover una factura de una compra a otra recalcula LAS DOS.
+     * Test 15 — Una factura ya vinculada NO cambia de compra por el `model_id` del formulario.
      *
-     * El formulario permite reasignar la factura, y recalcular solo la compra que la recibe dejaba
-     * a la que la pierde con un total que incluye un comprobante que ya no le cuelga — el mismo
-     * agujero que el `destroy()`, por la puerta de al lado.
+     * Reescrito por la misión `soporte-t243-m79` (ticket #243, Ferretotal, 18/12/2026). El Test 15
+     * original exigía lo contrario ("el formulario permite reasignar la factura"), pero el formulario
+     * de la factura no tiene ninguna edición de compra padre: el `model_id` que viaja en el PUT es el
+     * contexto de la última compra donde se tocó "Agregar factura", y obedecerlo reubicaba facturas
+     * sin que nadie lo pidiera. Mismo escenario y mismo PUT que antes; lo que cambia es el contrato:
+     * la factura sigue en su compra y las dos compras conservan sus cifras.
      *
      * @group compras
      * @test
      */
-    public function mover_una_factura_de_compra_recalcula_las_dos()
+    public function una_factura_vinculada_no_cambia_de_compra_por_el_model_id()
     {
         $overrides = [
             'total_from_provider_order_afip_tickets' => 1,
@@ -1120,8 +1123,8 @@ class Factura_De_Compra_Total_Y_Percepciones_Test extends ComprasTestCase
         $this->assertEqualsWithDelta(121000, (float) $compra_origen->refresh()->total, self::DELTA, 'Punto de partida: la factura cuelga del origen.');
         $this->assertEqualsWithDelta(0, (float) $compra_destino->refresh()->total, self::DELTA, 'Y el destino todavía no tiene ninguna.');
 
-        // Se la mueve al destino.
-        $this->putJson('api/provider-order-afip-ticket/'.$factura->id, [
+        // El mismo PUT del Test 15 original: lleva el model_id de OTRA compra.
+        $this->putJson('api/provider-order-afip-ticket/' . $factura->id, [
             'code'            => '0001-00000001',
             'issued_at'       => '2026-09-17',
             'percepcion_iibb' => null,
@@ -1130,25 +1133,31 @@ class Factura_De_Compra_Total_Y_Percepciones_Test extends ComprasTestCase
             'model_id'        => $compra_destino->id,
         ])->assertStatus(200);
 
+        $this->assertSame(
+            $compra_origen->id,
+            (int) ProviderOrderAfipTicket::find($factura->id)->provider_order_id,
+            'La factura sigue en la compra donde estaba: el model_id del formulario no la reubica.'
+        );
+
         $this->assertEqualsWithDelta(
             121000,
-            (float) $compra_destino->refresh()->total,
-            self::DELTA,
-            'La compra que recibe la factura queda con su total.'
-        );
-
-        $this->assertEqualsWithDelta(
-            0,
             (float) $compra_origen->refresh()->total,
             self::DELTA,
-            '🔴 Y la que la pierde también se recalcula: si no, se queda con el total de una factura que ya no le cuelga.'
+            'El origen conserva el total de su factura.'
         );
 
         $this->assertEqualsWithDelta(
             0,
+            (float) $compra_destino->refresh()->total,
+            self::DELTA,
+            'El destino no recibe ninguna factura.'
+        );
+
+        $this->assertEqualsWithDelta(
+            121000,
             (float) $this->current_acount_de($compra_origen->id)->debe,
             self::DELTA,
-            'Con su deuda, que es lo que se le sigue reclamando al proveedor.'
+            'Y la deuda con el proveedor del origen sigue siendo la de su factura.'
         );
     }
 
