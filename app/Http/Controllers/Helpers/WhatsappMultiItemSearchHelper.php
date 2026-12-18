@@ -204,7 +204,9 @@ class WhatsappMultiItemSearchHelper
         foreach ($pieces as $piece) {
             $words      = BusquedaHibridaDeArticulosHelper::palabras_de_producto($piece);
             $candidates = ! empty($words) ? BusquedaHibridaDeArticulosHelper::candidatos($user_id, $words) : [];
-            $is_item    = ! empty($words)
+            // Una pieza sin palabras significativas (sólo números, unidades y envases: «lata», «6 latas»,
+            // «1 caja») no es un ítem propio: se pega a la anterior aunque empiece con cantidad.
+            $is_item    = ! empty(self::significant_words($words))
                 && ! empty(BusquedaHibridaDeArticulosHelper::coincidencias($candidates, $words));
 
             if ($is_item) {
