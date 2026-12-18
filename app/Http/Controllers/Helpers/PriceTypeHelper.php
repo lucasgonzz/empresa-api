@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Helpers;
 use App\Http\Controllers\Helpers\ArticleHelper;
 use App\Http\Controllers\Helpers\PriceUpdateRunHelper;
 use App\Http\Controllers\Helpers\UserHelper;
+use App\Http\Controllers\Helpers\asistente_ia\PermisosIaHelper;
 use App\Http\Controllers\Helpers\article\precios\RecalculoDePreciosEnLote;
 use App\Jobs\FinalizeSetFinalPrices;
 use App\Jobs\ProcessChunkSetFinalPrices;
@@ -80,6 +81,43 @@ class PriceTypeHelper {
 	 * @var int
 	 */
 	const PIVOTS_POR_UPDATE = 1000;
+
+	/**
+	 * Resuelve el cambio de la preferencia para altas manuales de artículos.
+	 *
+	 * Un valor ausente, nulo o inválido conserva la configuración. Los empleados que mandan
+	 * el valor actual como parte del modelo entero tampoco necesitan editar esta preferencia.
+	 * Para cambiarla se exige el permiso de ABM o, al crear una lista, el de alta desde la ficha.
+	 *
+	 * @param mixed $value Valor del interruptor enviado por la ficha de lista.
+	 * @param PriceType|null $list Lista a editar; null cuando se está creando una nueva.
+	 * @return int|null Valor a persistir, o null si no hay un cambio.
+	 */
+	static function resolve_default_provider_margin($value, PriceType $list = null) {
+		$preference = CatalogoPorListaHelper::sanear_booleano($value);
+
+		if (is_null($preference)) {
+			return null;
+		}
+
+		// El usuario de sesión puede ser empleado; la lista tiene que ser de su comercio.
+		abort_if($list && (int) $list->user_id !== (int) UserHelper::userId(), 404);
+
+		$current = $list ? (int) $list->default_use_provider_margin : 0;
+		if ($current === $preference) {
+			return null;
+		}
+
+		$person = UserHelper::user(false);
+		abort_unless(
+			PermisosIaHelper::puede($person, 'abm')
+			|| (is_null($list) && PermisosIaHelper::puede($person, 'price_type.store')),
+			403,
+			'No tenés permiso para cambiar el margen por defecto del proveedor en esta lista.'
+		);
+
+		return $preference;
+	}
 
 	/**
 	 * Verifica cambios en recargos y dispara recálculo global cuando corresponde.
