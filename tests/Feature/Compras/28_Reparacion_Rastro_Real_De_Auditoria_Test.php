@@ -42,8 +42,7 @@ use Illuminate\Support\Str;
  * inválidos) y 5 (movimiento de cuenta corriente en otra cuenta de crédito). El 27 NO se toca; los
  * helpers de armado se copian de él.
  *
- * IMPORTANTE (PHP 7.4): sin match, str_contains, nullsafe, argumentos nombrados, union types,
- * promoción de constructor, readonly, enum ni atributos.
+ * IMPORTANTE: el código es PHP 7.4 (producción), sin sintaxis de PHP 8.
  *
  * @group compras
  */
