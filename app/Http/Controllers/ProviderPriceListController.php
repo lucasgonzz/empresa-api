@@ -40,10 +40,27 @@ class ProviderPriceListController extends Controller
 
     public function update(Request $request, $id) {
         $model = ProviderPriceList::find($id);
+
+        // Una lista borrada desde otra pestaña daba un 500 «Server Error»: ahora dice qué hacer.
+        if (is_null($model)) {
+            return response()->json([
+                'message' => 'La lista de precios no existe o fue borrada. Recargá la pantalla del proveedor.',
+            ], 404);
+        }
+
         $last_percentage            = $model->percentage;
         $model->name                = $request->name;
         $model->percentage          = $request->percentage;
-        $model->provider_id         = $this->get_model_id($request, 'provider_id');
+
+        /*
+         * Misión soporte-t243-m79: el proveedor de una lista que ya lo tiene NO se reasigna. El
+         * `model_id` del formulario es contexto de pantalla (otro proveedor abierto antes), no la
+         * intención del usuario; el formulario de la lista no permite cambiarle el proveedor. Solo
+         * una lista todavía sin proveedor (alta temporal) lo recibe, igual que la factura de compra.
+         */
+        if (is_null($model->provider_id)) {
+            $model->provider_id     = $this->get_model_id($request, 'provider_id');
+        }
         $model->save();
         $this->recalcular_precios_si_cambio_el_porcentaje($model, $last_percentage);
         $this->sendAddModelNotification('provider_price_list', $model->id);
