@@ -314,7 +314,10 @@ class BusquedaHibridaDeArticulosHelper
      *
      * @param array<int, object|array> $filas    Candidatos con id, name y (opcional) stock.
      * @param array<int, string>       $palabras Palabras de la consulta (letras y números).
-     * @return array<int, array{id:int, name:string, stock:?float, cobertura:int, nivel:int, cola:?int}>
+     * Cada encaje lleva también `exacto` (bool): el nombre coincide ENTERO con la consulta (ver
+     * `nombre_coincide_entero`); `ordenar` lo usa sólo dentro del grupo combinado.
+     *
+     * @return array<int, array{id:int, name:string, stock:?float, cobertura:int, nivel:int, cola:?int, exacto:bool}>
      */
     public static function coincidencias(array $filas, array $palabras): array
     {
@@ -370,6 +373,7 @@ class BusquedaHibridaDeArticulosHelper
                 'cobertura' => $cobertura,
                 'nivel'     => $nivel,
                 'cola'      => $cobertura >= 2 ? null : $cola,
+                'exacto'    => self::nombre_coincide_entero($tokens, $palabras),
             ];
         }
 
@@ -377,11 +381,53 @@ class BusquedaHibridaDeArticulosHelper
     }
 
     /**
+     * ¿El nombre coincide ENTERO con la consulta? Sí si todas sus palabras significativas encajan con
+     * alguna palabra de la consulta (`misma_palabra`), o sea que el nombre no trae palabras de más
+     * («Luigi Bosca Malbec» para «luigi bosca malbec»; no «Luigi Bosca Finca Los Nobles Malbec»).
+     * Palabras significativas = de letras, de 4 o más letras y que no sean conectores: los números y
+     * medidas («750ml»), las palabras de 1-3 letras («DOC», «los») y los conectores no cuentan, como en
+     * `palabras_de_producto`. Un nombre sin ninguna palabra significativa no es exacto.
+     *
+     * @param array<int, string> $tokens_del_nombre Tokens del nombre del candidato.
+     * @param array<int, string> $palabras          Palabras de la consulta.
+     * @return bool
+     */
+    protected static function nombre_coincide_entero(array $tokens_del_nombre, array $palabras): bool
+    {
+        $significativas = 0;
+
+        foreach ($tokens_del_nombre as $token) {
+            if (! self::es_de_letras($token) || strlen($token) < 4 || in_array($token, self::CONECTORES, true)) {
+                continue;
+            }
+
+            $significativas++;
+            $encaja = false;
+
+            foreach ($palabras as $palabra) {
+                if (self::misma_palabra($palabra, $token)) {
+                    $encaja = true;
+                    break;
+                }
+            }
+
+            if (! $encaja) {
+                return false;
+            }
+        }
+
+        return $significativas > 0;
+    }
+
+    /**
      * Ordena los candidatos: grupo combinado (cobertura >= 2) y después una cola por palabra, en
      * alternancia estricta. La similitud ordena SÓLO dentro del grupo o de cada cola; nunca mueve un
      * candidato de grupo, de cola, de nivel ni de turno.
      *
-     * - Grupo: cobertura desc, nivel asc, stock (con stock, sin dato, agotado), similitud desc, id asc.
+     * - Grupo: cobertura desc, nivel asc, stock (con stock, sin dato, agotado), nombre exacto primero
+     *   (`exacto`: sin palabras de más; va DESPUÉS del stock, así un exacto agotado no pasa a uno con
+     *   stock, y ANTES de la similitud, que sólo desempata entre exactos o entre no exactos), similitud
+     *   desc, id asc.
      * - Cola de cada palabra: nivel asc, stock (con stock, sin dato, agotado), similitud desc, id asc.
      *   El stock va antes que la similitud porque ofrecer una opción agotada no le sirve al cliente
      *   (ticket 172: Konan y Dogo, con stock, quedaban detrás de seis amoladoras sin stock).
@@ -419,6 +465,12 @@ class BusquedaHibridaDeArticulosHelper
             }
             if (self::nivel_de_stock($a) !== self::nivel_de_stock($b)) {
                 return self::nivel_de_stock($a) <=> self::nivel_de_stock($b);
+            }
+            // Nombre que coincide entero con la consulta antes que los que tienen palabras de más.
+            $exacto_a = ! empty($a['exacto']);
+            $exacto_b = ! empty($b['exacto']);
+            if ($exacto_a !== $exacto_b) {
+                return $exacto_a ? -1 : 1;
             }
             $sim_a = $similitud_de($a);
             $sim_b = $similitud_de($b);
