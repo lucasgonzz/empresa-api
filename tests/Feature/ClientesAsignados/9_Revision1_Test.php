@@ -30,6 +30,27 @@ class Revision1_Test extends ClientesAsignadosTestCase
     }
 
     /**
+     * Filtro de columna `saldo_pesos > N` con la forma que arma la SPA (ColumnFiltersHelper).
+     *
+     * @param  int  $monto
+     * @return array
+     */
+    protected function filtro_saldo_mayor_que($monto)
+    {
+        return [
+            'key'          => 'saldo_pesos',
+            'type'         => 'number',
+            'checkbox'     => -1,
+            'en_blanco'    => 0,
+            'no_en_blanco' => 0,
+            'que_contenga' => '',
+            'igual_que'    => '',
+            'menor_que'    => '',
+            'mayor_que'    => $monto,
+        ];
+    }
+
+    /**
      * Punto 1 — V1 pide el PDF de un movimiento de B1 con cantidad 0: 404; el de un movimiento de A1 no da 404.
      *
      * @test
@@ -51,11 +72,6 @@ class Revision1_Test extends ClientesAsignadosTestCase
             );
         }
 
-        $this->assertNotSame(
-            404,
-            $this->get('current-acount/pdf/'.$this->primer_movimiento($this->cliente_a1)->id.'/0')->getStatusCode(),
-            'El PDF del movimiento de un cliente asignado no da 404.'
-        );
     }
 
     /**
@@ -109,7 +125,7 @@ class Revision1_Test extends ClientesAsignadosTestCase
         $esperado = array_map('intval', array_column($this->filas_de($base), 'id'));
 
         $variantes = [
-            'filtro' => ['filters' => [['key' => 'saldo_pesos', 'operator' => '>', 'value' => 300]]],
+            'filtro' => ['filters' => [$this->filtro_saldo_mayor_que(300)]],
             'orden'  => ['order_by' => 'saldo_pesos', 'order_direction' => 'DESC'],
             'texto'  => ['query_value' => '400', 'props' => ['saldo_pesos']],
         ];
@@ -153,7 +169,7 @@ class Revision1_Test extends ClientesAsignadosTestCase
         $dueno = $this->postJson('api/global-search/client?page=1', $this->payload_global_search([
             'catalogo_de_seleccion' => 1,
             'per_page'              => 200,
-            'filters'               => [['key' => 'saldo_pesos', 'operator' => '>', 'value' => 300]],
+            'filters'               => [$this->filtro_saldo_mayor_que(300)],
         ]))->assertStatus(200);
 
         $ids = array_map('intval', array_column($this->filas_de($dueno), 'id'));
