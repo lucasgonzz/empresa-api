@@ -4,6 +4,7 @@ namespace App\Http\Controllers\CommonLaravel;
 
 use App\Http\Controllers\CommonLaravel\Helpers\GeneralHelper;
 use App\Http\Controllers\Controller;
+use App\Http\Controllers\Helpers\AssignedClientsScopeHelper;
 use App\Http\Controllers\Helpers\UserHelper;
 use Illuminate\Http\Request;
 
@@ -12,7 +13,8 @@ class PreviusNextController extends Controller
 
     function previusNext($_model_name, $index) {
         $model_name = GeneralHelper::getModelName($_model_name);
-        $models = $model_name::where('user_id', UserHelper::userId())
+        // Misión soporte-t241-m78: el empleado limitado sólo recorre a sus clientes asignados (los demás, como hoy).
+        $models = AssignedClientsScopeHelper::scope_for_model($model_name::where('user_id', UserHelper::userId()), $model_name)
                         ->withAll()
                         ->orderBy('id', 'DESC')
                         ->take($index)
@@ -50,7 +52,8 @@ class PreviusNextController extends Controller
     function byId($_model_name, $id) {
         $model_name = GeneralHelper::getModelName($_model_name);
 
-        $model = $model_name::where('user_id', UserHelper::userId())
+        // Misión soporte-t241-m78: un cliente no asignado al empleado limitado responde `model: null` (como si no existiera).
+        $model = AssignedClientsScopeHelper::scope_for_model($model_name::where('user_id', UserHelper::userId()), $model_name)
                         ->where('id', $id)
                         ->withAll()
                         ->first();
@@ -74,6 +77,14 @@ class PreviusNextController extends Controller
 
     function getIndexPreviusNext($_model_name, $id) {
         $model_name = GeneralHelper::getModelName($_model_name);
+
+        // Misión soporte-t241-m78: un cliente no asignado al empleado limitado no se puede ubicar (404).
+        if (AssignedClientsScopeHelper::is_generic_model_in_scope($_model_name)
+            && AssignedClientsScopeHelper::is_limited()
+            && is_null(AssignedClientsScopeHelper::scope_for_model($model_name::query(), $model_name)->find($id))) {
+            return AssignedClientsScopeHelper::not_found_response();
+        }
+
         $model = $model_name::find($id);
 
         // if (!$this->check_sale_actualizado_por($model, $_model_name)) {
