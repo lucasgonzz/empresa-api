@@ -285,8 +285,8 @@ class AssignedClientsScopeHelper
 
     /**
      * En un catálogo de selección (Vender, Presupuestos) el limitado ve a todos los clientes como hoy, pero sin los
-     * saldos de los que no tiene asignados: `saldo`, `saldo_pesos` y `saldo_dolares` en null y `credit_accounts`
-     * vacío. Los asignados quedan intactos. Modifica los modelos en el lugar.
+     * saldos de los que no tiene asignados: `saldo`, `saldo_pesos` y `saldo_dolares` en null, `credit_accounts`
+     * vacío y `tiene_acopio_pendiente` en null (si la página lo trae). Los asignados quedan intactos. Modifica los modelos en el lugar.
      *
      * @param  \Illuminate\Support\Collection|\Illuminate\Contracts\Pagination\Paginator|array  $clients
      * @return \Illuminate\Support\Collection|\Illuminate\Contracts\Pagination\Paginator|array  Lo mismo que entró.
@@ -321,6 +321,11 @@ class AssignedClientsScopeHelper
             $client->saldo_pesos = null;
             $client->saldo_dolares = null;
             $client->setRelation('credit_accounts', collect());
+
+            // El acopio pendiente (dato de ventas del cliente) tampoco se revela: null, que la SPA no toma por true.
+            if (array_key_exists('tiene_acopio_pendiente', $client->getAttributes())) {
+                $client->tiene_acopio_pendiente = null;
+            }
         }
 
         return $clients;
