@@ -833,6 +833,10 @@ class EjecutorAccionesIaHelper {
             case AiMessageAction::TIPO_EQUIVALENCIA:
                 return PropuestaEquivalenciaIaHelper::ejecutar($contexto, $accion);
 
+            /* Restaurar un proveedor borrado (misión asistente-diario-20261218, X1): nunca llega por la auto-confirmación. */
+            case AiMessageAction::TIPO_RESTAURAR_PROVEEDOR:
+                return ProveedoresBorradosIaHelper::ejecutar($contexto, $accion);
+
             /* El cambio de proveedor de una compra que creó el agente (misma misión). */
             case AiMessageAction::TIPO_CAMBIO_PROVEEDOR_COMPRA:
                 return CambioDeProveedorDeCompraIaHelper::ejecutar($contexto, $accion);

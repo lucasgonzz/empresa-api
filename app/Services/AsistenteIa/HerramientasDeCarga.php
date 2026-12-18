@@ -25,6 +25,7 @@ use App\Http\Controllers\Helpers\asistente_ia\PropuestaCompraConFacturaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaCompraConArticulosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaCompraSinArticulosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaEquivalenciaIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\ProveedoresBorradosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaDisenoPdfIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaEnvioComprobanteIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaFotoArticuloIaHelper;
@@ -295,6 +296,8 @@ class HerramientasDeCarga
         AiMessageAction::TIPO_COMPRA_CON_ARTICULOS,
         /* 🔴 Vincular equivalentes (B5): sumar un artículo lo hace equivalente a todos los que comparten el código; «jamás intentes adivinar». */
         AiMessageAction::TIPO_EQUIVALENCIA,
+        /* 🔴 Restaurar un proveedor borrado (misión asistente-diario-20261218, X1): puede duplicar un nombre; la persona dice sí. */
+        AiMessageAction::TIPO_RESTAURAR_PROVEEDOR,
         /*
          * 🔴 El ajuste de stock por lote (misión asistente-diario-20261116, rama B, 30/10 #2): deja el stock
          * de muchos artículos en un número de un saque, como la actualización masiva. La persona mira la
@@ -2322,6 +2325,23 @@ class HerramientasDeCarga
             ], 'required' => ['equivalentes']],
         ];
 
+        /* Misión asistente-diario-20261218 (X1), al final de las comunes: los proveedores borrados y su restauración. Ver ProveedoresBorradosIaHelper. */
+        $definiciones[] = [
+            'name'         => 'consultar_proveedores_borrados',
+            'description'  => 'Proveedores BORRADOS del negocio (no aparecen en consultar_proveedores): cuándo se borró cada uno, quién lo borró si quedó registrado y si ya hay otro activo con el mismo nombre. Usala cuando digan que se borró, eliminó o desapareció un proveedor, o pidan recuperarlo o saber cuándo pasó. Para restaurar uno, proponer_restaurar_proveedor.',
+            'input_schema' => ['type' => 'object', 'properties' => [
+                'busqueda' => ['type' => 'string', 'description' => 'Nombre o parte del nombre del proveedor. Cadena vacía trae los últimos borrados.'],
+            ], 'required' => ['busqueda']],
+        ];
+        $definiciones[] = [
+            'name'         => 'proponer_restaurar_proveedor',
+            'description'  => 'Arma la tarjeta para RESTAURAR un proveedor borrado (vuelve con su cuenta corriente). Pedí antes el id con consultar_proveedores_borrados. Si ya hay otro activo con el mismo nombre, la tarjeta lo avisa: contáselo. 🔴 SIEMPRE espera el sí de la persona. Si trae "error", contá ese motivo tal cual.',
+            'input_schema' => ['type' => 'object', 'properties' => [
+                'proveedor_id' => ['type' => 'integer', 'description' => 'El id del proveedor borrado (de consultar_proveedores_borrados).'],
+                'reemplaza_a'  => ['type' => 'integer'],
+            ], 'required' => ['proveedor_id']],
+        ];
+
         if ($con_whatsapp) {
 
             foreach (self::definiciones_de_whatsapp() as $definicion) {
@@ -3013,6 +3033,13 @@ class HerramientasDeCarga
             // 🔴 SIN la auto-confirmación, a propósito (ver NUNCA_AUTO_CONFIRMABLES).
             case 'proponer_equivalencia':
                 return self::resultado(PropuestaEquivalenciaIaHelper::proponer($contexto, $assistant_message, $input));
+
+            // Misión asistente-diario-20261218 (X1): los proveedores borrados. 🔴 SIN la auto-confirmación (ver NUNCA_AUTO_CONFIRMABLES).
+            case 'consultar_proveedores_borrados':
+                return self::resultado(ProveedoresBorradosIaHelper::consultar($contexto, EntradaDeCargaIa::texto($input, 'busqueda')));
+
+            case 'proponer_restaurar_proveedor':
+                return self::resultado(ProveedoresBorradosIaHelper::proponer($contexto, $assistant_message, $input));
 
             case 'proponer_cambio_de_proveedor_de_compra':
                 return self::resultado(self::quizas_auto_confirmar(

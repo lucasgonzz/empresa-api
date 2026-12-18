@@ -247,6 +247,12 @@ class AiMessageAction extends Model
     const TIPO_EQUIVALENCIA = 'equivalencia';
 
     /**
+     * Restaurar un proveedor borrado (ProveedoresBorradosIaHelper, misión asistente-diario-20261218, X1). 🔴 Está en
+     * HerramientasDeCarga::NUNCA_AUTO_CONFIRMABLES: puede dejar dos proveedores con el mismo nombre, así que siempre espera el sí.
+     */
+    const TIPO_RESTAURAR_PROVEEDOR = 'restaurar_proveedor';
+
+    /**
      * Cambiarle el proveedor a una compra que el agente acaba de crear («volvé a cargarla con otro
      * proveedor»), en vez de crear otra (CambioDeProveedorDeCompraIaHelper). Mueve el movimiento de
      * cuenta corriente de un proveedor al otro: se ejecuta solo con el dueño en "directo".

@@ -603,7 +603,7 @@ class M4_Foto_por_el_canal_Test extends TestCase
         $nuevas = ['mostrar_foto_de_la_conversacion', 'recortar_foto', 'poner_marca_de_agua'];
 
         // (asistente-diario-20261216, T1: proponer_ajuste_de_stock_por_planilla va detrás de las tres: el tramo pasa de -3 a -4, 3.)
-        $this->assertSame($nuevas, array_slice(HerramientasDeCarga::nombres(), -6, 3), 'Las tres nuevas van AL FINAL, por el prefijo del caché.');
+        $this->assertSame($nuevas, array_slice(HerramientasDeCarga::nombres(), -8, 3), 'Las tres nuevas van AL FINAL, por el prefijo del caché.');
 
         foreach ($nuevas as $nombre) {
             $this->assertTrue(HerramientasDeCarga::maneja($nombre), $nombre . ' se despacha por HerramientasDeCarga.');
