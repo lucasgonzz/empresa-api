@@ -1093,8 +1093,13 @@ class CurrentAcountController extends Controller
     function pdfFromModel($current_acount_id, $cantidad_movimientos = 0, $type = 'simple') {
 
         // Misión soporte-t241-m78: el PDF de la cuenta de un cliente no asignado al empleado limitado da 404,
-        // antes de armar nada (el primer parámetro es el id de la cuenta corriente).
-        if (!AssignedClientsScopeHelper::can_see_credit_account($current_acount_id)) {
+        // antes de armar nada. El primer parámetro es el id de la cuenta corriente si la cantidad es mayor a 0 y el
+        // id de UN MOVIMIENTO si es 0 (misma regla que `DescargaDelComercio::tipo_de_cuenta_corriente`).
+        $puede_verlo = $cantidad_movimientos > 0
+            ? AssignedClientsScopeHelper::can_see_credit_account($current_acount_id)
+            : AssignedClientsScopeHelper::can_see_current_acount($current_acount_id);
+
+        if (!$puede_verlo) {
             abort(404);
         }
         
