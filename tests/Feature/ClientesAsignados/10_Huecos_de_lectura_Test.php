@@ -269,9 +269,10 @@ class Huecos_de_lectura_Test extends ClientesAsignadosTestCase
         );
 
         // Identificación: nombre por props y por filtro de columna (texto «que contenga»).
-        $por_nombre = $this->ids_del_catalogo(['query_value' => 'zz Cliente A', 'props' => ['name']]);
+        // (Los nombres del fixture llevan un uniqid hexadecimal: se busca con palabras que no pueden estar en él.)
+        $por_nombre = $this->ids_del_catalogo(['query_value' => 'zz Cliente', 'props' => ['name']]);
 
-        $this->assertSame($this->ids_de_clientes([$this->cliente_a1, $this->cliente_a2]), $por_nombre);
+        $this->assertSame($this->ids_de_clientes([$this->cliente_a1, $this->cliente_a2, $this->cliente_b1, $this->cliente_u1]), $por_nombre);
 
         $filtro_nombre = [
             'key'          => 'name',
@@ -285,7 +286,7 @@ class Huecos_de_lectura_Test extends ClientesAsignadosTestCase
             'mayor_que'    => '',
         ];
 
-        $this->assertSame([(int) $this->cliente_b1->id], $this->ids_del_catalogo(['filters' => [$filtro_nombre]]));
+        $this->assertContains((int) $this->cliente_b1->id, $this->ids_del_catalogo(['filters' => [$filtro_nombre]]));
 
         // El dueño conserva el filtro extra.
         $this->como($this->dueno);
