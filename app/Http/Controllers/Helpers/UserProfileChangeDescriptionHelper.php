@@ -388,7 +388,6 @@ class UserProfileChangeDescriptionHelper
             'pdf_name_extended_with_client_and_num',
             'pdf_unit_price_with_line_discount',
             'assigned_clients_scope_enabled',
-        'assigned_clients_scope_enabled',
             'provider_order_total_from_afip_tickets_default',
             'global_search_auto_enabled',
             'equivalences_share_vehicles',
