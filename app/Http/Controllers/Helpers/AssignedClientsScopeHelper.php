@@ -371,6 +371,59 @@ class AssignedClientsScopeHelper
     }
 
     /**
+     * Quita de una lista de criterios (props, relaciones, filtros de columna o filtros extra del buscador) los que
+     * actúan sobre un saldo: cualquiera cuyo contenido nombre `saldo` o una `credit_account`. Se usa en el catálogo
+     * de selección de clientes del limitado, donde las filas son todas pero los saldos de los ajenos no se ven: sin
+     * esto, un filtro `saldo_pesos > 300` o un orden por saldo dejaría deducir la deuda de un cliente ajeno.
+     * Quien no está limitado recibe la lista intacta.
+     *
+     * @param  mixed  $criteria  Lista de criterios (strings o arrays con `key`); cualquier otra cosa vuelve igual.
+     * @return mixed
+     */
+    public static function without_balance_criteria($criteria)
+    {
+        if (!is_array($criteria) || !self::is_limited()) {
+            return $criteria;
+        }
+
+        $kept = [];
+
+        foreach ($criteria as $criterion) {
+            if (self::is_balance_criterion($criterion)) {
+                continue;
+            }
+
+            $kept[] = $criterion;
+        }
+
+        return $kept;
+    }
+
+    /**
+     * ¿El nombre de columna es de saldo (o de las cuentas corrientes del cliente)?
+     *
+     * @param  mixed  $column
+     * @return bool
+     */
+    public static function is_balance_column($column)
+    {
+        return is_string($column) && (stripos($column, 'saldo') !== false || stripos($column, 'credit_account') !== false);
+    }
+
+    /**
+     * ¿El criterio (string o array de cualquier forma) nombra un saldo?
+     *
+     * @param  mixed  $criterion
+     * @return bool
+     */
+    private static function is_balance_criterion($criterion)
+    {
+        $text = is_string($criterion) ? $criterion : json_encode($criterion);
+
+        return self::is_balance_column((string) $text);
+    }
+
+    /**
      * Acota una consulta de un modelo genérico (por su clase) a lo que el empleado limitado puede ver. Sólo actúa
      * sobre `Client`, `CurrentAcount` y `CreditAccount`; con cualquier otro modelo, o sin estar limitado, devuelve la
      * consulta intacta.

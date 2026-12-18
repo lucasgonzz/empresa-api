@@ -394,8 +394,15 @@ class SearchController extends Controller
      */
     function searchFromModal(Request $request, $model_name_param) {
         $model_name = GeneralHelper::getModelName($model_name_param);
-        $models = $this->query_base_del_modelo($model_name)
-                                ->withAll();
+        // Misión soporte-t241-m78: cuentas y movimientos se acotan a los clientes asignados del limitado (los clientes
+        // son el catálogo de selección completo y se resuelven al paginar, sin los saldos ajenos).
+        $models = $this->query_base_del_modelo($model_name);
+
+        if ($model_name !== Client::class) {
+            $models = $this->acotar_a_clientes_asignados($models, $model_name);
+        }
+
+        $models = $models->withAll();
 
         // Solo las props que son columnas reales, con su nombre real.
         $columnas_del_modelo = ColumnFiltersHelper::columnas_de_la_tabla($model_name);
@@ -694,6 +701,18 @@ class SearchController extends Controller
             $models = $this->acotar_a_clientes_asignados($models, $model_name);
         }
 
+        // En ese catálogo (todas las filas, saldos ajenos vacíos) los criterios por saldo se ignoran: filtrar u ordenar
+        // por saldo dejaría deducir la deuda de un cliente que no es del vendedor. Dueño y no limitados: sin cambio.
+        $ordenar_por_saldo_prohibido = false;
+
+        if ($es_catalogo_de_clientes) {
+            $props = AssignedClientsScopeHelper::without_balance_criteria($props);
+            $relation_props = AssignedClientsScopeHelper::without_balance_criteria($relation_props);
+            $extra_filters = AssignedClientsScopeHelper::without_balance_criteria($extra_filters);
+            $column_filters = AssignedClientsScopeHelper::without_balance_criteria($column_filters);
+            $ordenar_por_saldo_prohibido = AssignedClientsScopeHelper::is_limited();
+        }
+
         // withAll() solo si el modelo lo define. De los ~273 modelos en app/Models, solo ~197
         // definen scopeWithAll; los ~76 restantes tiraban BadMethodCallException (500) apenas se
         // llamaba a ->withAll() sobre ellos. Hasta ahora este endpoint se usaba a mano y nadie
@@ -907,7 +926,8 @@ class SearchController extends Controller
         }
 
         $order_by = trim((string) $request->input('order_by', ''));
-        if ($order_by === '' || !Schema::hasColumn($table, $order_by)) {
+        if ($order_by === '' || !Schema::hasColumn($table, $order_by)
+            || ($ordenar_por_saldo_prohibido && AssignedClientsScopeHelper::is_balance_column($order_by))) {
             // Sin valor, o columna que no existe en la tabla real: se cae al comportamiento de
             // siempre (created_at) sin lanzar error, para que el buscador nunca rompa por una key
             // rara mandada desde el front.
