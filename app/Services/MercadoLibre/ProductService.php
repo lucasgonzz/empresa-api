@@ -479,7 +479,13 @@ class ProductService extends MercadoLibreService
         $meli_payload = $this->build_create_payload($article);
 
         // Si ML validó solo con advertencias, se publica igual y quedan como avisos.
-        $avisos = $this->validar_con_mercado_libre($meli_payload);
+        // Si el envío gratis supera el precio, el payload pasa a ir con el envío a cargo del
+        // comprador y ESE es el que se publica y el que queda anotado.
+        $payload_a_publicar = null;
+        $avisos = $this->validar_con_mercado_libre($meli_payload, $payload_a_publicar);
+        if (is_array($payload_a_publicar)) {
+            $meli_payload = $payload_a_publicar;
+        }
 
         // Sin reintento ante un 5xx ni ante un timeout: un POST que falló o se cortó del lado de ML
         // puede haber creado el ítem igual, y reintentar a ciegas publicaría dos veces el mismo
@@ -648,13 +654,67 @@ class ProductService extends MercadoLibreService
      * Cortar ahí dejaba sin publicar algo que ML acepta, así que con solo advertencias se sigue
      * y vuelven como avisos para la sincronización.
      *
-     * @param array<string, mixed> $meli_payload
-     * @return array<int, string> Avisos legibles si ML solo dejó advertencias; vacío si validó limpio.
+     * Si el rechazo es por `shipping.free_shipping.cost_exceeded`, reintenta una vez con el envío a
+     * cargo del comprador y, si valida, devuelve ese payload en `$payload_a_publicar`.
+     *
+     * @param array<string, mixed> $meli_payload Payload del alta.
+     * @param array<string, mixed>|null $payload_a_publicar Salida: el payload que hay que publicar (el mismo, o con `shipping` agregado).
+     * @return array<int, string> Avisos legibles (advertencias de ML o el del envío); vacío si validó limpio.
      */
-    protected function validar_con_mercado_libre(array $meli_payload)
+    protected function validar_con_mercado_libre(array $meli_payload, &$payload_a_publicar = null)
     {
         $response = $this->meli_authenticated_request('post', 'items/validate', $meli_payload);
 
+        // Por defecto se publica el mismo payload que se validó.
+        $payload_a_publicar = $meli_payload;
+
+        $avisos = $this->avisos_si_ml_lo_acepta($response);
+        if (!is_null($avisos)) {
+            return $avisos;
+        }
+
+        /*
+         * Costo de envío gratis mayor que el precio: la cuenta tiene "envío gratis a todo el país"
+         * por defecto y, como no mandamos `shipping`, ML lo aplica (caso Servian, 2026). El vendedor
+         * puede elegir envío a cargo del comprador desde ML; acá se reintenta UNA vez la validación
+         * con eso. Si tampoco valida, se informa el rechazo original (el de la primera).
+         */
+        if ($this->rechazo_por_costo_de_envio_gratis($response->json())) {
+            $reintento = $meli_payload;
+            $dimensiones = isset($meli_payload['shipping']['dimensions']) ? $meli_payload['shipping']['dimensions'] : null;
+            $reintento['shipping'] = ['mode' => 'me2', 'free_shipping' => false, 'local_pick_up' => false];
+            if (!is_null($dimensiones)) {
+                $reintento['shipping']['dimensions'] = $dimensiones;
+            }
+
+            $segunda = $this->meli_authenticated_request('post', 'items/validate', $reintento);
+            $avisos_de_la_segunda = $this->avisos_si_ml_lo_acepta($segunda);
+
+            if (!is_null($avisos_de_la_segunda)) {
+                $payload_a_publicar = $reintento;
+                $avisos_de_la_segunda[] = 'El envío gratis superaba el precio de venta, así que se publicó con el envío a cargo del comprador.';
+
+                return $avisos_de_la_segunda;
+            }
+        }
+
+        $detalle = $this->detalle_de_rechazo_del_alta($response, $meli_payload);
+
+        throw new MercadoLibreOperacionException(
+            "Mercado Libre no aceptó la publicación (no se publicó nada).\n".$detalle,
+            'Mercado Libre API error: '.$response->body()
+        );
+    }
+
+    /**
+     * Interpreta la respuesta de `items/validate`: 204 es válido; 400 con solo advertencias conocidas
+     * también (se publica y quedan como avisos).
+     *
+     * @param \Illuminate\Http\Client\Response $response
+     * @return array<int, string>|null Los avisos si ML lo acepta (vacío si validó limpio); null si lo rechazó.
+     */
+    protected function avisos_si_ml_lo_acepta($response)
+    {
         if ($response->status() === 204) {
             return [];
         }
@@ -665,12 +725,28 @@ class ProductService extends MercadoLibreService
             return $this->avisos_de_advertencias($body['cause']);
         }
 
-        $detalle = $this->detalle_de_rechazo_del_alta($response, $meli_payload);
+        return null;
+    }
 
-        throw new MercadoLibreOperacionException(
-            "Mercado Libre no aceptó la publicación (no se publicó nada).\n".$detalle,
-            'Mercado Libre API error: '.$response->body()
-        );
+    /**
+     * True si entre las causas del rechazo está `shipping.free_shipping.cost_exceeded`.
+     *
+     * @param array<string, mixed>|null $body
+     * @return bool
+     */
+    protected function rechazo_por_costo_de_envio_gratis($body)
+    {
+        if (!is_array($body) || empty($body['cause']) || !is_array($body['cause'])) {
+            return false;
+        }
+
+        foreach ($body['cause'] as $causa) {
+            if (is_array($causa) && isset($causa['code']) && $causa['code'] === 'shipping.free_shipping.cost_exceeded') {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
