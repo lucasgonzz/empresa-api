@@ -63,6 +63,8 @@ class MargenProveedorPorDefectoPorListaTest extends ListasSiempreTestCase
         $this->assertFalse($ids->contains($foreign->id));
 
         $employee = $this->dueno_nuevo('empleado', ['owner_id' => $owner->id, 'admin_access' => 0]);
+        // Sanctum cachea la identidad entre requests del mismo test; simular otra sesión.
+        $this->app['auth']->forgetGuards();
         $this->actingAs($employee, 'web');
         $this->put_list($final, ['default_use_provider_margin' => true])->assertForbidden();
         $this->postJson('api/price-type', array_merge($this->list_payload('Sin permiso'), [
@@ -74,12 +76,14 @@ class MargenProveedorPorDefectoPorListaTest extends ListasSiempreTestCase
         $this->put_list($final, ['default_use_provider_margin' => false])
             ->assertOk()->assertJsonPath('model.default_use_provider_margin', false);
         $employee->permissions()->attach($this->permission_id('abm'));
+        $this->app['auth']->forgetGuards();
         $this->actingAs($employee->fresh(), 'web');
         $this->put_list($final, ['default_use_provider_margin' => true])
             ->assertOk()->assertJsonPath('model.default_use_provider_margin', true);
 
         // El permiso de alta desde la ficha no concede edición de configuración por ABM.
         $employee->permissions()->sync([$this->permission_id('price_type.store')]);
+        $this->app['auth']->forgetGuards();
         $this->actingAs($employee->fresh(), 'web');
         $this->put_list($final, ['default_use_provider_margin' => false])->assertForbidden();
         $this->postJson('api/price-type', array_merge($this->list_payload('Desde ficha'), [
