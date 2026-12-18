@@ -427,6 +427,151 @@ class PublicacionTest extends MercadoLibreTestCase
         $this->assertSame('10x20x30,350', $ultimo['shipping']['dimensions']);
     }
 
+    // ------------------------------------------------------------------------------------------
+    // Misión ml-envio-gratis-servian, parte 2: la cuenta tiene envío gratis a todo el país por
+    // defecto y, si el costo supera el precio, se reintenta con el envío a cargo del comprador.
+    // ------------------------------------------------------------------------------------------
+
+    /**
+     * Respuesta del validate de ML con el costo de envío gratis superando el precio.
+     *
+     * @return \Illuminate\Http\Client\Response|\GuzzleHttp\Promise\PromiseInterface
+     */
+    protected function rechazo_por_costo_de_envio()
+    {
+        return Http::response([
+            'message' => 'Validation error', 'error' => 'validation_error', 'status' => 400,
+            'cause'   => [
+                ['code' => 'shipping.lost_me1_by_user', 'message' => 'User has not mode me1', 'type' => 'warning'],
+                ['code' => 'shipping.free_shipping.cost_exceeded', 'message' => 'Free shipping costs exceeds sale', 'type' => 'error'],
+            ],
+        ], 400);
+    }
+
+    /**
+     * Pedidos grabados a `POST items/validate`: el cuerpo de cada uno, en orden.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    protected function cuerpos_de_validate()
+    {
+        $cuerpos = [];
+        foreach ($this->pedidos_ml('POST', 'items/validate') as $pedido) {
+            $cuerpos[] = $this->cuerpo($pedido);
+        }
+
+        return $cuerpos;
+    }
+
+    public function test_costo_de_envio_excedido_reintenta_con_envio_a_cargo_del_comprador_y_avisa()
+    {
+        $this->conector_ml();
+        // La primera validación (sin free_shipping:false) es rechazada; la segunda pasa.
+        $this->fake_ml($this->rutas_de_alta([
+            'POST items/validate' => function ($request) {
+                $shipping = isset($request->data()['shipping']) ? $request->data()['shipping'] : [];
+
+                return array_key_exists('free_shipping', $shipping)
+                    ? Http::response(null, 204)
+                    : $this->rechazo_por_costo_de_envio();
+            },
+        ]));
+
+        $article = $this->articulo_ml($this->categoria);
+        $sync = $this->sync_pendiente($article);
+        (new ProductService($this->owner->id))->sync_article($sync);
+
+        $sync = $sync->fresh();
+        $this->assertSame('exitosa', $sync->status, (string) $sync->error_message);
+        $this->assertStringContainsString(
+            'El envío gratis superaba el precio de venta, así que se publicó con el envío a cargo del comprador.',
+            (string) $sync->error_message
+        );
+
+        $validaciones = $this->cuerpos_de_validate();
+        $this->assertCount(2, $validaciones, 'Se reintenta UNA sola vez.');
+        $this->assertArrayNotHasKey('shipping', $validaciones[0], 'De entrada no se manda free_shipping.');
+
+        $altas = $this->pedidos_ml('POST', 'items');
+        $this->assertCount(1, $altas);
+        $this->assertSame(
+            ['mode' => 'me2', 'free_shipping' => false, 'local_pick_up' => false],
+            $this->cuerpo($altas[0])['shipping']
+        );
+        $this->assertSame('MLA111', $article->fresh()->me_li_id);
+    }
+
+    public function test_costo_de_envio_excedido_si_la_segunda_validacion_tambien_falla_da_el_error_original_sin_publicar()
+    {
+        $this->conector_ml();
+        $this->fake_ml($this->rutas_de_alta([
+            'POST items/validate' => function ($request) {
+                return $this->rechazo_por_costo_de_envio();
+            },
+        ]));
+
+        $article = $this->articulo_ml($this->categoria);
+        $sync = $this->sync_pendiente($article);
+        (new ProductService($this->owner->id))->sync_article($sync);
+
+        $this->assertCount(2, $this->cuerpos_de_validate());
+        $this->assertCount(0, $this->pedidos_ml('POST', 'items'), 'Si no valida ninguno de los dos, no se publica.');
+
+        $sync = $sync->fresh();
+        $this->assertSame('error', $sync->status);
+        $this->assertStringContainsString('no se publicó nada', $sync->error_message);
+        $this->assertStringContainsString('Mercado Libre calculó un costo de envío gratis mayor que el precio de venta', $sync->error_message);
+        $this->assertNull($article->fresh()->me_li_id);
+    }
+
+    public function test_si_el_validate_pasa_limpio_no_se_manda_free_shipping()
+    {
+        $this->conector_ml();
+        $this->fake_ml($this->rutas_de_alta());
+
+        $article = $this->articulo_ml($this->categoria);
+        $sync = $this->sync_pendiente($article);
+        (new ProductService($this->owner->id))->sync_article($sync);
+        $this->assertSame('exitosa', $sync->fresh()->status, (string) $sync->fresh()->error_message);
+        $this->assertNull($sync->fresh()->error_message, 'Sin rechazo no hay aviso.');
+
+        $this->assertCount(1, $this->cuerpos_de_validate());
+        $this->assertArrayNotHasKey('shipping', $this->cuerpo($this->pedidos_ml('POST', 'items')[0]));
+    }
+
+    public function test_el_reintento_por_costo_de_envio_conserva_las_dimensiones_y_las_anota()
+    {
+        $this->conector_ml();
+        $this->fake_ml($this->rutas_de_alta([
+            'POST items/validate' => function ($request) {
+                $shipping = isset($request->data()['shipping']) ? $request->data()['shipping'] : [];
+
+                return array_key_exists('free_shipping', $shipping)
+                    ? Http::response(null, 204)
+                    : $this->rechazo_por_costo_de_envio();
+            },
+        ]));
+
+        // Categoría sin SELLER_PACKAGE_*: las medidas viajan en shipping.dimensions.
+        $article = $this->articulo_ml($this->categoria, $this->medidas_de_paquete());
+        $sync = $this->sync_pendiente($article);
+        (new ProductService($this->owner->id))->sync_article($sync);
+        $this->assertSame('exitosa', $sync->fresh()->status, (string) $sync->fresh()->error_message);
+
+        $validaciones = $this->cuerpos_de_validate();
+        $this->assertSame(['dimensions' => '10x20x30,350'], $validaciones[0]['shipping']);
+
+        $shipping = $this->cuerpo($this->pedidos_ml('POST', 'items')[0])['shipping'];
+        $this->assertSame('10x20x30,350', $shipping['dimensions']);
+        $this->assertSame('me2', $shipping['mode']);
+        $this->assertFalse($shipping['free_shipping']);
+        $this->assertFalse($shipping['local_pick_up']);
+
+        // El estado guardado refleja lo que se mandó: las medidas quedan anotadas.
+        $estado = json_decode((string) $article->fresh()->meli_sync_state, true);
+        $this->assertArrayHasKey('dimensiones', $estado);
+    }
+
     public function test_alta_user_products_manda_family_name_y_no_title()
     {
         $this->conector_ml([], [
