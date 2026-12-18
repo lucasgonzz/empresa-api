@@ -104,9 +104,22 @@ class ProviderOrderAfipTicketController extends Controller
             return $this->no_encontrada();
         }
 
-        // Mover la factura a la compra de otro comercio también es escribir sobre esa compra.
-        if (TenenciaDeLaCompraHelper::compra_ajena_en_cuerpo($this->get_model_id($request, 'provider_order_id'), $this->userId())) {
+        /*
+         * A qué compra queda la factura (misión soporte-t243-m79). Una factura ya vinculada conserva
+         * su compra: el `model_id` del formulario es contexto de pantalla y puede ser el de otra
+         * compra abierta antes. Mover la factura a la compra de otro comercio sigue dando 404, y a
+         * otra compra propia, 422. Las dos salidas ocurren ANTES de escribir nada.
+         */
+        $resolucion = FacturaDeCompraHelper::resolve_update_provider_order(
+            $model, $request->model_id, $request->provider_order_id, $this->userId()
+        );
+
+        if ($resolucion['status'] === 'foreign') {
             return TenenciaDeLaCompraHelper::no_encontrado('La compra');
+        }
+
+        if ($resolucion['status'] === 'conflict') {
+            return response()->json(['message' => $resolucion['message']], 422);
         }
 
         /*
@@ -135,7 +148,7 @@ class ProviderOrderAfipTicketController extends Controller
          * `total` no se asigna: lo calcula el servidor en `guardar_totales()`. Y las retenciones
          * salieron de la factura de compra — el porqué de las dos cosas está en store().
          */
-        $model->provider_order_id     = $this->get_model_id($request, 'provider_order_id');
+        $model->provider_order_id     = $resolucion['provider_order_id'];
         $model->save();
         $this->sendAddModelNotification('provider_order_afip_ticket', $model->id);
 
