@@ -479,9 +479,13 @@ class ProductService extends MercadoLibreService
         $meli_payload = $this->build_create_payload($article);
 
         // Si ML validó solo con advertencias, se publica igual y quedan como avisos.
-        // Por referencia: si el envío gratis supera el precio, el payload pasa a ir con el envío a
-        // cargo del comprador y ESE es el que se publica y el que queda anotado.
-        $avisos = $this->validar_con_mercado_libre($meli_payload);
+        // Si el envío gratis supera el precio, el payload pasa a ir con el envío a cargo del
+        // comprador y ESE es el que se publica y el que queda anotado.
+        $payload_a_publicar = null;
+        $avisos = $this->validar_con_mercado_libre($meli_payload, $payload_a_publicar);
+        if (is_array($payload_a_publicar)) {
+            $meli_payload = $payload_a_publicar;
+        }
 
         // Sin reintento ante un 5xx ni ante un timeout: un POST que falló o se cortó del lado de ML
         // puede haber creado el ítem igual, y reintentar a ciegas publicaría dos veces el mismo
@@ -651,14 +655,18 @@ class ProductService extends MercadoLibreService
      * y vuelven como avisos para la sincronización.
      *
      * Si el rechazo es por `shipping.free_shipping.cost_exceeded`, reintenta una vez con el envío a
-     * cargo del comprador y, si valida, deja ese `shipping` en `$meli_payload` (por eso va por referencia).
+     * cargo del comprador y, si valida, devuelve ese payload en `$payload_a_publicar`.
      *
-     * @param array<string, mixed> $meli_payload Payload del alta; puede salir con `shipping` agregado.
+     * @param array<string, mixed> $meli_payload Payload del alta.
+     * @param array<string, mixed>|null $payload_a_publicar Salida: el payload que hay que publicar (el mismo, o con `shipping` agregado).
      * @return array<int, string> Avisos legibles (advertencias de ML o el del envío); vacío si validó limpio.
      */
-    protected function validar_con_mercado_libre(array &$meli_payload)
+    protected function validar_con_mercado_libre(array $meli_payload, &$payload_a_publicar = null)
     {
         $response = $this->meli_authenticated_request('post', 'items/validate', $meli_payload);
+
+        // Por defecto se publica el mismo payload que se validó.
+        $payload_a_publicar = $meli_payload;
 
         $avisos = $this->avisos_si_ml_lo_acepta($response);
         if (!is_null($avisos)) {
@@ -683,7 +691,7 @@ class ProductService extends MercadoLibreService
             $avisos_de_la_segunda = $this->avisos_si_ml_lo_acepta($segunda);
 
             if (!is_null($avisos_de_la_segunda)) {
-                $meli_payload = $reintento;
+                $payload_a_publicar = $reintento;
                 $avisos_de_la_segunda[] = 'El envío gratis superaba el precio de venta, así que se publicó con el envío a cargo del comprador.';
 
                 return $avisos_de_la_segunda;
