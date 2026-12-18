@@ -268,11 +268,11 @@ class Huecos_de_lectura_Test extends ClientesAsignadosTestCase
             'Ordenar por esa columna no cambia nada.'
         );
 
-        // Identificación: nombre por props y por filtro de columna (texto «que contenga»).
-        // (Los nombres del fixture llevan un uniqid hexadecimal: se busca con palabras que no pueden estar en él.)
-        $por_nombre = $this->ids_del_catalogo(['query_value' => 'zz Cliente', 'props' => ['name']]);
+        // Identificación: el limitado sigue pudiendo buscar y filtrar por nombre (con el nombre completo, que lleva
+        // un uniqid único, así el resultado recorta de verdad y no depende del azar hexadecimal).
+        $por_nombre = $this->ids_del_catalogo(['query_value' => $this->cliente_a1->name, 'props' => ['name']]);
 
-        $this->assertSame($this->ids_de_clientes([$this->cliente_a1, $this->cliente_a2, $this->cliente_b1, $this->cliente_u1]), $por_nombre);
+        $this->assertSame([(int) $this->cliente_a1->id], $por_nombre, 'Buscar por nombre recorta el catálogo.');
 
         $filtro_nombre = [
             'key'          => 'name',
@@ -280,13 +280,13 @@ class Huecos_de_lectura_Test extends ClientesAsignadosTestCase
             'checkbox'     => -1,
             'en_blanco'    => 0,
             'no_en_blanco' => 0,
-            'que_contenga' => 'zz Cliente B1',
+            'que_contenga' => $this->cliente_b1->name,
             'igual_que'    => '',
             'menor_que'    => '',
             'mayor_que'    => '',
         ];
 
-        $this->assertContains((int) $this->cliente_b1->id, $this->ids_del_catalogo(['filters' => [$filtro_nombre]]));
+        $this->assertSame([(int) $this->cliente_b1->id], $this->ids_del_catalogo(['filters' => [$filtro_nombre]]), 'El filtro por nombre recorta el catálogo.');
 
         // El dueño conserva el filtro extra.
         $this->como($this->dueno);
