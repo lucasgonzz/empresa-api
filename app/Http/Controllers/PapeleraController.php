@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\CommonLaravel\SearchController;
+use App\Http\Controllers\Helpers\AssignedClientsScopeHelper;
 use App\Http\Controllers\Helpers\GeneralHelper;
 use App\Http\Controllers\Helpers\currentAcount\CuentaCorrienteLock;
 use App\Http\Controllers\Helpers\combo\ComboCalculadoHelper;
@@ -27,6 +28,11 @@ class PapeleraController extends Controller
      */
     public function index(Request $request, $_model_name)
     {
+        // Limitado a clientes asignados: la papelera de clientes y cuentas no existe para él (404).
+        if (AssignedClientsScopeHelper::is_generic_model_in_scope($_model_name) && AssignedClientsScopeHelper::is_limited()) {
+            return AssignedClientsScopeHelper::not_found_response();
+        }
+
         $model_name = GeneralHelper::getModelName($_model_name);
 
         $page = max(1, (int) $request->query('page', 1));
@@ -62,6 +68,11 @@ class PapeleraController extends Controller
      * @return \Illuminate\Http\Response
      */
     function restaurar($_model_name, $model_id) {
+        // Limitado a clientes asignados: no restaura clientes ni cuentas (primera línea, antes de tocar la base).
+        if (AssignedClientsScopeHelper::is_generic_model_in_scope($_model_name)
+            && ($denied = AssignedClientsScopeHelper::deny_write_response())) {
+            return $denied;
+        }
 
         $model_name = GeneralHelper::getModelName($_model_name);
 
@@ -95,6 +106,11 @@ class PapeleraController extends Controller
      * @return \Illuminate\Http\Response
      */
     function restaurar_lote(Request $request, $_model_name) {
+        // Limitado a clientes asignados: no restaura clientes ni cuentas (primera línea, antes de tocar la base).
+        if (AssignedClientsScopeHelper::is_generic_model_in_scope($_model_name)
+            && ($denied = AssignedClientsScopeHelper::deny_write_response())) {
+            return $denied;
+        }
 
         $model_name = GeneralHelper::getModelName($_model_name);
         $ids = $request->input('ids', []);
@@ -141,6 +157,12 @@ class PapeleraController extends Controller
      */
     public function restaurar_filtrados(Request $request, $_model_name)
     {
+        // Limitado a clientes asignados: no restaura clientes ni cuentas (primera línea, antes de tocar la base).
+        if (AssignedClientsScopeHelper::is_generic_model_in_scope($_model_name)
+            && ($denied = AssignedClientsScopeHelper::deny_write_response())) {
+            return $denied;
+        }
+
         $model_name = GeneralHelper::getModelName($_model_name);
         /**
          * Procesamiento por lotes para evitar cargar miles de filas en memoria.
