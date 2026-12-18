@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\CommonLaravel;
 
 use App\Http\Controllers\Controller;
+use App\Http\Controllers\Helpers\AssignedClientsScopeHelper;
 use App\Http\Controllers\Helpers\MasiveUpdateHelper;
 use Illuminate\Http\Request;
 
@@ -21,6 +22,16 @@ class UpdateController extends Controller
      * @return \Illuminate\Http\JsonResponse
      */
     function update(Request $request, $model_name) {
+
+        // Misión soporte-t241-m78: el empleado limitado a sus clientes asignados sólo consulta; no modifica clientes,
+        // cuentas corrientes ni movimientos por la ruta genérica.
+        if (AssignedClientsScopeHelper::is_generic_model_in_scope($model_name)) {
+            $denied = AssignedClientsScopeHelper::deny_write_response();
+
+            if ($denied) {
+                return $denied;
+            }
+        }
 
         $resultado = MasiveUpdateHelper::encolar_actualizacion(
             $model_name,

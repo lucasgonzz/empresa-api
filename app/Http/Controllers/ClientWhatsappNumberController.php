@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Controllers\Helpers\AssignedClientsScopeHelper;
 use App\Http\Controllers\Helpers\ClientWhatsappNumberHelper;
 use Illuminate\Http\Request;
 
@@ -21,6 +22,11 @@ class ClientWhatsappNumberController extends Controller
      */
     public function index($client_id)
     {
+        // Misión soporte-t241-m78: un cliente no asignado al empleado limitado responde 404, como uno inexistente.
+        if (!AssignedClientsScopeHelper::can_see_client($client_id)) {
+            return $this->not_found();
+        }
+
         $client = ClientWhatsappNumberHelper::find_client_of_owner($client_id, $this->userId());
 
         if (is_null($client)) {
@@ -39,6 +45,11 @@ class ClientWhatsappNumberController extends Controller
      */
     public function store(Request $request, $client_id)
     {
+        // Misión soporte-t241-m78: el empleado limitado a sus clientes asignados sólo consulta; no suma números de WhatsApp.
+        if ($denied = AssignedClientsScopeHelper::deny_write_response()) {
+            return $denied;
+        }
+
         $client = ClientWhatsappNumberHelper::find_client_of_owner($client_id, $this->userId());
 
         if (is_null($client)) {
