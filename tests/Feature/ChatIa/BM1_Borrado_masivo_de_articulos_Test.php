@@ -47,7 +47,7 @@ use Tests\TestCase;
  * 🔴 Estos tests se escribieron ANTES que la herramienta: todos menos el CA13 tienen que estar en rojo
  * hasta que se implemente. Sin red: la clave de Anthropic va en null y la cola se falsea donde se encola.
  *
- * PHP 7.4: sin match, str_contains, ?->, argumentos nombrados, union types.
+ * PHP 7.4: sin match, str_contains, nullsafe, argumentos nombrados, union types.
  *
  * @group chat-ia
  */
@@ -528,7 +528,8 @@ class BM1_Borrado_masivo_de_articulos_Test extends TestCase
 
         $r = $this->correr(self::HERRAMIENTA, ['todos' => true], $conversation_sin, $assistant_sin, $this->empleado_sin_permiso);
 
-        $this->assertTrue($r['is_error'], $r['crudo']);
+        $this->assertFalse($r['datos']['ok'], $r['crudo']);
+        $this->assertNotEmpty($r['datos']['error'], $r['crudo']);
         $this->assertStringContainsString('permiso', $r['datos']['error']);
         $this->assertSame(0, AiMessageAction::where('ai_conversation_id', $conversation_sin->id)->count());
 
@@ -615,7 +616,8 @@ class BM1_Borrado_masivo_de_articulos_Test extends TestCase
 
         $r = $this->correr(self::HERRAMIENTA, ['todos' => true], $conversation_c, $assistant_c, $vacio);
 
-        $this->assertTrue($r['is_error'], $r['crudo']);
+        $this->assertFalse($r['datos']['ok'], $r['crudo']);
+        $this->assertNotEmpty($r['datos']['error'], $r['crudo']);
         $this->assertStringContainsString('No hay artículos activos para borrar', $r['datos']['error']);
         $this->assertSame(0, AiMessageAction::where('ai_conversation_id', $conversation_c->id)->count());
 
@@ -627,7 +629,8 @@ class BM1_Borrado_masivo_de_articulos_Test extends TestCase
             'articulo_ids' => [$this->ajenos[0]->id],
         ], $conversation, $assistant);
 
-        $this->assertTrue($r['is_error'], $r['crudo']);
+        $this->assertFalse($r['datos']['ok'], $r['crudo']);
+        $this->assertNotEmpty($r['datos']['error'], $r['crudo']);
         $this->assertStringContainsString('No hay artículos activos para borrar', $r['datos']['error']);
         $this->assertSame(0, AiMessageAction::where('ai_conversation_id', $conversation->id)->count());
     }
@@ -693,7 +696,8 @@ class BM1_Borrado_masivo_de_articulos_Test extends TestCase
             'filtros' => [['campo' => 'categoria', 'operador' => 'igual', 'valor' => 'Velas']],
         ], $conversation, $assistant);
 
-        $this->assertTrue($r['is_error'], $r['crudo']);
+        $this->assertFalse($r['datos']['ok'], $r['crudo']);
+        $this->assertNotEmpty($r['datos']['error'], $r['crudo']);
         $this->assertSame(0, AiMessageAction::where('ai_conversation_id', $conversation->id)->count());
     }
 
@@ -719,7 +723,8 @@ class BM1_Borrado_masivo_de_articulos_Test extends TestCase
             'registro' => $this->articulos[1]->id,
         ], $conversation, $assistant);
 
-        $this->assertTrue($segunda['is_error'], 'La segunda baja de artículo no arma otra tarjeta.');
+        $this->assertFalse($segunda['datos']['ok'], 'La segunda baja de artículo no arma otra tarjeta.');
+        $this->assertNotEmpty($segunda['datos']['error']);
         $this->assertStringContainsString(self::HERRAMIENTA, $segunda['datos']['error']);
 
         $this->assertSame(1, AiMessageAction::where('ai_conversation_id', $conversation->id)
