@@ -71,6 +71,11 @@ class DepositMovementThermalTicketHelper
      */
     public static function parse_width_mm($raw)
     {
+        // Un array (?ancho_mm[]=1) no es un ancho válido: se rechaza con el 422 del contrato.
+        if (is_array($raw)) {
+            return null;
+        }
+
         if (is_null($raw) || trim((string) $raw) === '') {
             return self::DEFAULT_WIDTH_MM;
         }
@@ -96,6 +101,11 @@ class DepositMovementThermalTicketHelper
      */
     public static function invalid_width_message($raw)
     {
+        // Si vino un array no se puede mostrar como texto: se usa un valor vacío en el mensaje.
+        if (is_array($raw)) {
+            $raw = '';
+        }
+
         return 'El ancho configurado en este puesto (' . $raw . ' mm) no corresponde a un rollo de ticket. '
             . 'Configurá un rollo de entre ' . self::MIN_WIDTH_MM . ' y ' . self::MAX_WIDTH_MM
             . ' mm (por ejemplo 55, 58 u 80 mm) en la impresora del puesto.';
