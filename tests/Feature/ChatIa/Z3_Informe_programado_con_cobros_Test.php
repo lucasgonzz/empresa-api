@@ -27,10 +27,7 @@ use Tests\EmpresaTestCase;
  *  - el DATO que esa indicación pide: `flujo_caja` trae `cobranzas_cuenta_corriente_por_metodo` (sin la venta de mostrador),
  *    sólo en pesos, y su `que_es` explica la diferencia entre cobros_mostrador y cobranzas_cuenta_corriente.
  *
- * IMPORTANTE (PHP 7.4): sin match, str_contains, ?->, argumentos nombrados, union types, promoción de constructor,
- * readonly, enum ni #[...].
- *
- * @group chat-ia
+ * IMPORTANTE: PHP 7.4 (nada de la sintaxis de PHP 8 en este archivo).
  */
 class Z3_Informe_programado_con_cobros_Test extends EmpresaTestCase
 {

@@ -29,10 +29,7 @@ use Tests\EmpresaTestCase;
  *  - con la configuración completa y el admin caído (falla pasajera) todo sigue como hoy (`falla_de_conexion`, «se reenvía solo»);
  *  - lo mismo en el chat de Ayuda del sistema (sólo el log; su texto no promete reenvío).
  *
- * IMPORTANTE (PHP 7.4): sin match, str_contains, ?->, argumentos nombrados, union types, promoción de constructor,
- * readonly, enum ni #[...].
- *
- * @group chat-ia
+ * IMPORTANTE: PHP 7.4 (nada de la sintaxis de PHP 8 en este archivo).
  */
 class Z1_Pedido_a_soporte_sin_conexion_al_admin_Test extends EmpresaTestCase
 {
