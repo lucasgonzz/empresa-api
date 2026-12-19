@@ -18,6 +18,7 @@ use App\Http\Controllers\Helpers\asistente_ia\PropuestaActualizacionMasivaIaHelp
 use App\Http\Controllers\Helpers\asistente_ia\AvisosDelDuenoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaAvisosDelDuenoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaBancosChequesIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\PropuestaBorradoMasivoArticulosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaCuotasTiendaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaDestacadoArticuloIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaComboIaHelper;
@@ -298,6 +299,12 @@ class HerramientasDeCarga
         AiMessageAction::TIPO_EQUIVALENCIA,
         /* 🔴 Restaurar un proveedor borrado (misión asistente-diario-20261218, X1): puede duplicar un nombre; la persona dice sí. */
         AiMessageAction::TIPO_RESTAURAR_PROVEEDOR,
+        /*
+         * 🔴 El borrado masivo de artículos (misión agente-borrado-masivo, 19/12/2026): borra de un saque todos los artículos
+         * activos o los de un filtro. La persona ve cuántos son, ejemplos y el aviso de la Papelera y confirma ella UNA sola
+         * vez, también en modo directo (borrar lo confirma siempre la persona; lo que cambia es que no es una por artículo).
+         */
+        AiMessageAction::TIPO_BORRADO_MASIVO_ARTICULOS,
         /*
          * 🔴 El ajuste de stock por lote (misión asistente-diario-20261116, rama B, 30/10 #2): deja el stock
          * de muchos artículos en un número de un saque, como la actualización masiva. La persona mira la
@@ -1181,7 +1188,7 @@ class HerramientasDeCarga
             ],
             [
                 'name'         => 'proponer_baja',
-                'description'  => 'Arma la tarjeta para BORRAR un registro de una entidad de que_puedo_cargar (o anular una venta, o borrar un gasto o una tarea), para que la persona la confirme: NO borra nada. Se ubica igual que en proponer_edicion. La tarjeta dice qué se borra y qué pasa con lo que dependía de eso; contáselo a la persona. NUNCA se borra sola, ni con la confianza en "resuelto". Si la respuesta trae "faltan", preguntá eso; si trae "error", contá ese motivo tal cual.',
+                'description'  => 'Arma la tarjeta para BORRAR un registro de una entidad de que_puedo_cargar (o anular una venta, o borrar un gasto o una tarea), para que la persona la confirme: NO borra nada. Se ubica igual que en proponer_edicion. La tarjeta dice qué se borra y qué pasa con lo que dependía de eso; contáselo a la persona. NUNCA se borra sola, ni con la confianza en "resuelto". Si la respuesta trae "faltan", preguntá eso; si trae "error", contá ese motivo tal cual. Para borrar VARIOS artículos (todos, los de un filtro o una lista) NO uses esta: va proponer_borrado_masivo_de_articulos, UNA tarjeta para todos.',
                 'input_schema' => [
                     'type'       => 'object',
                     'properties' => [
@@ -2342,6 +2349,22 @@ class HerramientasDeCarga
             ], 'required' => ['proveedor_id']],
         ];
 
+        /*
+         * Misión agente-borrado-masivo (19/12/2026), al final de las comunes por el prefijo del caché: el BORRADO MASIVO de
+         * artículos. Cali Deco Home pidió «eliminá todos los productos» en modo directo y el agente le pidió confirmar de a
+         * uno (una proponer_baja por artículo). Ver PropuestaBorradoMasivoArticulosIaHelper.
+         */
+        $definiciones[] = [
+            'name'         => 'proponer_borrado_masivo_de_articulos',
+            'description'  => 'Arma UNA sola tarjeta para BORRAR MUCHOS ARTÍCULOS a la vez ("borrá todos los productos", "eliminá los de tal categoría o proveedor", "sacá estos artículos"): una confirmación de la persona para todos, nunca una por artículo. Decí el alcance: todos = true para todo el catálogo activo, o filtros (los mismos de proponer_actualizacion_masiva: proveedor, categoría, marca...) o articulo_ids de otra herramienta; con todos = true no mandes filtros ni ids, y sin ninguno de los tres te pregunta qué artículos. Alcanza a los artículos ACTIVOS del negocio (no los inactivos) hasta ' . PropuestaBorradoMasivoArticulosIaHelper::TOPE . '. La respuesta trae cuántos alcanza y una muestra de nombres: contale a la persona la cantidad, dos o tres nombres TAL CUAL y que van a la Papelera (se pueden restaurar desde el menú Papelera → Artículos). 🔴 SIEMPRE espera el sí de la persona, también en modo directo: nunca digas que ya se borraron antes de confirmar. Si trae "faltan", preguntá eso; si trae "error", contá ese motivo tal cual.',
+            'input_schema' => ['type' => 'object', 'properties' => [
+                'todos'        => ['type' => 'boolean', 'description' => 'true SOLO si la persona pidió borrar TODOS los artículos. Sin filtros ni ids.'],
+                'filtros'      => self::esquema_de_filtros(),
+                'articulo_ids' => ['type' => 'array', 'items' => ['type' => 'integer'], 'description' => 'Opcional: solo estos artículos (ids que devolvió otra herramienta o los de una tarjeta de baja pendiente).'],
+                'reemplaza_a'  => ['type' => 'integer'],
+            ], 'required' => []],
+        ];
+
         if ($con_whatsapp) {
 
             foreach (self::definiciones_de_whatsapp() as $definicion) {
@@ -3040,6 +3063,13 @@ class HerramientasDeCarga
 
             case 'proponer_restaurar_proveedor':
                 return self::resultado(ProveedoresBorradosIaHelper::proponer($contexto, $assistant_message, $input));
+
+            /*
+             * Misión agente-borrado-masivo (19/12/2026): el borrado masivo de artículos. 🔴 SIN la puerta de la
+             * auto-confirmación, a propósito: siempre espera el sí (ver NUNCA_AUTO_CONFIRMABLES).
+             */
+            case 'proponer_borrado_masivo_de_articulos':
+                return self::resultado(PropuestaBorradoMasivoArticulosIaHelper::proponer($contexto, $assistant_message, $input));
 
             case 'proponer_cambio_de_proveedor_de_compra':
                 return self::resultado(self::quizas_auto_confirmar(

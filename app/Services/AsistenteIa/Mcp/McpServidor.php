@@ -78,6 +78,8 @@ class McpServidor
         AiMessageAction::TIPO_PROMOCION_WHATSAPP   => 'una promoción por WhatsApp a los clientes',
         // Misión asistente-diario-20261119 (rama C, A4): el renombre masivo.
         AiMessageAction::TIPO_RENOMBRE_MASIVO      => 'cambiar el nombre de muchos artículos a la vez',
+        // Misión agente-borrado-masivo (19/12/2026): el borrado masivo de artículos.
+        AiMessageAction::TIPO_BORRADO_MASIVO_ARTICULOS => 'borrar muchos artículos a la vez',
         // Misión asistente-diario-20261121 (M1): destacar un artículo en la tienda.
         AiMessageAction::TIPO_DESTACADO_ARTICULO   => 'destacar un artículo en la tienda',
         // Misión asistente-diario-20261216 (tanda T1, S1): el stock de todo el inventario desde una planilla.
