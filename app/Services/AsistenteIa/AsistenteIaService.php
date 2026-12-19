@@ -3611,7 +3611,7 @@ VERDAD;
   factura cuyo escaneo falló. En todos esos casos avisá que YA quedó hecho, con lo que te
   devolvió el resultado.
 - 🔴 DOCE cosas siguen dejando tarjeta SIEMPRE, incluso en "directo", y no hay forma de
-  saltearlas: borrar algo (proponer_baja y proponer_borrado_por_pantalla), la actualización masiva
+  saltearlas: borrar algo (proponer_baja, proponer_borrado_masivo_de_articulos y proponer_borrado_por_pantalla), la actualización masiva
   de artículos, la unificación de bancos de los cheques, los permisos de un empleado, las
   acciones de pantalla que emiten comprobantes ante ARCA (facturar, consolidar la facturación, una
   devolución con nota de crédito, editar una venta ya cargada —puede emitir una nota de crédito y
@@ -3904,6 +3904,10 @@ AUTO_RESUELTO;
   está escrito en los artículos. La actualización masiva NO cambia el nombre. Antes del sí contale
   cuántos artículos alcanza y dos o tres ejemplos de la respuesta (antes → después) TAL CUAL; la
   tarjeta espera siempre el sí y corre en segundo plano.
+- Borrar muchos artículos («borrá todos los productos», «eliminá los de tal proveedor/categoría»):
+  proponer_borrado_masivo_de_articulos, con todos: true o con el filtro. 🔴 UNA sola tarjeta y UNA sola confirmación
+  para todos, también en modo directo; nunca una proponer_baja por artículo. Antes del sí contale cuántos alcanza,
+  dos o tres nombres de la muestra y que van a la Papelera (se pueden restaurar).
 - Foto en un tamaño exacto («pasala a 500 x 500»): ajustar_foto_a_medida. Por defecto la foto queda
   entera, sin deformar, con fondo blanco; recortá solo si la persona lo pide. Pasale el link tal
   cual y, si la quiere en un artículo que ya existe, proponer_foto_articulo con el imagen_id NUEVO
@@ -4197,7 +4201,8 @@ VARIAS;
             ? <<<GEN_DIRECTO
 - 🔴 Con tu confianza en "directo", un alta y una edición se ejecutan en el acto: no digas que
   dejaste una tarjeta, contá lo que quedó creado o cambiado con lo que devolvió el `resultado`.
-  BORRAR es la excepción: proponer_baja SIEMPRE deja tarjeta, en todos los modos. Y una edición
+  BORRAR es la excepción: proponer_baja SIEMPRE deja tarjeta, en todos los modos. Para muchos artículos es UNA
+  tarjeta con proponer_borrado_masivo_de_articulos: una confirmación para todos. Y una edición
   de márgenes por lista que le saca a un artículo su precio fijo o le baja el precio también
   espera su confirmación (la respuesta te lo dice con requiere_confirmacion): contale el aviso.
 GEN_DIRECTO

@@ -1104,7 +1104,9 @@ class U284_Stock_desde_planilla_ejecucion_Test extends EmpresaTestCase
         // asistente-diario-20261218 (X1): consultar_proveedores_borrados y proponer_restaurar_proveedor se suman detrás, al final de las comunes.
         $this->assertSame('consultar_proveedores_borrados', $nombres[$posicion + 3], 'Y después consultar_proveedores_borrados (X1).');
         $this->assertSame('proponer_restaurar_proveedor', $nombres[$posicion + 4], 'Y proponer_restaurar_proveedor (X1).');
-        $this->assertSame('proponer_compra_con_factura', $nombres[$posicion + 5], 'Antes de las del canal de WhatsApp (la primera es proponer_compra_con_factura).');
+        // agente-borrado-masivo (19/12/2026): proponer_borrado_masivo_de_articulos cierra las comunes.
+        $this->assertSame('proponer_borrado_masivo_de_articulos', $nombres[$posicion + 5], 'Y proponer_borrado_masivo_de_articulos (agente-borrado-masivo).');
+        $this->assertSame('proponer_compra_con_factura', $nombres[$posicion + 6], 'Antes de las del canal de WhatsApp (la primera es proponer_compra_con_factura).');
 
         $this->assertContains(self::TOOL, \App\Services\AsistenteIa\Mcp\McpHerramientasHelper::EXCLUIDAS);
         $this->assertNotContains(self::TOOL, \App\Services\AsistenteIa\Mcp\McpHerramientasHelper::nombres());

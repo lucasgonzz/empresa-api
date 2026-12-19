@@ -122,6 +122,8 @@ class McpHerramientasHelper
         'proponer_borrado_por_pantalla',
         // Misión asistente-diario-20261119 (rama C, A4): reescribe el nombre de muchos artículos.
         'proponer_renombre_masivo',
+        // Misión agente-borrado-masivo (19/12/2026): borra de a muchos artículos (van a la Papelera).
+        'proponer_borrado_masivo_de_articulos',
         // Misión mcp-listas-excel (10/12/2026): reescribe de a muchos los artículos de una lista de proveedor.
         'importar_articulos_excel',
     ];

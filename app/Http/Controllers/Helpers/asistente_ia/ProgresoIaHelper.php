@@ -102,6 +102,8 @@ class ProgresoIaHelper
         // Misión asistente-diario-20261119 (rama C, A4 y M3): el renombre masivo y la foto a medida.
         'proponer_renombre_masivo'                  => 'Armando el renombre…',
         'ajustar_foto_a_medida'                     => 'Ajustando la foto…',
+        // Misión agente-borrado-masivo (19/12/2026): el borrado masivo de artículos.
+        'proponer_borrado_masivo_de_articulos'      => 'Armando el borrado…',
         // Misión asistente-diario-20261121 (M1): destacar un artículo en la tienda.
         'proponer_destacado_articulo'               => 'Armando el destacado…',
         // Misión asistente-diario-20261216 (tanda T1, S1): el stock de todo el inventario desde una planilla.

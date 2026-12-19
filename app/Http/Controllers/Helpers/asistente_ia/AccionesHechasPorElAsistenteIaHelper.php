@@ -113,6 +113,8 @@ class AccionesHechasPorElAsistenteIaHelper
         AiMessageAction::TIPO_ACTUALIZACION_MASIVA => 'actualización masiva',
         // Misión asistente-diario-20261119 (rama C, A4).
         AiMessageAction::TIPO_RENOMBRE_MASIVO      => 'renombre masivo',
+        // Misión agente-borrado-masivo (19/12/2026).
+        AiMessageAction::TIPO_BORRADO_MASIVO_ARTICULOS => 'borrado masivo de artículos',
         // Misión asistente-diario-20261121 (M1).
         AiMessageAction::TIPO_DESTACADO_ARTICULO   => 'destacado de artículo',
         // Misión asistente-diario-20261216 (tanda T1, S1).
