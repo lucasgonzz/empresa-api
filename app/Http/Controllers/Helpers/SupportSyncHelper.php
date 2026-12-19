@@ -31,6 +31,69 @@ class SupportSyncHelper
     }
 
     /**
+     * Nombres de las variables de entorno que faltan para mandar un mensaje de soporte al admin.
+     *
+     * Sin efectos secundarios ni logs, y NUNCA devuelve valores (sólo nombres de variable), así que se puede
+     * loguear sin filtrar secretos. Orden fijo: ADMIN_API_URL, ADMIN_API_CLIENT_UUID y, sólo si el cliente exige
+     * clave (`require_api_key`), ADMIN_API_OUTBOUND_KEY.
+     *
+     * @return array<int, string>
+     */
+    public static function claves_faltantes(): array
+    {
+        // Lista que se va armando con lo que falta.
+        $faltantes = [];
+
+        if (empty(config('services.admin_api.url'))) {
+            $faltantes[] = 'ADMIN_API_URL';
+        }
+
+        if (empty(config('services.admin_api.client_uuid'))) {
+            $faltantes[] = 'ADMIN_API_CLIENT_UUID';
+        }
+
+        // Con autenticación por clave activada, la clave es obligatoria.
+        if ((bool) config('services.admin_api.require_api_key', false) && empty(config('services.admin_api.inbound_key'))) {
+            $faltantes[] = 'ADMIN_API_OUTBOUND_KEY';
+        }
+
+        return $faltantes;
+    }
+
+    /**
+     * true si este sistema tiene toda la configuración para hablar con admin-api (si no, ningún mensaje de soporte sale nunca).
+     *
+     * @return bool
+     */
+    public static function configuracion_completa(): bool
+    {
+        return self::claves_faltantes() === [];
+    }
+
+    /**
+     * Deja UN Log::error con la causa cuando un mensaje de soporte no se puede mandar por configuración faltante.
+     *
+     * Se llama sólo al crear el mensaje (asistente y chat de Ayuda), no desde el reintento de cada 5 minutos: así queda
+     * un error por mensaje y el comando no inunda el log. El contexto lleva nombres de variable, nunca valores.
+     *
+     * @param  SupportMessage  $mensaje  El mensaje que no salió.
+     * @param  string  $origen  De dónde vino: 'asistente' o 'chat_de_ayuda'.
+     * @return void
+     */
+    public static function registrar_configuracion_faltante(SupportMessage $mensaje, string $origen): void
+    {
+        if (self::configuracion_completa()) {
+            return;
+        }
+
+        Log::error('SupportSyncHelper: el mensaje de soporte no se pudo mandar al admin porque falta configuración.', [
+            'support_message_id' => (int) $mensaje->id,
+            'origen'             => $origen,
+            'claves_faltantes'   => self::claves_faltantes(),
+        ]);
+    }
+
+    /**
      * Envía un mensaje local a admin-api para mantener bandeja central sincronizada.
      *
      * @param SupportMessage $message
@@ -38,25 +101,23 @@ class SupportSyncHelper
      */
     public static function sync_message_to_admin(SupportMessage $message): bool
     {
+        // Claves de entorno que faltan para hablar con admin-api (misma lógica que usa el aviso de «no llegó»).
+        $claves_faltantes = self::claves_faltantes();
+
+        // Si falta configuración, evita romper el flujo del usuario (mismos dos avisos de siempre).
+        if (in_array('ADMIN_API_URL', $claves_faltantes, true) || in_array('ADMIN_API_CLIENT_UUID', $claves_faltantes, true)) {
+            Log::warning('SupportSyncHelper: configuración incompleta para sync de soporte.');
+            return false;
+        }
+        if (in_array('ADMIN_API_OUTBOUND_KEY', $claves_faltantes, true)) {
+            Log::warning('SupportSyncHelper: falta inbound_key con ADMIN_SYNC_REQUIRE_API_KEY activo.');
+            return false;
+        }
+
         // Lee configuración compartida de integración con admin-api.
         $admin_url = config('services.admin_api.url');
         $outbound_key = config('services.admin_api.inbound_key');
         $client_uuid = config('services.admin_api.client_uuid');
-        /**
-         * Con autenticación por clave activada, inbound_key es obligatoria; si está desactivada (require_api_key false),
-         * alcanza URL + client_uuid para que admin-api resuelva el tenant sin header.
-         */
-        $require_api_key = (bool) config('services.admin_api.require_api_key', false);
-
-        // Si falta configuración, evita romper el flujo del usuario.
-        if (empty($admin_url) || empty($client_uuid)) {
-            Log::warning('SupportSyncHelper: configuración incompleta para sync de soporte.');
-            return false;
-        }
-        if ($require_api_key && empty($outbound_key)) {
-            Log::warning('SupportSyncHelper: falta inbound_key con ADMIN_SYNC_REQUIRE_API_KEY activo.');
-            return false;
-        }
 
         // Carga relaciones mínimas para construir payload robusto.
         $message->loadMissing('ticket', 'attachments', 'sender_user');

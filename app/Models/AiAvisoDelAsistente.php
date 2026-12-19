@@ -59,6 +59,13 @@ class AiAvisoDelAsistente extends Model
     const TIPO_META_TOPE = 'meta_tope';
 
     /**
+     * El aviso «tenés clientes esperando que les contestes por WhatsApp» (misión asistente-diario-20261219, Z2): los chats con
+     * seguimiento (`follow_up`) sin atender hace más de 2 horas. `uuid` es la hora de la corrida (`YYYY-MM-DD-HH`) y la fila
+     * nace sin sellar: el admin la manda por el canal de recordatorios. Ver AvisoDeChatsSinAtenderIaHelper.
+     */
+    const TIPO_CHATS_SIN_ATENDER = 'chats_sin_atender';
+
+    /**
      * El aviso «se agotó el saldo de IA del mes y tu agente de WhatsApp dejó de contestar solo» (misión
      * whatsapp-corte-saldo-agotado, 14/12/2026): una fila por dueño y mes (`uuid` = `YYYY-MM`) que nace sin
      * sellar y sale por el canal de recordatorios. Ver AvisoDeSaldoAgotadoIaHelper.

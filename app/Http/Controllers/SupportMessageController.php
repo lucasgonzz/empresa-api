@@ -148,6 +148,8 @@ class SupportMessageController extends Controller
         if (!SupportSyncHelper::sync_message_to_admin($message)) {
             SupportMessage::whereKey($message->id)->whereNull('synced_to_admin_at')
                 ->update(['remote_delivery_status' => 'not_received']);
+            // Misión asistente-diario-20261219 (Z1): si la causa es configuración faltante, queda un error en el log.
+            SupportSyncHelper::registrar_configuracion_faltante($message, 'chat_de_ayuda');
         }
         $message = SupportMessage::whereKey($message->id)->withAll()->first();
         event(new SupportMessageReceived($message->id, $user_id));

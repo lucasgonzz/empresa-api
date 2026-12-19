@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Helpers\asistente_ia;
 
 use App\Http\Controllers\Helpers\CatalogoDeDatosIaHelper;
+use App\Http\Controllers\Helpers\contabilidad\ContabilidadRepository;
 use App\Http\Controllers\Helpers\contabilidad\EstadoResultadosHelper;
 use App\Http\Controllers\Helpers\contabilidad\FlujoCajaHelper;
 use App\Http\Controllers\Helpers\contabilidad\PosicionFiscalHelper;
@@ -151,6 +152,19 @@ class ReporteContableIaHelper
             }
         }
 
+        /*
+         * Misión asistente-diario-20261219 (Z3): lo cobrado de cuenta corriente por forma de pago, SEPARADO de la venta de
+         * mostrador (`ingresos_por_caja_metodo` mezcla las dos). Es lo que necesita un informe de «lo cobrado». Sólo en pesos:
+         * en dólares / consolidado el desglose por método no aplica y la clave no se ofrece.
+         */
+        if (EstadoResultadosHelper::moneda_efectiva($owner_id, $moneda) === 'pesos') {
+            $datos['cobranzas_cuenta_corriente_por_metodo'] = self::topear(
+                self::cobranzas_cuenta_corriente_por_metodo($owner_id, $desde, $hasta),
+                'cobranzas_cuenta_corriente_por_metodo',
+                $podado
+            );
+        }
+
         if (isset($datos['gastos_pagados_por_categoria']) && is_array($datos['gastos_pagados_por_categoria'])) {
             $datos['gastos_pagados_por_categoria'] = self::topear($datos['gastos_pagados_por_categoria'], 'gastos_pagados_por_categoria', $podado);
         }
@@ -168,7 +182,7 @@ class ReporteContableIaHelper
 
         $respuesta = [
             'reporte'  => 'flujo_caja',
-            'que_es'   => 'Percibido: la plata que efectivamente entro y salio en el periodo (cobros, pagos a proveedores, gastos pagados), con su desglose por caja y metodo de pago. plata_en_transito son liquidaciones pendientes y cheques diferidos: NO suma al flujo neto. Si moneda no coincide con la pedida es porque el negocio no tiene la extension de ventas en dolares.',
+            'que_es'   => 'Percibido: la plata que efectivamente entro y salio en el periodo (cobros, pagos a proveedores, gastos pagados), con su desglose por caja y metodo de pago. plata_en_transito son liquidaciones pendientes y cheques diferidos: NO suma al flujo neto. Si moneda no coincide con la pedida es porque el negocio no tiene la extension de ventas en dolares. cobros_mostrador es lo vendido y cobrado en el momento; cobranzas_cuenta_corriente es lo cobrado de deudas de cuenta corriente (su desglose por forma de pago va en cobranzas_cuenta_corriente_por_metodo, sólo en pesos).',
             'datos'    => $datos,
             'podado'   => $podado,
         ];
@@ -215,6 +229,51 @@ class ReporteContableIaHelper
             ],
             'podado'  => [],
         ];
+    }
+
+    /**
+     * Lo cobrado de cuenta corriente en pesos, sumado por forma de pago (las cajas de un mismo método se juntan) y ordenado de
+     * mayor a menor. No incluye la venta de mostrador.
+     *
+     * @param  int  $owner_id
+     * @param  string  $desde  AAAA-MM-DD.
+     * @param  string  $hasta  AAAA-MM-DD.
+     * @return array<int, array{metodo: string, total: float}>
+     */
+    protected static function cobranzas_cuenta_corriente_por_metodo(int $owner_id, string $desde, string $hasta): array
+    {
+        // Filas por caja y método, sólo pesos (moneda 1), como el flujo de caja de la pantalla.
+        $filas = ContabilidadRepository::cobranzas_cuenta_corriente_por_caja_metodo($owner_id, $desde, $hasta, ['moneda_id' => 1]);
+
+        // Total acumulado por id de método (se juntan las cajas).
+        $total_por_metodo = [];
+
+        foreach ($filas as $fila) {
+            $metodo_id = (int) (is_array($fila) ? ($fila['current_acount_payment_method_id'] ?? 0) : ($fila->current_acount_payment_method_id ?? 0));
+            $total = (float) (is_array($fila) ? ($fila['total'] ?? 0) : ($fila->total ?? 0));
+
+            $total_por_metodo[$metodo_id] = (isset($total_por_metodo[$metodo_id]) ? $total_por_metodo[$metodo_id] : 0) + $total;
+        }
+
+        // Ids que tienen nombre en la tabla de métodos.
+        $ids = array_filter(array_keys($total_por_metodo));
+        $nombres = empty($ids) ? [] : DB::table('current_acount_payment_methods')->whereIn('id', $ids)->pluck('name', 'id')->all();
+
+        $resultado = [];
+
+        foreach ($total_por_metodo as $metodo_id => $total) {
+            $resultado[] = [
+                'metodo' => isset($nombres[$metodo_id]) ? (string) $nombres[$metodo_id] : 'Sin metodo',
+                'total'  => round($total, 2),
+            ];
+        }
+
+        // Mayor primero.
+        usort($resultado, function ($a, $b) {
+            return $b['total'] <=> $a['total'];
+        });
+
+        return $resultado;
     }
 
     /**
