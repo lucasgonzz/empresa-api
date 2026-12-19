@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Pdf;
 use App\Http\Controllers\CommonLaravel\Helpers\PdfHelper;
 use App\Http\Controllers\Helpers\GeneralHelper;
 use App\Http\Controllers\Helpers\Numbers;
+use App\Http\Controllers\Helpers\PdfDocument\LineDiscountUnitPriceHelper;
 use App\Http\Controllers\Helpers\PdfNegritaHelper;
 use App\Http\Controllers\Helpers\SaleHelper;
 use App\Http\Controllers\Helpers\UserHelper;
@@ -21,6 +22,9 @@ require_once(__DIR__.'/../CommonLaravel/fpdf/fpdf.php');
 
 class NewSalePdf extends fpdf
 {
+    /** @var bool Opción del negocio (misión soporte-t205-m77): la columna Precio sale con el descuento del renglón. Se calcula una vez por PDF. */
+    private $line_discount_in_unit_price = false;
+
     /**
      * Constructor principal del PDF nuevo con perfil de columnas.
      *
@@ -63,6 +67,8 @@ class NewSalePdf extends fpdf
         $this->sale = $sale;
         /* Precarga marca/categoria/subcategoria/proveedor para las columnas de relacion del perfil. */
         PdfColumnService::eager_load_sale_article_relations($this->sale);
+        // Opción del negocio: precio unitario con el descuento del renglón (se lee una vez por PDF, nunca por proceso).
+        $this->line_discount_in_unit_price = LineDiscountUnitPriceHelper::enabled_for_user($sale->user_id);
         $this->user = $user;
         $this->total_sale = 0;
 
@@ -1694,6 +1700,7 @@ class NewSalePdf extends fpdf
             'afip_helper' => $this->afip_helper,
             'numbers' => Numbers::class,
             'general_helper' => GeneralHelper::class,
+            'line_discount_in_unit_price' => $this->line_discount_in_unit_price,
         ]);
     }
 

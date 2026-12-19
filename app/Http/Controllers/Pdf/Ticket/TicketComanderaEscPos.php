@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Pdf\Ticket;
 
 use App\Http\Controllers\Helpers\GeneralHelper;
 use App\Http\Controllers\Helpers\Numbers;
+use App\Http\Controllers\Helpers\PdfDocument\LineDiscountUnitPriceHelper;
 use App\Http\Controllers\Helpers\PdfLayout\CamposDeTicketPdf;
 use App\Http\Controllers\Helpers\PdfLayout\CatalogoDeCamposPdf;
 use App\Http\Controllers\Helpers\PdfLayout\DisenoDePaginaPdf;
@@ -67,6 +68,9 @@ use App\Services\PdfColumnService;
  */
 class TicketComanderaEscPos
 {
+    /** @var bool Opción del negocio (misión soporte-t205-m77): la columna Precio sale con el descuento del renglón. Se calcula una vez por PDF. */
+    private $line_discount_in_unit_price = false;
+
     /** `ESC t 2`: tabla de caracteres CP850. */
     const INICIO = "\x1B\x74\x02";
 
@@ -144,6 +148,8 @@ class TicketComanderaEscPos
         $this->sale = $sale;
         $this->perfil = $perfil;
         $this->user = User::find($sale->user_id);
+        // Opción del negocio: precio unitario con el descuento del renglón (se lee una vez por PDF, nunca por proceso).
+        $this->line_discount_in_unit_price = LineDiscountUnitPriceHelper::enabled_for_user($sale->user_id);
         $this->ancho_mm = $this->resolver_ancho_mm($perfil, $ancho_mm);
         $this->caracteres = CatalogoDeCamposPdf::caracteres_por_renglon($this->ancho_mm);
         $this->valores = [];
@@ -1005,6 +1011,7 @@ class TicketComanderaEscPos
             'afip_helper' => $this->afip_helper,
             'numbers' => Numbers::class,
             'general_helper' => GeneralHelper::class,
+            'line_discount_in_unit_price' => $this->line_discount_in_unit_price,
         ]);
     }
 

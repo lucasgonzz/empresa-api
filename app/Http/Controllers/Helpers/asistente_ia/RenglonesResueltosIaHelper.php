@@ -131,7 +131,7 @@ class RenglonesResueltosIaHelper
 
         if (count($renglones)) {
 
-            $nota .= "\n[Renglones del presupuesto en armado YA resueltos en este mensaje (datos del sistema): mandalos con su articulo_id y no los vuelvas a preguntar] "
+            $nota .= "\n[Renglones del presupuesto o de la compra en armado YA resueltos en este mensaje (datos del sistema): mandalos con su articulo_id y no los vuelvas a preguntar] "
                 . json_encode(array_map([self::class, 'para_la_nota'], $renglones), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         }
 

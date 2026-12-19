@@ -92,9 +92,13 @@ class ConfirmacionDeterministaIaHelper
      *
      * @param  \App\Models\AiConversation  $conversation
      * @param  \App\Models\AiMessage  $assistant_message  El assistant que se está generando.
+     * @param  array<int, string>  $tipos_excluidos  Tipos de tarjeta que NO se confirman por este camino (misión
+     *         asistente-diario-20261217, A1: con el saldo de IA agotado no se ejecuta lo que gasta IA). Con tipos
+     *         excluidos tampoco corre la cadena «ok a todo»: sólo un «sí» simple a UNA tarjeta. Sin el parámetro,
+     *         el comportamiento es el de siempre.
      * @return array|null  ['tarjeta_id' => int, 'resultado' => array] o null.
      */
-    public static function quizas_confirmar(AiConversation $conversation, AiMessage $assistant_message)
+    public static function quizas_confirmar(AiConversation $conversation, AiMessage $assistant_message, array $tipos_excluidos = [])
     {
         try {
 
@@ -102,7 +106,7 @@ class ConfirmacionDeterministaIaHelper
              * Rama C, 31/10 #10: «ok a todo» confirma la CADENA de tarjetas pendientes. Ver
              * tarjetas_de_la_cadena() y confirmar_la_cadena().
              */
-            $cadena = self::tarjetas_de_la_cadena($conversation, $assistant_message);
+            $cadena = count($tipos_excluidos) ? null : self::tarjetas_de_la_cadena($conversation, $assistant_message);
 
             if (!is_null($cadena)) {
 
@@ -112,6 +116,12 @@ class ConfirmacionDeterministaIaHelper
             $accion = self::tarjeta_a_confirmar($conversation, $assistant_message);
 
             if (is_null($accion)) {
+
+                return null;
+            }
+
+            // A1 (asistente-diario-20261217): una tarjeta de un tipo excluido no se ejecuta, antes de tocar nada.
+            if (in_array((string) $accion->tipo, $tipos_excluidos, true)) {
 
                 return null;
             }

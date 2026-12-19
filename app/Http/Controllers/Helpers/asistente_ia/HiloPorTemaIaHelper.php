@@ -198,6 +198,17 @@ class HiloPorTemaIaHelper
         }
 
         /*
+         * Misión asistente-diario-20261217 (A2): «Vamos con otro artículo» o «Cuál artículo sigue» en medio de la carga de
+         * un listado NO son un tema nuevo: abrir otro hilo dejaba al modelo sin la foto y completaba de memoria. Sólo se
+         * evita partir (el lado seguro de este helper) y se ahorra la llamada al clasificador; «otro tema» y «otra cosa»
+         * no están en esas frases.
+         */
+        if (ReferenciaALaFotoIaHelper::se_refiere_al_listado($texto) && self::la_charla_sigue_viva($vigente)) {
+
+            return 'el mensaje sigue con el listado de la foto y la charla es reciente';
+        }
+
+        /*
          * 🔴 GUARDA EXTRA, que no está en el plan y se suma por lo que se midió en demo3: la foto
          * de la factura y el "cargá la compra de tal proveedor" llegan en DOS mensajes distintos
          * (#97 y #98). La foto viaja en su AiMessage y el modelo la ve por el payload de la
@@ -269,6 +280,25 @@ class HiloPorTemaIaHelper
         // La primera palabra o las dos primeras («de una», «te confirmo») son una respuesta.
         return in_array($palabras[0], $respuestas, true)
             || (count($palabras) > 1 && in_array($palabras[0] . ' ' . $palabras[1], $respuestas, true));
+    }
+
+    /**
+     * true si el último mensaje de la conversación se escribió hace no más de
+     * ConversacionesAnterioresIaHelper::MINUTOS_DE_CONTINUACION minutos.
+     *
+     * @param  \App\Models\AiConversation  $vigente
+     * @return bool
+     */
+    protected static function la_charla_sigue_viva(AiConversation $vigente)
+    {
+        $ultimo = AiMessage::where('ai_conversation_id', $vigente->id)->orderBy('id', 'DESC')->first(['id', 'created_at']);
+
+        if (is_null($ultimo) || is_null($ultimo->created_at)) {
+
+            return false;
+        }
+
+        return $ultimo->created_at->diffInMinutes(Carbon::now(), false) <= ConversacionesAnterioresIaHelper::MINUTOS_DE_CONTINUACION;
     }
 
     /**

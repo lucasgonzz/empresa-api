@@ -95,6 +95,8 @@ class Catalogo_de_permisos_Test extends EmpresaTestCase
         'deposito_para_checkear',
         'deposito_checkeadas',
         'client.index',
+        // Misión soporte-t241-m78: ver sólo los clientes asignados al vendedor (consulta de cuentas corrientes).
+        'client.index.only_assigned',
         'client.store',
         'client.update',
         'client.delete',

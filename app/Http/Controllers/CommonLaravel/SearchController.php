@@ -5,6 +5,7 @@ namespace App\Http\Controllers\CommonLaravel;
 use App\Http\Controllers\CommonLaravel\Helpers\GeneralHelper;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Helpers\ArticleHelper;
+use App\Http\Controllers\Helpers\AssignedClientsScopeHelper;
 use App\Http\Controllers\Helpers\ColumnFiltersHelper;
 use App\Http\Controllers\Helpers\CreditAccountHelper;
 use App\Http\Controllers\Helpers\ExtraFiltersHelper;
@@ -20,6 +21,7 @@ use App\Http\Controllers\Helpers\caja\CajaVisibilidadHelper;
 use App\Models\Caja;
 use App\Http\Controllers\Helpers\client\AcopioPendienteClientesHelper;
 use App\Models\Article;
+use App\Models\Client;
 use App\Models\CurrentAcount;
 use App\Models\Provider;
 use App\Services\Compras\CodigosDeProveedor;
@@ -109,9 +111,27 @@ class SearchController extends Controller
         return is_null($auth_user) ? $models : CajaVisibilidadHelper::acotar_a_tesoreria($models, $auth_user);
     }
 
+    /**
+     * Misión soporte-t241-m78: el empleado limitado a sus clientes asignados sólo busca entre los suyos. Acota la
+     * consulta de `Client` (por su vendedor), de `CurrentAcount` (movimientos de sus clientes; los de proveedores no
+     * cambian) y de `CreditAccount` (cuentas de sus clientes). Para cualquier otro modelo, o para quien no está
+     * limitado (dueño, administrador, opción apagada), devuelve la consulta tal cual.
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder  $models      Query base del modelo.
+     * @param  string                                    $model_name  Clase del modelo, con namespace.
+     * @return \Illuminate\Database\Eloquent\Builder
+     */
+    private function acotar_a_clientes_asignados($models, $model_name)
+    {
+        return AssignedClientsScopeHelper::scope_for_model($models, $model_name);
+    }
+
     function search(Request $request, $model_name_param, $_filters = null, $paginate = 0, $return_used_filters = false, $return_raw_models = false, $return_query = false) {
         $model_name = GeneralHelper::getModelName($model_name_param);
-        $models = $this->acotar_cajas_a_tesoreria($this->query_base_del_modelo($model_name), $model_name);
+        $models = $this->acotar_a_clientes_asignados(
+            $this->acotar_cajas_a_tesoreria($this->query_base_del_modelo($model_name), $model_name),
+            $model_name
+        );
 
         $auth_user = $this->user(false);
         if (!is_null($auth_user)) {
@@ -374,17 +394,29 @@ class SearchController extends Controller
      */
     function searchFromModal(Request $request, $model_name_param) {
         $model_name = GeneralHelper::getModelName($model_name_param);
-        $models = $this->query_base_del_modelo($model_name)
-                                ->withAll();
+        // Misión soporte-t241-m78: cuentas y movimientos se acotan a los clientes asignados del limitado (los clientes
+        // son el catálogo de selección completo y se resuelven al paginar, sin los saldos ajenos).
+        $models = $this->query_base_del_modelo($model_name);
+
+        if ($model_name !== Client::class) {
+            $models = $this->acotar_a_clientes_asignados($models, $model_name);
+        }
+
+        $models = $models->withAll();
 
         // Solo las props que son columnas reales, con su nombre real.
         $columnas_del_modelo = ColumnFiltersHelper::columnas_de_la_tabla($model_name);
         $props_validas = [];
 
+        // ¿Es el limitado buscando clientes? Entonces vale la lista blanca de columnas (misión soporte-t241).
+        $limitado_sobre_clientes = $model_name === Client::class && AssignedClientsScopeHelper::is_limited();
+
         foreach ((array) $request->props_to_filter as $prop_pedida) {
             $columna = ColumnFiltersHelper::columna_valida($prop_pedida, $columnas_del_modelo);
 
-            if (!is_null($columna)) {
+            // Limitado sobre clientes: sólo columnas de identificación (lista blanca); el resto se descarta.
+            if (!is_null($columna)
+                && !($limitado_sobre_clientes && !AssignedClientsScopeHelper::is_catalog_column($columna))) {
                 $props_validas[] = $columna;
             }
         }
@@ -433,7 +465,9 @@ class SearchController extends Controller
 
         });
 
-        if (isset($request->depends_on_key)) {
+        // El limitado sobre clientes sólo puede depender de una columna de identificación (comparación exacta).
+        if (isset($request->depends_on_key)
+            && (!$limitado_sobre_clientes || AssignedClientsScopeHelper::is_catalog_column($request->depends_on_key))) {
             $models->where($request->depends_on_key, $request->depends_on_value);
         }
 
@@ -486,6 +520,12 @@ class SearchController extends Controller
         }
 
         $models = $models->paginate(25, ['*'], 'page', $pagina_modal);
+
+        // Misión soporte-t241-m78: catálogo de selección. El limitado ve a todos los clientes pero sin los saldos de
+        // los que no tiene asignados (no hace nada para otros modelos ni para quien no está limitado).
+        if ($model_name === Client::class) {
+            AssignedClientsScopeHelper::strip_foreign_balances($models);
+        }
 
         return response()->json(['models' => $models], 200);
     }
@@ -657,6 +697,41 @@ class SearchController extends Controller
         // Query base: solo el filtro por usuario. El withAll() se aplica aparte (ver abajo), porque
         // no todos los modelos lo definen.
         $models = $this->acotar_cajas_a_tesoreria($this->query_base_del_modelo($model_name), $model_name);
+
+        // Misión soporte-t241-m78: con la marca `catalogo_de_seleccion` (Vender, Presupuestos) el limitado a sus
+        // clientes asignados ve a todos los clientes como hoy, pero sin los saldos de los ajenos (se les vacían
+        // después de paginar) y con los saldos agregados sólo de los suyos. Sin la marca (el listado de Clientes)
+        // la búsqueda se acota a sus clientes. Quien no está limitado no nota nada: la marca no cambia la respuesta.
+        $es_catalogo_de_clientes = $model_name === Client::class && $request->boolean('catalogo_de_seleccion');
+
+        if (!$es_catalogo_de_clientes) {
+            $models = $this->acotar_a_clientes_asignados($models, $model_name);
+        }
+
+        // En ese catálogo (todas las filas, saldos ajenos vacíos) los criterios por saldo se ignoran: filtrar u ordenar
+        // por saldo dejaría deducir la deuda de un cliente que no es del vendedor. Dueño y no limitados: sin cambio.
+        $ordenar_por_saldo_prohibido = false;
+
+        if ($es_catalogo_de_clientes) {
+            // ¿El pedido buscaba el texto sólo por relaciones (sin props propias)? Las relaciones se descartan del
+            // todo, así que ese pedido no tiene dónde buscar y no debe devolver el catálogo entero.
+            $pidio_solo_relaciones = !empty($relation_props) && empty($props);
+
+            // Lista blanca: sólo columnas de identificación; sin relaciones (podrían llegar a los saldos).
+            $props = AssignedClientsScopeHelper::only_identification_criteria($props);
+            $extra_filters = AssignedClientsScopeHelper::only_identification_criteria($extra_filters);
+            $column_filters = AssignedClientsScopeHelper::only_identification_criteria($column_filters);
+            $ordenar_por_saldo_prohibido = AssignedClientsScopeHelper::is_limited();
+
+            if ($ordenar_por_saldo_prohibido) {
+                $relation_props = [];
+
+                // Texto buscado sólo por relaciones: no matchea nada.
+                if ($pidio_solo_relaciones && $query_value !== '') {
+                    $models = $models->whereRaw('1 = 0');
+                }
+            }
+        }
 
         // withAll() solo si el modelo lo define. De los ~273 modelos en app/Models, solo ~197
         // definen scopeWithAll; los ~76 restantes tiraban BadMethodCallException (500) apenas se
@@ -835,12 +910,19 @@ class SearchController extends Controller
         $saldos = null;
 
         if (Schema::hasColumn($table, 'saldo_pesos')) {
+
+            // Conjunto sobre el que se suman los saldos: el mismo del listado, salvo en el catálogo de selección del
+            // limitado, donde se suman sólo sus clientes asignados aunque las filas sean todas.
+            $base_de_saldos = $es_catalogo_de_clientes
+                ? AssignedClientsScopeHelper::scope_clients(clone $models)
+                : $models;
+
             $saldos = [
-                'saldo_pesos' => (float) (clone $models)->sum('saldo_pesos'),
+                'saldo_pesos' => (float) (clone $base_de_saldos)->sum('saldo_pesos'),
             ];
 
             if (Schema::hasColumn($table, 'saldo_dolares')) {
-                $saldos['saldo_dolares'] = (float) (clone $models)->sum('saldo_dolares');
+                $saldos['saldo_dolares'] = (float) (clone $base_de_saldos)->sum('saldo_dolares');
             }
         }
 
@@ -864,7 +946,8 @@ class SearchController extends Controller
         }
 
         $order_by = trim((string) $request->input('order_by', ''));
-        if ($order_by === '' || !Schema::hasColumn($table, $order_by)) {
+        if ($order_by === '' || !Schema::hasColumn($table, $order_by)
+            || ($ordenar_por_saldo_prohibido && !AssignedClientsScopeHelper::is_catalog_column($order_by))) {
             // Sin valor, o columna que no existe en la tabla real: se cae al comportamiento de
             // siempre (created_at) sin lanzar error, para que el buscador nunca rompa por una key
             // rara mandada desde el front.
@@ -1037,6 +1120,11 @@ class SearchController extends Controller
 
         if ($model_name_param === 'client' && $request->boolean('clientes_acopio_pendiente')) {
             AcopioPendienteClientesHelper::agregar_a_pagina($models->getCollection());
+        }
+
+        // Misión soporte-t241-m78: catálogo de selección del limitado, sin los saldos de los clientes ajenos.
+        if ($es_catalogo_de_clientes) {
+            AssignedClientsScopeHelper::strip_foreign_balances($models);
         }
 
         // Historial de filtrados (Grupo 273, Prompt 02): `search()` ya lo registraba para article,

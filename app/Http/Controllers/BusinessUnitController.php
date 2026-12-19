@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Controllers\Helpers\AssignedClientsScopeHelper;
 use App\Http\Controllers\Helpers\business_units\BusinessUnitDashboardHelper;
 use App\Http\Controllers\Helpers\business_units\BusinessUnitHelper;
 use App\Http\Controllers\Helpers\business_units\CuentaPorUnidadHelper;
@@ -135,6 +136,12 @@ class BusinessUnitController extends Controller
      */
     public function saldos_de_cuenta($credit_account_id)
     {
+        // Misión soporte-t241-m78: la cuenta de un cliente que no es de los asignados al empleado limitado responde
+        // igual que una cuenta inexistente (404). Sin efecto para el dueño ni para quien no está limitado.
+        if (!AssignedClientsScopeHelper::can_see_credit_account($credit_account_id)) {
+            return response()->json(['message' => 'No existe esa cuenta corriente'], 404);
+        }
+
         try {
             $saldos = CuentaPorUnidadHelper::saldos_de_cuenta($this->userId(), $credit_account_id);
         } catch (\DomainException $e) {

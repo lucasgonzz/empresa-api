@@ -235,6 +235,24 @@ class AiMessageAction extends Model
     const TIPO_COMPRA_SIN_ARTICULOS = 'compra_sin_articulos';
 
     /**
+     * Un PEDIDO a un proveedor con todos sus artículos (PropuestaCompraConArticulosIaHelper): nace «En proceso» y no mueve stock, deuda ni costos. 🔴 Está en
+     * HerramientasDeCarga::NUNCA_AUTO_CONFIRMABLES: son cantidades dictadas por audio.
+     */
+    const TIPO_COMPRA_CON_ARTICULOS = 'compra_con_articulos';
+
+    /**
+     * Vincular artículos como equivalentes (extensión Autopartes, PropuestaEquivalenciaIaHelper). 🔴 Está en HerramientasDeCarga::NUNCA_AUTO_CONFIRMABLES:
+     * sumar un artículo lo hace equivalente a todos los que ya comparten el código.
+     */
+    const TIPO_EQUIVALENCIA = 'equivalencia';
+
+    /**
+     * Restaurar un proveedor borrado (ProveedoresBorradosIaHelper, misión asistente-diario-20261218, X1). 🔴 Está en
+     * HerramientasDeCarga::NUNCA_AUTO_CONFIRMABLES: puede dejar dos proveedores con el mismo nombre, así que siempre espera el sí.
+     */
+    const TIPO_RESTAURAR_PROVEEDOR = 'restaurar_proveedor';
+
+    /**
      * Cambiarle el proveedor a una compra que el agente acaba de crear («volvé a cargarla con otro
      * proveedor»), en vez de crear otra (CambioDeProveedorDeCompraIaHelper). Mueve el movimiento de
      * cuenta corriente de un proveedor al otro: se ejecuta solo con el dueño en "directo".

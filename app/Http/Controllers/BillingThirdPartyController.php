@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Controllers\Helpers\AssignedClientsScopeHelper;
 use App\Http\Controllers\Helpers\BillingThirdPartyHelper;
 use Illuminate\Http\Request;
 
@@ -21,6 +22,11 @@ class BillingThirdPartyController extends Controller
      */
     public function index($client_id)
     {
+        // Misión soporte-t241-m78: un cliente no asignado al empleado limitado responde 404, como uno inexistente.
+        if (!AssignedClientsScopeHelper::can_see_client($client_id)) {
+            return $this->not_found();
+        }
+
         $client = BillingThirdPartyHelper::find_client_of_owner($client_id, $this->userId());
 
         if (is_null($client)) {
@@ -39,6 +45,11 @@ class BillingThirdPartyController extends Controller
      */
     public function store(Request $request, $client_id)
     {
+        // Misión soporte-t241-m78: el empleado limitado a sus clientes asignados sólo consulta; no da de alta terceros de facturación.
+        if ($denied = AssignedClientsScopeHelper::deny_write_response()) {
+            return $denied;
+        }
+
         $client = BillingThirdPartyHelper::find_client_of_owner($client_id, $this->userId());
 
         if (is_null($client)) {
@@ -66,6 +77,11 @@ class BillingThirdPartyController extends Controller
      */
     public function update(Request $request, $id)
     {
+        // Misión soporte-t241-m78: el empleado limitado a sus clientes asignados sólo consulta; no edita terceros de facturación.
+        if ($denied = AssignedClientsScopeHelper::deny_write_response()) {
+            return $denied;
+        }
+
         $third_party = BillingThirdPartyHelper::find_of_owner($id, $this->userId());
 
         if (is_null($third_party)) {
@@ -92,6 +108,11 @@ class BillingThirdPartyController extends Controller
      */
     public function destroy($id)
     {
+        // Misión soporte-t241-m78: el empleado limitado a sus clientes asignados sólo consulta; no da de baja terceros de facturación.
+        if ($denied = AssignedClientsScopeHelper::deny_write_response()) {
+            return $denied;
+        }
+
         $third_party = BillingThirdPartyHelper::find_of_owner($id, $this->userId());
 
         if (is_null($third_party)) {

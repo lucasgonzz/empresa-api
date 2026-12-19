@@ -69,6 +69,8 @@ class PermisosDeLecturaIaHelper
         // Proveedores y compras.
         'consultar_precios_de_proveedores'     => [['provider.index'], 'precios de proveedores'],
         'consultar_proveedores'                => [['provider.index', 'provider_order.index'], 'proveedores'],
+        // Misión asistente-diario-20261218 (X1): ver los proveedores borrados pide poder ver proveedores.
+        'consultar_proveedores_borrados'       => [['provider.index'], 'proveedores'],
         'consultar_compras_de_un_articulo'     => [['provider_order.index'], 'compras'],
         'consultar_compras_a_un_proveedor'     => [['provider_order.index'], 'compras'],
         'consultar_rendimiento_de_compras'     => [['provider_order.index'], 'compras'],

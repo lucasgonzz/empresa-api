@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Helpers\asistente_ia;
 
+use App\Http\Controllers\Helpers\AssignedClientsScopeHelper;
 use App\Http\Controllers\Helpers\UserHelper;
 
 /**
@@ -109,6 +110,21 @@ class PermisosIaHelper {
     }
 
     /**
+     * Permisos que el asistente le niega al empleado limitado a sus clientes asignados (misión soporte-t241-m78).
+     *
+     * @var array
+     */
+    const PERMISOS_DE_CLIENTES_CERRADOS_AL_LIMITADO = [
+        'client.index',
+        'client.update',
+        'client.delete',
+        'client.excel.import',
+        'client.excel.export',
+        'payment_plan.store',
+        'payment_plan.update',
+    ];
+
+    /**
      * true si la persona puede hacer lo que pide el slug. Mismo orden que `can()` de la SPA.
      *
      * @param  \App\Models\User|null  $persona  La persona que charla con el asistente (no el dueño).
@@ -126,6 +142,17 @@ class PermisosIaHelper {
         if (self::es_admin($persona)) {
 
             return true;
+        }
+
+        /*
+         * Misión soporte-t241-m78: el empleado limitado a sus clientes asignados no consulta ni cobra clientes
+         * por el asistente (el asistente no sabe de «sus clientes»; nunca se le da acceso general). Sólo cambian
+         * los permisos de clientes y planes de pago; el resto sigue igual.
+         */
+        if (in_array($slug, self::PERMISOS_DE_CLIENTES_CERRADOS_AL_LIMITADO, true)
+            && AssignedClientsScopeHelper::is_limited($persona)) {
+
+            return false;
         }
 
         foreach ($persona->permissions as $permission) {

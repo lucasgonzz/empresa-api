@@ -240,6 +240,83 @@ class FacturaDeCompraHelper
     }
 
     /**
+     * Resuelve a qué compra queda colgando una factura de compra cuando se la EDITA (update).
+     *
+     * 🔴 Misión soporte-t243-m79 (ticket 243, Ferretotal, 18/12/2026). El formulario manda un
+     * `model_id` que es CONTEXTO de pantalla (la compra de la última alta, ver
+     * `getModelToSend()` de common-vue), no la intención del usuario: el formulario de la factura
+     * no tiene ningún campo para elegir compra. Cuando el servidor le hacía caso, una factura ya
+     * vinculada se reubicaba sola en otra compra y la compra de origen quedaba en $0.
+     *
+     * Reglas, en este orden:
+     *
+     *  1. Factura YA vinculada: el `model_id` del cuerpo se ignora por completo (ni asigna ni se le
+     *     verifica la tenencia: una compra borrada u obsoleta no debe rechazar el guardado).
+     *     - `provider_order_id` del cuerpo vacío o igual al actual: se conserva la compra.
+     *     - distinto y ajeno o inexistente: 'foreign' (404, igual que siempre).
+     *     - distinto y propio: 'conflict' (422 con el mensaje de qué hacer). Es un movimiento
+     *       explícito que el formulario no hace.
+     *  2. Factura SIN vincular (alta temporal): se vincula como siempre, con la prioridad de
+     *     `get_model_id` (`model_id` y después `provider_order_id`), verificando la tenencia.
+     *
+     * @param  \App\Models\ProviderOrderAfipTicket  $ticket              Factura tal como está guardada.
+     * @param  mixed                                   $model_id            `model_id` del cuerpo (contexto).
+     * @param  mixed                                   $provider_order_id   `provider_order_id` del cuerpo.
+     * @param  int                                     $owner_id            Dueño de la cuenta (userId()).
+     * @return array  ['status' => 'ok'|'foreign'|'conflict', 'provider_order_id' => int|null, 'message' => string|null]
+     */
+    public static function resolve_update_provider_order($ticket, $model_id, $provider_order_id, $owner_id)
+    {
+        // Compra a la que la factura cuelga hoy (null = todavía sin compra).
+        $current_id = $ticket->provider_order_id;
+
+        // Caso 1: ya vinculada.
+        if (!is_null($current_id) && $current_id !== '') {
+
+            // El cuerpo no pide otra compra: se conserva la actual, sin mirar el model_id.
+            if (is_null($provider_order_id) || $provider_order_id === ''
+                || (int) $provider_order_id === (int) $current_id) {
+
+                return ['status' => 'ok', 'provider_order_id' => $current_id, 'message' => null];
+            }
+
+            // Pide una compra ajena o inexistente: el 404 de siempre.
+            if (TenenciaDeLaCompraHelper::compra_ajena_en_cuerpo($provider_order_id, $owner_id)) {
+
+                return ['status' => 'foreign', 'provider_order_id' => $current_id, 'message' => null];
+            }
+
+            // Pide otra compra propia: conflicto recuperable, se explica qué hacer.
+            $current_order = ProviderOrder::find($current_id);
+            $numero = (!is_null($current_order) && !is_null($current_order->num)) ? $current_order->num : $current_id;
+
+            return [
+                'status'            => 'conflict',
+                'provider_order_id' => $current_id,
+                'message'           => 'Esta factura ya está cargada en la compra N° ' . $numero
+                    . '. No se puede pasar a otra compra desde acá: si la cargaste en la compra equivocada, '
+                    . 'borrala y volvé a cargarla en la compra correcta.',
+            ];
+        }
+
+        // Caso 2: sin vincular. Destino con la prioridad de siempre (model_id y después el cuerpo).
+        $destination = null;
+
+        if (!is_null($model_id) && $model_id !== '') {
+            $destination = $model_id;
+        } else if (!is_null($provider_order_id) && $provider_order_id !== '') {
+            $destination = $provider_order_id;
+        }
+
+        if (TenenciaDeLaCompraHelper::compra_ajena_en_cuerpo($destination, $owner_id)) {
+
+            return ['status' => 'foreign', 'provider_order_id' => null, 'message' => null];
+        }
+
+        return ['status' => 'ok', 'provider_order_id' => $destination, 'message' => null];
+    }
+
+    /**
      * ¿La compra a la que cuelga esta factura factura en modo automático?
      *
      * En ese modo la factura entera la calcula el sistema desde los artículos de la compra

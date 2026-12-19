@@ -6,6 +6,7 @@ use App\Http\Controllers\CommonLaravel\Helpers\PdfHelper;
 use App\Http\Controllers\Helpers\CatalogHeaderLayoutHelper;
 use App\Http\Controllers\Helpers\Numbers;
 use App\Http\Controllers\Helpers\PdfDocument\BudgetPdfDocument;
+use App\Http\Controllers\Helpers\PdfDocument\LineDiscountUnitPriceHelper;
 use App\Http\Controllers\Helpers\PdfDocument\OrderPdfDocument;
 use App\Http\Controllers\Helpers\PdfDocument\PdfDocumentSource;
 use App\Http\Controllers\Helpers\PdfDocumentSetupHelper;
@@ -153,6 +154,8 @@ class ProfileDocumentPdf extends fpdf
     private $pie_en_cada_hoja;
     /** Con diseño: la hoja actual tiene el encabezado de la tabla (el pie en cada hoja va solo en esas). */
     private $tabla_en_la_hoja;
+    /** Opción del negocio (misión soporte-t205-m77): la columna Precio sale con la bonificación del renglón. Se calcula una vez por PDF. */
+    private $line_discount_in_unit_price = false;
 
     /**
      * Prepara el PDF SIN dibujar nada ni terminar el proceso.
@@ -192,6 +195,7 @@ class ProfileDocumentPdf extends fpdf
         $this->SetAutoPageBreak(false);
 
         $this->source = $source;
+        $this->line_discount_in_unit_price = LineDiscountUnitPriceHelper::enabled_for_user($source->owner_id());
         if ($source instanceof BudgetPdfDocument) {
             $source->configure_iva($profile);
         }
@@ -1013,12 +1017,13 @@ class ProfileDocumentPdf extends fpdf
 
             // Medir e imprimir el mismo precio unitario, usando la evidencia de este presupuesto.
             $net_unit_price = $column['value_resolver'] === 'document_item_price'
-                && $this->source instanceof BudgetPdfDocument ? $this->source->net_unit_price($item) : null;
+                && $this->source instanceof BudgetPdfDocument ? $this->source->net_unit_price($item, $this->line_discount_in_unit_price) : null;
             $values[$key] = $net_unit_price ?? (string) PdfColumnService::resolve_value($column['value_resolver'], [
                 'item' => $item,
                 'index' => $index,
                 'document' => $this->source,
                 'numbers' => Numbers::class,
+                'line_discount_in_unit_price' => $this->line_discount_in_unit_price,
             ]);
 
             if (! empty($column['wrap_content'])) {

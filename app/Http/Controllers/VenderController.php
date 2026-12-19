@@ -620,8 +620,22 @@ class VenderController extends Controller
             ], 422);
         }
 
+        // Lista elegida (misión soporte-t205-m68), opcional: sin ella la respuesta es la de siempre.
+        $price_type_id = null;
+
+        if ($request->exists('price_type_id')) {
+
+            $price_type = \App\Http\Controllers\Helpers\sale\SaleRepricingHelper::owner_price_type($request->input('price_type_id'), $this->userId());
+
+            if (is_null($price_type)) {
+                return response()->json(['message' => \App\Http\Controllers\Helpers\sale\SaleRepricingHelper::MENSAJE_LISTA_INEXISTENTE], 422);
+            }
+
+            $price_type_id = $price_type->id;
+        }
+
         return response()->json([
-            'renglones' => BudgetRepricingHelper::rows_for_repricing($rows, $this->userId()),
+            'renglones' => BudgetRepricingHelper::rows_for_repricing($rows, $this->userId(), $price_type_id, $request->input('moneda_id')),
         ], 200);
     }
 }

@@ -384,10 +384,10 @@ class T191_Foto_a_medida_Test extends TestCase
         // asistente-diario-20261213 agrega mostrar_foto_de_la_conversacion, recortar_foto y poner_marca_de_agua al final: las tres que
         // ya estaban juntas y en este orden pasan a las posiciones -6, -5 y -4.
         // asistente-diario-20261216 (T1) suma proponer_ajuste_de_stock_por_planilla al final de las comunes: todos los índices negativos corren en uno.
-        $this->assertSame('ajustar_foto_a_medida', array_slice(HerramientasDeCarga::nombres(), -7, 1)[0]);
-        $this->assertSame('proponer_destacado_articulo', array_slice(HerramientasDeCarga::nombres(), -6, 1)[0]);
+        $this->assertSame('ajustar_foto_a_medida', array_slice(HerramientasDeCarga::nombres(), -11, 1)[0]);
+        $this->assertSame('proponer_destacado_articulo', array_slice(HerramientasDeCarga::nombres(), -10, 1)[0]);
         // asistente-diario-20261204 (U4, D2) agrega proponer_cambios_en_presupuesto: ahora va justo antes de las tres nuevas.
-        $this->assertSame('proponer_cambios_en_presupuesto', array_slice(HerramientasDeCarga::nombres(), -5, 1)[0]);
+        $this->assertSame('proponer_cambios_en_presupuesto', array_slice(HerramientasDeCarga::nombres(), -9, 1)[0]);
         $this->assertContains('ajustar_foto_a_medida', McpHerramientasHelper::EXCLUIDAS);
         $this->assertFalse(McpHerramientasHelper::existe('ajustar_foto_a_medida'));
     }

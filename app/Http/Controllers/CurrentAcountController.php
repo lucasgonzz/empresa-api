@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Http\Controllers\ClientController;
 use App\Http\Controllers\CommissionController;
 use App\Http\Controllers\CommonLaravel\Helpers\GeneralHelper;
+use App\Http\Controllers\Helpers\AssignedClientsScopeHelper;
 use App\Http\Controllers\Helpers\caja\DeleteCajaCompensacionHelper;
 use App\Http\Controllers\Helpers\PruebaHitosHelper;
 use App\Http\Controllers\Helpers\ChequeHelper;
@@ -80,6 +81,11 @@ class CurrentAcountController extends Controller
      * @return \Illuminate\Http\JsonResponse|null
      */
     function check_saldos_y_pagos($credit_account_id) {
+        // Misión soporte-t241-m78: el empleado limitado a sus clientes asignados sólo consulta; no recalcula saldos.
+        if ($denied = AssignedClientsScopeHelper::deny_write_response()) {
+            return $denied;
+        }
+
 
         $duenio = CuentaCorrienteLock::duenio_de_la_cuenta($credit_account_id);
 
@@ -107,6 +113,11 @@ class CurrentAcountController extends Controller
     }
 
     public function pago(Request $request) {
+        // Misión soporte-t241-m78: el empleado limitado a sus clientes asignados sólo consulta; no registra cobros.
+        if ($denied = AssignedClientsScopeHelper::deny_write_response()) {
+            return $denied;
+        }
+
 
         // CurrentAcountHelper::eliminar_pagos_provisorios($request->credit_account_id, $request->is_provisorio);
 
@@ -484,6 +495,11 @@ class CurrentAcountController extends Controller
      * @return \Illuminate\Http\JsonResponse
      */
     public function notaCredito(Request $request) {
+        // Misión soporte-t241-m78: el empleado limitado a sus clientes asignados sólo consulta; no genera notas de crédito.
+        if ($denied = AssignedClientsScopeHelper::deny_write_response()) {
+            return $denied;
+        }
+
 
         /*
          * Un monto no numérico, cero o negativo no se registra (NC N°267 de la cuenta 5377: Haber -334.851
@@ -548,6 +564,11 @@ class CurrentAcountController extends Controller
 
 
     public function notaDebito(Request $request) {
+        // Misión soporte-t241-m78: el empleado limitado a sus clientes asignados sólo consulta; no genera notas de débito.
+        if ($denied = AssignedClientsScopeHelper::deny_write_response()) {
+            return $denied;
+        }
+
 
         // Mismo tratamiento que notaCredito(): transacción y candado de la cuenta al entrar.
         $duenio = $this->duenio_del_movimiento($request);
@@ -682,6 +703,11 @@ class CurrentAcountController extends Controller
      * @return \Illuminate\Http\JsonResponse  201 `{ current_acount, credit_account }`, o 422 `{ message }`.
      */
     function saldoInicial(Request $request) {
+        // Misión soporte-t241-m78: el empleado limitado a sus clientes asignados sólo consulta; no carga saldos iniciales.
+        if ($denied = AssignedClientsScopeHelper::deny_write_response()) {
+            return $denied;
+        }
+
 
         $credit_account = $this->cuenta_del_saldo_inicial($request);
 
@@ -866,6 +892,11 @@ class CurrentAcountController extends Controller
     }
 
     function delete(Request $request, $model_name, $id) {
+        // Misión soporte-t241-m78: el empleado limitado a sus clientes asignados sólo consulta; no elimina movimientos.
+        if ($denied = AssignedClientsScopeHelper::deny_write_response()) {
+            return $denied;
+        }
+
         $current_acount = CurrentAcount::find($id);
 
         if (is_null($current_acount)) {
@@ -1060,6 +1091,17 @@ class CurrentAcountController extends Controller
     }
 
     function pdfFromModel($current_acount_id, $cantidad_movimientos = 0, $type = 'simple') {
+
+        // Misión soporte-t241-m78: el PDF de la cuenta de un cliente no asignado al empleado limitado da 404,
+        // antes de armar nada. El primer parámetro es el id de la cuenta corriente si la cantidad es mayor a 0 y el
+        // id de UN MOVIMIENTO si es 0 (misma regla que `DescargaDelComercio::tipo_de_cuenta_corriente`).
+        $puede_verlo = $cantidad_movimientos > 0
+            ? AssignedClientsScopeHelper::can_see_credit_account($current_acount_id)
+            : AssignedClientsScopeHelper::can_see_current_acount($current_acount_id);
+
+        if (!$puede_verlo) {
+            abort(404);
+        }
         
         // Período por fecha (misión cuenta-corriente-periodo, 1/10/2026): el PDF sale con los mismos
         // movimientos que la pantalla, y SIN `minimo` — lo que se imprime es exactamente el período
@@ -1164,6 +1206,11 @@ class CurrentAcountController extends Controller
 
     // Se usa para un pago o nota de credito
     function pdf($id) {
+
+        // Misión soporte-t241-m78: el PDF de un movimiento de un cliente no asignado al empleado limitado da 404.
+        if (!AssignedClientsScopeHelper::can_see_current_acount($id)) {
+            abort(404);
+        }
 
         $model = CurrentAcount::find($id);
 

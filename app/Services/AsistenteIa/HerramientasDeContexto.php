@@ -241,6 +241,55 @@ class HerramientasDeContexto
     }
 
     /**
+     * true si el último mensaje de la persona es una consulta, un pedido, un «sí» simple o un acuse Y no trae una marca de
+     * indicación («siempre», «nunca», «de ahora en más», «cada vez que»…): ahí el guardado en la memoria no es algo que la
+     * persona pidió y «Me lo anoto.» sobra (A12 de asistente-diario-20261217, W20). Cualquier otro mensaje (un enunciado de
+     * cómo trabaja, una indicación) conserva la nota de siempre. Es una indicación al modelo: baja la frecuencia, no la
+     * garantiza. Nunca lanza: ante la duda, la nota de siempre.
+     *
+     * @param  \App\Models\AiConversation  $conversation
+     * @return bool
+     */
+    protected static function el_mensaje_no_es_una_indicacion(AiConversation $conversation)
+    {
+        try {
+
+            $ultimo = (string) \App\Models\AiMessage::where('ai_conversation_id', $conversation->id)
+                                                        ->where('rol', 'user')
+                                                        ->orderBy('id', 'DESC')
+                                                        ->value('contenido');
+
+            if (trim($ultimo) === '') {
+
+                return false;
+            }
+
+            $n = strtr(mb_strtolower($ultimo), ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u']);
+
+            if (preg_match('/\b(?:siempre|nunca|jamas|de ahora en mas|a partir de ahora|desde ahora|cada vez que|todas las veces)\b/', $n)
+                || preg_match(\App\Http\Controllers\Helpers\asistente_ia\AnotacionPrometidaIaHelper::PREFERENCIA, $n)) {
+
+                return false;
+            }
+
+            // Ronda 2 de A12: un pedido de anotar, recordar, acordarse, guardar o tener en cuenta conserva la nota de siempre
+            // (ahí «Me lo anoto.» ES la respuesta), aunque traiga «?» o «necesito que».
+            if (preg_match('/\b(?:anota\w*|anotame|recorda\w*|acordate|acuerdes|acordarte|acordar\w*|guarda\w*|tene en cuenta|tener en cuenta|ten en cuenta|tengas en cuenta|tenga en cuenta)\b/', $n)) {
+
+                return false;
+            }
+
+            return \App\Http\Controllers\Helpers\asistente_ia\AnotacionPrometidaIaHelper::pide_o_pregunta_algo($ultimo)
+                || \App\Http\Controllers\Helpers\asistente_ia\ConfirmacionDeterministaIaHelper::es_afirmacion($ultimo)
+                || \App\Http\Controllers\Helpers\asistente_ia\SaludoOAcuseIaHelper::es_saludo_o_acuse($ultimo);
+
+        } catch (\Throwable $e) {
+
+            return false;
+        }
+    }
+
+    /**
      * guardar_en_contexto: escribe por el único camino de escritura, con origen `agente` y la
      * conversación en la revisión.
      *
@@ -282,7 +331,9 @@ class HerramientasDeContexto
              */
             'nota'        => $resultado['sin_cambios']
                 ? 'Ya estaba en la memoria así: no cambió nada.'
-                : 'Quedó en la memoria. Contáselo al dueño con un "Me lo anoto." y seguí con lo que te pidió.',
+                : (self::el_mensaje_no_es_una_indicacion($conversation)
+                    ? 'Quedó en la memoria. No se lo menciones: contestá lo que te pidió.'
+                    : 'Quedó en la memoria. Contáselo al dueño con un "Me lo anoto." y seguí con lo que te pidió.'),
         ];
 
         /*

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\CommonLaravel;
 
 use App\Http\Controllers\CommonLaravel\Helpers\GeneralHelper;
 use App\Http\Controllers\Controller;
+use App\Http\Controllers\Helpers\AssignedClientsScopeHelper;
 use App\Http\Controllers\Helpers\UserHelper;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -59,7 +60,8 @@ class PreviusDayController extends Controller
              * ProductionBatch sus montos), o sea una consulta mas por fila para un dato que nadie
              * lee. Un array no tiene accessors. La forma JSON es la misma: `[{"id": N}, ...]`.
              */
-            $ids = $model_name::where('user_id', UserHelper::userId())
+            // Misión soporte-t241-m78: el empleado limitado sólo cuenta a sus clientes asignados (los demás, como hoy).
+            $ids = AssignedClientsScopeHelper::scope_for_model($model_name::where('user_id', UserHelper::userId()), $model_name)
                             ->whereBetween($date_param, [$start_date, $end_date])
                             ->pluck('id');
             $result[$index]['date'] = $start_date;

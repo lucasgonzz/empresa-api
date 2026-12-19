@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Controllers\Helpers\AssignedClientsScopeHelper;
 use App\Models\PaymentPlan;
 use App\Models\Sale;
 use App\Services\PaymentPlan\PaymentPlanService;
@@ -13,6 +14,11 @@ class PaymentPlanController extends Controller
 
     // FROM DATES
     public function index($from_date = null, $until_date = null) {
+        // Misión soporte-t241-m78: el empleado limitado a sus clientes asignados sólo consulta; no consulta planes de pago.
+        if ($denied = AssignedClientsScopeHelper::deny_write_response()) {
+            return $denied;
+        }
+
         $models = PaymentPlan::where('user_id', $this->userId())
                         ->orderBy('created_at', 'DESC')
                         ->withAll();
@@ -61,6 +67,11 @@ class PaymentPlanController extends Controller
      */
     public function store(Request $request)
     {
+        // Misión soporte-t241-m78: el empleado limitado a sus clientes asignados sólo consulta; no crea planes de pago.
+        if ($denied = AssignedClientsScopeHelper::deny_write_response()) {
+            return $denied;
+        }
+
         // Solo una venta del propio negocio: antes era un Sale::find() pelado.
         $sale = $this->venta_del_negocio($request->sale_id);
 

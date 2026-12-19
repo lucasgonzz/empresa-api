@@ -883,20 +883,30 @@ class WhatsappOrderRetentionHelper
                 continue;
             }
 
-            $pieces = WhatsappMultiItemSearchHelper::split_segments($item['body']);
+            // B4 (asistente-diario-20261217, W12): sin las anotaciones de audio entre corchetes («[golpe fuerte]»).
+            $body   = self::without_audio_notes($item['body']);
+            $pieces = WhatsappMultiItemSearchHelper::split_segments($body);
 
-            // Palabras distintivas de cada pieza (vacío = la pieza no habla de productos del catálogo).
+            // Palabras distintivas de cada pieza (vacío = la pieza no habla de productos del catálogo, o no parece un pedido: ver `request_words`).
             $pieces_words = [];
             foreach ($pieces as $piece) {
-                $pieces_words[] = self::distinctive_words_cached($piece, $owner_id, $cache);
+                $raw_words = self::distinctive_words_cached($piece, $owner_id, $cache);
+                $kept      = self::request_words($piece, $raw_words);
+
+                // Una pieza que antes entraba como pendiente y ahora se descarta queda en el log, para medir pérdidas en el análisis diario.
+                if ($kept['rule'] !== '' && ! empty($raw_words) && ! self::covered($raw_words, $covering)) {
+                    Log::channel('daily')->info('WhatsappOrderRetentionHelper: pieza descartada como pedido.', ['regla' => $kept['rule'], 'pieza' => mb_substr($piece, 0, 120)]);
+                }
+
+                $pieces_words[] = $kept['words'];
             }
 
-            if (! self::has_order_intent($item['body'], $pieces_words)) {
+            if (! self::has_order_intent($body, $pieces_words)) {
                 continue;
             }
 
             // Pide quitar algo en este mismo mensaje: no se le suma un pendiente.
-            if (self::asks_to_remove($item['body'])) {
+            if (self::asks_to_remove($body)) {
                 continue;
             }
 
@@ -919,6 +929,56 @@ class WhatsappOrderRetentionHelper
         }
 
         return $result;
+    }
+
+    /** Palabras de dimensión que, detrás de «de», describen una medida y no un producto («de largo», «de ancho»). */
+    const DIMENSION_WORDS = ['largo', 'ancho', 'alto', 'espesor', 'profundidad', 'diametro'];
+
+    /**
+     * Saca de un mensaje las anotaciones entre corchetes que agrega la transcripción de un audio («[golpe fuerte]», «[tos]»), también anidadas.
+     *
+     * @param  string  $body  Mensaje del cliente.
+     * @return string
+     */
+    protected static function without_audio_notes(string $body): string
+    {
+        do {
+            $before = $body;
+            $body   = (string) preg_replace('/\[[^\[\]]*\]/u', ' ', $body);
+        } while ($body !== $before);
+
+        return trim((string) preg_replace('/[ \t]{2,}/u', ' ', $body));
+    }
+
+    /**
+     * Las palabras de una pieza que cuentan como un PEDIDO, o [] si lo único que dice son medidas (misión asistente-diario-20261217, B4).
+     *
+     * 🔴 RONDA 2. Sólo queda una regla sobre las palabras distintivas de la pieza (`distinctive_words_cached` no cambia): las de dimensión detrás de «de» («de largo»,
+     * «de ancho») no cuentan. Las reglas de la negación («no viene…») y de la señal propia en los audios se retiraron: perdían pedidos reales («2 enchufes que no
+     * tienen toma a tierra», «veinte metros de cable», «el azulcito de 2,5»). Mejor una frase de más en «Falta confirmar» que un pedido perdido.
+     *
+     * @param  string  $piece  Pieza del cliente.
+     * @param  array<int,string>  $words  Sus palabras distintivas.
+     * @return array{words: array<int,string>, rule: string}  `rule` dice por qué se descartó ('' si no se descartó).
+     */
+    protected static function request_words(string $piece, array $words): array
+    {
+        if (empty($words)) {
+            return ['words' => [], 'rule' => ''];
+        }
+
+        $tokens = BusquedaHibridaDeArticulosHelper::tokens($piece);
+
+        // Palabras de dimensión que vienen detrás de «de».
+        $dimensions = [];
+        foreach ($tokens as $index => $token) {
+            if ($index > 0 && $tokens[$index - 1] === 'de' && in_array($token, self::DIMENSION_WORDS, true)) {
+                $dimensions[] = $token;
+            }
+        }
+        $kept = array_values(array_diff($words, $dimensions));
+
+        return empty($kept) ? ['words' => [], 'rule' => 'dimension'] : ['words' => $kept, 'rule' => ''];
     }
 
     /**

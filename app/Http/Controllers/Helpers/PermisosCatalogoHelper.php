@@ -139,6 +139,7 @@ class PermisosCatalogoHelper
 
             'Clientes' => [
                 'client.index'                                  => 'Ver clientes',
+                'client.index.only_assigned'                    => 'Ver sólo los clientes asignados (consulta de cuentas corrientes, sin cobrar ni editar)',
                 'client.store'                                  => 'Crear clientes',
                 'client.update'                                 => 'Editar clientes',
                 'client.delete'                                 => 'Eliminar clientes',
@@ -362,6 +363,8 @@ class PermisosCatalogoHelper
         // de depósito cuando busca el permiso para crearlo o editarlo.
         ['/^deposit_movement\./',                           'traslado trasladar pasar mover mercaderia entre depositos sucursales'],
         ['/^client\./',                                     'cobrar cobranza deuda saldo fiado cuenta corriente'],
+        // Misión soporte-t241-m78: permiso de consulta limitada a los clientes del vendedor del empleado.
+        ['/^client\.index\.only_assigned$/',                'vendedor preventista asignados mis clientes solo lectura consulta'],
         ['/^payment_plan\./',                               'tarjeta financiar cuotas credito'],
         ['/^provider/',                                     'compra compras pedido pedidos mercaderia'],
         ['/^budget\./',                                     'cotizacion presupuesto'],

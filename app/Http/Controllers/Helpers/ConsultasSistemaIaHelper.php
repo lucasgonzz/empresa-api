@@ -134,6 +134,17 @@ class ConsultasSistemaIaHelper
 
         $articles_query = self::busqueda_de_articulos($owner_id, $busqueda);
 
+        /*
+         * A9 (asistente-diario-20261217, W16): con UNA sola palabra que trae un dígito («001»), lo que tiene ese código
+         * IGUAL (código de barras, de proveedor o sku) va primero. Antes salía por nombre entre los 233 que lo CONTIENEN.
+         * Nada se filtra: sólo cambia el orden.
+         */
+        $codigo_exacto = self::codigo_buscado($busqueda);
+
+        if (!is_null($codigo_exacto)) {
+            $articles_query->orderByRaw('CASE WHEN articles.bar_code = ? OR articles.provider_code = ? OR articles.sku = ? THEN 0 ELSE 1 END', [$codigo_exacto, $codigo_exacto, $codigo_exacto]);
+        }
+
         // Lo que tiene la frase entera primero: con el tope de filas no puede quedar afuera.
         if ($busqueda !== '') {
             BusquedaPorPalabrasIaHelper::ordenar_por_frase($articles_query, $busqueda, ['name', 'bar_code', 'provider_code']);
@@ -378,6 +389,47 @@ class ConsultasSistemaIaHelper
     }
 
     /**
+     * El código que se está buscando si la búsqueda es UNA sola palabra con al menos un dígito («001», «ZT-QB109»); null
+     * en cualquier otro caso (varias palabras, o una sola sin dígitos). A9 de asistente-diario-20261217.
+     *
+     * @param  string  $busqueda
+     * @return string|null
+     */
+    public static function codigo_buscado(string $busqueda)
+    {
+        $busqueda = trim($busqueda);
+
+        if ($busqueda === '' || preg_match('/\s/u', $busqueda) || !preg_match('/\d/', $busqueda)) {
+
+            return null;
+        }
+
+        return $busqueda;
+    }
+
+    /**
+     * Cuántos artículos activos del dueño tienen EXACTAMENTE ese código (de barras, de proveedor o sku).
+     *
+     * @param  int  $owner_id
+     * @param  string  $codigo
+     * @param  array<int, int>|null  $ids  Si viene, sólo se cuentan esos artículos (los del resultado).
+     * @return int
+     */
+    public static function contar_con_codigo_exacto(int $owner_id, string $codigo, array $ids = null): int
+    {
+        return (int) Article::query()
+            ->where('user_id', $owner_id)
+            ->where('status', 'active')
+            ->when(!is_null($ids), function ($q) use ($ids) {
+                $q->whereIn('id', count($ids) ? $ids : [0]);
+            })
+            ->where(function ($q) use ($codigo) {
+                $q->where('bar_code', $codigo)->orWhere('provider_code', $codigo)->orWhere('sku', $codigo);
+            })
+            ->count();
+    }
+
+    /**
      * 🔴 CUÁNTOS ARTÍCULOS ENCAJAN CON LA BÚSQUEDA, EN TOTAL (misión asistente-diario-20261119, rama A, A3).
      *
      * EL CASO REAL (Ferre Total, 18/11/2026, conv. 72, msgs 676-681): «haceme un listado de los remaches».
@@ -444,7 +496,13 @@ class ConsultasSistemaIaHelper
 
         $hay_mas = $hasta < $total;
 
-        return [
+        // A9: cuántos tienen exactamente el código buscado (sólo con «una palabra con un dígito»).
+        $codigo_exacto = self::codigo_buscado($busqueda);
+        // Ronda 2: sólo cuenta lo que ESTÁ en este resultado (no el exacto que vino en otra página).
+        $ids_del_resultado = array_map('intval', array_column($filas, 'id'));
+        $con_codigo_exacto = is_null($codigo_exacto) ? 0 : self::contar_con_codigo_exacto($owner_id, $codigo_exacto, $ids_del_resultado);
+
+        $respuesta = [
             'articulos_encontrados'   => $total,
             'articulos_en_esta_lista' => count($filas),
             'pagina'                  => $pagina,
@@ -457,6 +515,15 @@ class ConsultasSistemaIaHelper
                     . 'Para un Excel de estos articulos va exportar_articulos_excel con el filtro (nombre contiene ...), que trae TODOS: nunca lo armes con esta pagina.'
                 : 'Esta es la ultima pagina: encajan ' . $total . ' articulos en total.',
         ];
+
+        if ($con_codigo_exacto > 0) {
+
+            $respuesta['con_codigo_exacto'] = $con_codigo_exacto;
+            $respuesta['nota'] .= ' ' . $con_codigo_exacto . ' tienen exactamente el codigo ' . $codigo_exacto
+                . ' y van primero: si es uno, es ese; si son varios, mostra esos.';
+        }
+
+        return $respuesta;
     }
 
     /**

@@ -48,7 +48,8 @@ class ProviderOrderAltaHelper
      *                        total_from_provider_order_afip_tickets, days_to_advise, update_stock,
      *                        update_prices, precios_incluyen_iva, moneda_id,
      *                        generate_current_acount, numero_comprobante, created_at, childrens,
-     *                        articles.
+     *                        articles, catalogar_costo_del_proveedor (opcional; false = no registra la
+     *                        oferta del proveedor, como el pedido que arma el asistente).
      * @return \App\Models\ProviderOrder
      */
     public static function crear(array $datos)
@@ -128,6 +129,11 @@ class ProviderOrderAltaHelper
             // Prompt 262: al crear la orden, pre-carga las bonificaciones del proveedor como
             // descuentos editables de esta orden puntual (si no vinieron descuentos propios).
             $helper->precargar_bonificaciones_proveedor();
+
+            // El pedido del asistente (costo estimado) no registra la oferta del proveedor; sin la clave, como siempre.
+            if (self::valor($datos, 'catalogar_costo_del_proveedor') === false) {
+                $helper->catalogar_costo_del_proveedor = false;
+            }
 
             $helper->attach_articles();
 

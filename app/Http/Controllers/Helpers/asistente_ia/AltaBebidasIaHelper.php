@@ -36,6 +36,7 @@ class AltaBebidasIaHelper
             .'El tipo de bebida se guarda en categoría/subcategoría de Crear; nunca en marca ni en un campo inventado. '
             .'Mandá bebida.es_vino booleano; solo vinos llevan cepa EXISTENTE. Nunca crees proveedor, bodega o cepa sin consentimiento. '
             .'Presentación es la cantidad de unidades de VENTA y puede cambiar el precio según la configuración: usa el mismo cálculo de Crear. Preguntá si corresponde vender por botella (1) o por presentación. '
+            .'Si la persona dice «Presentación: N» o «caja de N», eso es presentacion = N; en una tanda de altas conservá el criterio de la primera. '
             .'Botellas por caja logística va en bebida.botellas_por_caja y no implica presentación de venta. '
             .'Si el stock se dio en cajas, mandá bebida.cajas y bebida.cajas_confirmadas=true solo después de que el dueño haya dicho que son cajas; '
             .'el sistema convierte una sola vez. No mandes además stock_inicial. Si el negocio tiene más de una sucursal, elegí explícitamente el depósito para ese ingreso; con una sola, no lo mandes ni lo preguntes. '
@@ -171,7 +172,7 @@ class AltaBebidasIaHelper
          */
         $texto_de_la_caja = isset($bebida['cajas'])
             ? 'Se usa para convertir este ingreso de stock; no modifica la presentación de venta.'
-            : self::texto_sin_cajas((int) $botellas, false, PermisosIaHelper::tiene_extencion($contexto->owner, 'articulos_con_propiedades_de_distribuidora'));
+            : self::texto_sin_cajas((int) $botellas, false, PermisosIaHelper::tiene_extencion($contexto->owner, 'articulos_con_propiedades_de_distribuidora'), (int) (float) $p['presentacion']);
         $renglones = [
             ['etiqueta' => 'Tipo de bebida', 'valor' => $bebida['es_vino'] ? 'Vino' : 'Otra bebida (sin cepa)'],
         ];
@@ -238,8 +239,25 @@ class AltaBebidasIaHelper
      * @param  bool  $como_unidades_por_bulto  true si se guardan como unidades_por_bulto (propiedad de distribuidora).
      * @return string
      */
-    public static function texto_sin_cajas(int $botellas, bool $ya_hecho, bool $como_unidades_por_bulto = false): string
+    public static function texto_sin_cajas(int $botellas, bool $ya_hecho, bool $como_unidades_por_bulto = false, int $presentacion = 1): string
     {
+        /*
+         * A4 (asistente-diario-20261217, W7): con una presentación de venta mayor a 1 el artículo SÍ se vende por caja (por esa
+         * cantidad de botellas): decir «se vende por botella» era afirmar algo falso. Con presentación 1 los textos de
+         * siempre quedan idénticos.
+         */
+        if ($presentacion >= 2) {
+            $se_vende = 'Se vende por caja de '.$presentacion.' botellas';
+
+            if ($como_unidades_por_bulto) {
+                return $se_vende.'; las '.$botellas.' botellas por caja '
+                    .($ya_hecho ? 'quedaron' : 'quedan')
+                    .' como unidades por bulto.';
+            }
+
+            return $se_vende.'.';
+        }
+
         if ($como_unidades_por_bulto) {
             return 'Se vende por botella; las '.$botellas.' botellas por caja '
                 .($ya_hecho ? 'quedaron' : 'quedan')

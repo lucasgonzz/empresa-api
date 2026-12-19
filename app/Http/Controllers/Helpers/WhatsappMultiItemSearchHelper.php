@@ -54,6 +54,17 @@ class WhatsappMultiItemSearchHelper
     ];
 
     /**
+     * Palabras de envase/presentación («1 caja de…», «2 botellas de…»). Se usan SÓLO para decidir la fusión
+     * de ítems (`significant_words`) y para reconocer una cantidad al principio de una pieza: no son
+     * significativas para saber si dos renglones son un mismo producto. Se mantienen aparte de UNIT_WORDS
+     * porque otras clases (WhatsappOrderRetentionHelper) leen esa constante y su comportamiento no debe cambiar.
+     */
+    const CONTAINER_WORDS = [
+        'caja', 'cajas', 'botella', 'botellas', 'pack', 'packs', 'bulto', 'bultos', 'lata', 'latas',
+        'unidad', 'unidades', 'unid', 'u', 'un', 'una',
+    ];
+
+    /**
      * Primer token que vuelve a una pieza continuación de la anterior ("carretel" / "con tanza").
      */
     const GLUE_START = [
@@ -193,7 +204,9 @@ class WhatsappMultiItemSearchHelper
         foreach ($pieces as $piece) {
             $words      = BusquedaHibridaDeArticulosHelper::palabras_de_producto($piece);
             $candidates = ! empty($words) ? BusquedaHibridaDeArticulosHelper::candidatos($user_id, $words) : [];
-            $is_item    = ! empty($words)
+            // Una pieza sin palabras significativas (sólo números, unidades y envases: «lata», «6 latas»,
+            // «1 caja») no es un ítem propio: se pega a la anterior aunque empiece con cantidad.
+            $is_item    = ! empty(self::significant_words($words))
                 && ! empty(BusquedaHibridaDeArticulosHelper::coincidencias($candidates, $words));
 
             if ($is_item) {
@@ -202,6 +215,8 @@ class WhatsappMultiItemSearchHelper
                     'text'       => ($pending !== null ? $pending . ' ' : '') . $piece,
                     'words'      => $words,
                     'candidates' => $candidates,
+                    // Una pieza que arranca con cantidad ("1 caja de…") es un ítem nuevo explícito.
+                    'starts_with_quantity' => self::starts_with_quantity($piece),
                 ];
                 $pending = null;
             } elseif (count($items) > 0) {
@@ -259,7 +274,10 @@ class WhatsappMultiItemSearchHelper
         foreach ($items as $item) {
             $last_index = count($merged) - 1;
 
-            if ($last_index >= 0 && self::share_catalog_article($merged[$last_index], $item)) {
+            // Una pieza que empieza con una cantidad es un ítem nuevo explícito: nunca se fusiona con la anterior.
+            $is_explicit_item = ! empty($item['starts_with_quantity']);
+
+            if ($last_index >= 0 && ! $is_explicit_item && self::share_catalog_article($merged[$last_index], $item)) {
                 // Se juntan texto (con coma, como lo escribió el cliente), palabras y candidatos.
                 $merged[$last_index]['text']      .= ', ' . $item['text'];
                 $merged[$last_index]['words']      = array_merge($merged[$last_index]['words'], $item['words']);
@@ -288,6 +306,18 @@ class WhatsappMultiItemSearchHelper
         $words_a = self::significant_words($item_a['words']);
         $words_b = self::significant_words($item_b['words']);
 
+        // Las palabras de B que también están en A no prueban nada («malbec» en dos renglones distintos):
+        // se comparan sólo las palabras de B que A no tiene.
+        $words_b = array_values(array_filter($words_b, function ($word_b) use ($words_a) {
+            foreach ($words_a as $word_a) {
+                if (BusquedaHibridaDeArticulosHelper::misma_palabra($word_a, $word_b)) {
+                    return false;
+                }
+            }
+
+            return true;
+        }));
+
         if (empty($words_a) || empty($words_b)) {
             return false;
         }
@@ -312,8 +342,42 @@ class WhatsappMultiItemSearchHelper
     protected static function significant_words(array $words): array
     {
         return array_values(array_filter($words, function ($word) {
-            return BusquedaHibridaDeArticulosHelper::es_de_letras($word) && ! in_array($word, self::UNIT_WORDS, true);
+            return BusquedaHibridaDeArticulosHelper::es_de_letras($word)
+                && ! in_array($word, self::UNIT_WORDS, true)
+                && ! in_array($word, self::CONTAINER_WORDS, true);
         }));
+    }
+
+    /**
+     * Indica si la pieza empieza con una cantidad: un número («2 coca», «3 x tornillos», «6u pilas») o un
+     * número más una palabra de envase («1 caja de…», «2 botellas de…»). Un número seguido de una unidad de
+     * medida («20 litros blanca», «2,5 kilos») NO es cantidad de ítem: es una característica del producto.
+     *
+     * @param string $piece Pieza cruda.
+     * @return bool
+     */
+    protected static function starts_with_quantity(string $piece): bool
+    {
+        // Número entero inicial; si lo sigue coma, punto o barra con dígito es decimal/fracción, no cantidad.
+        if (preg_match('/^\s*(\d{1,4})(?![\d])(?![.,\/]\d)\s*(.*)$/su', $piece, $matches) !== 1) {
+            return false;
+        }
+
+        $tokens = BusquedaHibridaDeArticulosHelper::tokens($matches[2]);
+        $first  = count($tokens) > 0 ? $tokens[0] : '';
+
+        // Número pegado a «u» o «x» ("6u", "3x"): `tokens` parte "6u" entero, así que se mira el resto crudo.
+        if (preg_match('/^(?:u|x)\b/iu', $matches[2]) === 1) {
+            return true;
+        }
+
+        // Número y después unidad de medida: es una medida del producto, no una cantidad de ítem.
+        if ($first !== '' && in_array($first, self::UNIT_WORDS, true)
+            && ! in_array($first, self::CONTAINER_WORDS, true)) {
+            return false;
+        }
+
+        return true;
     }
 
     /**
