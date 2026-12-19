@@ -295,6 +295,8 @@ class Ticket_termico_de_movimiento_Test extends AuditoriaStockTestCase
         $movimiento_b = DepositMovement::create([
             'num'                        => 1,
             'user_id'                    => $duenio_b->id,
+            'from_address_id'            => $this->origen->id,
+            'to_address_id'              => $this->destino->id,
             'deposit_movement_status_id' => $this->estado_en_proceso_id(),
             'notes'                      => 'zz movimiento del comercio B',
         ]);
@@ -914,7 +916,7 @@ class Ticket_termico_de_movimiento_Test extends AuditoriaStockTestCase
         list($movimiento) = $this->fixture_completo();
         $this->opcion(true);
 
-        auth()->logout();
+        Auth::guard('web')->logout();
         Auth::forgetGuards();
 
         $this->getJson('api/deposit-movement/'.$movimiento->id.'/thermal-ticket?ancho_mm=80')->assertStatus(401);
