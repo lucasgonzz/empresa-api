@@ -21,7 +21,7 @@ use App\Models\DepositMovement;
  * modificarlos, el motor de texto (`TextoDeTicket`) y las constantes ESC/POS
  * (`TicketComanderaEscPos`) del ticket de comandera.
  *
- * IMPORTANTE: PHP 7.4 estricto (nada de sintaxis de PHP 8).
+ * IMPORTANTE: código compatible con PHP 7.4.
  */
 class DepositMovementThermalTicketHelper
 {
