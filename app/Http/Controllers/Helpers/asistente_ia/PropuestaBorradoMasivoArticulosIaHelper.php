@@ -274,7 +274,7 @@ class PropuestaBorradoMasivoArticulosIaHelper
 
         if (!$todos && !count($filtros) && !count($articulo_ids)) {
 
-            return RespuestaDeCargaIa::faltan(['qué artículos: todos (todos: true), los de un filtro o cuáles']);
+            return RespuestaDeCargaIa::faltan(['qué artículos: todos (todos = true), los de un filtro o cuáles']);
         }
 
         if ($todos && (count($filtros) || count($articulo_ids))) {

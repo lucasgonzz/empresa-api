@@ -480,7 +480,7 @@ class DeleteModelsHelper
      * shared hosting el worker pasa una vez por minuto y hasta entonces el usuario no vería ningún proceso.
      * El job lo retoma por id.
      *
-     * @param string $model_name Nombre del modelo (ej: 'article').
+     * @param string $model_name Nombre del modelo (por ejemplo article).
      * @param array $models_id Ids ya resueltos y filtrados por dueño por quien llama.
      * @param int $owner_user_id Dueño de los registros.
      * @param int $auth_user_id Usuario que pidió el borrado (para historial y notificación final).
