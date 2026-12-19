@@ -3,6 +3,7 @@
 namespace Tests\Feature\BorradoMasivoArticulos;
 
 use App\Models\Article;
+use App\Jobs\ProcessDeleteModelsJob;
 use Illuminate\Support\Facades\Queue;
 use Tests\EmpresaTestCase;
 
@@ -74,8 +75,9 @@ class Borrar_todos_los_articulos_pide_confirmacion_Test extends EmpresaTestCase
     }
 
     /** @test */
-    public function con_el_flag_verdadero_borra_todos_los_articulos()
+    public function con_el_flag_verdadero_encola_el_borrado_de_todos_los_articulos()
     {
+        // Umbral de segundo plano = 1: con 3 artículos el borrado va por la cola, igual que hoy.
         Queue::fake();
 
         $respuesta = $this->putJson('api/delete/article', [
@@ -84,7 +86,32 @@ class Borrar_todos_los_articulos_pide_confirmacion_Test extends EmpresaTestCase
         ]);
 
         $respuesta->assertStatus(200);
-        $this->assertSame(0, Article::whereIn('id', $this->ids)->count());
+        $respuesta->assertJson(['queued' => true, 'queued_count' => 3]);
+
+        Queue::assertPushed(ProcessDeleteModelsJob::class, 1);
+    }
+
+    /** @test */
+    public function con_el_flag_verdadero_y_un_solo_articulo_activo_lo_borra_en_el_momento()
+    {
+        // Dejamos un solo artículo activo: el borrado es síncrono y se puede verificar el estado final.
+        $unico = array_shift($this->ids);
+        Article::whereIn('id', $this->ids)->update(['status' => 'inactive']);
+
+        $sin_flag = $this->putJson('api/delete/article', ['models_id' => [$unico]]);
+        $sin_flag->assertStatus(422);
+        $sin_flag->assertJson(['code' => 'delete_all_requires_confirmation', 'total' => 1]);
+        $this->assertNotNull(Article::find($unico));
+
+        $respuesta = $this->putJson('api/delete/article', [
+            'models_id'          => [$unico],
+            'confirm_delete_all' => true,
+        ]);
+
+        $respuesta->assertStatus(200);
+        // Article usa SoftDeletes: el borrado deja deleted_at.
+        $this->assertNull(Article::find($unico));
+        $this->assertNotNull(Article::onlyTrashed()->find($unico));
     }
 
     /** @test */
