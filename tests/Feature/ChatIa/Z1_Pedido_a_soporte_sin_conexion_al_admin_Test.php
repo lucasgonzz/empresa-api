@@ -204,7 +204,12 @@ class Z1_Pedido_a_soporte_sin_conexion_al_admin_Test extends EmpresaTestCase
     public function falla_pasajera_sigue_igual()
     {
         $this->con_configuracion();
-        Http::fake(['*' => Http::response(['ok' => false], 500)]);
+
+        // Un solo Http::fake (el primero que matchea gana): el status se cambia por referencia entre las dos corridas.
+        $status = 500;
+        Http::fake(function () use (&$status) {
+            return Http::response(['ok' => $status === 200], $status);
+        });
         Log::spy();
 
         $respuesta = $this->pedir_a_soporte();
@@ -218,7 +223,7 @@ class Z1_Pedido_a_soporte_sin_conexion_al_admin_Test extends EmpresaTestCase
         Log::shouldNotHaveReceived('error');
 
         // Con el admin contestando 200 llega y no hay motivo.
-        Http::fake(['*' => Http::response(['ok' => true], 200)]);
+        $status = 200;
 
         $llego = $this->pedir_a_soporte();
 
