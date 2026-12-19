@@ -74,6 +74,21 @@ class Z2_Aviso_de_chats_sin_atender_Test extends RecordatoriosTestCase
     // ------------------------------------------------------------------------------------------
 
     /**
+     * Mueve el reloj a otro momento Y vuelve a anunciar el canal del asistente: el anuncio del admin vence a las 2 horas
+     * del reloj, así que al saltar de día u hora el canal tendría que seguir vivo (como lo está en producción, donde el
+     * admin consulta cada 5 minutos). Sin esto los casos de horario y de «al día siguiente» no medirían lo que dicen medir.
+     *
+     * @param  string  $momento  AAAA-MM-DD HH:MM:SS
+     * @return void
+     */
+    protected function ir_a($momento)
+    {
+        Carbon::setTestNow(Carbon::parse($momento));
+
+        RecordatoriosDelAsistenteHelper::anunciar($this->comercio->id, '1');
+    }
+
+    /**
      * Un chat con seguimiento.
      *
      * @param  string  $telefono
@@ -343,7 +358,7 @@ class Z2_Aviso_de_chats_sin_atender_Test extends RecordatoriosTestCase
         $this->assertCount(1, $this->filas(), 'Dos corridas en la misma hora: una sola fila.');
 
         // 11:30: C ya lleva 2 h 30; A y B ya se avisaron hoy.
-        Carbon::setTestNow(Carbon::parse('2026-10-16 11:30:00'));
+        $this->ir_a('2026-10-16 11:30:00');
 
         $this->correr_el_comando();
 
@@ -356,7 +371,7 @@ class Z2_Aviso_de_chats_sin_atender_Test extends RecordatoriosTestCase
         $this->assertStringNotContainsString('Eduardo Barbieri', $filas[1]->texto, 'B ya se avisó hoy.');
 
         // Sábado 17/10 10:30: un día después, A (que sigue sin atender) vuelve a entrar.
-        Carbon::setTestNow(Carbon::parse('2026-10-17 10:30:00'));
+        $this->ir_a('2026-10-17 10:30:00');
 
         $this->correr_el_comando();
 
@@ -437,7 +452,7 @@ class Z2_Aviso_de_chats_sin_atender_Test extends RecordatoriosTestCase
     {
         list($a, $b) = $this->escena();
 
-        Carbon::setTestNow(Carbon::parse('2026-10-18 10:30:00'));
+        $this->ir_a('2026-10-18 10:30:00');
 
         $this->afirmar_que_no_avisa([$a, $b]);
     }
@@ -451,7 +466,7 @@ class Z2_Aviso_de_chats_sin_atender_Test extends RecordatoriosTestCase
     {
         list($a, $b) = $this->escena();
 
-        Carbon::setTestNow(Carbon::parse('2026-10-16 21:00:00'));
+        $this->ir_a('2026-10-16 21:00:00');
 
         $this->afirmar_que_no_avisa([$a, $b]);
     }
@@ -481,7 +496,7 @@ class Z2_Aviso_de_chats_sin_atender_Test extends RecordatoriosTestCase
 
         $this->cargar_horario('08:00', '13:00');
 
-        Carbon::setTestNow(Carbon::parse('2026-10-16 14:00:00'));
+        $this->ir_a('2026-10-16 14:00:00');
 
         $this->afirmar_que_no_avisa([$a, $b]);
     }
@@ -497,7 +512,7 @@ class Z2_Aviso_de_chats_sin_atender_Test extends RecordatoriosTestCase
 
         $this->cargar_horario('16:00', '21:00');
 
-        Carbon::setTestNow(Carbon::parse('2026-10-16 20:30:00'));
+        $this->ir_a('2026-10-16 20:30:00');
 
         $this->correr_el_comando();
 
