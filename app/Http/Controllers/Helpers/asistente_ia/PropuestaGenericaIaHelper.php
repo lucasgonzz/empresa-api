@@ -1875,19 +1875,29 @@ class PropuestaGenericaIaHelper
 
             $clave_de_esta = 'baja:article:' . (int) $fila->id;
 
-            $pendiente = AiMessageAction::where('ai_conversation_id', $contexto->conversation->id)
+            // Bajas de artículo pendientes de la conversación que NO están vencidas (misma noción que AiMessageAction::vencio()).
+            $pendientes = AiMessageAction::where('ai_conversation_id', $contexto->conversation->id)
                 ->where('tipo', AiMessageAction::TIPO_BAJA)
-                ->where('estado', 'propuesta')
+                ->where('estado', AiMessageAction::ESTADO_PROPUESTA)
+                ->where('created_at', '>=', \Carbon\Carbon::now()->subHours(AiMessageAction::HORAS_VENCIMIENTO))
                 ->where('clave', 'like', 'baja:article:%')
                 ->where('clave', '!=', $clave_de_esta)
                 ->orderBy('id')
-                ->first();
+                ->get();
 
-            if (!is_null($pendiente) && (int) $reemplaza_a !== (int) $pendiente->id) {
+            // Si la baja nueva reemplaza a una de las pendientes («no, dejá, borrá este otro»), la guarda no salta.
+            $reemplaza_una_pendiente = $pendientes->contains('id', (int) $reemplaza_a);
+
+            if ($pendientes->count() > 0 && !$reemplaza_una_pendiente) {
+
+                $pendiente = $pendientes->first();
+
+                $nombre_pendiente = isset($pendiente->datos['nombre']) ? (string) $pendiente->datos['nombre'] : 'otro artículo';
 
                 return RespuestaDeCargaIa::error(
-                    'Para borrar más de un artículo usá proponer_borrado_masivo_de_articulos con articulo_ids (incluí el de la tarjeta #'
-                    . $pendiente->id . ' y pasá reemplaza_a ' . $pendiente->id . '): es UNA sola tarjeta para todos.'
+                    'Ya hay una tarjeta pendiente para borrar «' . $nombre_pendiente . '» (#' . $pendiente->id . '). '
+                    . 'Si la persona pidió borrar VARIOS artículos juntos, armá UNA sola tarjeta con proponer_borrado_masivo_de_articulos (todos, filtro o articulo_ids) en lugar de una por artículo. '
+                    . 'Si sólo quiere borrar este otro artículo en vez del anterior, reemplazá la tarjeta pasando reemplaza_a ' . $pendiente->id . '.'
                 );
             }
         }
