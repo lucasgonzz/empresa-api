@@ -868,6 +868,14 @@ class EjecutorAccionesIaHelper {
                 return \App\Http\Controllers\Helpers\asistente_ia\PropuestaRenombreMasivoIaHelper::ejecutar($contexto, $accion);
 
             /*
+             * Misión agente-borrado-masivo (19/12/2026): el borrado masivo de artículos. Se encola por el camino de la
+             * pantalla (ProcessDeleteModelsJob) con los ids que vio la persona. 🔴 Sin auto-confirmación: ver
+             * PropuestaBorradoMasivoArticulosIaHelper.
+             */
+            case AiMessageAction::TIPO_BORRADO_MASIVO_ARTICULOS:
+                return PropuestaBorradoMasivoArticulosIaHelper::ejecutar($contexto, $accion);
+
+            /*
              * Misión asistente-diario-20261121 (M1): destacar un artículo en la tienda. Ver
              * PropuestaDestacadoArticuloIaHelper.
              */

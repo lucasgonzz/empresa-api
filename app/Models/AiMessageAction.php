@@ -253,6 +253,14 @@ class AiMessageAction extends Model
     const TIPO_RESTAURAR_PROVEEDOR = 'restaurar_proveedor';
 
     /**
+     * Borrar MUCHOS artículos con una sola tarjeta y una sola confirmación (PropuestaBorradoMasivoArticulosIaHelper, misión
+     * agente-borrado-masivo, 19/12/2026): «eliminá todos los productos». Se encola por el mismo camino que la pantalla
+     * (ProcessDeleteModelsJob) y los artículos van a la Papelera. 🔴 Está en HerramientasDeCarga::NUNCA_AUTO_CONFIRMABLES:
+     * ni en modo directo se ejecuta sola; cambia que es UNA confirmación y no una por artículo.
+     */
+    const TIPO_BORRADO_MASIVO_ARTICULOS = 'borrado_masivo_articulos';
+
+    /**
      * Cambiarle el proveedor a una compra que el agente acaba de crear («volvé a cargarla con otro
      * proveedor»), en vez de crear otra (CambioDeProveedorDeCompraIaHelper). Mueve el movimiento de
      * cuenta corriente de un proveedor al otro: se ejecuta solo con el dueño en "directo".

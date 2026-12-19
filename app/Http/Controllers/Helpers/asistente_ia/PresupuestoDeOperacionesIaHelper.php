@@ -58,6 +58,10 @@ class PresupuestoDeOperacionesIaHelper
         if ($accion->tipo === AiMessageAction::TIPO_RENOMBRE_MASIVO) {
             return true;
         }
+        // Misión agente-borrado-masivo (19/12/2026): el borrado masivo toca artículos como la masiva.
+        if ($accion->tipo === AiMessageAction::TIPO_BORRADO_MASIVO_ARTICULOS) {
+            return true;
+        }
         // Misión asistente-diario-20261121 (M1): destacar un artículo también escribe un artículo.
         if ($accion->tipo === AiMessageAction::TIPO_DESTACADO_ARTICULO) {
             return true;
