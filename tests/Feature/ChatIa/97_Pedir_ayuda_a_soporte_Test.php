@@ -56,6 +56,14 @@ class Pedir_ayuda_a_soporte_Test extends EmpresaTestCase
      */
     protected function admin_que_contesta($status = 200)
     {
+        // Misión asistente-diario-20261219 (Z1): con la config de testing (uuid vacío) el sync ni salía a la red y "el admin
+        // no contesta" probaba en realidad "falta configuración". Se carga la conexión con soporte para que sea una falla pasajera real.
+        config([
+            'services.admin_api.url'             => 'https://admin.97.test',
+            'services.admin_api.client_uuid'     => 'uuid-97',
+            'services.admin_api.require_api_key' => false,
+        ]);
+
         Http::fake(['*' => Http::response(['ok' => $status === 200], $status)]);
     }
 
