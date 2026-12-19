@@ -590,6 +590,8 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
     // movimientos-deposito-auditoria, 3/10/2026). `{id}/move-stock` tiene tres segmentos y no
     // choca con ninguna ruta del resource.
     Route::post('deposit-movement/{id}/move-stock', 'DepositMovementController@move_stock');
+    // Ticket térmico de control del movimiento, sin precios (misión soporte-t249-m80, ticket #249).
+    Route::get('deposit-movement/{id}/thermal-ticket', 'DepositMovementController@thermal_ticket');
     Route::get('deposit-movement-modifications/{deposit_movement_id}', 'DepositMovementModificationController@index');
 
     Route::get('deposit-movement-en-curso', 'DepositMovementController@en_curso');

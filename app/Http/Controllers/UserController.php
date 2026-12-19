@@ -447,6 +447,18 @@ class UserController extends Controller
         }
 
         /**
+         * Opción del negocio: botón «Imprimir ticket» (térmico, sin precios) en los movimientos de
+         * depósito (misión soporte-t249-m80). Es del dueño y sólo la cambia el dueño, con el mismo
+         * guard (y el mismo motivo) que la opción de arriba. El `hasColumn` cubre la ventana en la
+         * que se subió el código y todavía no corrió la migración: sin él, guardar Configuración
+         * daría un error SQL.
+         */
+        if ($owner_user && is_null($model->owner_id) && $request->has('deposit_movement_thermal_ticket') && \Illuminate\Support\Facades\Schema::hasColumn('users', 'deposit_movement_thermal_ticket')) {
+            $owner_user->deposit_movement_thermal_ticket = $request->boolean('deposit_movement_thermal_ticket');
+            $owner_user->save();
+        }
+
+        /**
          * Opción del negocio: elegir el punto de venta fiscal según el medio de pago de la venta.
          * Es del dueño y sólo la cambia el dueño, con el mismo guard (y el mismo motivo) que la
          * opción de arriba: un empleado no se la apaga al guardar su formulario y un request sin
