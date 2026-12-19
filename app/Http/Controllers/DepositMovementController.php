@@ -5,8 +5,10 @@ namespace App\Http\Controllers;
 use App\Http\Controllers\CommonLaravel\ImageController;
 use App\Http\Controllers\Helpers\DepositMovementHelper;
 use App\Http\Controllers\Helpers\ListadoPorFechaPaginadoHelper;
+use App\Http\Controllers\Helpers\deposit_movement\DepositMovementThermalTicketHelper;
 use App\Http\Controllers\Pdf\DepositMovementPdf;
 use App\Models\DepositMovement;
+use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -28,6 +30,11 @@ use Illuminate\Support\Facades\DB;
  *    están en "Sin efecto por ahora"). `deposit_movement.store` lo estrenó la misión
  *    permiso-crear-movimiento-deposito (14/10/2026); el otro camino que crea movimientos, las
  *    sugerencias de stock, lo chequea igual (ver `StockSuggestionController::create_deposit_movement()`).
+ *
+ * Ticket térmico (misión soporte-t249-m80): `thermal_ticket()` → `GET deposit-movement/{id}/thermal-ticket`
+ * devuelve el ticket de control del movimiento (sin precios) para imprimirlo en la térmica del puesto.
+ * Mismo permiso que `show`: el dueño y cualquier empleado del mismo comercio; otro comercio recibe 404.
+ * Sólo responde si el dueño activó `users.deposit_movement_thermal_ticket`.
  *
  * Errores para la SPA: `{"message": "..."}` sin clave `errors` (la SPA lo muestra como toast).
  */
@@ -351,6 +358,50 @@ class DepositMovementController extends Controller
 
         $this->sendDeleteModelNotification('DepositMovement', $id);
         return response(null);
+    }
+
+    /**
+     * Ticket térmico de control de un movimiento ya guardado (misión soporte-t249-m80).
+     *
+     * No escribe nada: ni el movimiento, ni el stock, ni la cola de impresión; los bytes los manda
+     * la SPA por el agente de impresión o QZ. La lógica vive en `DepositMovementThermalTicketHelper`.
+     *
+     * Orden de los chequeos (contrato): opción del dueño (403 sin contenido), movimiento del dueño
+     * (404 con el texto de `show`), no es una transferencia entre unidades (422) y ancho de rollo
+     * válido (422).
+     *
+     * @param  \Illuminate\Http\Request  $request  Query opcional `ancho_mm` (40-120; sin él, 80).
+     * @param  int  $id  Id del movimiento.
+     * @return \Illuminate\Http\JsonResponse
+     */
+    public function thermal_ticket(Request $request, $id) {
+
+        $owner = User::find($this->userId());
+
+        if (!DepositMovementThermalTicketHelper::option_enabled($owner)) {
+            return response()->json(['message' => 'La impresión de tickets de movimientos de depósito no está activada en este negocio.'], 403);
+        }
+
+        $model = DepositMovement::where('id', $id)
+                                ->where('user_id', $this->userId())
+                                ->first();
+
+        if (is_null($model)) {
+            return response()->json(['message' => 'No se encontró el movimiento de depósito.'], 404);
+        }
+
+        if (!is_null($model->transfer_status)) {
+            return response()->json(['message' => 'Las transferencias entre unidades de negocio se imprimen desde su propia pantalla.'], 422);
+        }
+
+        $raw_width = $request->query('ancho_mm');
+        $width_mm = DepositMovementThermalTicketHelper::parse_width_mm($raw_width);
+
+        if (is_null($width_mm)) {
+            return response()->json(['message' => DepositMovementThermalTicketHelper::invalid_width_message($raw_width)], 422);
+        }
+
+        return response()->json(DepositMovementThermalTicketHelper::build($model, $width_mm), 200);
     }
 
     function pdf($id) {

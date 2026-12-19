@@ -63,6 +63,8 @@ class User extends Authenticatable
         'recargos_en_precios_personalizados' => 'boolean',
         // Opción del negocio: línea informativa del descuento por medio de pago en el ticket de venta.
         'sale_ticket_show_payment_discount' => 'boolean',
+        // Opción del negocio: botón «Imprimir ticket» (térmico, sin precios) en los movimientos de depósito.
+        'deposit_movement_thermal_ticket' => 'boolean',
         // Opción del negocio: elegir el punto de venta fiscal según el medio de pago (apagada por defecto).
         'auto_afip_information_by_payment_method' => 'boolean',
         // Opción del negocio: incluir cliente y número de venta en el nombre sugerido del PDF de cuenta corriente (apagada por defecto).
