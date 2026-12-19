@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Helpers;
 
 use App\Http\Controllers\CommonLaravel\Helpers\GeneralHelper;
+use App\Jobs\ProcessDeleteModelsJob;
 use App\Models\BackgroundProcess;
 use App\Models\User;
 use App\Notifications\GlobalNotification;
@@ -466,6 +467,68 @@ class DeleteModelsHelper
             'owner_id' => $owner_user->id,
             'is_only_for_auth_user' => (int) $auth_user_id,
         ]));
+    }
+
+    /**
+     * Abre el proceso visible de una eliminación masiva y despacha el job que la ejecuta en segundo plano.
+     *
+     * Es el MISMO encolado que hacía DeleteController::delete() (extraído sin cambiar comportamiento, misión
+     * agente-borrado-masivo) para que la pantalla y el agente de IA borren por el mismo camino: proceso
+     * `eliminacion_masiva` en `pendiente`, ProcessDeleteModelsJob y el historial de filtros que arma el job.
+     *
+     * El registro visible del borrado nace ACÁ, en el request (misión procesos-en-segundo-plano): en el
+     * shared hosting el worker pasa una vez por minuto y hasta entonces el usuario no vería ningún proceso.
+     * El job lo retoma por id.
+     *
+     * @param string $model_name Nombre del modelo (ej: 'article').
+     * @param array $models_id Ids ya resueltos y filtrados por dueño por quien llama.
+     * @param int $owner_user_id Dueño de los registros.
+     * @param int $auth_user_id Usuario que pidió el borrado (para historial y notificación final).
+     * @param array $used_filters Filtros legibles que se guardan en el historial.
+     * @return array ['queued_count' => int, 'background_process_id' => int|null]
+     */
+    public static function encolar_eliminacion_en_segundo_plano(
+        $model_name,
+        array $models_id,
+        $owner_user_id,
+        $auth_user_id,
+        array $used_filters
+    ) {
+        // Proceso visible en estado pendiente (puede ser null si el registro del proceso falla).
+        $proceso = BackgroundProcessHelper::iniciar(
+            $owner_user_id,
+            'eliminacion_masiva',
+            'Eliminación de ' . self::get_model_label($model_name),
+            [
+                'auth_user_id' => $auth_user_id,
+                'total'        => count($models_id),
+                'unidad'       => 'registros',
+                'detalle'      => count($models_id) . ' ' . self::get_model_label($model_name),
+                'status'       => 'pendiente',
+                'etapa'        => 'En espera del procesador',
+            ]
+        );
+
+        ProcessDeleteModelsJob::dispatch(
+            $model_name,
+            $models_id,
+            $owner_user_id,
+            $auth_user_id,
+            $used_filters,
+            is_null($proceso) ? null : $proceso->id
+        );
+
+        Log::info('DeleteController: eliminacion masiva encolada', [
+            'model_name' => $model_name,
+            'records_count' => count($models_id),
+            'owner_user_id' => $owner_user_id,
+            'auth_user_id' => $auth_user_id,
+        ]);
+
+        return [
+            'queued_count' => count($models_id),
+            'background_process_id' => is_null($proceso) ? null : $proceso->id,
+        ];
     }
 
     /**

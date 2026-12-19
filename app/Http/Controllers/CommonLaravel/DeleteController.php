@@ -126,41 +126,14 @@ class DeleteController extends Controller
          * Más de 20 registros: se encola y se notifica al usuario solicitante al finalizar.
          */
         if (count($resolved_models_id) > DeleteModelsHelper::BACKGROUND_THRESHOLD) {
-            /*
-             * El registro visible del borrado nace ACA, en el request (mision
-             * procesos-en-segundo-plano): en el shared hosting el worker pasa una vez por
-             * minuto, y hasta entonces el usuario no veria ningun proceso. El job lo retoma
-             * por id.
-             */
-            $proceso = BackgroundProcessHelper::iniciar(
-                $owner_user_id,
-                'eliminacion_masiva',
-                'Eliminación de ' . DeleteModelsHelper::get_model_label($model_name),
-                [
-                    'auth_user_id' => $auth_user_id,
-                    'total'        => count($resolved_models_id),
-                    'unidad'       => 'registros',
-                    'detalle'      => count($resolved_models_id) . ' ' . DeleteModelsHelper::get_model_label($model_name),
-                    'status'       => 'pendiente',
-                    'etapa'        => 'En espera del procesador',
-                ]
-            );
-
-            ProcessDeleteModelsJob::dispatch(
+            // Mismo encolado que usa el agente de IA (DeleteModelsHelper): proceso visible + job.
+            DeleteModelsHelper::encolar_eliminacion_en_segundo_plano(
                 $model_name,
                 $resolved_models_id,
                 $owner_user_id,
                 $auth_user_id,
-                $used_filters,
-                is_null($proceso) ? null : $proceso->id
+                $used_filters
             );
-
-            Log::info('DeleteController: eliminacion masiva encolada', [
-                'model_name' => $model_name,
-                'records_count' => count($resolved_models_id),
-                'owner_user_id' => $owner_user_id,
-                'auth_user_id' => $auth_user_id,
-            ]);
 
             return response()->json([
                 'message' => 'La eliminación se está procesando en segundo plano',
