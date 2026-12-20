@@ -28,6 +28,7 @@ use App\Http\Controllers\Helpers\asistente_ia\ImagenPrometidaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ImagenPorWhatsappIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\EscaneoDeFacturaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ContraparteIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\TarjetaDichaConfirmadaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ContextoDeCargaIa;
 use App\Http\Controllers\Helpers\asistente_ia\ContextoDeBusquedaDeProductoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\FotoPrometidaIaHelper;
@@ -421,8 +422,10 @@ class AsistenteIaService
      *     (o consultar_proveedores) en el turno. Reintento con la nota que pide buscar la palabra más distintiva; si insiste, sale sin esa oración.
      *   - 'alta_inexistente' (Y1): «el cliente ya quedó creado» sin ninguna acción de alta de cliente o proveedor en el mensaje, aunque haya otra
      *     acción confirmada (clase §6112: la puerta de «cualquier carga» dejaba pasar la mentira).
+     *   - 'tarjeta_dicha_confirmada' (misión asistente-diario-20261220, Y2): «dejé confirmada una tarjeta» con la acción todavía en `propuesta`. NO reintenta:
+     *     la corrección es una sustitución determinista («dejé una tarjeta para confirmar») que sólo se aplica en texto_veraz().
      */
-    const GUARDAS_DE_VERACIDAD = ['carga_sin_propuesta', 'soporte', 'anotacion', 'promesa', VentaConDatosInventadosIaHelper::GUARDA, 'solo_anotacion', OnboardingCierreFalsoIaHelper::GUARDA, FotoPrometidaIaHelper::GUARDA, \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::GUARDA_FALLA_INVENTADA, \App\Http\Controllers\Helpers\asistente_ia\TareaProgramadaEnLaCharlaIaHelper::GUARDA_TAREA_QUE_OFRECE, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_COMBO, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_TARJETA, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_FOTO, ContraparteIaHelper::GUARDA_EXISTENCIA, ContraparteIaHelper::GUARDA_ALTA];
+    const GUARDAS_DE_VERACIDAD = ['carga_sin_propuesta', 'soporte', 'anotacion', 'promesa', VentaConDatosInventadosIaHelper::GUARDA, 'solo_anotacion', OnboardingCierreFalsoIaHelper::GUARDA, FotoPrometidaIaHelper::GUARDA, \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::GUARDA_FALLA_INVENTADA, \App\Http\Controllers\Helpers\asistente_ia\TareaProgramadaEnLaCharlaIaHelper::GUARDA_TAREA_QUE_OFRECE, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_COMBO, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_TARJETA, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_FOTO, ContraparteIaHelper::GUARDA_EXISTENCIA, ContraparteIaHelper::GUARDA_ALTA, TarjetaDichaConfirmadaIaHelper::GUARDA];
 
     /**
      * Los pares (tipo, id, texto) que dejaron las tools de la respuesta que se está generando, sin
@@ -5691,6 +5694,11 @@ CONFIRMACION;
 
             foreach (self::GUARDAS_DE_VERACIDAD as $guarda) {
 
+                /* Y2: «dejé confirmada una tarjeta» se corrige por sustitución en texto_veraz(); no gasta el único reintento del turno. */
+                if ($guarda === TarjetaDichaConfirmadaIaHelper::GUARDA) {
+                    continue;
+                }
+
                 if ($this->dispara_la_guarda_de_veracidad($guarda, $saneado, $tools, $conversation, $assistant_message, $herramientas_pedidas, $por_texto)) {
                     return $guarda;
                 }
@@ -5853,6 +5861,11 @@ CONFIRMACION;
             return ContraparteIaHelper::afirma_un_alta_que_no_se_hizo($saneado, $assistant_message);
         }
 
+        /* Y2: «dejé confirmada una tarjeta» con la acción todavía en `propuesta`. */
+        if ($guarda === TarjetaDichaConfirmadaIaHelper::GUARDA) {
+            return TarjetaDichaConfirmadaIaHelper::dice_confirmada_una_propuesta($saneado, $assistant_message);
+        }
+
         return false;
     }
 
@@ -5942,6 +5955,10 @@ CONFIRMACION;
 
         if ($guarda === ContraparteIaHelper::GUARDA_ALTA) {
             return ContraparteIaHelper::sin_el_alta_inventada($texto, $assistant_message);
+        }
+
+        if ($guarda === TarjetaDichaConfirmadaIaHelper::GUARDA) {
+            return TarjetaDichaConfirmadaIaHelper::sin_lo_confirmado($texto);
         }
 
         if ($guarda === VentaConDatosInventadosIaHelper::GUARDA && $assistant_message instanceof AiMessage) {
