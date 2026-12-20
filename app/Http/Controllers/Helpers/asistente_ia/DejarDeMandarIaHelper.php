@@ -34,7 +34,7 @@ class DejarDeMandarIaHelper
      * «No te mando más», «no te mando nada», «dejo de mandarte», «ya no te llegan los informes», «no te lo mando más», sobre el texto normalizado
      * (minúsculas, sin tildes ni signos).
      */
-    const PROMETE_DEJAR_DE_MANDAR = '/\bno te (?:lo |la |los |las )?(?:mando|envio|voy a mandar|voy a enviar) (?:mas|nada)\b|\bdejo de (?:mandarte|enviarte)\b|\bya no te (?:llega|llegan)\b|\bno vas a (?:recibir|volver a recibir) (?:mas )?(?:nada|los informes|el informe)\b/';
+    const PROMETE_DEJAR_DE_MANDAR = '/\bno te (?:lo |la |los |las )?(?:mando|envio|voy a mandar|voy a enviar) (?:mas|nada)(?=$| hasta\b| salvo\b| mientras\b| cuando\b| mas\b| nada\b| por whatsapp\b| mensajes?\b| (?:los |el |las |la )?(?:informes?|resumenes|resumen|reportes?)\b)|\bdejo de (?:mandarte|enviarte)(?=$| nada\b| mensajes?\b| (?:los |el |las |la )?(?:informes?|resumenes|resumen|reportes?)\b)|\bya no te (?:llega|llegan) (?:nada\b|mas (?:nada|mensajes)\b|(?:los |el |las |la )?(?:informes?|resumenes|resumen|reportes?|mensajes?)\b)|\bno vas a (?:recibir|volver a recibir) (?:mas )?(?:nada|los informes|el informe)\b/';
 
     /** Lo que, antes en la oración, desarma la promesa: un condicional o una oferta («si querés, no te lo mando más»). */
     const DESARMA = '/(?:^|\s)(?:si|cuando|queres que|quieres que|puedo|podria|para que)\s/';
