@@ -841,9 +841,14 @@ class BM1_Borrado_masivo_de_articulos_Test extends TestCase
         $this->assertNotNull($proceso);
         $this->assertSame(BackgroundProcess::STATUS_PENDIENTE, $proceso->status);
 
-        // Con TODOS los activos, la guarda de la pantalla sigue en pie.
+        // Con TODOS los activos, la guarda de la pantalla sigue en pie: desde la misión de borrado total
+        // con confirmación, no borra y pide confirmar (code delete_all_requires_confirmation) en vez de
+        // rechazar con el mensaje viejo «No se permite eliminar todos los artículos».
         $todos = $this->putJson('api/delete/article', ['models_id' => [$tres[0]->id, $tres[1]->id, $tres[2]->id]]);
 
-        $todos->assertStatus(422)->assertJson(['message' => 'No se permite eliminar todos los artículos.']);
+        $todos->assertStatus(422)->assertJson([
+            'code'  => 'delete_all_requires_confirmation',
+            'total' => 3,
+        ]);
     }
 }
