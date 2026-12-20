@@ -110,10 +110,21 @@ class DeleteController extends Controller
             $cantidad_articles_activos = Article::where('user_id', $this->userId())
                                                 ->where('status', 'active')
                                                 ->count();
-            if ($cantidad_articles_activos == count($resolved_models_id)) {
-                Log::info('Se interrumpio eliminado, eran todos los articulos');
+            /**
+             * Confirmación explícita (misión cali-borrar-articulos-filtrados): borrar todos los artículos
+             * ya no se bloquea de forma definitiva (un cliente en prueba necesita borrar sus datos de
+             * ejemplo), pero exige que el cliente confirme con `confirm_delete_all` verdadero.
+             * Este flag sólo afecta a este control: las protecciones de arriba (filtro sin criterios
+             * efectivos, selección manual sin ids) ya se evaluaron y no se saltean con él.
+             */
+            $confirm_delete_all = filter_var($request->confirm_delete_all, FILTER_VALIDATE_BOOLEAN);
+
+            if ($cantidad_articles_activos == count($resolved_models_id) && !$confirm_delete_all) {
+                Log::info('Se interrumpio eliminado, eran todos los articulos y falta confirmacion');
                 return response()->json([
-                    'message' => 'No se permite eliminar todos los artículos.',
+                    'message' => 'Vas a eliminar TODOS los artículos. Confirmá para continuar.',
+                    'code'    => 'delete_all_requires_confirmation',
+                    'total'   => count($resolved_models_id),
                 ], 422);
             }
         }
@@ -126,41 +137,14 @@ class DeleteController extends Controller
          * Más de 20 registros: se encola y se notifica al usuario solicitante al finalizar.
          */
         if (count($resolved_models_id) > DeleteModelsHelper::BACKGROUND_THRESHOLD) {
-            /*
-             * El registro visible del borrado nace ACA, en el request (mision
-             * procesos-en-segundo-plano): en el shared hosting el worker pasa una vez por
-             * minuto, y hasta entonces el usuario no veria ningun proceso. El job lo retoma
-             * por id.
-             */
-            $proceso = BackgroundProcessHelper::iniciar(
-                $owner_user_id,
-                'eliminacion_masiva',
-                'Eliminación de ' . DeleteModelsHelper::get_model_label($model_name),
-                [
-                    'auth_user_id' => $auth_user_id,
-                    'total'        => count($resolved_models_id),
-                    'unidad'       => 'registros',
-                    'detalle'      => count($resolved_models_id) . ' ' . DeleteModelsHelper::get_model_label($model_name),
-                    'status'       => 'pendiente',
-                    'etapa'        => 'En espera del procesador',
-                ]
-            );
-
-            ProcessDeleteModelsJob::dispatch(
+            // Mismo encolado que usa el agente de IA (DeleteModelsHelper): proceso visible + job.
+            DeleteModelsHelper::encolar_eliminacion_en_segundo_plano(
                 $model_name,
                 $resolved_models_id,
                 $owner_user_id,
                 $auth_user_id,
-                $used_filters,
-                is_null($proceso) ? null : $proceso->id
+                $used_filters
             );
-
-            Log::info('DeleteController: eliminacion masiva encolada', [
-                'model_name' => $model_name,
-                'records_count' => count($resolved_models_id),
-                'owner_user_id' => $owner_user_id,
-                'auth_user_id' => $auth_user_id,
-            ]);
 
             return response()->json([
                 'message' => 'La eliminación se está procesando en segundo plano',

@@ -102,13 +102,26 @@ class SearchController extends Controller
      */
     private function acotar_cajas_a_tesoreria($models, $model_name)
     {
+        $auth_user = $this->user(false);
+
+        if (is_null($auth_user)) {
+            return $models;
+        }
+
+        // Misión soporte-t249-m81: gastos y transferencias también se acotan por las cajas que involucran.
+        if ($model_name === \App\Models\Expense::class) {
+            return CajaVisibilidadHelper::acotar_gastos_a_tesoreria($models, $this->userId(), $auth_user);
+        }
+
+        if ($model_name === \App\Models\MovimientoEntreCaja::class) {
+            return CajaVisibilidadHelper::acotar_transferencias_a_tesoreria($models, $this->userId(), $auth_user);
+        }
+
         if ($model_name !== Caja::class) {
             return $models;
         }
 
-        $auth_user = $this->user(false);
-
-        return is_null($auth_user) ? $models : CajaVisibilidadHelper::acotar_a_tesoreria($models, $auth_user);
+        return CajaVisibilidadHelper::acotar_a_tesoreria($models, $auth_user);
     }
 
     /**

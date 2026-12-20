@@ -73,6 +73,7 @@ class WhatsappChat extends Model
         'last_message_at' => 'datetime',
         'last_inbound_at' => 'datetime',
         'follow_up_at' => 'datetime',
+        'follow_up_avisado_at' => 'datetime',
         'ai_schedule_token' => 'integer',
         'ai_progress_at' => 'datetime',
         'ai_progress_token' => 'integer',

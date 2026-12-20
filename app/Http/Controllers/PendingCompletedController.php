@@ -7,6 +7,7 @@ use App\Http\Controllers\Helpers\agenda\AgendaCompletarHelper;
 use App\Http\Controllers\Helpers\agenda\AgendaFechaInvalidaException;
 use App\Http\Controllers\Helpers\agenda\AgendaGastoRequeridoException;
 use App\Http\Controllers\Helpers\agenda\AgendaYaCompletadaException;
+use App\Http\Controllers\Helpers\caja\CajaVisibilidadHelper;
 use App\Http\Controllers\Helpers\currentAcount\CurrentAcountCajaHelper;
 use App\Models\Pending;
 use App\Models\PendingCompleted;
@@ -87,6 +88,18 @@ class PendingCompletedController extends Controller
         if ((int) $pending->expense_concept_id > 0 && !$sin_gasto) {
 
             $payment_methods = isset($expense['payment_methods']) ? $expense['payment_methods'] : null;
+
+            // Misión soporte-t249-m81: igual que POST expense, las cajas del gasto tienen que ser de la
+            // cuenta y visibles en Tesorería para el empleado. Va antes de la prevalidación de apertura.
+            $caja_ids_del_gasto = [];
+
+            foreach (is_array($payment_methods) ? $payment_methods : [] as $fila) {
+                if (is_array($fila) && !empty($fila['caja_id'])) {
+                    $caja_ids_del_gasto[] = $fila['caja_id'];
+                }
+            }
+
+            CajaVisibilidadHelper::validar_cajas_de_tesoreria($caja_ids_del_gasto, $this->userId(), $this->user(false));
 
             $cajas_sin_apertura = CurrentAcountCajaHelper::cajas_sin_apertura_en_payload($payment_methods);
 

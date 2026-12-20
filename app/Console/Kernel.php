@@ -363,6 +363,18 @@ class Kernel extends ConsoleKernel
                         && \App\Services\Meta\MetaVigilanciaService::hay_activos();
                 });
             });
+
+            // Aviso al dueño «tenés clientes esperando respuesta» (misión asistente-diario-20261219, Z2): cada hora al minuto 5 (para no
+            // coincidir con los hourly() en punto). Registra UN aviso por dueño con los chats que tienen un seguimiento sin atender
+            // hace más de 2 horas; el comando valida el horario comercial, el saldo de IA y el canal del asistente. Sólo si existen la
+            // tabla de avisos y la columna `follow_up_avisado_at` (el código puede llegar antes que la migración).
+            $schedule->command('whatsapp:avisar-chats-sin-atender')->hourlyAt(5)->withoutOverlapping(30)->runInBackground()->when(function () {
+                return $this->gate_de_datos(function () {
+                    return $this->tabla_existe_para_el_schedule('ai_avisos_del_asistente')
+                        && \App\Models\WhatsappChat::follow_up_available()
+                        && \Illuminate\Support\Facades\Schema::hasColumn('whatsapp_chats', 'follow_up_avisado_at');
+                });
+            });
         }
 
         // sugerencias:generar (05:00) y compras:generar (05:30) YA NO SE AGENDAN (misión

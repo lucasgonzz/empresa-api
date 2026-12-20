@@ -145,7 +145,7 @@ class LoginMaestroPersisteAlRedirigirVersionTest extends TestCase
     }
 
     /**
-     * El modo `login full` NO omite la descarga offline (solo el básico lo hace, ver
+     * El modo `loginlucas full` NO omite la descarga offline (solo el básico lo hace, ver
      * `AuthController::login()`), pero SIGUE siendo login maestro: el bypass del candado tiene
      * que viajar igual. Las dos flags son independientes y el arreglo las trata como tales -es la
      * prueba de que no se colapsaron en una sola.

@@ -273,7 +273,13 @@ class RecordatoriosDelAsistenteHelper
          */
         $de_saldo_agotado = AvisoDeSaldoAgotadoIaHelper::pendientes($dueno);
 
-        if (!count($vencidos) && !$con_avisos_del_dueno && !count($de_tareas_del_asistente) && !count($de_saldo_agotado)) {
+        /*
+         * Misión asistente-diario-20261219 (Z2): «tenés clientes esperando que les contestes por WhatsApp» (chats con seguimiento
+         * sin atender hace más de 2 horas), con la misma forma y su propio id. Sin fila sin sellar esto es [] y todo queda igual.
+         */
+        $de_chats_sin_atender = AvisoDeChatsSinAtenderIaHelper::pendientes($dueno);
+
+        if (!count($vencidos) && !$con_avisos_del_dueno && !count($de_tareas_del_asistente) && !count($de_saldo_agotado) && !count($de_chats_sin_atender)) {
 
             return [];
         }
@@ -308,7 +314,7 @@ class RecordatoriosDelAsistenteHelper
             ];
         }
 
-        if (!$con_avisos_del_dueno && !count($de_tareas_del_asistente) && !count($de_saldo_agotado)) {
+        if (!$con_avisos_del_dueno && !count($de_tareas_del_asistente) && !count($de_saldo_agotado) && !count($de_chats_sin_atender)) {
 
             return $recordatorios;
         }
@@ -332,6 +338,12 @@ class RecordatoriosDelAsistenteHelper
 
             $recordatorios[] = $de_saldo['item'];
             $momentos[] = $de_saldo['momento'];
+        }
+
+        foreach ($de_chats_sin_atender as $de_chats) {
+
+            $recordatorios[] = $de_chats['item'];
+            $momentos[] = $de_chats['momento'];
         }
 
         /* Todo junto, por momento (a igual momento, primero las tareas) y con el mismo tope. */
@@ -390,6 +402,12 @@ class RecordatoriosDelAsistenteHelper
         if (AvisoDeSaldoAgotadoIaHelper::es_id_propio($id)) {
 
             return AvisoDeSaldoAgotadoIaHelper::marcar($dueno, $id, $whatsapp_message_id);
+        }
+
+        /* Misión asistente-diario-20261219 (Z2): el aviso de chats sin atender tiene su propio id y sello. */
+        if (AvisoDeChatsSinAtenderIaHelper::es_id_propio($id)) {
+
+            return AvisoDeChatsSinAtenderIaHelper::marcar($dueno, $id, $whatsapp_message_id);
         }
 
         /* C2 (13/11/2026): los avisos que pidió el dueño tienen su propio id y su propio sello. */

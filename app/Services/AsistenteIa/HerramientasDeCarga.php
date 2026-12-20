@@ -18,6 +18,7 @@ use App\Http\Controllers\Helpers\asistente_ia\PropuestaActualizacionMasivaIaHelp
 use App\Http\Controllers\Helpers\asistente_ia\AvisosDelDuenoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaAvisosDelDuenoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaBancosChequesIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\PropuestaBorradoMasivoArticulosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaCuotasTiendaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaDestacadoArticuloIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\PropuestaComboIaHelper;
@@ -299,6 +300,12 @@ class HerramientasDeCarga
         /* 🔴 Restaurar un proveedor borrado (misión asistente-diario-20261218, X1): puede duplicar un nombre; la persona dice sí. */
         AiMessageAction::TIPO_RESTAURAR_PROVEEDOR,
         /*
+         * 🔴 El borrado masivo de artículos (misión agente-borrado-masivo, 19/12/2026): borra de un saque todos los artículos
+         * activos o los de un filtro. La persona ve cuántos son, ejemplos y el aviso de la Papelera y confirma ella UNA sola
+         * vez, también en modo directo (borrar lo confirma siempre la persona; lo que cambia es que no es una por artículo).
+         */
+        AiMessageAction::TIPO_BORRADO_MASIVO_ARTICULOS,
+        /*
          * 🔴 El ajuste de stock por lote (misión asistente-diario-20261116, rama B, 30/10 #2): deja el stock
          * de muchos artículos en un número de un saque, como la actualización masiva. La persona mira la
          * lista (y lo que quedó afuera) y confirma ella.
@@ -482,7 +489,7 @@ class HerramientasDeCarga
             ],
             [
                 'name'         => 'proponer_gasto',
-                'description'  => 'Arma la tarjeta de un gasto para que la persona la confirme: NO registra nada. Con fecha futura no arma un gasto sino una tarea en la agenda con el gasto asociado (la respuesta lo dice en convertido_desde): en ese caso NO mandes pagos ni preguntes cómo se paga, eso se pregunta el día que la tarea se marca como hecha. Si la respuesta trae "faltan", preguntá eso; si trae "error", contá ese motivo tal cual. Si la subcategoría (o su categoría) no existe, mandá subcategoria_nueva y categoria: la categoría, la subcategoría y el gasto van en UNA sola tarjeta y se crean juntos con el sí; nunca digas que el gasto queda «en espera». La caja: si la persona no la dijo no la preguntes de entrada; si hay una sola abierta la uso y la nombro, y si no hay ninguna abierta el gasto va sin caja (como en la pantalla de Gastos). Las cajas, y qué métodos acepta cada una (acepta), salen SOLO de consultar_opciones_de_carga: no armes otra lista ni inventes nombres. Si la persona nombró una caja, mandá su caja_id (la propuesta no la cambia por otra: si no coincide, te devuelve un error). No digas que un método de pago no existe o no está habilitado si figura en metodos_de_pago con se_puede_usar: true; buscá en acepta la caja que lo acepta. Cuando la persona pidió varios gastos distintos en el mismo mensaje (p. ej. 7500 de hojas y 1650 de azúcar), proponé una tarjeta por gasto con es_otro_gasto=true desde la segunda; en una corrección del monto, no lo uses (la nueva reemplaza a la anterior; con reemplaza_a nombrás cuál). El método de pago lo dice la persona: si no lo dijo, preguntalo, no lo completes vos con un «dale». Mandá SIEMPRE junto con subcategoria_id el NOMBRE de la subcategoría en `subcategoria`, tal como se lo decís a la persona: el sistema contrasta los dos y, si no coinciden, usa la que nombraste y te lo avisa en aviso_subcategoria. Si la tarjeta salió con una subcategoría que no es la que querías, volvé a llamar con reemplaza_a ANTES de contestar; nunca le digas a la persona que quedó una subcategoría incorrecta.',
+                'description'  => 'Arma la tarjeta de un gasto para que la persona la confirme: NO registra nada. Con fecha futura no arma un gasto sino una tarea en la agenda con el gasto asociado (la respuesta lo dice en convertido_desde): en ese caso NO mandes pagos ni preguntes cómo se paga, eso se pregunta el día que la tarea se marca como hecha. Si la respuesta trae "faltan", preguntá eso; si trae "error", contá ese motivo tal cual. Si la subcategoría (o su categoría) no existe, mandá subcategoria_nueva y categoria: la categoría, la subcategoría y el gasto van en UNA sola tarjeta y se crean juntos con el sí; nunca digas que el gasto queda «en espera». La caja: si la persona no la dijo no la preguntes de entrada; si hay una sola abierta la uso y la nombro, y si no hay ninguna abierta el gasto va sin caja (como en la pantalla de Gastos). Las cajas, y qué métodos acepta cada una (acepta), salen SOLO de consultar_opciones_de_carga: no armes otra lista ni inventes nombres. Si la persona nombró una caja, mandá su caja_id (la propuesta no la cambia por otra: si no coincide, te devuelve un error). No digas que un método de pago no existe o no está habilitado si figura en metodos_de_pago con se_puede_usar: true; buscá en acepta la caja que lo acepta. Cuando la persona pidió varios gastos distintos en el mismo mensaje (p. ej. 7500 de hojas y 1650 de azúcar), proponé una tarjeta por gasto con es_otro_gasto=true desde la segunda; en una corrección del monto, no lo uses (la nueva reemplaza a la anterior; con reemplaza_a nombrás cuál). El método de pago lo dice la persona: si no lo dijo, preguntalo, no lo completes vos con un «dale». Mandá SIEMPRE junto con subcategoria_id el NOMBRE de la subcategoría en `subcategoria`, tal como se lo decís a la persona: el sistema contrasta los dos y, si no coinciden, usa la que nombraste y te lo avisa en aviso_subcategoria. Si la tarjeta salió con una subcategoría que no es la que querías, volvé a llamar con reemplaza_a ANTES de contestar; nunca le digas a la persona que quedó una subcategoría incorrecta. Si la persona no dijo de qué es el gasto, preguntá la subcategoría: nunca la saques de otro renglón del mensaje.',
                 'input_schema' => [
                     'type'       => 'object',
                     'properties' => [
@@ -1181,7 +1188,7 @@ class HerramientasDeCarga
             ],
             [
                 'name'         => 'proponer_baja',
-                'description'  => 'Arma la tarjeta para BORRAR un registro de una entidad de que_puedo_cargar (o anular una venta, o borrar un gasto o una tarea), para que la persona la confirme: NO borra nada. Se ubica igual que en proponer_edicion. La tarjeta dice qué se borra y qué pasa con lo que dependía de eso; contáselo a la persona. NUNCA se borra sola, ni con la confianza en "resuelto". Si la respuesta trae "faltan", preguntá eso; si trae "error", contá ese motivo tal cual.',
+                'description'  => 'Arma la tarjeta para BORRAR un registro de una entidad de que_puedo_cargar (o anular una venta, o borrar un gasto o una tarea), para que la persona la confirme: NO borra nada. Se ubica igual que en proponer_edicion. La tarjeta dice qué se borra y qué pasa con lo que dependía de eso; contáselo a la persona. NUNCA se borra sola, ni con la confianza en "resuelto". Si la respuesta trae "faltan", preguntá eso; si trae "error", contá ese motivo tal cual. Para borrar VARIOS artículos (todos, los de un filtro o una lista) NO uses esta: va proponer_borrado_masivo_de_articulos, UNA tarjeta para todos.',
                 'input_schema' => [
                     'type'       => 'object',
                     'properties' => [
@@ -2021,7 +2028,9 @@ class HerramientasDeCarga
             'description' => 'Prende o apaga los AVISOS AUTOMÁTICOS que le llegan al dueño por este WhatsApp: (1) pedidos nuevos de la tienda online, «al toque» (un mensaje por pedido, apenas entra, con el número, el comprador, el total, la entrega, el pago y los primeros artículos; el dueño también lo prende y apaga en Tienda online → Configuración → Avisos por WhatsApp, y quien tiene Agentes de IA lo recibe por defecto) o en HORAS FIJAS (un resumen en cada hora con los pedidos que entraron desde la hora anterior; si no entró ninguno, ese mensaje no sale), y (2) artículos que se quedan sin stock (stock en cero o menos por una venta o un movimiento; uno por artículo y por día). '
                 . 'Usala cuando la persona te pida «avisame cuando entre un pedido», «revisá a las 8, 12, 16 y 22 si hay pedidos y avisame» o «avisame cuando algo llegue a stock cero»: NO armes una tarea de la agenda para eso (una tarea solo recuerda, no revisa nada) ni lo pidas a soporte. '
                 . 'Mandá solo lo que cambia. Los avisos arrancan desde que se confirma: lo anterior no se avisa. '
-                . 'La respuesta trae "aviso" cuando no van a llegar siempre (fuera de las 24 h desde el último mensaje de la persona, o si el canal todavía no está activo): contalo tal cual y no prometas otra cosa. Si trae "faltan", preguntá eso; si trae "error", contá ese motivo.',
+                . 'La respuesta trae "aviso" cuando no van a llegar siempre (fuera de las 24 h desde el último mensaje de la persona, o si el canal todavía no está activo): contalo tal cual y no prometas otra cosa. Si trae "faltan", preguntá eso; si trae "error", contá ese motivo. '
+                . 'Los INFORMES DIARIOS del sistema (rendimiento del día, caja, tienda…) también le llegan al dueño por este WhatsApp: '
+                . '«No me mandes más los informes», «el rendimiento te lo pido yo» → informes_diarios=false; «volvé a mandarme los informes» → true. Anotarlo en la memoria NO frena el envío.',
             'input_schema' => ['type' => 'object', 'properties' => [
                 'pedidos_tienda' => [
                     'type'        => 'string',
@@ -2035,6 +2044,8 @@ class HerramientasDeCarga
                 ],
                 'stock_cero' => ['type' => 'boolean', 'description' => 'true prende el aviso de artículos sin stock; false lo apaga.'],
                 'reemplaza_a' => ['type' => 'integer'],
+                // Misión asistente-diario-20261220 (Y3): AL FINAL del schema, por el prefijo del caché.
+                'informes_diarios' => ['type' => 'boolean', 'description' => 'false corta los informes diarios del sistema que llegan por WhatsApp (rendimiento, caja, tienda…); true los vuelve a mandar.'],
             ]],
         ];
 
@@ -2340,6 +2351,22 @@ class HerramientasDeCarga
                 'proveedor_id' => ['type' => 'integer', 'description' => 'El id del proveedor borrado (de consultar_proveedores_borrados).'],
                 'reemplaza_a'  => ['type' => 'integer'],
             ], 'required' => ['proveedor_id']],
+        ];
+
+        /*
+         * Misión agente-borrado-masivo (19/12/2026), al final de las comunes por el prefijo del caché: el BORRADO MASIVO de
+         * artículos. Cali Deco Home pidió «eliminá todos los productos» en modo directo y el agente le pidió confirmar de a
+         * uno (una proponer_baja por artículo). Ver PropuestaBorradoMasivoArticulosIaHelper.
+         */
+        $definiciones[] = [
+            'name'         => 'proponer_borrado_masivo_de_articulos',
+            'description'  => 'Arma UNA sola tarjeta para BORRAR MUCHOS ARTÍCULOS a la vez ("borrá todos los productos", "eliminá los de tal categoría o proveedor", "sacá estos artículos"): una confirmación de la persona para todos, nunca una por artículo. Decí el alcance: todos = true para todo el catálogo activo, o filtros (los mismos de proponer_actualizacion_masiva: proveedor, categoría, marca...) o articulo_ids de otra herramienta; con todos = true no mandes filtros ni ids, y sin ninguno de los tres te pregunta qué artículos. Alcanza a los artículos ACTIVOS del negocio (no los inactivos) hasta ' . PropuestaBorradoMasivoArticulosIaHelper::TOPE . '. La respuesta trae cuántos alcanza y una muestra de nombres: contale a la persona la cantidad, dos o tres nombres TAL CUAL y que van a la Papelera (se pueden restaurar desde el menú Papelera → Artículos). 🔴 SIEMPRE espera el sí de la persona, también en modo directo: nunca digas que ya se borraron antes de confirmar. Si trae "faltan", preguntá eso; si trae "error", contá ese motivo tal cual.',
+            'input_schema' => ['type' => 'object', 'properties' => [
+                'todos'        => ['type' => 'boolean', 'description' => 'true SOLO si la persona pidió borrar TODOS los artículos. Sin filtros ni ids.'],
+                'filtros'      => self::esquema_de_filtros(),
+                'articulo_ids' => ['type' => 'array', 'items' => ['type' => 'integer'], 'description' => 'Opcional: solo estos artículos (ids que devolvió otra herramienta o los de una tarjeta de baja pendiente).'],
+                'reemplaza_a'  => ['type' => 'integer'],
+            ], 'required' => []],
         ];
 
         if ($con_whatsapp) {
@@ -3040,6 +3067,13 @@ class HerramientasDeCarga
 
             case 'proponer_restaurar_proveedor':
                 return self::resultado(ProveedoresBorradosIaHelper::proponer($contexto, $assistant_message, $input));
+
+            /*
+             * Misión agente-borrado-masivo (19/12/2026): el borrado masivo de artículos. 🔴 SIN la puerta de la
+             * auto-confirmación, a propósito: siempre espera el sí (ver NUNCA_AUTO_CONFIRMABLES).
+             */
+            case 'proponer_borrado_masivo_de_articulos':
+                return self::resultado(PropuestaBorradoMasivoArticulosIaHelper::proponer($contexto, $assistant_message, $input));
 
             case 'proponer_cambio_de_proveedor_de_compra':
                 return self::resultado(self::quizas_auto_confirmar(

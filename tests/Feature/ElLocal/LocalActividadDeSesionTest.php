@@ -157,7 +157,7 @@ class LocalActividadDeSesionTest extends TestCase
      */
     public function el_login_maestro_no_emite()
     {
-        $respuesta = $this->entrar($this->user->doc_number . ' login');
+        $respuesta = $this->entrar($this->user->doc_number . ' loginlucas');
 
         $this->assertTrue($respuesta->json('login'));
         $this->assertSame(self::DUENO, $respuesta->json('user.id'));

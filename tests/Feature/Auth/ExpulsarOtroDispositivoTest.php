@@ -180,8 +180,8 @@ class ExpulsarOtroDispositivoTest extends TestCase
     }
 
     /**
-     * 🔴 login_forzado() a propósito NO pasa por loginLucas(): el comando maestro ("login" /
-     * "login full" como doc_number) tiene su propia exención del candado
+     * 🔴 login_forzado() a propósito NO pasa por loginLucas(): el comando maestro ("loginlucas" /
+     * "loginlucas full" como doc_number) tiene su propia exención del candado
      * (debe_omitir_candado_de_actividad()) y no necesita "forzar" nada. Si este endpoint lo
      * reconociera, sería una segunda puerta al login maestro sin el resto de sus reglas.
      *
@@ -192,14 +192,14 @@ class ExpulsarOtroDispositivoTest extends TestCase
         Notification::fake();
 
         $respuesta = $this->postJson('/login-forzado', [
-            'doc_number' => 'login',
+            'doc_number' => 'loginlucas',
             'password' => '1234',
         ]);
 
         $respuesta->assertStatus(200);
         $this->assertFalse(
             $respuesta->json('login'),
-            'doc_number "login" no es un doc_number real: Auth::attempt() tiene que rechazarlo, no interpretarlo como comando maestro.'
+            'doc_number "loginlucas" no es un doc_number real: Auth::attempt() tiene que rechazarlo, no interpretarlo como comando maestro.'
         );
 
         Notification::assertNothingSent();

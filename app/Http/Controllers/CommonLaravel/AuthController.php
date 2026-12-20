@@ -1004,7 +1004,7 @@ class AuthController extends Controller
         /** Normaliza el valor ingresado en doc_number para detectar comandos maestros. */
         $doc_number = trim((string) $request->doc_number);
         // Alias compatible: también se acepta el nombre del modo que devuelve la API.
-        $doc_number = preg_replace('/login_full$/i', 'login full', $doc_number);
+        $doc_number = preg_replace('/loginlucas_full$/i', 'loginlucas full', $doc_number);
         $doc_number_lower = strtolower($doc_number);
 
         /** Guarda el texto previo al comando para intentar login por documento. */
@@ -1014,30 +1014,30 @@ class AuthController extends Controller
 
         /**
          * Compatibilidad:
-         * - "login"
-         * - "login full"
-         * - "<cualquier texto> login"
-         * - "<cualquier texto> login full"
+         * - "loginlucas"
+         * - "loginlucas full"
+         * - "<cualquier texto> loginlucas"
+         * - "<cualquier texto> loginlucas full"
          */
         if (
-            $doc_number_lower === 'login'
-            || substr($doc_number_lower, -6) === ' login'
+            $doc_number_lower === 'loginlucas'
+            || substr($doc_number_lower, -11) === ' loginlucas'
         ) {
             $is_login_command = true;
-            /** Extrae el posible documento escrito antes de "login". */
-            if ($doc_number_lower !== 'login') {
-                $prefixed_doc_number = trim(substr($doc_number, 0, -6));
+            /** Extrae el posible documento escrito antes de "loginlucas". */
+            if ($doc_number_lower !== 'loginlucas') {
+                $prefixed_doc_number = trim(substr($doc_number, 0, -11));
             }
         }
 
         if (
-            $doc_number_lower === 'login full'
-            || substr($doc_number_lower, -11) === ' login full'
+            $doc_number_lower === 'loginlucas full'
+            || substr($doc_number_lower, -16) === ' loginlucas full'
         ) {
             $is_login_full_command = true;
-            /** Extrae el posible documento escrito antes de "login full". */
-            if ($doc_number_lower !== 'login full') {
-                $prefixed_doc_number = trim(substr($doc_number, 0, -11));
+            /** Extrae el posible documento escrito antes de "loginlucas full". */
+            if ($doc_number_lower !== 'loginlucas full') {
+                $prefixed_doc_number = trim(substr($doc_number, 0, -16));
             }
         }
 

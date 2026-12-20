@@ -260,7 +260,107 @@ class PropuestaPagoIaHelper {
                 .'leíste en la foto ni te los dijo la persona, NO son los números. Decíselo y preguntáselos; el pago queda esperando su confirmación.';
         }
 
+        // Misión asistente-diario-20261220 (Y1): el modelo tiene que saber que la contraparte YA ESTABA cargada (con su CUIT y su IVA).
+        $extra = array_merge($extra, self::datos_de_la_contraparte_existente($contexto, $mensaje, $modelo, $es_cliente, $saldo_actual));
+
         return AccionesIaHelper::respuesta_de_propuesta($creada, $resumen, $extra);
+    }
+
+    /**
+     * Lo que el pago le dice al modelo sobre el cliente (o proveedor) que ya existía.
+     *
+     * 🔴 EL CASO REAL (Ferre Total, conversación 210, 20/12/2026). El pago cayó en «TRASCARTON DIEGO WALTER GOLDBERG» (CUIT 20235859131,
+     * Monotributista) y el modelo, que nunca supo que ya estaba cargado, le pidió el CUIT y el IVA cuatro veces y cerró con «El cliente ya
+     * quedó creado». Acá viaja la ficha existente y, si la persona dijo otra condición de IVA que la de la ficha, la diferencia: se AVISA,
+     * nunca se cambia la ficha por su cuenta (no es reversible y la persona no lo pidió).
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  AiMessage  $mensaje  El assistant que propone.
+     * @param  \Illuminate\Database\Eloquent\Model  $modelo  El cliente o proveedor del pago.
+     * @param  bool  $es_cliente
+     * @param  float  $saldo_antes  El saldo de la cuenta del pago, antes de aplicarlo.
+     * @return array<string, mixed>  Claves para sumar al resultado de la propuesta.
+     */
+    protected static function datos_de_la_contraparte_existente(ContextoDeCargaIa $contexto, AiMessage $mensaje, $modelo, $es_cliente, $saldo_antes) {
+
+        try {
+
+            $modelo->loadMissing('iva_condition');
+
+            $condicion = $modelo->iva_condition ? (string) $modelo->iva_condition->name : '';
+
+            $ficha = [
+                'ya_estaba_cargado' => true,
+                'nombre'            => (string) $modelo->name,
+                'cuit'              => (string) ($modelo->cuit ?? ''),
+                'condicion_iva'     => $condicion,
+                'saldo_antes'       => round((float) $saldo_antes, 2),
+            ];
+
+            $extra = [
+                ($es_cliente ? 'cliente_existente' : 'proveedor_existente') => $ficha,
+                'nota_existente' => 'Este '.($es_cliente ? 'cliente' : 'proveedor').' ya estaba cargado en el sistema: no lo diste de alta. Si lo nombrás, decí que ya lo tenías cargado.',
+            ];
+
+            $dicha = self::condicion_de_iva_dicha(CobroDichoIaHelper::lo_dicho($contexto, $mensaje), $condicion);
+
+            if ($dicha !== '') {
+
+                $extra['diferencia_con_lo_dicho'] = 'La persona dijo «'.$dicha.'» y la ficha dice «'.$condicion.'». '
+                    .'Avisale la diferencia; no cambies la ficha sin que lo pida.';
+            }
+
+            return $extra;
+
+        } catch (\Throwable $e) {
+
+            // Un dato de más para el modelo nunca rompe la propuesta del pago.
+            return [];
+        }
+    }
+
+    /**
+     * La condición de IVA que la persona dijo y que NO es la de la ficha, o '' (no dijo ninguna, dijo la misma, o la ficha no tiene).
+     *
+     * @param  string|null  $dicho  Lo que escribió la persona, normalizado (CobroDichoIaHelper::lo_dicho()).
+     * @param  string  $condicion_de_la_ficha  El nombre de la condición cargada ('' si no tiene).
+     * @return string  Con la forma de escribirla: «Consumidor final», «Monotributista», «Responsable inscripto» o «Exento».
+     */
+    protected static function condicion_de_iva_dicha($dicho, $condicion_de_la_ficha) {
+
+        if (is_null($dicho) || $condicion_de_la_ficha === '') {
+
+            return '';
+        }
+
+        // Fragmento normalizado que la persona escribe → nombre de la condición.
+        $condiciones = [
+            'consumidor final'      => 'Consumidor final',
+            'monotribut'            => 'Monotributista',
+            'responsable inscripto' => 'Responsable inscripto',
+            'exento'                => 'Exento',
+        ];
+
+        $ficha = CobroDichoIaHelper::normalizar($condicion_de_la_ficha);
+        $dichas = [];
+
+        foreach ($condiciones as $fragmento => $nombre) {
+
+            if (strpos((string) $dicho, $fragmento) === false) {
+
+                continue;
+            }
+
+            // Si la persona nombró la misma que la ficha, no hay diferencia que avisar.
+            if (strpos($ficha, $fragmento) !== false) {
+
+                return '';
+            }
+
+            $dichas[] = $nombre;
+        }
+
+        return count($dichas) ? $dichas[0] : '';
     }
 
     /**

@@ -1865,6 +1865,44 @@ class PropuestaGenericaIaHelper
         $nombre = Catalogo::nombre_de_fila($declaracion['entidad'], $fila);
 
         /*
+         * 🔴 Misión agente-borrado-masivo (19/12/2026): la clase del error de Cali Deco Home. «Borrá todos los productos» =
+         * N llamadas a proponer_baja = N tarjetas y N confirmaciones, también en modo directo. Si ya hay una baja de
+         * artículo pendiente en la conversación (de OTRO id), no se arma otra: se redirige a la herramienta masiva, que
+         * es UNA sola tarjeta. La misma clave (el mismo artículo) sigue reemplazando como siempre; las demás entidades
+         * no cambian.
+         */
+        if ($declaracion['entidad'] === 'article') {
+
+            $clave_de_esta = 'baja:article:' . (int) $fila->id;
+
+            // Bajas de artículo pendientes de la conversación que NO están vencidas (misma noción que AiMessageAction::vencio()).
+            $pendientes = AiMessageAction::where('ai_conversation_id', $contexto->conversation->id)
+                ->where('tipo', AiMessageAction::TIPO_BAJA)
+                ->where('estado', AiMessageAction::ESTADO_PROPUESTA)
+                ->where('created_at', '>=', \Carbon\Carbon::now()->subHours(AiMessageAction::HORAS_VENCIMIENTO))
+                ->where('clave', 'like', 'baja:article:%')
+                ->where('clave', '!=', $clave_de_esta)
+                ->orderBy('id')
+                ->get();
+
+            // Si la baja nueva reemplaza a una de las pendientes («no, dejá, borrá este otro»), la guarda no salta.
+            $reemplaza_una_pendiente = $pendientes->contains('id', (int) $reemplaza_a);
+
+            if ($pendientes->count() > 0 && !$reemplaza_una_pendiente) {
+
+                $pendiente = $pendientes->first();
+
+                $nombre_pendiente = isset($pendiente->datos['nombre']) ? (string) $pendiente->datos['nombre'] : 'otro artículo';
+
+                return RespuestaDeCargaIa::error(
+                    'Ya hay una tarjeta pendiente para borrar «' . $nombre_pendiente . '» (#' . $pendiente->id . '). '
+                    . 'Si la persona pidió borrar VARIOS artículos juntos, armá UNA sola tarjeta con proponer_borrado_masivo_de_articulos (todos, filtro o articulo_ids) en lugar de una por artículo. '
+                    . 'Si sólo quiere borrar este otro artículo en vez del anterior, reemplazá la tarjeta pasando reemplaza_a ' . $pendiente->id . '.'
+                );
+            }
+        }
+
+        /*
          * El aviso de una baja lo arma el catálogo: el texto fijo de la entidad, más si la baja es
          * DEFINITIVA (el modelo no usa SoftDeletes), más cuántas filas del dueño van a quedar
          * apuntando a un registro que ya no existe. Ver Catalogo::aviso_de_baja(): es el arreglo

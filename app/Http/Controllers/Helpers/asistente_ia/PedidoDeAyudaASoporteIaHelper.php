@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Helpers\asistente_ia;
 
 use App\Events\SupportMessageReceived;
+use App\Http\Controllers\Helpers\PruebaHelper;
 use App\Http\Controllers\Helpers\SupportSyncHelper;
 use App\Http\Controllers\Helpers\SupportTicketHelper;
 use App\Models\AiMessage;
@@ -177,10 +178,18 @@ class PedidoDeAyudaASoporteIaHelper
          */
         $llego = SupportSyncHelper::sync_message_to_admin($mensaje);
 
+        // Misión asistente-diario-20261219 (Z1): por qué no llegó. Sin configuración nunca va a salir: no se promete el reenvío.
+        $sin_configuracion = !$llego && !SupportSyncHelper::configuracion_completa();
+
         if (!$llego) {
 
             $mensaje->remote_delivery_status = 'not_received';
             $mensaje->save();
+        }
+
+        if ($sin_configuracion) {
+
+            SupportSyncHelper::registrar_configuracion_faltante($mensaje, 'asistente');
         }
 
         // El chat de soporte del sistema lo muestra en vivo (Pusher). Un broadcast caído no voltea el pedido.
@@ -193,7 +202,11 @@ class PedidoDeAyudaASoporteIaHelper
             ]);
         }
 
-        return [
+        // Lo que se le dice al modelo sobre la imagen (misma frase en todos los casos).
+        $nota_de_la_imagen = ($adjunto === 'adjuntada' ? ' Va la imagen que mandó la persona adjunta al pedido.' : '')
+            . ($adjunto === 'fallida' ? ' No pude adjuntar la imagen (no es de esta charla o no se pudo leer): el pedido salió sin imagen. Decíselo a la persona y, si hace falta, que la mande ella en el chat de Ayuda del sistema.' : '');
+
+        $respuesta = [
             'ok'              => true,
             'ticket'          => [
                 'id'     => (int) $ticket->id,
@@ -201,12 +214,49 @@ class PedidoDeAyudaASoporteIaHelper
             ],
             'llego_a_soporte' => (bool) $llego,
             'pedidos_de_hoy'  => is_null($falla) ? $de_hoy + 1 : $de_hoy,
-            'nota'            => 'Listo: el pedido quedó en el chat de soporte de la persona con ComercioCity (el mismo de Ayuda del sistema), con lo que '
-                . 'charlaron. Decile eso en una oración: que soporte lo va a ver y le contesta por ese chat. No prometas tiempos ni digas que ya está resuelto.'
-                . ($llego ? '' : ' Todavía no llegó a ComercioCity por una falla de conexión: queda guardado y se reenvía solo en unos minutos; decíselo así.')
-                . ($adjunto === 'adjuntada' ? ' Va la imagen que mandó la persona adjunta al pedido.' : '')
-                . ($adjunto === 'fallida' ? ' No pude adjuntar la imagen (no es de esta charla o no se pudo leer): el pedido salió sin imagen. Decíselo a la persona y, si hace falta, que la mande ella en el chat de Ayuda del sistema.' : ''),
         ];
+
+        if ($sin_configuracion) {
+
+            // Falta la conexión con soporte: el pedido quedó guardado, pero nadie de ComercioCity lo va a ver ni se reenvía solo.
+            $respuesta['motivo_no_llego'] = 'configuracion_faltante';
+            $respuesta['nota'] = 'El pedido quedó guardado en el sistema, pero NO le llegó a ComercioCity: a este sistema le falta la conexión con soporte y no se va a reenviar solo. '
+                . 'Decíselo así a la persona, sin decirle que alguien de soporte lo va a mirar ni prometer tiempos, y pedile que lo avise por el WhatsApp de soporte de ComercioCity'
+                . self::numero_de_soporte($contexto->owner_id) . '.'
+                . $nota_de_la_imagen;
+
+            return $respuesta;
+        }
+
+        if (!$llego) {
+
+            $respuesta['motivo_no_llego'] = 'falla_de_conexion';
+        }
+
+        $respuesta['nota'] = 'Listo: el pedido quedó en el chat de soporte de la persona con ComercioCity (el mismo de Ayuda del sistema), con lo que '
+            . 'charlaron. Decile eso en una oración: que soporte lo va a ver y le contesta por ese chat. No prometas tiempos ni digas que ya está resuelto.'
+            . ($llego ? '' : ' Todavía no llegó a ComercioCity por una falla de conexión: queda guardado y se reenvía solo en unos minutos; decíselo así.')
+            . $nota_de_la_imagen;
+
+        return $respuesta;
+    }
+
+    /**
+     * « al <número>» del WhatsApp de soporte de ComercioCity si el sistema lo conoce (el de la prueba gratuita), o '' si no.
+     * Nunca lanza: si no se puede leer, no se inventa nada.
+     *
+     * @param  int|string  $owner_id  Dueño del negocio.
+     * @return string  Con espacio adelante (« al 54911…») o vacío.
+     */
+    protected static function numero_de_soporte($owner_id): string
+    {
+        try {
+            $numero = trim((string) PruebaHelper::whatsapp_soporte($owner_id));
+        } catch (\Throwable $e) {
+            $numero = '';
+        }
+
+        return $numero === '' ? '' : ' al ' . $numero;
     }
 
     /** Tope de la imagen que se adjunta a un pedido a soporte, en bytes (5 MB). */

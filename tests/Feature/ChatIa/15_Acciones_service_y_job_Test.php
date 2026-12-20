@@ -818,7 +818,8 @@ class Acciones_service_y_job_Test extends TestCase
         // asistente-diario-20261121 agrega proponer_destacado_articulo al final (recuperación 27/11: censo al día, 51 -> 52).
         // asistente-diario-20261204 (U4, D2) agrega proponer_cambios_en_presupuesto al final: 52 -> 53.
         // asistente-diario-20261216 (T1) agrega proponer_ajuste_de_stock_por_planilla al final de las comunes: 56 -> 57.
-        $this->assertCount(61, HerramientasDeCarga::definiciones());
+        // agente-borrado-masivo (19/12/2026) suma proponer_borrado_masivo_de_articulos al final de las comunes: 61 -> 62.
+        $this->assertCount(62, HerramientasDeCarga::definiciones());
 
         // Y cada misión va al FINAL de lo que había, en su orden: el array es el prefijo del caché
         // de prompt. Las siete de asistente-masivas-imagenes-y-remito...
@@ -932,6 +933,8 @@ class Acciones_service_y_job_Test extends TestCase
                 // asistente-diario-20261218 (X1), al final de todo.
                 'consultar_proveedores_borrados',
                 'proponer_restaurar_proveedor',
+                // agente-borrado-masivo (19/12/2026), al final de todo.
+                'proponer_borrado_masivo_de_articulos',
             ],
             array_slice(HerramientasDeCarga::nombres(), 39)
         );

@@ -110,6 +110,18 @@ class AperturaCajaController extends Controller
 
     function reabrir($apertura_caja_id) {
         $apertura_caja = AperturaCaja::find($apertura_caja_id);
+
+        // Ronda 2 (H2): la apertura tiene que ser de una caja del dueño y, para un empleado, visible en Tesorería.
+        if (is_null($apertura_caja)) {
+            return response()->json(['message' => 'La apertura no existe en tu cuenta. Actualizá la pantalla.'], 404);
+        }
+
+        $rechazo = CajaVisibilidadHelper::rechazo_de_caja_por_id($apertura_caja->caja_id, $this->userId(), $this->user(false));
+
+        if (!is_null($rechazo)) {
+            return $rechazo;
+        }
+
         return \Illuminate\Support\Facades\DB::transaction(function () use ($apertura_caja) {
             $caja = Caja::where('id', $apertura_caja->caja_id)->lockForUpdate()->first();
             $apertura_caja = AperturaCaja::where('id', $apertura_caja->id)->lockForUpdate()->first();

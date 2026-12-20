@@ -108,11 +108,17 @@ class ConsultasDeCargaIaHelper {
                 $parecidos[] = ['id' => (int) $parecido['id'], 'nombre' => (string) $parecido['nombre']];
             }
 
+            // Misión asistente-diario-20261220 (Y1): el proveedor que no existe puede ser un CLIENTE (Ferre Total, «TRASCARTON»): se nombra.
+            $otra_entidad = ContraparteIaHelper::proveedores_sin_resultados($contexto->owner_id, $busqueda);
+
             return [
                 'proveedores' => [],
                 'parecidos'   => $parecidos,
                 'total'       => Provider::where('user_id', $contexto->owner_id)->count(),
-                'nota'        => 'Ninguno se llama «' . $busqueda . '». Antes de decir que no existe, probá con otra parte del nombre; nunca enumeres los proveedores como si fueran todos.',
+                'nota'        => 'Ninguno se llama «' . $busqueda . '». Antes de decir que no existe, probá con otra parte del nombre; nunca enumeres los proveedores como si fueran todos. '
+                    . $otra_entidad['nota_de_la_otra_entidad'],
+                'coincidencias_parciales' => $otra_entidad['coincidencias_parciales'],
+                'clientes_que_coinciden'  => $otra_entidad['clientes_que_coinciden'],
             ];
         }
 

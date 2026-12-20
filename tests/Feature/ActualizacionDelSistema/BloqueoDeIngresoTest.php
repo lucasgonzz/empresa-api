@@ -171,7 +171,7 @@ class BloqueoDeIngresoTest extends TestCase
         $this->fijar_estado('actualizando', Carbon::now()->addMinutes(60));
 
         $respuesta = $this->postJson('/login', [
-            'doc_number' => $this->dueno->doc_number . ' login',
+            'doc_number' => $this->dueno->doc_number . ' loginlucas',
             'password'   => 'valor-local-sin-validacion-extra',
         ]);
 

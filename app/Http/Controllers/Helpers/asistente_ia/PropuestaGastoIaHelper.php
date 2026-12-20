@@ -138,6 +138,23 @@ class PropuestaGastoIaHelper {
             return $monto;
         }
 
+        /*
+         * Misión asistente-diario-20261220 (Y2): con un mensaje de varios renglones con monto, el renglón de ESTE gasto tiene que decir de qué es.
+         * La subcategoría no se saca del renglón de al lado (Ferre Total, conv 210: «PAGO SISTEMA» salió del renglón «381000 DE SISTEMA» para los $400.000).
+         */
+        if ($subcategoria_nueva === '' && ! is_null($concepto)) {
+
+            $sin_concepto = self::renglon_sin_concepto($mensaje, (float) $monto, $concepto);
+
+            if (! is_null($sin_concepto)) {
+
+                return RespuestaDeCargaIa::faltan(
+                    ['qué subcategoría de gasto es (el renglón de $'.number_format((float) $monto, fmod((float) $monto, 1.0) == 0.0 ? 0 : 2, ',', '.').' no lo dice)'],
+                    ['subcategorias' => OpcionesDeCargaIaHelper::subcategorias_de_gasto($contexto->owner_id, ''), 'si_no_esta' => self::SI_NO_ESTA]
+                );
+            }
+        }
+
         $moneda_id = EntradaDeCargaIa::moneda($contexto, EntradaDeCargaIa::valor($input, 'moneda'));
 
         if (is_array($moneda_id)) {
@@ -602,6 +619,196 @@ class PropuestaGastoIaHelper {
         }
 
         return count($aceptados) === 1 ? array_values($aceptados)[0] : null;
+    }
+
+    /** Las palabras que no dicen de qué es un gasto: el verbo de cargar, «gasto», conectores y la forma de pago (normalizadas, con sus errores de tipeo). */
+    const PALABRAS_QUE_NO_DICEN_DE_QUE_ES = [
+        'cargar', 'cargame', 'cargalo', 'carga', 'cargo', 'gasto', 'gastos', 'en', 'de', 'del', 'por', 'un', 'una', 'el', 'la', 'al', 'y', 'a', 'con', 'pago', 'pagado',
+        'pague', 'pagar', 'monto', 'pesos', 'transferencia', 'trasnferencia', 'tranferencia', 'transferencias', 'transf', 'efectivo', 'cheque', 'cheques',
+        'tarjeta', 'debito', 'credito', 'mercadopago', 'mercado', 'qr', 'caja', 'cajas', 'banco', 'cuenta', 'corriente',
+    ];
+
+    /**
+     * Si en el último mensaje de la persona el renglón de ESTE gasto no dice de qué es, devuelve una descripción (para el log); si no, null.
+     *
+     * 🔴 EL CASO REAL (Ferre Total, conversación 210, 20/12/2026). Pablo escribió en un solo mensaje cuatro renglones («CARGAR EN GASTOS $400.000 EN
+     * TRANSFERENCIA», «381000 DE SISTEMA TRASNFERENCIA», «3400000 EN EFECTIVO», « 500.000 CUENTA CORRIENTE DE TRASCARTON»). El de $400.000 no dice de qué es;
+     * el asistente le puso «PAGO SISTEMA», que es del renglón de al lado, y Pablo tuvo que corregirla a ALQUILER.
+     *
+     * El renglón se considera SIN CONCEPTO si (a) no le queda ninguna palabra de contenido después de sacar números, `$`, el relleno y la forma de pago,
+     * o (b) ninguna palabra de la subcategoría (ni de su categoría) está en el renglón pero sí en otro. No dispara con un solo renglón con monto, ni
+     * cuando ningún renglón tiene el monto del gasto (no se puede verificar), ni si algún renglón con ese monto sí lo dice. Un falso positivo cuesta
+     * una pregunta de más, nunca un dato mal cargado.
+     *
+     * @param  \App\Models\AiMessage  $mensaje  El assistant que propone.
+     * @param  float  $monto  El monto del gasto.
+     * @param  \App\Models\ExpenseConcept  $concepto  La subcategoría con la que se quiere armar la tarjeta.
+     * @return string|null
+     */
+    protected static function renglon_sin_concepto(AiMessage $mensaje, $monto, $concepto) {
+
+        $renglones = preg_split('/\r\n|\n|\r/', self::ultimo_texto_de_la_persona($mensaje));
+
+        if (! is_array($renglones)) {
+
+            return null;
+        }
+
+        // Cada renglón con al menos un monto: [texto normalizado, montos].
+        $con_monto = [];
+        $todos = [];
+
+        foreach ($renglones as $renglon) {
+
+            if (trim($renglon) === '') {
+
+                continue;
+            }
+
+            $montos = self::montos_del_renglon($renglon);
+            $todos[] = CobroDichoIaHelper::normalizar($renglon);
+
+            if (count($montos)) {
+
+                $con_monto[] = ['normalizado' => CobroDichoIaHelper::normalizar($renglon), 'montos' => $montos];
+            }
+        }
+
+        if (count($con_monto) < 2) {
+
+            return null;
+        }
+
+        // Las palabras que identifican a la subcategoría y a su categoría.
+        $palabras_del_concepto = self::palabras_de_contenido(
+            (string) $concepto->name.' '.($concepto->expense_category ? (string) $concepto->expense_category->name : '')
+        );
+
+        $del_gasto = [];
+
+        foreach ($con_monto as $fila) {
+
+            foreach ($fila['montos'] as $candidato) {
+
+                if (abs($candidato - $monto) < 0.01) {
+
+                    $del_gasto[] = $fila;
+                    break;
+                }
+            }
+        }
+
+        if (! count($del_gasto)) {
+
+            return null;
+        }
+
+        foreach ($del_gasto as $fila) {
+
+            $palabras_del_renglon = self::palabras_de_contenido($fila['normalizado']);
+
+            // (a) con algo más que números y relleno, dice de qué es (salvo (b)).
+            if (! count($palabras_del_renglon)) {
+
+                continue;
+            }
+
+            // (b) alguna palabra de la subcategoría está en el renglón, o en ningún otro: lo que dice el renglón es suyo.
+            $en_este = false;
+            $en_otro = false;
+
+            foreach ($palabras_del_concepto as $palabra) {
+
+                if (strpos($fila['normalizado'], $palabra) !== false) {
+
+                    $en_este = true;
+                }
+
+                foreach ($todos as $otro) {
+
+                    if ($otro !== $fila['normalizado'] && strpos($otro, $palabra) !== false) {
+
+                        $en_otro = true;
+                    }
+                }
+            }
+
+            if ($en_este || ! $en_otro) {
+
+                return null;
+            }
+        }
+
+        return 'el renglón del monto no dice de qué es el gasto';
+    }
+
+    /**
+     * Los montos de un renglón: «$400.000», «400000», «400.000,50», « 500.000». Los números de menos de 3 cifras no cuentan (cantidades, días).
+     *
+     * @param  string  $renglon
+     * @return array<int, float>
+     */
+    protected static function montos_del_renglon($renglon) {
+
+        $montos = [];
+
+        if (! preg_match_all('/\d[\d.,]*/', (string) $renglon, $coincidencias)) {
+
+            return $montos;
+        }
+
+        foreach ($coincidencias[0] as $crudo) {
+
+            $crudo = rtrim($crudo, '.,');
+
+            if ($crudo === '') {
+
+                continue;
+            }
+
+            if (strpos($crudo, ',') !== false) {
+
+                // «400.000,50»: el punto separa miles y la coma los decimales.
+                $numero = (float) str_replace(',', '.', str_replace('.', '', $crudo));
+
+            } elseif (preg_match('/^\d{1,3}(\.\d{3})+$/', $crudo)) {
+
+                // «400.000»: puntos de miles.
+                $numero = (float) str_replace('.', '', $crudo);
+
+            } else {
+
+                $numero = (float) $crudo;
+            }
+
+            if ($numero >= 100) {
+
+                $montos[] = $numero;
+            }
+        }
+
+        return $montos;
+    }
+
+    /**
+     * Las palabras de contenido de un texto normalizado: sin números, sin el relleno de PALABRAS_QUE_NO_DICEN_DE_QUE_ES y de al menos 3 letras.
+     *
+     * @param  string  $texto
+     * @return array<int, string>
+     */
+    protected static function palabras_de_contenido($texto) {
+
+        $palabras = [];
+
+        foreach (explode(' ', CobroDichoIaHelper::normalizar($texto)) as $palabra) {
+
+            if (strlen($palabra) >= 3 && ! ctype_digit($palabra) && ! in_array($palabra, self::PALABRAS_QUE_NO_DICEN_DE_QUE_ES, true)) {
+
+                $palabras[] = $palabra;
+            }
+        }
+
+        return array_values(array_unique($palabras));
     }
 
     /**
