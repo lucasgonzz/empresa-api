@@ -778,15 +778,21 @@ class ConsultasSistemaIaHelper
      *
      * @param  int     $owner_id  Id del dueño (clients.user_id).
      * @param  string  $busqueda  Nombre o parte del nombre; vacío trae los primeros.
+     * @param  bool  $por_palabras  Misión asistente-diario-20261220 (Y1): true busca por palabras sueltas en el nombre y la razón social
+     *                              (como los proveedores: «Goldberg Trascarton» encuentra «TRASCARTON DIEGO WALTER GOLDBERG»). El default
+     *                              false deja el canal «sistema:» del admin (SistemaQueryController) con el LIKE de la frase entera de siempre.
      * @return array<int, array<string, mixed>>
      */
-    public static function clientes(int $owner_id, string $busqueda): array
+    public static function clientes(int $owner_id, string $busqueda, bool $por_palabras = false): array
     {
         $busqueda = trim($busqueda);
 
         $clients_query = Client::query()->where('user_id', $owner_id);
 
-        if ($busqueda !== '') {
+        if ($busqueda !== '' && $por_palabras) {
+            \App\Http\Controllers\Helpers\asistente_ia\BusquedaPorPalabrasIaHelper::filtrar($clients_query, $busqueda, ['name', 'razon_social']);
+            \App\Http\Controllers\Helpers\asistente_ia\BusquedaPorPalabrasIaHelper::ordenar_por_frase($clients_query, $busqueda, ['name', 'razon_social']);
+        } elseif ($busqueda !== '') {
             $clients_query->where('name', 'LIKE', '%' . $busqueda . '%');
         }
 
@@ -861,7 +867,7 @@ class ConsultasSistemaIaHelper
      * @param  array  $client_ids
      * @return array<int, float>  client_id => saldo
      */
-    protected static function saldos_en_pesos_de_clientes(int $owner_id, array $client_ids): array
+    public static function saldos_en_pesos_de_clientes(int $owner_id, array $client_ids): array
     {
         $client_ids = array_values(array_unique(array_filter(array_map('intval', $client_ids))));
 

@@ -27,6 +27,7 @@ use App\Http\Controllers\Helpers\asistente_ia\EnvioSinPropuestaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ImagenPrometidaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ImagenPorWhatsappIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\EscaneoDeFacturaIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\ContraparteIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ContextoDeCargaIa;
 use App\Http\Controllers\Helpers\asistente_ia\ContextoDeBusquedaDeProductoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\FotoPrometidaIaHelper;
@@ -416,8 +417,12 @@ class AsistenteIaService
      *     pidió ninguna herramienta: no hubo nada que fallara. Sólo reintento, sin aviso que reemplace.
      *   - 'tarea_que_ofrece' (misión asistente-diario-20261211, L5): el turno de una tarea programada termina con «¿Querés que lo consulte
      *     ahora?»: nadie va a contestar, hay que hacerlo. Reintento con la nota «nadie va a contestar»; si insiste, sale sin esa última oración.
+     *   - 'existencia_negada' (misión asistente-diario-20261220, Y1): «no tengo ningún cliente con ese nombre» sin haber llamado a consultar_clientes
+     *     (o consultar_proveedores) en el turno. Reintento con la nota que pide buscar la palabra más distintiva; si insiste, sale sin esa oración.
+     *   - 'alta_inexistente' (Y1): «el cliente ya quedó creado» sin ninguna acción de alta de cliente o proveedor en el mensaje, aunque haya otra
+     *     acción confirmada (clase §6112: la puerta de «cualquier carga» dejaba pasar la mentira).
      */
-    const GUARDAS_DE_VERACIDAD = ['carga_sin_propuesta', 'soporte', 'anotacion', 'promesa', VentaConDatosInventadosIaHelper::GUARDA, 'solo_anotacion', OnboardingCierreFalsoIaHelper::GUARDA, FotoPrometidaIaHelper::GUARDA, \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::GUARDA_FALLA_INVENTADA, \App\Http\Controllers\Helpers\asistente_ia\TareaProgramadaEnLaCharlaIaHelper::GUARDA_TAREA_QUE_OFRECE, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_COMBO, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_TARJETA, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_FOTO];
+    const GUARDAS_DE_VERACIDAD = ['carga_sin_propuesta', 'soporte', 'anotacion', 'promesa', VentaConDatosInventadosIaHelper::GUARDA, 'solo_anotacion', OnboardingCierreFalsoIaHelper::GUARDA, FotoPrometidaIaHelper::GUARDA, \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::GUARDA_FALLA_INVENTADA, \App\Http\Controllers\Helpers\asistente_ia\TareaProgramadaEnLaCharlaIaHelper::GUARDA_TAREA_QUE_OFRECE, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_COMBO, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_TARJETA, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_FOTO, ContraparteIaHelper::GUARDA_EXISTENCIA, ContraparteIaHelper::GUARDA_ALTA];
 
     /**
      * Los pares (tipo, id, texto) que dejaron las tools de la respuesta que se está generando, sin
@@ -2042,7 +2047,7 @@ class AsistenteIaService
 
                     $messages[] = [
                         'role'    => 'user',
-                        'content' => $this->nota_de_veracidad($guarda_de_veracidad, $tools, $conversation),
+                        'content' => $this->nota_de_veracidad($guarda_de_veracidad, $tools, $conversation, $final_text, $herramientas_pedidas),
                     ];
 
                     /* Armar una carga es decisión del Profundo, como en cualquier turno que toca una carga. */
@@ -5838,6 +5843,16 @@ CONFIRMACION;
                 && CapacidadNegadaIaHelper::niega_editar_o_mostrar_fotos($saneado, $assistant_message->es_de_whatsapp());
         }
 
+        /* Y1 (asistente-diario-20261220): «no tengo ningún cliente con ese nombre» sin haber llamado a consultar_clientes en el turno. */
+        if ($guarda === ContraparteIaHelper::GUARDA_EXISTENCIA) {
+            return ContraparteIaHelper::niega_sin_haber_buscado($saneado, $herramientas_pedidas);
+        }
+
+        /* Y1: «el cliente ya quedó creado» sin ninguna alta en el mensaje (con o sin otra acción confirmada: clase §6112). */
+        if ($guarda === ContraparteIaHelper::GUARDA_ALTA) {
+            return ContraparteIaHelper::afirma_un_alta_que_no_se_hizo($saneado, $assistant_message);
+        }
+
         return false;
     }
 
@@ -5847,10 +5862,20 @@ CONFIRMACION;
      * @param  string  $guarda
      * @param  array<int, array<string, mixed>>  $tools
      * @param  AiConversation|null  $conversation  La del turno (la guarda del onboarding lee de ahí al dueño).
+     * @param  string  $texto  El texto que disparó la guarda (la de «no existe» necesita saber si hablaba de un cliente o de un proveedor).
+     * @param  array<int, string>  $herramientas_pedidas
      * @return string
      */
-    protected function nota_de_veracidad($guarda, array $tools, $conversation = null): string
+    protected function nota_de_veracidad($guarda, array $tools, $conversation = null, $texto = '', array $herramientas_pedidas = []): string
     {
+        if ($guarda === ContraparteIaHelper::GUARDA_EXISTENCIA) {
+            return ContraparteIaHelper::nota_para_reintentar(TextoFinalIaHelper::sanear((string) $texto, $this->nombres_de_herramientas($tools)), $herramientas_pedidas);
+        }
+
+        if ($guarda === ContraparteIaHelper::GUARDA_ALTA) {
+            return ContraparteIaHelper::nota_para_reintentar_el_alta();
+        }
+
         if ($guarda === 'soporte') {
             return PedidoDeAyudaASoporteIaHelper::nota_para_reintentar($this->codigo_de_la_herramienta(PedidoDeAyudaASoporteIaHelper::HERRAMIENTA));
         }
@@ -5909,8 +5934,16 @@ CONFIRMACION;
      * @param  string  $texto
      * @return string
      */
-    protected function texto_honesto_de_la_guarda($guarda, $texto, $assistant_message = null): string
+    protected function texto_honesto_de_la_guarda($guarda, $texto, $assistant_message = null, array $herramientas_pedidas = []): string
     {
+        if ($guarda === ContraparteIaHelper::GUARDA_EXISTENCIA) {
+            return ContraparteIaHelper::sin_la_existencia_negada($texto, $herramientas_pedidas);
+        }
+
+        if ($guarda === ContraparteIaHelper::GUARDA_ALTA) {
+            return ContraparteIaHelper::sin_el_alta_inventada($texto, $assistant_message);
+        }
+
         if ($guarda === VentaConDatosInventadosIaHelper::GUARDA && $assistant_message instanceof AiMessage) {
             return VentaConDatosInventadosIaHelper::texto_honesto($texto, $assistant_message);
         }
@@ -5998,7 +6031,7 @@ CONFIRMACION;
                     'texto'                => mb_substr($texto, 0, 300),
                 ]);
 
-                $texto = $this->texto_honesto_de_la_guarda($guarda, $texto, $assistant_message);
+                $texto = $this->texto_honesto_de_la_guarda($guarda, $texto, $assistant_message, $herramientas_pedidas);
             } catch (\Throwable $e) {
                 Log::warning('AsistenteIaService: no se pudo corregir la veracidad del texto; se deja como está.', [
                     'ai_message_id' => (int) $assistant_message->id,
@@ -7680,14 +7713,14 @@ CONFIRMACION;
                     'required' => ['busqueda'],
                 ],
                 'handler' => function (array $input, $owner_id) {
-                    $resultado = ConsultasSistemaIaHelper::clientes($owner_id, (string) ($input['busqueda'] ?? ''));
+                    // Misión asistente-diario-20261220 (Y1): por palabras sueltas en el nombre y la razón social («Goldberg Trascarton»).
+                    $resultado = ConsultasSistemaIaHelper::clientes($owner_id, (string) ($input['busqueda'] ?? ''), true);
 
-                    // P8 (16/11/2026, V14): «Rosotto Gustavo» sin resultados → los clientes que se le PARECEN.
+                    // P8 (16/11/2026, V14) + Y1 (20/12/2026): sin resultados → los parecidos, las coincidencias parciales y los proveedores que coinciden.
                     if ($resultado === [] && trim((string) ($input['busqueda'] ?? '')) !== '') {
                         $parecidos = \App\Http\Controllers\Helpers\asistente_ia\BusquedaPorPalabrasIaHelper::parecidos(\App\Models\Client::query()->where('user_id', (int) $owner_id), (string) $input['busqueda'], 'name');
-                        if (count($parecidos)) {
-                            return \App\Http\Controllers\Helpers\asistente_ia\BusquedaPorPalabrasIaHelper::sin_resultados_con_parecidos($parecidos, (string) $input['busqueda'], 'clientes');
-                        }
+
+                        return \App\Http\Controllers\Helpers\asistente_ia\ContraparteIaHelper::clientes_sin_resultados((int) $owner_id, trim((string) $input['busqueda']), $parecidos);
                     }
 
                     return $resultado;
