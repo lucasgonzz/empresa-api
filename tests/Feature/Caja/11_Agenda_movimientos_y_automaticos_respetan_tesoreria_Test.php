@@ -99,7 +99,7 @@ class Agenda_movimientos_y_automaticos_respetan_tesoreria_Test extends Tesoreria
 
             // Caja libre (sin listas): la ve y la opera cualquiera.
             $this->post_gasto([$this->fila_de_pago($this->caja_libre, 10)])->assertStatus(201);
-            $this->post_transferencia($this->caja_libre->id, $this->banco_visible->id, 5)->assertStatus(201);
+            $this->post_transferencia($this->caja_libre->id, $this->caja_libre_2->id, 5)->assertStatus(201);
         }
     }
 

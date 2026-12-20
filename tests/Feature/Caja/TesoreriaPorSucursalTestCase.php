@@ -89,6 +89,9 @@ abstract class TesoreriaPorSucursalTestCase extends EmpresaTestCase
     /** @var \App\Models\Caja */
     protected $caja_libre;
 
+    /** @var \App\Models\Caja Segunda caja sin listas (destino de transferencias que cualquiera puede operar). */
+    protected $caja_libre_2;
+
     /** @var \App\Models\Caja Caja de un dueño distinto al del fixture. */
     protected $caja_otro_dueno;
 
@@ -135,6 +138,7 @@ abstract class TesoreriaPorSucursalTestCase extends EmpresaTestCase
         $this->banco_compartido = $this->crear_caja_abierta('Banco compartido', null, self::SALDO_BANCO_COMPARTIDO);
         $this->banco_visible = $this->crear_caja_abierta('Banco visible', null, 0);
         $this->caja_libre = $this->crear_caja_abierta('Caja libre', null, 0);
+        $this->caja_libre_2 = $this->crear_caja_abierta('Caja libre 2', null, 0);
 
         // Listas de «Quiénes la ven en Tesorería» (treasury_users) y de «Quiénes la usan en Vender» (users).
         $this->caja_a->treasury_users()->attach($this->brisa->id);
