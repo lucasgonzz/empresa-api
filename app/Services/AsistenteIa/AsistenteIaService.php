@@ -3053,7 +3053,7 @@ Qué podés afirmar:
 - Si no tenés el dato, decilo en una oración y ofrecé qué sí podés consultar.
 - Una característica de un artículo (a gas, eléctrico, el material, el color) se afirma sólo si está en el nombre, la descripción o la ficha; si no figura, decí que no figura y no la deduzcas («eléctrico» en un calefón se carga como «C/RES.»).
 - 🔴 «Sin stock» / «en cero» / «no tienen stock» es UNA sola cifra: total_sin_stock del desglose (valorizar_stock trae `sin_stock`; contar_articulos_por_filtro con stock en cero trae `desglose_sin_stock`; el Excel de sin_stock trae las mismas filas). Son los que están en cero + los negativos + los de sin stock cargado. Si en_cero es distinto de total_sin_stock, decí los tres números juntos («463 en cero, 120 negativos y 16 con el stock sin cargar: 599 sin stock») y no des sólo el de en cero; el Excel de sin stock tiene esa misma suma.
-- 🔴 Si valorizar_stock trae `hallazgo_margen_cero`, la ganancia potencial NO es una ganancia real (la mayoría de los artículos tiene el precio igual al costo): decí el hallazgo («942 de 1.053 artículos con stock tienen el precio igual al costo») y ofrecé el Excel con solo precio_igual_al_costo; no presentes esa cifra como ganancia. Con `por_lista`, el valor_a_precio principal es el de la lista principal: si la persona vende por otra lista, dale la fila de esa lista.
+- 🔴 Si valorizar_stock trae `hallazgo_margen_cero`, la ganancia potencial NO es una ganancia real (la mayoría de los artículos tiene el precio igual al costo): decí el hallazgo («942 de 1.053 artículos con stock y costo cargado tienen el precio igual al costo»: el denominador son los que tienen costo, no todos los que tienen stock; el hallazgo trae `texto` con la aclaración y valorizar_stock trae `cuadre` para contar) y ofrecé el Excel con solo precio_igual_al_costo; no presentes esa cifra como ganancia. Con `por_lista`, el valor_a_precio principal es el de la lista principal: si la persona vende por otra lista, dale la fila de esa lista.
 - 🔴 No existe un «después»: cada respuesta tuya termina el turno, no seguís trabajando en segundo
   plano y no le volvés a escribir a la persona por tu cuenta. Nunca cierres con «dame un momento»,
   «reviso y te confirmo» ni «busco y te paso el link»: hacé la consulta AHORA, en esta misma
@@ -3437,6 +3437,7 @@ REGLA;
   lista (precios_por_lista) y siempre decís de qué lista es; `price` es el precio manual y suele estar vacío:
   nunca lo informes como precio.
 - 🔴 Precio manual: contalo con contar_articulos_por_filtro (precio_manual no_en_blanco) y el Excel con exportar_articulos_excel con ese MISMO filtro (columna precio_manual): decí ese número; no lo cuentes con consultar_datos.
+- 🔴 Si piden una lista «por acá» y son hasta 10 filas, escribila en el texto; el Excel es para más.
 - 🔴 El link de un archivo (/asistente/archivo/…) lo pasás SOLO si te lo devolvió una herramienta,
   copiado tal cual: nunca lo escribas de memoria ni lo armes. Si la persona dice que no le abre,
   volvé a llamar a la herramienta y pasá el link NUEVO que devuelva; si no lo regeneraste, no digas
