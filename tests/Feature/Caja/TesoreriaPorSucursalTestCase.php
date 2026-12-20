@@ -50,6 +50,12 @@ abstract class TesoreriaPorSucursalTestCase extends EmpresaTestCase
     const SALDO_BANCO_COMPARTIDO = 20000;
     const SALDO_CAJA_OTRO_DUENO = 777;
 
+    /** Permisos de operación de gastos y transferencias (PermisosCatalogoHelper, «Cajas y tesorería»). */
+    const PERMISOS_DE_OPERACION = [
+        'expense.store', 'expense.update', 'expense.delete',
+        'movimiento_entre_caja.store', 'movimiento_entre_caja.update', 'movimiento_entre_caja.delete',
+    ];
+
     /** Id que no existe en ninguna cuenta. */
     const ID_INEXISTENTE = 99999999;
 
@@ -147,6 +153,12 @@ abstract class TesoreriaPorSucursalTestCase extends EmpresaTestCase
         $this->banco_compartido->users()->attach([$this->brisa->id, $this->beto->id]);
         $this->banco_compartido->treasury_users()->attach($this->admin_empleada->id);
         $this->banco_visible->treasury_users()->attach([$this->brisa->id, $this->beto->id]);
+
+        // Permisos de operación (ronda 2, H1): el servidor exige expense.* y movimiento_entre_caja.* a los
+        // empleados no administradores. Brisa, Carla, Beto y Dani los tienen; las pruebas de «sin permiso» crean un empleado aparte.
+        foreach ([$this->brisa, $this->carla, $this->beto, $this->dani] as $empleado) {
+            $this->dar_permisos($empleado, self::PERMISOS_DE_OPERACION);
+        }
 
         // Otro dueño con su propia caja abierta: no es de la cuenta de nadie del escenario.
         $this->otro_dueno = User::create([
@@ -253,6 +265,23 @@ abstract class TesoreriaPorSucursalTestCase extends EmpresaTestCase
         Auth::forgetGuards();
 
         $this->actingAs($user, 'web');
+    }
+
+    /**
+     * Da a un empleado los permisos indicados (los crea en el catálogo de la base de test si faltan).
+     *
+     * @param \App\Models\User $empleado
+     * @param string[] $slugs Slugs de permiso.
+     * @return void
+     */
+    protected function dar_permisos($empleado, array $slugs)
+    {
+        foreach ($slugs as $slug) {
+            $permiso = \App\Models\PermissionEmpresa::where('slug', $slug)->first()
+                ?? \App\Models\PermissionEmpresa::forceCreate(['slug' => $slug, 'name' => $slug, 'model_name' => 'Cajas']);
+
+            $empleado->permissions()->syncWithoutDetaching([$permiso->id]);
+        }
     }
 
     /**
