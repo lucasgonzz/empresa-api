@@ -59,10 +59,19 @@ class ContraparteIaHelper
      * (minúsculas, sin tildes ni signos). Entre el verbo y la entidad sólo van determinantes y «cargado»: «no tengo el CUIT del cliente»
      * no es una negación de existencia, ni «no tengo ningún cliente con deuda» (eso es una lista vacía, no un nombre que no existe).
      */
-    const NIEGA_QUE_EXISTA = '/\bno (?:tengo|tenes|encontre|encuentro|aparece|aparecen|figura|figuran|existe|existen)\b (?:(?:cargad[oa]s?|registrad[oa]s?|ningun|ninguna|ese|esa|este|esta|un|una|el|la|al|a|dado de alta)\s)*(cliente|proveedor)\b(?! (?:con|que) (?:deuda|saldo|mora|vencid|pedido|compra|venta|cuenta))|\b(cliente|proveedor) (?:ya )?no (?:existe|esta cargad[oa]|aparece|figura)\b/';
+    const NIEGA_QUE_EXISTA = '/\bno (?:tengo|tenes|encontre|encuentro|aparece|aparecen|figura|figuran|existe|existen)\b (?:(?:cargad[oa]s?|registrad[oa]s?|ningun|ninguna|ese|esa|este|esta|un|una|el|la|al|a|dado de alta)\s)*(cliente|proveedor)\b(?! (?:que (?!se llame)|nuevos?\b|nuevas?\b|sin\b|con (?!ese |esa |el nombre|la razon)|en (?!el sistema|la base)|por\b|para\b|de (?:hoy|ayer|este|esta|la semana|el mes)\b|hoy\b|este\b|esta\b))|\b(cliente|proveedor) (?:ya )?no (?:existe|esta cargad[oa]|aparece|figura)\b/';
+
+    /** Una venta, compra, pedido o comprobante concreto del que se dice que le falta el cliente: no es negar que el cliente exista. */
+    const FALTA_EN_UN_COMPROBANTE = '/\ben (?:esa|esta|la|el|ese|este|dicha|dicho|aquella|aquel) (?:venta|compra|pedido|presupuesto|factura|comprobante|ticket|cuenta|pago|remito|nota|orden)\b/';
+
+    /** Las herramientas de lectura que, si el turno las usó, ya miraron clientes, proveedores, cuentas, compras o ventas. */
+    const HERRAMIENTAS_DE_LECTURA_DE_CONTRAPARTES = '/^(?:consultar|buscar|exportar|contar|resumir)_.*(?:cliente|proveedor|cuenta|compra|venta|deuda|saldo|quien_compro|presupuesto|pedido)/';
 
     /** «El cliente ya quedó creado», «quedó dado de alta el proveedor», sobre el texto normalizado. */
-    const AFIRMA_ALTA_POR_ESTADO = '/\b(?:cliente|proveedor)(?: ya)?(?: [a-z0-9]+){0,2}? (?:ya )?(?:quedo|queda|fue) (?:ya )?(?:creado|creada|dado de alta|dada de alta|agregado|agregada)\b/';
+    const AFIRMA_ALTA_POR_ESTADO = '/^(?:(?:listo|perfecto|genial|dale|ok|bueno|y|ya|entonces|asi)\s)*(?:(?:el|ese|este|un|nuevo|tu|su)\s)*(?:cliente|proveedor)(?: ya)?(?: (?!no\b)[a-z0-9]+){0,4}? (?:ya )?(?:quedo|queda|fue) (?:ya )?(?:creado|creada|dado de alta|dada de alta|agregado|agregada)\b/';
+
+    /** Lo que, después de «queda creado», lo vuelve una oferta y no una afirmación («cuando confirmes»). */
+    const OFERTA_POSTERIOR = '/\s(?:cuando|apenas|si|una vez que|despues de)\s/';
 
     /** «Di de alta al cliente», «creé el cliente», «agregué un proveedor» (sólo con un determinante en el medio), sobre el texto normalizado. */
     const AFIRMA_ALTA_POR_ACCION = '/\b(?:di de alta|dimos de alta|cree|creamos)\b (?:(?:a|al|el|un|una|este|ese|nuevo)\s)*(?:cliente|proveedor)\b|\b(?:lo|la) (?:cree|di de alta|dimos de alta) como (?:nuevo )?(?:cliente|proveedor)\b/';
@@ -374,7 +383,18 @@ class ContraparteIaHelper
     {
         $sin_buscar = [];
 
-        foreach (self::entidades_negadas($texto) as $entidad) {
+        $entidades = self::entidades_negadas($texto);
+
+        // Otra consulta de lectura del turno (cuentas, ventas, compras, quién compró…) ya miró clientes o proveedores.
+        foreach ($herramientas_pedidas as $herramienta) {
+
+            if (preg_match(self::HERRAMIENTAS_DE_LECTURA_DE_CONTRAPARTES, (string) $herramienta)) {
+
+                return [];
+            }
+        }
+
+        foreach ($entidades as $entidad) {
 
             $herramienta = $entidad === 'cliente' ? 'consultar_clientes' : 'consultar_proveedores';
 
@@ -398,7 +418,9 @@ class ContraparteIaHelper
             return '';
         }
 
-        if (! preg_match(self::NIEGA_QUE_EXISTA, VeracidadDelTurnoIaHelper::normalizar($oracion), $m)) {
+        $normalizada = VeracidadDelTurnoIaHelper::normalizar($oracion);
+
+        if (preg_match(self::FALTA_EN_UN_COMPROBANTE, $normalizada) || ! preg_match(self::NIEGA_QUE_EXISTA, $normalizada, $m)) {
             return '';
         }
 
@@ -423,7 +445,8 @@ class ContraparteIaHelper
         foreach ([self::AFIRMA_ALTA_POR_ESTADO, self::AFIRMA_ALTA_POR_ACCION] as $patron) {
 
             if (preg_match($patron, $n, $coincidencia, PREG_OFFSET_CAPTURE)
-                && ! preg_match(self::DESARMA, ' ' . substr($n, 0, $coincidencia[0][1]))) {
+                && ! preg_match(self::DESARMA, ' ' . substr($n, 0, $coincidencia[0][1]))
+                && ! preg_match(self::OFERTA_POSTERIOR, ' ' . substr($n, $coincidencia[0][1] + strlen($coincidencia[0][0])))) {
                 return true;
             }
         }
