@@ -103,6 +103,25 @@ class MovimientoCajaController extends Controller
     }
 
     /**
+     * Respuesta 403 si hay un empleado no administrador autenticado que no ve la caja en Tesorería.
+     *
+     * @param  mixed  $caja_id  Id de la caja del movimiento.
+     * @return \Illuminate\Http\JsonResponse|null  El 403 con el mensaje de caja no visible, o null si puede operar.
+     */
+    private function rechazo_si_caja_no_visible($caja_id) {
+
+        $auth_user = $this->user(false);
+        $caja = Caja::where('id', $caja_id)->withAll()->first();
+
+        if (!is_null($auth_user) && !is_null($caja) && !CajaVisibilidadHelper::ve_en_tesoreria($caja, $auth_user)) {
+
+            return response()->json(['message' => AperturaCajaController::MENSAJE_CAJA_NO_VISIBLE], 403);
+        }
+
+        return null;
+    }
+
+    /**
      * El alta de un movimiento MANUAL (lo que carga una persona desde Tesorería → Movimientos).
      *
      * La caja del cuerpo tiene que ser del dueño y, si viene `apertura_caja_id`, tiene que ser una
@@ -129,6 +148,14 @@ class MovimientoCajaController extends Controller
         if (is_null($caja_id)) {
 
             return $this->rechazo(self::MENSAJE_CAJA_AJENA, 'caja_id');
+        }
+
+        // Misión soporte-t249-m81: el empleado sólo carga movimientos en cajas que ve en Tesorería.
+        $rechazo_de_visibilidad = $this->rechazo_si_caja_no_visible($caja_id);
+
+        if (!is_null($rechazo_de_visibilidad)) {
+
+            return $rechazo_de_visibilidad;
         }
 
         // Sin apertura (null o '') el helper usa la última de la caja, como siempre. Cualquier otro
@@ -182,6 +209,20 @@ class MovimientoCajaController extends Controller
      * Sin ruta: `Route::resource('movimiento-caja')` la excluye (`except('index', 'show')`).
      */
     public function show($id) {
+        $movimiento = $this->movimiento_del_dueno($id);
+
+        if (is_null($movimiento)) {
+
+            return $this->movimiento_no_encontrado();
+        }
+
+        $rechazo_de_visibilidad = $this->rechazo_si_caja_no_visible($movimiento->caja_id);
+
+        if (!is_null($rechazo_de_visibilidad)) {
+
+            return $rechazo_de_visibilidad;
+        }
+
         return response()->json(['model' => $this->fullModel('MovimientoCaja', $id)], 200);
     }
 
@@ -209,6 +250,14 @@ class MovimientoCajaController extends Controller
         if (is_null($model)) {
 
             return $this->movimiento_no_encontrado();
+        }
+
+        // Misión soporte-t249-m81: un movimiento de una caja que el empleado no ve en Tesorería no se toca.
+        $rechazo_de_visibilidad = $this->rechazo_si_caja_no_visible($model->caja_id);
+
+        if (!is_null($rechazo_de_visibilidad)) {
+
+            return $rechazo_de_visibilidad;
         }
 
         $motivo = $model->motivo_no_editable();
@@ -272,6 +321,14 @@ class MovimientoCajaController extends Controller
         if (is_null($model)) {
 
             return $this->movimiento_no_encontrado();
+        }
+
+        // Misión soporte-t249-m81: un movimiento de una caja que el empleado no ve en Tesorería no se toca.
+        $rechazo_de_visibilidad = $this->rechazo_si_caja_no_visible($model->caja_id);
+
+        if (!is_null($rechazo_de_visibilidad)) {
+
+            return $rechazo_de_visibilidad;
         }
 
         $motivo = $model->motivo_no_editable();

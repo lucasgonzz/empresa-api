@@ -68,6 +68,13 @@ class CajaController extends Controller
      */
     public function liquidaciones_pendientes($id) {
 
+        // Ronda 2 (H2): la caja tiene que ser del dueño y, para un empleado, visible en Tesorería.
+        $rechazo = CajaVisibilidadHelper::rechazo_de_caja_por_id($id, $this->userId(), $this->user(false));
+
+        if (!is_null($rechazo)) {
+            return $rechazo;
+        }
+
         /** Fecha de corte: solo ingresos que liquidan después de hoy. */
         $hoy = Carbon::today()->format('Y-m-d');
 
@@ -144,6 +151,14 @@ class CajaController extends Controller
      * @return \Illuminate\Http\JsonResponse
      */
     public function update(Request $request, $id) {
+
+        // Ronda 2 (H2): caja del dueño y sólo dueño/administrador (si no, un empleado se anotaría en la lista de una caja ajena).
+        $rechazo = $this->rechazo_de_edicion($id);
+
+        if (!is_null($rechazo)) {
+            return $rechazo;
+        }
+
         $model = Caja::find($id);
         $model->name                = $request->name;
         $model->notas               = $request->notas;
@@ -165,7 +180,38 @@ class CajaController extends Controller
         return response()->json(['model' => $this->con_visibilidad($this->fullModel('Caja', $model->id))], 200);
     }
 
+    /**
+     * Rechazo común de update y destroy: 404 si la caja no es del dueño y 403 si el actor no es dueño ni administrador
+     * (no existe un permiso caja.update / caja.delete en el catálogo: editar y borrar cajas es de la administración).
+     *
+     * @param int|string $id Id de la caja.
+     * @return \Illuminate\Http\JsonResponse|null El rechazo, o null si puede seguir.
+     */
+    protected function rechazo_de_edicion($id) {
+
+        $auth_user = $this->user(false);
+
+        $rechazo = CajaVisibilidadHelper::rechazo_de_caja_por_id($id, $this->userId(), $auth_user);
+
+        // La visibilidad no alcanza para editar: se mira el rol aunque la caja se vea.
+        if (!is_null($rechazo) && $rechazo->getStatusCode() === 404) {
+            return $rechazo;
+        }
+
+        if (!is_null($auth_user) && !CajaVisibilidadHelper::es_admin($auth_user)) {
+            return response()->json(['message' => 'Sólo el dueño o un administrador puede editar o eliminar cajas. Pedile el cambio al dueño.'], 403);
+        }
+
+        return $rechazo;
+    }
+
     function abrir_caja($caja_id) {
+
+        $rechazo = CajaVisibilidadHelper::rechazo_de_caja_por_id($caja_id, $this->userId(), $this->user(false));
+
+        if (!is_null($rechazo)) {
+            return $rechazo;
+        }
 
         $helper = new CajaAperturaHelper($caja_id);
         $helper->abrir_caja();
@@ -174,6 +220,12 @@ class CajaController extends Controller
     }
 
     function cerrar_caja($caja_id) {
+
+        $rechazo = CajaVisibilidadHelper::rechazo_de_caja_por_id($caja_id, $this->userId(), $this->user(false));
+
+        if (!is_null($rechazo)) {
+            return $rechazo;
+        }
 
         $helper = new CajaCierreHelper($caja_id);
         $helper->cerrar_caja();
@@ -203,6 +255,14 @@ class CajaController extends Controller
     }
 
     public function destroy($id) {
+
+        // Ronda 2 (H2): igual que update.
+        $rechazo = $this->rechazo_de_edicion($id);
+
+        if (!is_null($rechazo)) {
+            return $rechazo;
+        }
+
         $model = Caja::find($id);
         ImageController::deleteModelImages($model);
         // El pivote de sucursales adicionales no tiene FK: se limpia a mano.

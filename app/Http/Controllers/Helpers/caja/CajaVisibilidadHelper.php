@@ -2,8 +2,11 @@
 
 namespace App\Http\Controllers\Helpers\caja;
 
+use App\Exceptions\OperacionDeCajaInvalidaException;
 use App\Models\Caja;
+use App\Models\Expense;
 use App\Models\User;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Regla ÚNICA de «quién ve y quién usa una caja» (misión cajas-permisos-claros, ticket 167 de Trama).
@@ -34,6 +37,12 @@ class CajaVisibilidadHelper
 
     /** El origen de la regla cuando las dos listas están vacías (la ven todos). */
     const ORIGEN_TODOS = 'todos';
+
+    /** Mensaje (403) cuando el actor no ve en Tesorería una caja que quiso operar; `%s` = nombres entre «». */
+    const MENSAJE_CAJA_NO_OPERABLE = 'No tenés permiso para operar la caja %s. Pedile al dueño que te agregue en «Quiénes la ven en Tesorería» de esa caja.';
+
+    /** Mensaje (422) cuando la caja no existe en la cuenta del dueño (inexistente o de otro dueño). */
+    const MENSAJE_CAJA_INEXISTENTE = 'La caja N° %s no existe en tu cuenta. Actualizá la pantalla y elegí otra.';
 
     /**
      * ¿El usuario es administrador a estos efectos? El dueño (sin `owner_id`) o un empleado con
@@ -173,6 +182,243 @@ class CajaVisibilidadHelper
                     });
             });
         });
+    }
+
+    /**
+     * Prevalida, ANTES de escribir nada, que las cajas de una operación existan en la cuenta del dueño
+     * y que el actor las vea en Tesorería (misión soporte-t249-m81: la regla vivía sólo en el listado y
+     * cada endpoint que recibe un id de caja la esquivaba).
+     *
+     * - Una caja que no es del dueño (inexistente o de otro dueño) da 422 para TODOS, también el dueño.
+     * - Una caja que el actor no ve en Tesorería da 403 (sólo si hay un empleado no administrador
+     *   autenticado; sin usuario o con administrador no se chequea visibilidad: operaciones
+     *   automáticas, asistente IA y semillas siguen igual).
+     * No escribe ni bloquea filas: el lock y la apertura vigente siguen en validar_cajas_para_operacion.
+     *
+     * @param array $caja_ids Ids de caja de la operación (se normalizan: enteros, sin ceros ni repetidos).
+     * @param int $owner_id Id del dueño de la cuenta.
+     * @param \App\Models\User|null $auth_user Actor autenticado (null si no hay).
+     * @param bool $ignorar_inexistentes false (por defecto) para ids que vienen del PEDIDO (alta): una caja que no es
+     *     del dueño da 422. true para ids de registros YA GUARDADOS (show/update/destroy de un gasto o una transferencia):
+     *     una caja que ya no existe (se borró después) no bloquea a nadie; se ignora y sólo cuentan las existentes.
+     * @return void
+     * @throws \App\Exceptions\OperacionDeCajaInvalidaException 422 o 403 con mensaje accionable.
+     */
+    public static function validar_cajas_de_tesoreria(array $caja_ids, $owner_id, $auth_user, $ignorar_inexistentes = false)
+    {
+        // Ids normalizados: enteros positivos, únicos y en orden de aparición.
+        $ids = [];
+
+        foreach ($caja_ids as $caja_id) {
+            $caja_id = (int) $caja_id;
+
+            if ($caja_id > 0 && !in_array($caja_id, $ids, true)) {
+                $ids[] = $caja_id;
+            }
+        }
+
+        if (count($ids) === 0) {
+            return;
+        }
+
+        // Cajas que sí son del dueño, indexadas por id (con sus listas para la regla de visibilidad).
+        $cajas = Caja::where('user_id', $owner_id)->whereIn('id', $ids)
+            ->with('treasury_users', 'users')->get()->keyBy('id');
+
+        foreach ($ids as $caja_id) {
+            if (!$cajas->has($caja_id) && !$ignorar_inexistentes) {
+                $mensaje = sprintf(self::MENSAJE_CAJA_INEXISTENTE, $caja_id);
+                self::rechazar($mensaje, 422, []);
+            }
+        }
+
+        if (is_null($auth_user) || self::es_admin($auth_user)) {
+            return;
+        }
+
+        // Cajas del pedido que el empleado no ve en Tesorería.
+        $no_permitidas = [];
+        $nombres = [];
+
+        foreach ($ids as $caja_id) {
+            $caja = $cajas->get($caja_id);
+
+            // Caja borrada de un registro ya guardado: no hay nada que ver ni que proteger.
+            if (is_null($caja)) {
+                continue;
+            }
+
+            if (!self::ve_en_tesoreria($caja, $auth_user)) {
+                $no_permitidas[] = (int) $caja->id;
+                $nombres[] = '«' . $caja->name . '»';
+            }
+        }
+
+        if (count($no_permitidas) > 0) {
+            $mensaje = sprintf(self::MENSAJE_CAJA_NO_OPERABLE, implode(', ', $nombres));
+            self::rechazar($mensaje, 403, ['cajas_no_permitidas' => $no_permitidas]);
+        }
+    }
+
+    /**
+     * Exige un permiso de operación a un empleado no administrador (ronda 2, H1). Dueño, administrador y llamadas
+     * sin usuario autenticado (automáticos) pasan siempre. Lanza el 403 ANTES de que el llamador valide cajas o escriba.
+     *
+     * @param \App\Models\User|null $auth_user Actor autenticado.
+     * @param string $slug Permiso (p. ej. `expense.store`).
+     * @param string $accion Acción en infinitivo para el mensaje (p. ej. «crear gastos»).
+     * @return void
+     * @throws \App\Exceptions\OperacionDeCajaInvalidaException 403 «No tenés permiso para <acción>. Pedíselo al dueño.»
+     */
+    public static function exigir_permiso_de_operacion($auth_user, $slug, $accion)
+    {
+        if (is_null($auth_user) || self::es_admin($auth_user)) {
+            return;
+        }
+
+        if (!$auth_user->permissions->contains('slug', $slug)) {
+            self::rechazar('No tenés permiso para ' . $accion . '. Pedíselo al dueño.', 403, []);
+        }
+    }
+
+    /**
+     * Respuesta de rechazo para una acción sobre UNA caja por id (ronda 2, H2): 404 si la caja no es del dueño
+     * (inexistente o de otro dueño) y 403 si hay un empleado no administrador que no la ve en Tesorería.
+     *
+     * @param int|string $caja_id Id de la caja de la ruta.
+     * @param int $owner_id Id del dueño de la cuenta.
+     * @param \App\Models\User|null $auth_user Actor autenticado.
+     * @return \Illuminate\Http\JsonResponse|null El rechazo, o null si puede seguir.
+     */
+    public static function rechazo_de_caja_por_id($caja_id, $owner_id, $auth_user)
+    {
+        $caja = Caja::where('id', (int) $caja_id)->where('user_id', $owner_id)->withAll()->first();
+
+        if (is_null($caja)) {
+            return response()->json(['message' => 'La caja no existe en tu cuenta. Actualizá la pantalla y elegí otra.'], 404);
+        }
+
+        if (!is_null($auth_user) && !self::ve_en_tesoreria($caja, $auth_user)) {
+            return response()->json(['message' => \App\Http\Controllers\AperturaCajaController::MENSAJE_CAJA_NO_VISIBLE], 403);
+        }
+
+        return null;
+    }
+
+    /**
+     * Lanza la excepción de caja inválida con su respuesta propia (el Handler reemplaza el mensaje
+     * nativo de ValidationException por uno genérico, así que la respuesta va armada acá).
+     *
+     * @param string $mensaje Texto para el usuario.
+     * @param int $codigo 403 o 422.
+     * @param array $extra Campos extra del JSON (p. ej. `cajas_no_permitidas`).
+     * @return void
+     * @throws \App\Exceptions\OperacionDeCajaInvalidaException
+     */
+    protected static function rechazar($mensaje, $codigo, array $extra)
+    {
+        $errores = ['caja_id' => [$mensaje]];
+        $excepcion = OperacionDeCajaInvalidaException::withMessages($errores);
+        $excepcion->response = response()->json(array_merge(['message' => $mensaje, 'errors' => $errores], $extra), $codigo);
+        throw $excepcion;
+    }
+
+    /**
+     * Ids de las cajas que el usuario ve en Tesorería dentro de la cuenta del dueño.
+     *
+     * @param int $owner_id Id del dueño.
+     * @param \App\Models\User|null $auth_user Actor autenticado.
+     * @return int[]|null null si no hay que acotar (sin usuario o administrador).
+     */
+    public static function ids_visibles_en_tesoreria($owner_id, $auth_user)
+    {
+        if (is_null($auth_user) || self::es_admin($auth_user)) {
+            return null;
+        }
+
+        $ids = self::acotar_a_tesoreria(Caja::where('user_id', $owner_id), $auth_user)->pluck('id')->all();
+
+        return array_map('intval', $ids);
+    }
+
+    /**
+     * Acota una query de gastos: oculta los que tienen alguna caja (en el desglose o en `expenses.caja_id`)
+     * que el actor no ve en Tesorería. Un gasto sin caja sigue visible.
+     *
+     * @param \Illuminate\Database\Eloquent\Builder $query Query sobre `Expense` (tabla `expenses`).
+     * @param int $owner_id Id del dueño.
+     * @param \App\Models\User|null $auth_user Actor autenticado.
+     * @return \Illuminate\Database\Eloquent\Builder La misma query, acotada (intacta si no hay que acotar).
+     */
+    public static function acotar_gastos_a_tesoreria($query, $owner_id, $auth_user)
+    {
+        $visibles = self::ids_visibles_en_tesoreria($owner_id, $auth_user);
+
+        if (is_null($visibles)) {
+            return $query;
+        }
+
+        // Ningún gasto con una fila de desglose en caja no visible.
+        $query->whereNotExists(function ($sub) use ($visibles) {
+            $sub->select(DB::raw(1))
+                ->from('expense_current_acount_payment_method as pivot_tes')
+                ->whereColumn('pivot_tes.expense_id', 'expenses.id')
+                ->where('pivot_tes.caja_id', '>', 0);
+
+            if (count($visibles) > 0) {
+                $sub->whereNotIn('pivot_tes.caja_id', $visibles);
+            }
+        });
+
+        // La caja propia de la fila (gastos viejos) sin caja o visible.
+        return $query->where(function ($q) use ($visibles) {
+            $q->whereNull('expenses.caja_id')->orWhere('expenses.caja_id', 0);
+
+            if (count($visibles) > 0) {
+                $q->orWhereIn('expenses.caja_id', $visibles);
+            }
+        });
+    }
+
+    /**
+     * Acota una query de transferencias entre cajas: sólo las que tienen las DOS puntas visibles.
+     *
+     * @param \Illuminate\Database\Eloquent\Builder $query Query sobre `MovimientoEntreCaja`.
+     * @param int $owner_id Id del dueño.
+     * @param \App\Models\User|null $auth_user Actor autenticado.
+     * @return \Illuminate\Database\Eloquent\Builder La misma query, acotada (intacta si no hay que acotar).
+     */
+    public static function acotar_transferencias_a_tesoreria($query, $owner_id, $auth_user)
+    {
+        $visibles = self::ids_visibles_en_tesoreria($owner_id, $auth_user);
+
+        if (is_null($visibles)) {
+            return $query;
+        }
+
+        if (count($visibles) === 0) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        return $query->whereIn('from_caja_id', $visibles)->whereIn('to_caja_id', $visibles);
+    }
+
+    /**
+     * Ids de las cajas que toca un gasto: las del desglose y la propia del gasto (mayores que 0).
+     *
+     * @param \App\Models\Expense $expense
+     * @return int[]
+     */
+    public static function caja_ids_de_gasto(Expense $expense)
+    {
+        $ids = DB::table('expense_current_acount_payment_method')
+            ->where('expense_id', $expense->id)->where('caja_id', '>', 0)->pluck('caja_id')->all();
+
+        if ((int) $expense->caja_id > 0) {
+            $ids[] = $expense->caja_id;
+        }
+
+        return array_values(array_unique(array_map('intval', $ids)));
     }
 
     /**

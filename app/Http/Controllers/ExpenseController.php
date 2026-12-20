@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\CommonLaravel\ImageController;
+use App\Http\Controllers\Helpers\caja\CajaVisibilidadHelper;
 use App\Http\Controllers\Helpers\caja\DeleteCajaCompensacionHelper;
 use App\Http\Controllers\Helpers\PruebaHitosHelper;
 use App\Http\Controllers\Helpers\ChequeHelper;
@@ -35,7 +36,47 @@ class ExpenseController extends Controller
             }
         }
 
-        return $models;
+        // Un empleado no ve los gastos con alguna caja que no ve en Tesorería (cubre listado y exportación).
+        return CajaVisibilidadHelper::acotar_gastos_a_tesoreria($models, $this->userId(), $this->user(false));
+    }
+
+    /**
+     * Busca el gasto en la cuenta del dueño y verifica que el actor vea todas sus cajas.
+     * Los rechazos son respuestas (404 si no existe en la cuenta) o la excepción 403 de caja no visible.
+     *
+     * @param int $id Id del gasto.
+     * @return \App\Models\Expense|\Illuminate\Http\JsonResponse El gasto, o la respuesta de rechazo.
+     */
+    private function gasto_de_la_cuenta($id)
+    {
+        $model = Expense::where('user_id', $this->userId())->where('id', $id)->first();
+
+        if (is_null($model)) {
+            return response()->json(['message' => 'El gasto no existe en tu cuenta.'], 404);
+        }
+
+        CajaVisibilidadHelper::validar_cajas_de_tesoreria(CajaVisibilidadHelper::caja_ids_de_gasto($model), $this->userId(), $this->user(false), true);
+
+        return $model;
+    }
+
+    /**
+     * Ids de caja de las filas de métodos de pago del payload de un gasto.
+     *
+     * @param mixed $filas `payment_methods` del request.
+     * @return array
+     */
+    private function caja_ids_del_payload($filas)
+    {
+        $ids = [];
+
+        foreach (is_array($filas) ? $filas : [] as $fila) {
+            if (is_array($fila) && !empty($fila['caja_id'])) {
+                $ids[] = $fila['caja_id'];
+            }
+        }
+
+        return $ids;
     }
 
     public function exportData(Request $request)
@@ -107,6 +148,13 @@ class ExpenseController extends Controller
     }
 
     public function store(Request $request) {
+
+        // Permiso de operación del empleado (H1): primero, antes de validar cajas o escribir.
+        CajaVisibilidadHelper::exigir_permiso_de_operacion($this->user(false), 'expense.store', 'crear gastos');
+
+        // Cajas de la cuenta y visibles en Tesorería para el actor: va PRIMERO, antes de cualquier otra
+        // prevalidación, para que un 422 de apertura no revele datos de una caja ajena.
+        CajaVisibilidadHelper::validar_cajas_de_tesoreria($this->caja_ids_del_payload($request->payment_methods), $this->userId(), $this->user(false));
 
         // Centros de costo (d1): con la clave `cost_center_allocations` el alta/edición corre dentro de una
         // transacción que valida y guarda la distribución (sin la clave este bloque no ejecuta nada).
@@ -191,11 +239,30 @@ class ExpenseController extends Controller
 
     public function show($id) 
     {
-        $model = Expense::where('id', $id)->with('payment_methods')->first();
+        $model = $this->gasto_de_la_cuenta($id);
+        if ($model instanceof \Illuminate\Http\JsonResponse) {
+            return $model;
+        }
+
+        /*
+         * Antes pedía la relación `payment_methods`, que Expense no tiene: daba 500 para todos. El desglose
+         * real es `current_acount_payment_methods` (con pivot); se expone también bajo la clave
+         * `payment_methods` porque así lo lee la SPA (store/expense.js setModel, que usa `pm.pivot`).
+         */
+        $model->load('current_acount_payment_methods');
+        $model->setRelation('payment_methods', $model->current_acount_payment_methods);
         return response()->json(['model' => $model], 200);
     }
 
     public function update(Request $request, $id) {
+
+        CajaVisibilidadHelper::exigir_permiso_de_operacion($this->user(false), 'expense.update', 'editar gastos');
+
+        // Existe en la cuenta y el actor ve todas sus cajas: antes de tocar nada (ni centros de costo).
+        $gasto = $this->gasto_de_la_cuenta($id);
+        if ($gasto instanceof \Illuminate\Http\JsonResponse) {
+            return $gasto;
+        }
 
         // Centros de costo (d1): con la clave `cost_center_allocations` el alta/edición corre dentro de una
         // transacción que valida y guarda la distribución (sin la clave este bloque no ejecuta nada).
@@ -235,7 +302,13 @@ class ExpenseController extends Controller
     }
 
     public function destroy(Request $request, $id) {
-        $model = Expense::find($id);
+        CajaVisibilidadHelper::exigir_permiso_de_operacion($this->user(false), 'expense.delete', 'eliminar gastos');
+
+        // Existe en la cuenta y el actor ve todas sus cajas: antes de compensar o borrar.
+        $model = $this->gasto_de_la_cuenta($id);
+        if ($model instanceof \Illuminate\Http\JsonResponse) {
+            return $model;
+        }
 
         /** Flag enviado desde el modal de confirmación en SPA: compensar movimientos de caja al eliminar. */
         $compensar_caja = $request->boolean('compensar_caja');
