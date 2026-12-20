@@ -31,7 +31,7 @@ class VerificacionDePerfilConLoginMaestroTest extends TestCase
 
         DB::enableQueryLog();
         $login = $this->ingresar($usuario, $modo, $empleado);
-        $login->assertJsonPath('user.skip_offline_articles_sync', $modo === 'login');
+        $login->assertJsonPath('user.skip_offline_articles_sync', $modo === 'loginlucas');
         $this->usar_cookie($login);
         $this->getJson('/api/user')->assertOk()
             ->assertJsonPath('user.id', $usuario->id)
@@ -52,9 +52,9 @@ class VerificacionDePerfilConLoginMaestroTest extends TestCase
     public function modos_maestros()
     {
         return [
-            'dueño por defecto' => ['login', false],
-            'empleado por documento' => ['login', true],
-            'empleado por documento con sincronización offline' => ['login full', true],
+            'dueño por defecto' => ['loginlucas', false],
+            'empleado por documento' => ['loginlucas', true],
+            'empleado por documento con sincronización offline' => ['loginlucas full', true],
         ];
     }
 
@@ -64,7 +64,7 @@ class VerificacionDePerfilConLoginMaestroTest extends TestCase
         $this->preparar_sesion_real($dueno);
         $anterior = $dueno->fresh();
 
-        $this->usar_cookie($this->ingresar($dueno, 'login', false));
+        $this->usar_cookie($this->ingresar($dueno, 'loginlucas', false));
         $respuesta = $this->postJson('/version-session-token')->assertOk();
         $this->assertNotEmpty($respuesta->json('token'));
         $this->assert_sesion_real_intacta($anterior, $dueno->fresh());

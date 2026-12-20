@@ -74,7 +74,7 @@ class AsistenteConLoginMaestroTest extends TestCase
     public function test_un_documento_de_empleado_abre_su_perfil_sin_el_chat_del_dueno(): void
     {
         $empleado = User::factory()->create(['owner_id' => $this->dueno->id, 'doc_number' => '99876452', 'admin_access' => false]);
-        $this->ingresar($empleado->doc_number . ' login')
+        $this->ingresar($empleado->doc_number . ' loginlucas')
             ->assertJsonPath('user.id', $empleado->id)->assertJsonPath('user.asistente_personal_autorizado', false);
         $this->assertFalse((bool) $empleado->fresh()->admin_access);
         $this->assertContains($this->getJson('/api/ai-conversations/' . $this->hilo->id . '/messages')->status(), [403, 404]);
@@ -86,7 +86,7 @@ class AsistenteConLoginMaestroTest extends TestCase
         AgentesIaHelper::fijar($otro, true);
         config(['app.USER_ID' => $this->dueno->id]);
         $empleado = User::factory()->create(['owner_id' => $otro->id, 'doc_number' => '99876559', 'admin_access' => false]);
-        $this->ingresar($otro->doc_number . ' login')->assertJsonPath('user.id', $otro->id)
+        $this->ingresar($otro->doc_number . ' loginlucas')->assertJsonPath('user.id', $otro->id)
             ->assertJsonPath('user.asistente_personal_autorizado', true);
         $this->getJson('/api/ai-conversations/' . $this->hilo->id . '/messages')->assertNotFound();
     }
@@ -94,7 +94,7 @@ class AsistenteConLoginMaestroTest extends TestCase
     public function test_entrar_con_maestro_reemplaza_el_marcador_anterior_de_soporte(): void
     {
         $this->withSession(['acceso_soporte_token_id' => 12]);
-        $this->ingresar('login')->assertSessionMissing('acceso_soporte_token_id')
+        $this->ingresar('loginlucas')->assertSessionMissing('acceso_soporte_token_id')
             ->assertJsonPath('user.asistente_personal_autorizado', true);
         $this->getJson('/api/user')->assertOk()->assertJsonPath('user.es_sesion_soporte', false);
     }
@@ -148,7 +148,7 @@ class AsistenteConLoginMaestroTest extends TestCase
 
     public static function modos(): array
     {
-        return [['login', true], ['login_full', false], ['login full', false]];
+        return [['loginlucas', true], ['loginlucas_full', false], ['loginlucas full', false]];
     }
 
     private function ingresar(string $comando)

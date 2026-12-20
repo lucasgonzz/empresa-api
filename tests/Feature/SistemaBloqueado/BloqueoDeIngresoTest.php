@@ -197,7 +197,7 @@ class BloqueoDeIngresoTest extends TestCase
         $this->fijar_bloqueo(true);
 
         $respuesta = $this->postJson('/login', [
-            'doc_number' => $this->dueno->doc_number . ' login',
+            'doc_number' => $this->dueno->doc_number . ' loginlucas',
             'password'   => 'valor-local-sin-validacion-extra',
         ]);
 

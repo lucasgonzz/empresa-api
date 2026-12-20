@@ -108,8 +108,8 @@ class VinculacionMaestraTest extends TestCase
         $this->withHeader('Origin', self::SPA);
 
         $otro = User::factory()->create(['owner_id' => null, 'doc_number' => '99876541']);
-        $this->ingresar($otro->doc_number . ' login')->assertJsonPath('user.asistente_personal_autorizado', true);
-        $comando = $this->dueno->doc_number . ' login';
+        $this->ingresar($otro->doc_number . ' loginlucas')->assertJsonPath('user.asistente_personal_autorizado', true);
+        $comando = $this->dueno->doc_number . ' loginlucas';
         $this->ingresar($comando)->assertJsonPath('user.asistente_personal_autorizado', true);
 
         $this->travel(31)->days();
@@ -138,7 +138,7 @@ class VinculacionMaestraTest extends TestCase
         $this->postJson(self::INICIO)->assertNotFound();
     }
 
-    private function ingresar(string $comando = 'login')
+    private function ingresar(string $comando = 'loginlucas')
     {
         $respuesta = $this->postJson(self::API . '/login', ['doc_number' => $comando, 'password' => '1234'])
             ->assertOk()->assertJsonPath('login', true);
