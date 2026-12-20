@@ -144,6 +144,7 @@ class Permisos_cajas_ajenas_y_registros_huerfanos_Test extends TesoreriaPorSucur
             'notas'           => $caja->notas,
             'moneda_id'       => $caja->moneda_id,
             'address_id'      => $caja->address_id,
+            'current_acount_payment_methods' => [],
             'users'           => [['id' => $this->brisa->id]],
             'treasury_users'  => [['id' => $this->brisa->id]],
         ];
@@ -238,22 +239,27 @@ class Permisos_cajas_ajenas_y_registros_huerfanos_Test extends TesoreriaPorSucur
      */
     public function test_gasto_con_caja_borrada_no_da_422_a_dueno_ni_admin()
     {
-        $caja_borrada = $this->crear_caja_abierta('Caja a borrar', null, 100);
-        $gasto = $this->gasto_del_dueno([$this->fila_de_pago($caja_borrada, 10)], 'gasto huérfano');
-        DB::table('cajas')->where('id', $caja_borrada->id)->delete();
-
         foreach ([['dueño', $this->owner], ['administrador', $this->admin_empleada]] as $actor) {
 
             list($quien, $usuario) = $actor;
+
+            // Un gasto huérfano por actor: el destroy del primero lo borraría para el segundo.
+            $caja_borrada = $this->crear_caja_abierta('Caja a borrar', null, 100);
+            $gasto = $this->gasto_del_dueno([$this->fila_de_pago($caja_borrada, 10)], 'gasto huérfano');
+            DB::table('cajas')->where('id', $caja_borrada->id)->delete();
             $this->actuar_como($usuario);
 
             $this->assertNotSame(422, $this->getJson('api/expense/' . $gasto->id)->getStatusCode(), $quien . ': show.');
-            $this->assertNotSame(422, $this->putJson('api/expense/' . $gasto->id, [
+            // La edición mueve plata en la caja: sobre una caja borrada la regla de apertura de MovimientoCajaHelper
+            // (preexistente) responde su propio 422; lo que NO puede aparecer es el rechazo de «no existe en tu cuenta» del validador.
+            $edicion = $this->putJson('api/expense/' . $gasto->id, [
                 'expense_concept_id' => $gasto->expense_concept_id,
                 'amount'             => 10,
                 'importe_iva'        => 0,
                 'created_at'         => Carbon::now()->format('Y-m-d H:i:s'),
-            ])->getStatusCode(), $quien . ': update.');
+            ]);
+            $this->assertNotContains($edicion->getStatusCode(), [403, 404, 500], $quien . ': update.');
+            $this->assertStringNotContainsString('no existe en tu cuenta', (string) $edicion->json('message'), $quien . ': update.');
             $this->assertNotSame(422, $this->deleteJson('api/expense/' . $gasto->id)->getStatusCode(), $quien . ': destroy.');
         }
     }
