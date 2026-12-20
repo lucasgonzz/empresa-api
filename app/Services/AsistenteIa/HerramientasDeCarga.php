@@ -2028,7 +2028,9 @@ class HerramientasDeCarga
             'description' => 'Prende o apaga los AVISOS AUTOMÁTICOS que le llegan al dueño por este WhatsApp: (1) pedidos nuevos de la tienda online, «al toque» (un mensaje por pedido, apenas entra, con el número, el comprador, el total, la entrega, el pago y los primeros artículos; el dueño también lo prende y apaga en Tienda online → Configuración → Avisos por WhatsApp, y quien tiene Agentes de IA lo recibe por defecto) o en HORAS FIJAS (un resumen en cada hora con los pedidos que entraron desde la hora anterior; si no entró ninguno, ese mensaje no sale), y (2) artículos que se quedan sin stock (stock en cero o menos por una venta o un movimiento; uno por artículo y por día). '
                 . 'Usala cuando la persona te pida «avisame cuando entre un pedido», «revisá a las 8, 12, 16 y 22 si hay pedidos y avisame» o «avisame cuando algo llegue a stock cero»: NO armes una tarea de la agenda para eso (una tarea solo recuerda, no revisa nada) ni lo pidas a soporte. '
                 . 'Mandá solo lo que cambia. Los avisos arrancan desde que se confirma: lo anterior no se avisa. '
-                . 'La respuesta trae "aviso" cuando no van a llegar siempre (fuera de las 24 h desde el último mensaje de la persona, o si el canal todavía no está activo): contalo tal cual y no prometas otra cosa. Si trae "faltan", preguntá eso; si trae "error", contá ese motivo.',
+                . 'La respuesta trae "aviso" cuando no van a llegar siempre (fuera de las 24 h desde el último mensaje de la persona, o si el canal todavía no está activo): contalo tal cual y no prometas otra cosa. Si trae "faltan", preguntá eso; si trae "error", contá ese motivo. '
+                . 'Los INFORMES DIARIOS del sistema (rendimiento del día, caja, tienda…) también le llegan al dueño por este WhatsApp: '
+                . '«No me mandes más los informes», «el rendimiento te lo pido yo» → informes_diarios=false; «volvé a mandarme los informes» → true. Anotarlo en la memoria NO frena el envío.',
             'input_schema' => ['type' => 'object', 'properties' => [
                 'pedidos_tienda' => [
                     'type'        => 'string',
@@ -2042,6 +2044,8 @@ class HerramientasDeCarga
                 ],
                 'stock_cero' => ['type' => 'boolean', 'description' => 'true prende el aviso de artículos sin stock; false lo apaga.'],
                 'reemplaza_a' => ['type' => 'integer'],
+                // Misión asistente-diario-20261220 (Y3): AL FINAL del schema, por el prefijo del caché.
+                'informes_diarios' => ['type' => 'boolean', 'description' => 'false corta los informes diarios del sistema que llegan por WhatsApp (rendimiento, caja, tienda…); true los vuelve a mandar.'],
             ]],
         ];
 

@@ -8,6 +8,7 @@ use App\Http\Controllers\Helpers\asistente_ia\AsistenteCanalHelper;
 use App\Http\Controllers\Helpers\asistente_ia\AsistenteImagenHelper;
 use App\Http\Controllers\Helpers\asistente_ia\AvisosDelAsistenteHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ReaccionDelAsistenteHelper;
+use App\Http\Controllers\Helpers\asistente_ia\AvisosDelDuenoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\RecordatoriosDelAsistenteHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ConfirmacionSinSaldoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\TopeDeTokensHelper;
@@ -819,7 +820,24 @@ class AsistenteController extends Controller
 
         $dueno = AsistenteCanalHelper::dueno();
 
+        /*
+         * Misión asistente-diario-20261220 (Y3): el dueño puede cortar los informes diarios por WhatsApp («No me mandes más…»). Con la
+         * preferencia apagada no se lista nada ni se crean conversaciones: el admin ya trata la lista vacía como «sin informes». Con
+         * `desde` (se sella al volver a prender) no salen de golpe los atrasados de los últimos días.
+         */
+        $preferencia = AvisosDelDuenoIaHelper::informes_por_whatsapp($dueno);
+
+        if (!$preferencia['activo']) {
+
+            return response()->json(['informes' => []], 200);
+        }
+
         $desde = now()->startOfDay()->subDays(self::DIAS_DE_INFORMES_PENDIENTES - 1);
+
+        if (!is_null($preferencia['desde']) && $preferencia['desde']->gt($desde)) {
+
+            $desde = $preferencia['desde'];
+        }
 
         $reportes = MostradorReporte::where('user_id', $dueno->id)
                                     ->listos()

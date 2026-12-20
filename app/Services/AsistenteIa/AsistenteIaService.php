@@ -28,6 +28,7 @@ use App\Http\Controllers\Helpers\asistente_ia\ImagenPrometidaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ImagenPorWhatsappIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\EscaneoDeFacturaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ContraparteIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\DejarDeMandarIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\TarjetaDichaConfirmadaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ContextoDeCargaIa;
 use App\Http\Controllers\Helpers\asistente_ia\ContextoDeBusquedaDeProductoIaHelper;
@@ -424,8 +425,10 @@ class AsistenteIaService
      *     acción confirmada (clase §6112: la puerta de «cualquier carga» dejaba pasar la mentira).
      *   - 'tarjeta_dicha_confirmada' (misión asistente-diario-20261220, Y2): «dejé confirmada una tarjeta» con la acción todavía en `propuesta`. NO reintenta:
      *     la corrección es una sustitución determinista («dejé una tarjeta para confirmar») que sólo se aplica en texto_veraz().
+     *   - 'dejar_de_mandar' (misión asistente-diario-20261220, Y3): «No te mando nada hasta que me lo pidas» sin la tarjeta que corta los informes diarios.
+     *     Anotarlo en la memoria no frena el envío. Reintento con la nota que pide la tarjeta; si insiste, la oración sale y se dice la verdad.
      */
-    const GUARDAS_DE_VERACIDAD = ['carga_sin_propuesta', 'soporte', 'anotacion', 'promesa', VentaConDatosInventadosIaHelper::GUARDA, 'solo_anotacion', OnboardingCierreFalsoIaHelper::GUARDA, FotoPrometidaIaHelper::GUARDA, \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::GUARDA_FALLA_INVENTADA, \App\Http\Controllers\Helpers\asistente_ia\TareaProgramadaEnLaCharlaIaHelper::GUARDA_TAREA_QUE_OFRECE, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_COMBO, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_TARJETA, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_FOTO, ContraparteIaHelper::GUARDA_EXISTENCIA, ContraparteIaHelper::GUARDA_ALTA, TarjetaDichaConfirmadaIaHelper::GUARDA];
+    const GUARDAS_DE_VERACIDAD = ['carga_sin_propuesta', 'soporte', 'anotacion', 'promesa', VentaConDatosInventadosIaHelper::GUARDA, 'solo_anotacion', OnboardingCierreFalsoIaHelper::GUARDA, FotoPrometidaIaHelper::GUARDA, \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::GUARDA_FALLA_INVENTADA, \App\Http\Controllers\Helpers\asistente_ia\TareaProgramadaEnLaCharlaIaHelper::GUARDA_TAREA_QUE_OFRECE, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_COMBO, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_TARJETA, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_FOTO, ContraparteIaHelper::GUARDA_EXISTENCIA, ContraparteIaHelper::GUARDA_ALTA, TarjetaDichaConfirmadaIaHelper::GUARDA, DejarDeMandarIaHelper::GUARDA];
 
     /**
      * Los pares (tipo, id, texto) que dejaron las tools de la respuesta que se está generando, sin
@@ -5866,6 +5869,11 @@ CONFIRMACION;
             return TarjetaDichaConfirmadaIaHelper::dice_confirmada_una_propuesta($saneado, $assistant_message);
         }
 
+        /* Y3: «no te mando nada hasta que me lo pidas» sin la tarjeta que corta los informes (anotarlo en la memoria no frena el envío). */
+        if ($guarda === DejarDeMandarIaHelper::GUARDA) {
+            return DejarDeMandarIaHelper::promete_sin_cortar($saneado, $assistant_message, User::find($conversation->user_id));
+        }
+
         return false;
     }
 
@@ -5887,6 +5895,10 @@ CONFIRMACION;
 
         if ($guarda === ContraparteIaHelper::GUARDA_ALTA) {
             return ContraparteIaHelper::nota_para_reintentar_el_alta();
+        }
+
+        if ($guarda === DejarDeMandarIaHelper::GUARDA) {
+            return DejarDeMandarIaHelper::nota_para_reintentar();
         }
 
         if ($guarda === 'soporte') {
@@ -5959,6 +5971,10 @@ CONFIRMACION;
 
         if ($guarda === TarjetaDichaConfirmadaIaHelper::GUARDA) {
             return TarjetaDichaConfirmadaIaHelper::sin_lo_confirmado($texto);
+        }
+
+        if ($guarda === DejarDeMandarIaHelper::GUARDA) {
+            return DejarDeMandarIaHelper::sin_la_promesa($texto);
         }
 
         if ($guarda === VentaConDatosInventadosIaHelper::GUARDA && $assistant_message instanceof AiMessage) {
