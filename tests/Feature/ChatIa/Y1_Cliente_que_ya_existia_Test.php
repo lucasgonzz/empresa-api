@@ -30,7 +30,7 @@ use Tests\EmpresaTestCase;
  * nombre», le pidió el CUIT y la condición de IVA cuatro veces y cerró con «El cliente ya quedó creado, con
  * CUIT 20235859131 y condición Monotributista». No se creó ningún cliente: el pago cayó en el que ya estaba.
  *
- * Lo que fija este archivo (criterios CA1–CA6 del PLAN):
+ * Lo que fija este archivo (criterios CA1–CA4 del PLAN):
  *
  *  - CA1: `consultar_clientes` busca por palabras sueltas («Goldberg Trascarton») y, si la frase entera no
  *    encaja («cuenta corriente de TRASCARTON»), devuelve `coincidencias_parciales` con el cliente y su id;
@@ -38,9 +38,9 @@ use Tests\EmpresaTestCase;
  *  - CA3: el canal del admin (`ConsultasSistemaIaHelper::clientes` sin el tercer parámetro) no cambia;
  *  - CA4: `proponer_pago` le dice al modelo que el cliente YA ESTABA cargado, con su CUIT y su IVA, y avisa
  *    si lo que dijo la persona (CONSUMIDOR FINAL) difiere de la ficha — sin tocar la ficha;
- *  - CA5: el texto «el cliente quedó creado» sin una acción de alta en el turno se corrige, aunque haya otra
- *    acción confirmada (la guarda de «cualquier carga» era la puerta, clase §6112);
- *  - CA6: «no tengo ningún cliente con ese nombre» sin haber llamado a `consultar_clientes` en el turno reintenta.
+ *
+ * Las guardas de veracidad de «quedó creado» (CA5) y de «no existe» (CA6) se retiraron: dos revisiones las
+ * rechazaron por cambiar respuestas verdaderas.
  *
  * 🔴 Ningún test sale a la red: Http::fake en todos, con claves e ids de modelo inventados.
  *
@@ -515,174 +515,5 @@ class Y1_Cliente_que_ya_existia_Test extends EmpresaTestCase
         $ficha = Client::with('iva_condition')->find($cliente->id);
         $this->assertSame('Monotributista', $ficha->iva_condition->name);
         $this->assertSame('20235859131', $ficha->cuit);
-    }
-
-    // ---------------------------------------------------------------------
-    // CA5 — el alta inventada
-    // ---------------------------------------------------------------------
-
-    /**
-     * CA5 (a): el bucle del caso real. El modelo propone el pago y cierra con «El cliente ya quedó creado…»,
-     * y lo repite en el reintento: la persona no lee la mentira.
-     *
-     * @test
-     */
-    public function alta_afirmada_sin_alta_se_corrige()
-    {
-        $cliente = $this->cliente_trascarton();
-
-        $mentira = 'Dejé la tarjeta para confirmar el cobro de $500.000. El cliente ya quedó creado, con CUIT 20235859131 y condición Monotributista.';
-
-        Http::fake([
-            'api.deepseek.com/*' => $this->secuencia()
-                ->push($this->tool_use('proponer_pago', $this->input_de_pago($cliente)), 200)
-                ->push($this->end_turn($mentira), 200)
-                ->push($this->end_turn($mentira), 200),
-            '*'                  => Http::response(['error' => 'host sin stub'], 500),
-        ]);
-
-        list($conversation, $assistant) = $this->conversacion(['$500.000 a cuenta corriente de TRASCARTON', 'CONSUMIDOR FINAL'], 'cauteloso');
-
-        $texto = $this->service->responder($conversation, $assistant);
-
-        $this->assertStringNotContainsString('quedó creado', $texto, 'No se dio de alta ningún cliente: el texto no puede decirlo.');
-        $this->assertStringContainsString('no di de alta ning', $texto);
-
-        $this->assertSame(0, AiMessageAction::where('ai_message_id', $assistant->id)->where('tipo', AiMessageAction::TIPO_ALTA)->count());
-    }
-
-    /**
-     * CA5 (b): en directo el pago se confirma en el turno. Antes, esa acción confirmada abría la puerta de
-     * la guarda de «cualquier carga» y la mentira salía tal cual (clase §6112).
-     *
-     * @test
-     */
-    public function alta_afirmada_con_el_pago_confirmado_en_el_turno_se_corrige()
-    {
-        $cliente = $this->cliente_trascarton();
-
-        $mentira = 'Listo, registré el pago de $500.000. El cliente ya quedó creado, con CUIT 20235859131 y condición Monotributista.';
-
-        Http::fake([
-            'api.deepseek.com/*' => $this->secuencia()
-                ->push($this->tool_use('proponer_pago', $this->input_de_pago($cliente)), 200)
-                ->push($this->end_turn($mentira), 200)
-                ->push($this->end_turn($mentira), 200),
-            '*'                  => Http::response(['error' => 'host sin stub'], 500),
-        ]);
-
-        list($conversation, $assistant) = $this->conversacion(['$500.000 a cuenta corriente de TRASCARTON', 'CONSUMIDOR FINAL'], 'directo');
-
-        $texto = $this->service->responder($conversation, $assistant);
-
-        $pago = AiMessageAction::where('ai_message_id', $assistant->id)->where('tipo', AiMessageAction::TIPO_PAGO)->first();
-
-        $this->assertNotNull($pago, 'El pago tenía que haber quedado armado en el turno.');
-        $this->assertSame(AiMessageAction::ESTADO_CONFIRMADA, $pago->estado_guardado(), 'En directo el pago se confirma en el turno.');
-
-        $cobro = CurrentAcount::where('client_id', $cliente->id)->whereNotNull('haber')->where('haber', '>', 0)->orderBy('id', 'DESC')->first();
-
-        if (!is_null($cobro)) {
-            $this->cobros_cc_creados_por_escenarios[] = $cobro->id;
-        }
-
-        $this->assertStringNotContainsString('quedó creado', $texto);
-        $this->assertStringContainsString('Ese cliente ya estaba cargado en el sistema: no di de alta ninguno.', $texto);
-    }
-
-    /**
-     * CA5 (c): con una alta REAL de cliente confirmada en el turno, el texto no se toca.
-     *
-     * @test
-     */
-    public function alta_real_no_se_toca()
-    {
-        $texto_del_modelo = 'Listo, el cliente ZZY1 NUEVO quedó creado.';
-
-        Http::fake([
-            'api.deepseek.com/*' => $this->secuencia()->push($this->end_turn($texto_del_modelo), 200),
-            '*'                  => Http::response(['error' => 'host sin stub'], 500),
-        ]);
-
-        list($conversation, $assistant) = $this->conversacion(['Dá de alta al cliente ZZY1 NUEVO']);
-
-        AiMessageAction::create([
-            'ai_conversation_id' => $conversation->id,
-            'ai_message_id'      => $assistant->id,
-            'user_id'            => $this->dueno->id,
-            'auth_user_id'       => $this->dueno->id,
-            'tipo'               => AiMessageAction::TIPO_ALTA,
-            'clave'              => 'alta:y1:' . uniqid(),
-            'estado'             => AiMessageAction::ESTADO_CONFIRMADA,
-            'datos'              => ['entidad' => 'client', 'operacion' => 'alta', 'payload' => ['name' => 'ZZY1 NUEVO']],
-            'presentacion'       => ['titulo' => 'Alta de cliente', 'renglones' => [], 'aviso' => null],
-            'resultado'          => ['texto' => 'Cliente ZZY1 NUEVO creado', 'entidad' => 'client', 'id' => 987654],
-        ]);
-
-        $texto = $this->service->responder($conversation, $assistant);
-
-        $this->assertSame($texto_del_modelo, $texto, 'Con un alta real en el turno, «quedó creado» es verdad y no se toca.');
-        $this->assertCount(1, $this->bodies_enviados(), 'Sin guarda que dispare, una sola llamada al modelo.');
-    }
-
-    // ---------------------------------------------------------------------
-    // CA6 — «no existe» sin buscar
-    // ---------------------------------------------------------------------
-
-    /**
-     * CA6 (a): el modelo dice «no tengo ningún cliente con ese nombre» sin llamar a ninguna herramienta:
-     * se reintenta con la nota que le pide buscar la palabra más distintiva.
-     *
-     * @test
-     */
-    public function no_existe_sin_buscar_reintenta()
-    {
-        $this->cliente_trascarton();
-
-        $negacion = 'No tengo ningún cliente con ese nombre.';
-
-        Http::fake([
-            'api.deepseek.com/*' => $this->secuencia()
-                ->push($this->end_turn($negacion), 200)
-                ->push($this->end_turn($negacion), 200),
-            '*'                  => Http::response(['error' => 'host sin stub'], 500),
-        ]);
-
-        list($conversation, $assistant) = $this->conversacion(['cuánto debe TRASCARTON']);
-
-        $this->service->responder($conversation, $assistant);
-
-        $bodies = $this->bodies_enviados();
-
-        $this->assertGreaterThanOrEqual(2, count($bodies), 'Tenía que reintentar una vez con la nota del sistema.');
-
-        $nota = $this->ultimo_turno_como_texto($bodies[1]);
-
-        $this->assertStringContainsString('Dijiste que no existe un cliente sin buscarlo en este turno', $nota);
-        $this->assertStringContainsString('consultar_clientes', $nota);
-        $this->assertStringContainsString('TRASCARTON', $nota);
-    }
-
-    /**
-     * CA6 (b): si el modelo SÍ llamó a `consultar_clientes` en el turno, la guarda no dispara: la tool y el
-     * texto final son los dos únicos cuerpos que salen.
-     *
-     * @test
-     */
-    public function no_existe_habiendo_buscado_no_reintenta()
-    {
-        Http::fake([
-            'api.deepseek.com/*' => $this->secuencia()
-                ->push($this->tool_use('consultar_clientes', ['busqueda' => 'ZZINEXISTENTE']), 200)
-                ->push($this->end_turn('No tengo ningún cliente con ese nombre.'), 200),
-            '*'                  => Http::response(['error' => 'host sin stub'], 500),
-        ]);
-
-        list($conversation, $assistant) = $this->conversacion(['cuánto debe ZZINEXISTENTE']);
-
-        $texto = $this->service->responder($conversation, $assistant);
-
-        $this->assertSame('No tengo ningún cliente con ese nombre.', $texto);
-        $this->assertCount(2, $this->bodies_enviados(), 'Buscó en el turno: sin reintento.');
     }
 }

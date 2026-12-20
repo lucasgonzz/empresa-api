@@ -419,16 +419,12 @@ class AsistenteIaService
      *     pidió ninguna herramienta: no hubo nada que fallara. Sólo reintento, sin aviso que reemplace.
      *   - 'tarea_que_ofrece' (misión asistente-diario-20261211, L5): el turno de una tarea programada termina con «¿Querés que lo consulte
      *     ahora?»: nadie va a contestar, hay que hacerlo. Reintento con la nota «nadie va a contestar»; si insiste, sale sin esa última oración.
-     *   - 'existencia_negada' (misión asistente-diario-20261220, Y1): «no tengo ningún cliente con ese nombre» sin haber llamado a consultar_clientes
-     *     (o consultar_proveedores) en el turno. Reintento con la nota que pide buscar la palabra más distintiva; si insiste, sale sin esa oración.
-     *   - 'alta_inexistente' (Y1): «el cliente ya quedó creado» sin ninguna acción de alta de cliente o proveedor en el mensaje, aunque haya otra
-     *     acción confirmada (clase §6112: la puerta de «cualquier carga» dejaba pasar la mentira).
      *   - 'tarjeta_dicha_confirmada' (misión asistente-diario-20261220, Y2): «dejé confirmada una tarjeta» con la acción todavía en `propuesta`. NO reintenta:
      *     la corrección es una sustitución determinista («dejé una tarjeta para confirmar») que sólo se aplica en texto_veraz().
      *   - 'dejar_de_mandar' (misión asistente-diario-20261220, Y3): «No te mando nada hasta que me lo pidas» sin la tarjeta que corta los informes diarios.
      *     Anotarlo en la memoria no frena el envío. Reintento con la nota que pide la tarjeta; si insiste, la oración sale y se dice la verdad.
      */
-    const GUARDAS_DE_VERACIDAD = ['carga_sin_propuesta', 'soporte', 'anotacion', 'promesa', VentaConDatosInventadosIaHelper::GUARDA, 'solo_anotacion', OnboardingCierreFalsoIaHelper::GUARDA, FotoPrometidaIaHelper::GUARDA, \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::GUARDA_FALLA_INVENTADA, \App\Http\Controllers\Helpers\asistente_ia\TareaProgramadaEnLaCharlaIaHelper::GUARDA_TAREA_QUE_OFRECE, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_COMBO, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_TARJETA, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_FOTO, ContraparteIaHelper::GUARDA_EXISTENCIA, ContraparteIaHelper::GUARDA_ALTA, TarjetaDichaConfirmadaIaHelper::GUARDA, DejarDeMandarIaHelper::GUARDA];
+    const GUARDAS_DE_VERACIDAD = ['carga_sin_propuesta', 'soporte', 'anotacion', 'promesa', VentaConDatosInventadosIaHelper::GUARDA, 'solo_anotacion', OnboardingCierreFalsoIaHelper::GUARDA, FotoPrometidaIaHelper::GUARDA, \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::GUARDA_FALLA_INVENTADA, \App\Http\Controllers\Helpers\asistente_ia\TareaProgramadaEnLaCharlaIaHelper::GUARDA_TAREA_QUE_OFRECE, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_COMBO, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_TARJETA, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_FOTO, TarjetaDichaConfirmadaIaHelper::GUARDA, DejarDeMandarIaHelper::GUARDA];
 
     /**
      * Los pares (tipo, id, texto) que dejaron las tools de la respuesta que se está generando, sin
@@ -5855,16 +5851,6 @@ CONFIRMACION;
                 && CapacidadNegadaIaHelper::niega_editar_o_mostrar_fotos($saneado, $assistant_message->es_de_whatsapp());
         }
 
-        /* Y1 (asistente-diario-20261220): «no tengo ningún cliente con ese nombre» sin haber llamado a consultar_clientes en el turno. */
-        if ($guarda === ContraparteIaHelper::GUARDA_EXISTENCIA) {
-            return ContraparteIaHelper::niega_sin_haber_buscado($saneado, $herramientas_pedidas);
-        }
-
-        /* Y1: «el cliente ya quedó creado» sin ninguna alta en el mensaje (con o sin otra acción confirmada: clase §6112). */
-        if ($guarda === ContraparteIaHelper::GUARDA_ALTA) {
-            return ContraparteIaHelper::afirma_un_alta_que_no_se_hizo($saneado, $assistant_message);
-        }
-
         /* Y2: «dejé confirmada una tarjeta» con la acción todavía en `propuesta`. */
         if ($guarda === TarjetaDichaConfirmadaIaHelper::GUARDA) {
             return TarjetaDichaConfirmadaIaHelper::dice_confirmada_una_propuesta($saneado, $assistant_message);
@@ -5890,14 +5876,6 @@ CONFIRMACION;
      */
     protected function nota_de_veracidad($guarda, array $tools, $conversation = null, $texto = '', array $herramientas_pedidas = []): string
     {
-        if ($guarda === ContraparteIaHelper::GUARDA_EXISTENCIA) {
-            return ContraparteIaHelper::nota_para_reintentar(TextoFinalIaHelper::sanear((string) $texto, $this->nombres_de_herramientas($tools)), $herramientas_pedidas);
-        }
-
-        if ($guarda === ContraparteIaHelper::GUARDA_ALTA) {
-            return ContraparteIaHelper::nota_para_reintentar_el_alta();
-        }
-
         if ($guarda === DejarDeMandarIaHelper::GUARDA) {
             return DejarDeMandarIaHelper::nota_para_reintentar();
         }
@@ -5962,14 +5940,6 @@ CONFIRMACION;
      */
     protected function texto_honesto_de_la_guarda($guarda, $texto, $assistant_message = null, array $herramientas_pedidas = []): string
     {
-        if ($guarda === ContraparteIaHelper::GUARDA_EXISTENCIA) {
-            return ContraparteIaHelper::sin_la_existencia_negada($texto, $herramientas_pedidas);
-        }
-
-        if ($guarda === ContraparteIaHelper::GUARDA_ALTA) {
-            return ContraparteIaHelper::sin_el_alta_inventada($texto, $assistant_message);
-        }
-
         if ($guarda === TarjetaDichaConfirmadaIaHelper::GUARDA) {
             return TarjetaDichaConfirmadaIaHelper::sin_lo_confirmado($texto);
         }

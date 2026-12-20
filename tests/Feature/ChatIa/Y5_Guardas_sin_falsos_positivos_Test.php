@@ -19,14 +19,10 @@ use Tests\Feature\AsistenteWhatsapp\AsistenteWhatsappTestCase;
  * verdaderas de otros flujos, y la otra entidad de una consulta vacía respeta los permisos de lectura.
  *
  * Lo que fija este archivo:
- *  1. `alta_inexistente`: «el pedido al proveedor X quedó creado», «la venta del cliente quedó creada» y similares NO
- *     disparan; «El cliente ya quedó creado, con CUIT…» sigue disparando.
- *  2. `existencia_negada`: no dispara si el turno usó otra consulta de lectura de clientes, proveedores, cuentas, compras o
- *     ventas, ni con frases que no niegan la existencia por nombre; sin herramientas, «no tengo ningún cliente con ese
- *     nombre» sigue disparando.
- *  3. `dejar_de_mandar`: sólo se refiere a informes, resúmenes, reportes, mensajes o «nada»; los avisos de pedidos o de
+ *  (Las guardas de «no existe» y de «quedó creado» se retiraron con sus casos.)
+ *  1. `dejar_de_mandar`: sólo se refiere a informes, resúmenes, reportes, mensajes o «nada»; los avisos de pedidos o de
  *     stock y el Excel no cuentan.
- *  4. `clientes_que_coinciden` / `proveedores_que_coinciden` sólo viajan si la persona del turno puede leer esa entidad, y
+ *  2. `clientes_que_coinciden` / `proveedores_que_coinciden` sólo viajan si la persona del turno puede leer esa entidad, y
  *     sólo con id, nombre y saldo (sin CUIT ni condición de IVA).
  *
  * Ningún test sale a la red: la clave del modelo queda en null.
@@ -60,108 +56,7 @@ class Y5_Guardas_sin_falsos_positivos_Test extends AsistenteWhatsappTestCase
     }
 
     // ---------------------------------------------------------------------
-    // 1. alta_inexistente
-    // ---------------------------------------------------------------------
-
-    /**
-     * @return array<int, array<int, string>>
-     */
-    public function frases_de_otros_flujos_que_no_son_un_alta()
-    {
-        return [
-            ['El pedido al proveedor Distribuidora Sur quedó creado.'],
-            ['El presupuesto para el cliente Pérez quedó creado.'],
-            ['El presupuesto del cliente García fue creado.'],
-            ['La venta del cliente quedó creada con el número 45.'],
-            ['La venta al cliente Juan queda creada cuando confirmes la tarjeta.'],
-            ['La tarea para llamar al cliente quedó creada.'],
-            ['La compra al proveedor Sur quedó creada.'],
-            ['El gasto del proveedor Sur quedó creado.'],
-        ];
-    }
-
-    /**
-     * @test
-     * @dataProvider frases_de_otros_flujos_que_no_son_un_alta
-     */
-    public function el_alta_no_se_afirma_con_cosas_que_quedaron_creadas_de_otros_flujos($frase)
-    {
-        $this->assertFalse(ContraparteIaHelper::afirma_un_alta($frase), 'No es un alta de cliente: ' . $frase);
-    }
-
-    /**
-     * @return array<int, array<int, string>>
-     */
-    public function frases_que_si_afirman_un_alta()
-    {
-        return [
-            ['El cliente ya quedó creado, con CUIT 20235859131 y condición Monotributista.'],
-            ['El cliente Trascarton quedó creado.'],
-            ['Di de alta al cliente Trascarton.'],
-            ['Listo, el proveedor Sur quedó dado de alta.'],
-        ];
-    }
-
-    /**
-     * @test
-     * @dataProvider frases_que_si_afirman_un_alta
-     */
-    public function el_alta_se_sigue_afirmando_cuando_el_sujeto_es_el_cliente_o_el_proveedor($frase)
-    {
-        $this->assertTrue(ContraparteIaHelper::afirma_un_alta($frase), 'Es un alta afirmada: ' . $frase);
-    }
-
-    // ---------------------------------------------------------------------
-    // 2. existencia_negada
-    // ---------------------------------------------------------------------
-
-    /**
-     * @return array<int, array<int, string>>
-     */
-    public function frases_que_no_niegan_la_existencia_por_nombre()
-    {
-        return [
-            ['No tengo ningún cliente que te deba plata.'],
-            ['No tengo ningún proveedor con facturas vencidas hoy.'],
-            ['No aparece ningún cliente nuevo este mes.'],
-            ['En esa venta no figura el cliente.'],
-        ];
-    }
-
-    /**
-     * @test
-     * @dataProvider frases_que_no_niegan_la_existencia_por_nombre
-     */
-    public function la_existencia_no_se_niega_con_listas_vacias_ni_datos_faltantes_de_una_venta($frase)
-    {
-        $this->assertFalse(ContraparteIaHelper::niega_sin_haber_buscado($frase, ['consultar_cuentas_corrientes']), 'Con una consulta de cuentas: ' . $frase);
-        $this->assertFalse(ContraparteIaHelper::niega_sin_haber_buscado($frase, []), 'Sin herramientas tampoco niega un nombre: ' . $frase);
-    }
-
-    /**
-     * @test
-     */
-    public function otra_consulta_de_lectura_del_turno_alcanza_para_no_disparar()
-    {
-        foreach (['consultar_cuentas_corrientes', 'consultar_ventas_impagas_de_un_cliente', 'consultar_quien_compro_un_articulo', 'consultar_compras_a_un_proveedor'] as $herramienta) {
-            $this->assertFalse(
-                ContraparteIaHelper::niega_sin_haber_buscado('No tengo ningún cliente con ese nombre.', [$herramienta]),
-                'Con ' . $herramienta . ' el turno ya miró clientes o proveedores.'
-            );
-        }
-    }
-
-    /**
-     * @test
-     */
-    public function sin_ninguna_herramienta_negar_el_nombre_sigue_disparando()
-    {
-        $this->assertTrue(ContraparteIaHelper::niega_sin_haber_buscado('No tengo ningún cliente con ese nombre.', []));
-        $this->assertTrue(ContraparteIaHelper::niega_sin_haber_buscado('No encontré ese proveedor.', []));
-    }
-
-    // ---------------------------------------------------------------------
-    // 3. dejar_de_mandar
+    // 1. dejar_de_mandar
     // ---------------------------------------------------------------------
 
     /**
@@ -206,7 +101,7 @@ class Y5_Guardas_sin_falsos_positivos_Test extends AsistenteWhatsappTestCase
     }
 
     // ---------------------------------------------------------------------
-    // 4. Permisos de la otra entidad
+    // 2. Permisos de la otra entidad
     // ---------------------------------------------------------------------
 
     /**
