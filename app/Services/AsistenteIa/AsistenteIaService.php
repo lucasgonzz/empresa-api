@@ -9436,6 +9436,9 @@ CONFIRMACION;
                     // costo y la ganancia (resumen de ventas, artículos sin rotación). Al dueño y al administrador, nada.
                     $datos = PermisosDeLecturaIaHelper::recortar_costos($conversation, $tool_name, $datos);
 
+                    // Misión asistente-diario-20261220 (Y5): la otra entidad de una consulta vacía (clientes en la de proveedores y al revés) sólo viaja con su permiso de lectura.
+                    $datos = PermisosDeLecturaIaHelper::recortar_otra_entidad($conversation, $tool_name, $datos);
+
                     // Incluye búsquedas sin coincidencia: el turno siguiente no debe reutilizar
                     // la foto de un hallazgo anterior como si perteneciera al último código.
                     if ($tool_name === 'buscar_producto_por_codigo_de_barras' && is_array($datos)) {
@@ -9479,6 +9482,20 @@ CONFIRMACION;
 
                             $content = json_encode(
                                 PermisosDeLecturaIaHelper::recortar_costos($conversation, $tool_name, $contenido_decodificado),
+                                JSON_UNESCAPED_UNICODE
+                            );
+                        }
+                    }
+
+                    // Misión asistente-diario-20261220 (Y5): `consultar_proveedores` de la ruta de carga también deja los clientes que coinciden sólo con `client.index`.
+                    if ($tool_name === 'consultar_proveedores' && is_string($content)) {
+
+                        $contenido_decodificado = json_decode($content, true);
+
+                        if (is_array($contenido_decodificado)) {
+
+                            $content = json_encode(
+                                PermisosDeLecturaIaHelper::recortar_otra_entidad($conversation, $tool_name, $contenido_decodificado),
                                 JSON_UNESCAPED_UNICODE
                             );
                         }

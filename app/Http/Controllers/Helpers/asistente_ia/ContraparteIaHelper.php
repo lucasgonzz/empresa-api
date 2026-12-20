@@ -170,6 +170,25 @@ class ContraparteIaHelper
     }
 
     /**
+     * Los clientes que coinciden en parte, para quien buscó un PROVEEDOR: sólo id, nombre y saldo (sin CUIT ni condición de IVA,
+     * que son datos de la ficha del cliente y requieren leer clientes).
+     *
+     * @param  int  $owner_id
+     * @param  string  $texto
+     * @return array<int, array{id: int, nombre: string, saldo: float}>
+     */
+    public static function clientes_de_la_otra_entidad($owner_id, $texto)
+    {
+        $filas = [];
+
+        foreach (self::clientes_que_coinciden($owner_id, $texto) as $fila) {
+            $filas[] = ['id' => $fila['id'], 'nombre' => $fila['nombre'], 'saldo' => $fila['saldo']];
+        }
+
+        return $filas;
+    }
+
+    /**
      * Los proveedores del dueño que coinciden en parte con el pedido.
      *
      * @param  int  $owner_id
@@ -226,7 +245,7 @@ class ContraparteIaHelper
     {
         return [
             'coincidencias_parciales' => self::proveedores_que_coinciden($owner_id, $busqueda),
-            'clientes_que_coinciden'  => self::clientes_que_coinciden($owner_id, $busqueda),
+            'clientes_que_coinciden'  => self::clientes_de_la_otra_entidad($owner_id, $busqueda),
             'nota_de_la_otra_entidad' => sprintf(self::NOTA_SIN_NOMBRES, 'clientes_que_coinciden'),
         ];
     }

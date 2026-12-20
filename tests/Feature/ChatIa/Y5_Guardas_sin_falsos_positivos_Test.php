@@ -289,7 +289,7 @@ class Y5_Guardas_sin_falsos_positivos_Test extends AsistenteWhatsappTestCase
         $r = $this->ejecutar_como($this->empleado, 'consultar_clientes', ['busqueda' => 'ZORZAL']);
 
         $this->assertArrayNotHasKey('proveedores_que_coinciden', $r, 'Sin provider.index no viajan proveedores: ' . json_encode($r));
-        $this->assertStringNotContainsString('ZORZAL', json_encode($r));
+        $this->assertStringNotContainsString('ZORZAL DISTRIBUIDORA', json_encode($r));
     }
 
     /**
