@@ -27,6 +27,9 @@ use App\Http\Controllers\Helpers\asistente_ia\EnvioSinPropuestaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ImagenPrometidaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ImagenPorWhatsappIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\EscaneoDeFacturaIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\ContraparteIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\DejarDeMandarIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\TarjetaDichaConfirmadaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ContextoDeCargaIa;
 use App\Http\Controllers\Helpers\asistente_ia\ContextoDeBusquedaDeProductoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\FotoPrometidaIaHelper;
@@ -416,8 +419,12 @@ class AsistenteIaService
      *     pidió ninguna herramienta: no hubo nada que fallara. Sólo reintento, sin aviso que reemplace.
      *   - 'tarea_que_ofrece' (misión asistente-diario-20261211, L5): el turno de una tarea programada termina con «¿Querés que lo consulte
      *     ahora?»: nadie va a contestar, hay que hacerlo. Reintento con la nota «nadie va a contestar»; si insiste, sale sin esa última oración.
+     *   - 'tarjeta_dicha_confirmada' (misión asistente-diario-20261220, Y2): «dejé confirmada una tarjeta» con la acción todavía en `propuesta`. NO reintenta:
+     *     la corrección es una sustitución determinista («dejé una tarjeta para confirmar») que sólo se aplica en texto_veraz().
+     *   - 'dejar_de_mandar' (misión asistente-diario-20261220, Y3): «No te mando nada hasta que me lo pidas» sin la tarjeta que corta los informes diarios.
+     *     Anotarlo en la memoria no frena el envío. Reintento con la nota que pide la tarjeta; si insiste, la oración sale y se dice la verdad.
      */
-    const GUARDAS_DE_VERACIDAD = ['carga_sin_propuesta', 'soporte', 'anotacion', 'promesa', VentaConDatosInventadosIaHelper::GUARDA, 'solo_anotacion', OnboardingCierreFalsoIaHelper::GUARDA, FotoPrometidaIaHelper::GUARDA, \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::GUARDA_FALLA_INVENTADA, \App\Http\Controllers\Helpers\asistente_ia\TareaProgramadaEnLaCharlaIaHelper::GUARDA_TAREA_QUE_OFRECE, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_COMBO, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_TARJETA, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_FOTO];
+    const GUARDAS_DE_VERACIDAD = ['carga_sin_propuesta', 'soporte', 'anotacion', 'promesa', VentaConDatosInventadosIaHelper::GUARDA, 'solo_anotacion', OnboardingCierreFalsoIaHelper::GUARDA, FotoPrometidaIaHelper::GUARDA, \App\Http\Controllers\Helpers\asistente_ia\PedidosCortosIaHelper::GUARDA_FALLA_INVENTADA, \App\Http\Controllers\Helpers\asistente_ia\TareaProgramadaEnLaCharlaIaHelper::GUARDA_TAREA_QUE_OFRECE, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_COMBO, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_TARJETA, \App\Http\Controllers\Helpers\asistente_ia\CapacidadNegadaIaHelper::GUARDA_FOTO, TarjetaDichaConfirmadaIaHelper::GUARDA, DejarDeMandarIaHelper::GUARDA];
 
     /**
      * Los pares (tipo, id, texto) que dejaron las tools de la respuesta que se está generando, sin
@@ -2042,7 +2049,7 @@ class AsistenteIaService
 
                     $messages[] = [
                         'role'    => 'user',
-                        'content' => $this->nota_de_veracidad($guarda_de_veracidad, $tools, $conversation),
+                        'content' => $this->nota_de_veracidad($guarda_de_veracidad, $tools, $conversation, $final_text, $herramientas_pedidas),
                     ];
 
                     /* Armar una carga es decisión del Profundo, como en cualquier turno que toca una carga. */
@@ -3042,7 +3049,7 @@ Qué podés afirmar:
 - Si no tenés el dato, decilo en una oración y ofrecé qué sí podés consultar.
 - Una característica de un artículo (a gas, eléctrico, el material, el color) se afirma sólo si está en el nombre, la descripción o la ficha; si no figura, decí que no figura y no la deduzcas («eléctrico» en un calefón se carga como «C/RES.»).
 - 🔴 «Sin stock» / «en cero» / «no tienen stock» es UNA sola cifra: total_sin_stock del desglose (valorizar_stock trae `sin_stock`; contar_articulos_por_filtro con stock en cero trae `desglose_sin_stock`; el Excel de sin_stock trae las mismas filas). Son los que están en cero + los negativos + los de sin stock cargado. Si en_cero es distinto de total_sin_stock, decí los tres números juntos («463 en cero, 120 negativos y 16 con el stock sin cargar: 599 sin stock») y no des sólo el de en cero; el Excel de sin stock tiene esa misma suma.
-- 🔴 Si valorizar_stock trae `hallazgo_margen_cero`, la ganancia potencial NO es una ganancia real (la mayoría de los artículos tiene el precio igual al costo): decí el hallazgo («942 de 1.053 artículos con stock tienen el precio igual al costo») y ofrecé el Excel con solo precio_igual_al_costo; no presentes esa cifra como ganancia. Con `por_lista`, el valor_a_precio principal es el de la lista principal: si la persona vende por otra lista, dale la fila de esa lista.
+- 🔴 Si valorizar_stock trae `hallazgo_margen_cero`, la ganancia potencial NO es una ganancia real (la mayoría de los artículos tiene el precio igual al costo): decí el hallazgo («942 de 1.053 artículos con stock y costo cargado tienen el precio igual al costo»: el denominador son los que tienen costo, no todos los que tienen stock; el hallazgo trae `texto` con la aclaración y valorizar_stock trae `cuadre` para contar) y ofrecé el Excel con solo precio_igual_al_costo; no presentes esa cifra como ganancia. Con `por_lista`, el valor_a_precio principal es el de la lista principal: si la persona vende por otra lista, dale la fila de esa lista.
 - 🔴 No existe un «después»: cada respuesta tuya termina el turno, no seguís trabajando en segundo
   plano y no le volvés a escribir a la persona por tu cuenta. Nunca cierres con «dame un momento»,
   «reviso y te confirmo» ni «busco y te paso el link»: hacé la consulta AHORA, en esta misma
@@ -3426,6 +3433,7 @@ REGLA;
   lista (precios_por_lista) y siempre decís de qué lista es; `price` es el precio manual y suele estar vacío:
   nunca lo informes como precio.
 - 🔴 Precio manual: contalo con contar_articulos_por_filtro (precio_manual no_en_blanco) y el Excel con exportar_articulos_excel con ese MISMO filtro (columna precio_manual): decí ese número; no lo cuentes con consultar_datos.
+- 🔴 Si piden una lista «por acá» y son hasta 10 filas, escribila en el texto; el Excel es para más.
 - 🔴 El link de un archivo (/asistente/archivo/…) lo pasás SOLO si te lo devolvió una herramienta,
   copiado tal cual: nunca lo escribas de memoria ni lo armes. Si la persona dice que no le abre,
   volvé a llamar a la herramienta y pasá el link NUEVO que devuelva; si no lo regeneraste, no digas
@@ -5686,6 +5694,11 @@ CONFIRMACION;
 
             foreach (self::GUARDAS_DE_VERACIDAD as $guarda) {
 
+                /* Y2: «dejé confirmada una tarjeta» se corrige por sustitución en texto_veraz(); no gasta el único reintento del turno. */
+                if ($guarda === TarjetaDichaConfirmadaIaHelper::GUARDA) {
+                    continue;
+                }
+
                 if ($this->dispara_la_guarda_de_veracidad($guarda, $saneado, $tools, $conversation, $assistant_message, $herramientas_pedidas, $por_texto)) {
                     return $guarda;
                 }
@@ -5838,6 +5851,16 @@ CONFIRMACION;
                 && CapacidadNegadaIaHelper::niega_editar_o_mostrar_fotos($saneado, $assistant_message->es_de_whatsapp());
         }
 
+        /* Y2: «dejé confirmada una tarjeta» con la acción todavía en `propuesta`. */
+        if ($guarda === TarjetaDichaConfirmadaIaHelper::GUARDA) {
+            return TarjetaDichaConfirmadaIaHelper::dice_confirmada_una_propuesta($saneado, $assistant_message);
+        }
+
+        /* Y3: «no te mando nada hasta que me lo pidas» sin la tarjeta que corta los informes (anotarlo en la memoria no frena el envío). */
+        if ($guarda === DejarDeMandarIaHelper::GUARDA) {
+            return DejarDeMandarIaHelper::promete_sin_cortar($saneado, $assistant_message, User::find($conversation->user_id));
+        }
+
         return false;
     }
 
@@ -5847,10 +5870,16 @@ CONFIRMACION;
      * @param  string  $guarda
      * @param  array<int, array<string, mixed>>  $tools
      * @param  AiConversation|null  $conversation  La del turno (la guarda del onboarding lee de ahí al dueño).
+     * @param  string  $texto  El texto que disparó la guarda (la de «no existe» necesita saber si hablaba de un cliente o de un proveedor).
+     * @param  array<int, string>  $herramientas_pedidas
      * @return string
      */
-    protected function nota_de_veracidad($guarda, array $tools, $conversation = null): string
+    protected function nota_de_veracidad($guarda, array $tools, $conversation = null, $texto = '', array $herramientas_pedidas = []): string
     {
+        if ($guarda === DejarDeMandarIaHelper::GUARDA) {
+            return DejarDeMandarIaHelper::nota_para_reintentar();
+        }
+
         if ($guarda === 'soporte') {
             return PedidoDeAyudaASoporteIaHelper::nota_para_reintentar($this->codigo_de_la_herramienta(PedidoDeAyudaASoporteIaHelper::HERRAMIENTA));
         }
@@ -5909,8 +5938,16 @@ CONFIRMACION;
      * @param  string  $texto
      * @return string
      */
-    protected function texto_honesto_de_la_guarda($guarda, $texto, $assistant_message = null): string
+    protected function texto_honesto_de_la_guarda($guarda, $texto, $assistant_message = null, array $herramientas_pedidas = []): string
     {
+        if ($guarda === TarjetaDichaConfirmadaIaHelper::GUARDA) {
+            return TarjetaDichaConfirmadaIaHelper::sin_lo_confirmado($texto);
+        }
+
+        if ($guarda === DejarDeMandarIaHelper::GUARDA) {
+            return DejarDeMandarIaHelper::sin_la_promesa($texto);
+        }
+
         if ($guarda === VentaConDatosInventadosIaHelper::GUARDA && $assistant_message instanceof AiMessage) {
             return VentaConDatosInventadosIaHelper::texto_honesto($texto, $assistant_message);
         }
@@ -5998,7 +6035,7 @@ CONFIRMACION;
                     'texto'                => mb_substr($texto, 0, 300),
                 ]);
 
-                $texto = $this->texto_honesto_de_la_guarda($guarda, $texto, $assistant_message);
+                $texto = $this->texto_honesto_de_la_guarda($guarda, $texto, $assistant_message, $herramientas_pedidas);
             } catch (\Throwable $e) {
                 Log::warning('AsistenteIaService: no se pudo corregir la veracidad del texto; se deja como está.', [
                     'ai_message_id' => (int) $assistant_message->id,
@@ -7680,14 +7717,14 @@ CONFIRMACION;
                     'required' => ['busqueda'],
                 ],
                 'handler' => function (array $input, $owner_id) {
-                    $resultado = ConsultasSistemaIaHelper::clientes($owner_id, (string) ($input['busqueda'] ?? ''));
+                    // Misión asistente-diario-20261220 (Y1): por palabras sueltas en el nombre y la razón social («Goldberg Trascarton»).
+                    $resultado = ConsultasSistemaIaHelper::clientes($owner_id, (string) ($input['busqueda'] ?? ''), true);
 
-                    // P8 (16/11/2026, V14): «Rosotto Gustavo» sin resultados → los clientes que se le PARECEN.
+                    // P8 (16/11/2026, V14) + Y1 (20/12/2026): sin resultados → los parecidos, las coincidencias parciales y los proveedores que coinciden.
                     if ($resultado === [] && trim((string) ($input['busqueda'] ?? '')) !== '') {
                         $parecidos = \App\Http\Controllers\Helpers\asistente_ia\BusquedaPorPalabrasIaHelper::parecidos(\App\Models\Client::query()->where('user_id', (int) $owner_id), (string) $input['busqueda'], 'name');
-                        if (count($parecidos)) {
-                            return \App\Http\Controllers\Helpers\asistente_ia\BusquedaPorPalabrasIaHelper::sin_resultados_con_parecidos($parecidos, (string) $input['busqueda'], 'clientes');
-                        }
+
+                        return \App\Http\Controllers\Helpers\asistente_ia\ContraparteIaHelper::clientes_sin_resultados((int) $owner_id, trim((string) $input['busqueda']), $parecidos);
                     }
 
                     return $resultado;
@@ -9369,6 +9406,9 @@ CONFIRMACION;
                     // costo y la ganancia (resumen de ventas, artículos sin rotación). Al dueño y al administrador, nada.
                     $datos = PermisosDeLecturaIaHelper::recortar_costos($conversation, $tool_name, $datos);
 
+                    // Misión asistente-diario-20261220 (Y5): la otra entidad de una consulta vacía (clientes en la de proveedores y al revés) sólo viaja con su permiso de lectura.
+                    $datos = PermisosDeLecturaIaHelper::recortar_otra_entidad($conversation, $tool_name, $datos);
+
                     // Incluye búsquedas sin coincidencia: el turno siguiente no debe reutilizar
                     // la foto de un hallazgo anterior como si perteneciera al último código.
                     if ($tool_name === 'buscar_producto_por_codigo_de_barras' && is_array($datos)) {
@@ -9412,6 +9452,20 @@ CONFIRMACION;
 
                             $content = json_encode(
                                 PermisosDeLecturaIaHelper::recortar_costos($conversation, $tool_name, $contenido_decodificado),
+                                JSON_UNESCAPED_UNICODE
+                            );
+                        }
+                    }
+
+                    // Misión asistente-diario-20261220 (Y5): `consultar_proveedores` de la ruta de carga también deja los clientes que coinciden sólo con `client.index`.
+                    if ($tool_name === 'consultar_proveedores' && is_string($content)) {
+
+                        $contenido_decodificado = json_decode($content, true);
+
+                        if (is_array($contenido_decodificado)) {
+
+                            $content = json_encode(
+                                PermisosDeLecturaIaHelper::recortar_otra_entidad($conversation, $tool_name, $contenido_decodificado),
                                 JSON_UNESCAPED_UNICODE
                             );
                         }

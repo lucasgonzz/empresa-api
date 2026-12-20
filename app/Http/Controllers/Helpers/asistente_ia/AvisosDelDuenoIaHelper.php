@@ -125,6 +125,13 @@ class AvisosDelDuenoIaHelper
     /** @var bool|null Si `users` ya tiene las columnas (se pregunta una vez por proceso). */
     protected static $hay_columnas = null;
 
+    /**
+     * Misión asistente-diario-20261220 (Y3): si existen las columnas de los informes diarios (se resuelve una vez por proceso).
+     *
+     * @var bool|null
+     */
+    protected static $hay_columna_de_informes = null;
+
     /** @var bool|null Si `online_configurations` ya tiene la casilla del aviso de pedido (una vez por proceso). */
     protected static $hay_casilla = null;
 
@@ -179,6 +186,11 @@ class AvisosDelDuenoIaHelper
             'stock_cero' => false, 'stock_desde' => null, 'stock_cursor' => null,
         ];
 
+        // Misión asistente-diario-20261220 (Y3): los informes diarios del mostrador (true y sin «desde» sin la columna: el comportamiento de siempre).
+        $informes = self::informes_por_whatsapp($dueno);
+        $vacias['informes_diarios'] = $informes['activo'];
+        $vacias['informes_desde'] = $informes['desde'];
+
         if (!self::hay_columnas()) {
 
             return $vacias;
@@ -230,7 +242,69 @@ class AvisosDelDuenoIaHelper
             'stock_cero'     => (bool) $fila->agente_aviso_stock_cero,
             'stock_desde'    => empty($fila->agente_aviso_stock_desde) ? null : Carbon::parse($fila->agente_aviso_stock_desde),
             'stock_cursor'   => is_null($fila->agente_aviso_stock_cursor) ? null : (int) $fila->agente_aviso_stock_cursor,
+            'informes_diarios' => $informes['activo'],
+            'informes_desde'   => $informes['desde'],
         ];
+    }
+
+    /**
+     * La preferencia del dueño sobre los informes diarios del mostrador por WhatsApp (misión asistente-diario-20261220, Y3).
+     *
+     * 🔴 EL CASO REAL (Ferre Total, conversación 206). El dueño dijo «No me mandes más» y el asistente prometió «No te mando nada hasta que me lo
+     * pidas»: anotarlo en la memoria no frena nada, `informes-pendientes` no consultaba ninguna preferencia y el informe seguía saliendo a las 8:30.
+     * Ahora `users.agente_informes_por_whatsapp` (default 1 = como siempre) lo decide, y `agente_informes_desde` evita que al retomar salgan de golpe
+     * los informes de los últimos días.
+     *
+     * @param  \App\Models\User  $dueno
+     * @return array{activo: bool, desde: \Carbon\Carbon|null}  Sin la columna (base a medio actualizar): activo y sin «desde». Nunca lanza.
+     */
+    public static function informes_por_whatsapp(User $dueno): array
+    {
+        $como_siempre = ['activo' => true, 'desde' => null];
+
+        try {
+
+            if (!self::hay_columna_de_informes()) {
+
+                return $como_siempre;
+            }
+
+            $fila = DB::table('users')->where('id', (int) $dueno->id)->first(['agente_informes_por_whatsapp', 'agente_informes_desde']);
+
+            if (is_null($fila)) {
+
+                return $como_siempre;
+            }
+
+            return [
+                'activo' => (bool) $fila->agente_informes_por_whatsapp,
+                'desde'  => empty($fila->agente_informes_desde) ? null : Carbon::parse($fila->agente_informes_desde),
+            ];
+
+        } catch (\Throwable $e) {
+
+            return $como_siempre;
+        }
+    }
+
+    /**
+     * true si la base ya tiene las columnas de los informes diarios (la migración 2026_12_20_100000).
+     *
+     * @return bool
+     */
+    public static function hay_columna_de_informes(): bool
+    {
+        if (is_null(self::$hay_columna_de_informes)) {
+
+            try {
+                self::$hay_columna_de_informes = Schema::hasColumn('users', 'agente_informes_por_whatsapp')
+                    && Schema::hasColumn('users', 'agente_informes_desde');
+            } catch (\Throwable $e) {
+                self::$hay_columna_de_informes = false;
+            }
+        }
+
+        return (bool) self::$hay_columna_de_informes;
     }
 
     /**

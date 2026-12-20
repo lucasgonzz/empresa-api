@@ -32,6 +32,9 @@ class PropuestaAvisosDelDuenoIaHelper
     /** Lo que se le dice cuando el admin consulta pero no tiene la plantilla para la ventana cerrada. */
     const AVISO_SIN_PLANTILLA = 'Te llegan mientras me hayas escrito por acá en las últimas 24 horas; fuera de eso WhatsApp no deja mandarlos y esos avisos no salen.';
 
+    /** Lo que se le dice al modelo sobre cómo siguen los informes cuando la persona los corta (misión asistente-diario-20261220, Y3). */
+    const COMO_LLEGAN_LOS_INFORMES = 'Los informes se siguen armando y quedan en el sistema; cuando quieras uno pedímelo y te lo cuento.';
+
     /**
      * Arma la tarjeta. Devuelve la respuesta para el modelo (RespuestaDeCargaIa / respuesta_de_propuesta).
      *
@@ -62,6 +65,12 @@ class PropuestaAvisosDelDuenoIaHelper
             ['etiqueta' => 'Artículos sin stock', 'valor' => self::como_se_lee_stock($actuales['stock_cero']) . ' → ' . self::como_se_lee_stock($nuevas['stock_cero'])],
         ];
 
+        // Y3: el renglón de los informes diarios, sólo cuando la persona pidió cambiarlos.
+        if (array_key_exists('informes_diarios', $cambios)) {
+
+            $renglones[] = ['etiqueta' => 'Informes diarios del sistema', 'valor' => self::como_se_lee_informes($actuales['informes_diarios']) . ' → ' . self::como_se_lee_informes($nuevas['informes_diarios'])];
+        }
+
         $aviso = self::aviso_del_canal($contexto->owner_id);
 
         $creada = AccionesIaHelper::crear(
@@ -82,11 +91,14 @@ class PropuestaAvisosDelDuenoIaHelper
 
         return AccionesIaHelper::respuesta_de_propuesta(
             $creada,
-            'Avisos por WhatsApp: pedidos nuevos de la tienda ' . self::como_se_lee_pedidos($nuevas) . '; artículos sin stock ' . self::como_se_lee_stock($nuevas['stock_cero']) . '.',
+            'Avisos por WhatsApp: pedidos nuevos de la tienda ' . self::como_se_lee_pedidos($nuevas) . '; artículos sin stock ' . self::como_se_lee_stock($nuevas['stock_cero'])
+                . (array_key_exists('informes_diarios', $cambios) ? '; informes diarios del sistema: ' . mb_strtolower(self::como_se_lee_informes($nuevas['informes_diarios'])) : '') . '.',
             array_filter([
                 'pedidos_tienda' => $nuevas['pedidos'],
                 'horas'          => $nuevas['pedidos'] === AvisosDelDuenoIaHelper::PEDIDOS_HORAS ? $nuevas['horas'] : null,
                 'stock_cero'     => $nuevas['stock_cero'],
+                'informes_diarios'         => array_key_exists('informes_diarios', $cambios) ? $nuevas['informes_diarios'] : null,
+                'como_llegan_los_informes' => array_key_exists('informes_diarios', $cambios) ? self::COMO_LLEGAN_LOS_INFORMES : null,
                 'aviso'          => $aviso,
                 'como_llegan'    => 'Llegan por este mismo WhatsApp. Los pedidos y el stock se cuentan desde que se confirma: lo anterior no se avisa. En horas fijas solo llega un mensaje si entró algún pedido desde la hora anterior.',
             ], function ($valor) {
@@ -153,12 +165,27 @@ class PropuestaAvisosDelDuenoIaHelper
             $columnas['agente_aviso_stock_cursor'] = $nuevas['stock_cero'] ? AvisosDelDuenoIaHelper::ultimo_id('stock_movements') : null;
         }
 
+        /*
+         * Y3: los informes diarios del mostrador. Al prender arranca `desde` (no salen de golpe los atrasados); al apagar `desde` queda como está.
+         */
+        if (array_key_exists('informes_diarios', $cambios) && $nuevas['informes_diarios'] !== $actuales['informes_diarios']) {
+            $columnas['agente_informes_por_whatsapp'] = $nuevas['informes_diarios'] ? 1 : 0;
+
+            if ($nuevas['informes_diarios']) {
+                $columnas['agente_informes_desde'] = $ahora->format('Y-m-d H:i:s');
+            }
+        }
+
         if (count($columnas)) {
             /* Por la tabla y sin tocar `updated_at` del dueño: es una preferencia, no un cambio de su ficha. */
             DB::table('users')->where('id', $contexto->owner_id)->update($columnas);
         }
 
         $texto = 'Listo. Pedidos nuevos de la tienda: ' . self::como_se_lee_pedidos($nuevas) . '. Artículos sin stock: ' . self::como_se_lee_stock($nuevas['stock_cero']) . '.';
+
+        if (array_key_exists('informes_diarios', $cambios)) {
+            $texto .= ' Informes diarios del sistema: ' . mb_strtolower(self::como_se_lee_informes($nuevas['informes_diarios'])) . '.';
+        }
 
         if ($nuevas['pedidos'] !== AvisosDelDuenoIaHelper::PEDIDOS_APAGADO || $nuevas['stock_cero']) {
             $texto .= ' Llegan por WhatsApp, desde ahora.';
@@ -242,9 +269,23 @@ class PropuestaAvisosDelDuenoIaHelper
             $cambios['stock_cero'] = $input['stock_cero'];
         }
 
+        // Y3 (asistente-diario-20261220): los informes diarios del sistema (rendimiento, caja, tienda…) que llegan por WhatsApp.
+        if (array_key_exists('informes_diarios', $input) && !is_null($input['informes_diarios'])) {
+
+            if (!is_bool($input['informes_diarios'])) {
+                throw new AccionIaException(422, 'informes_diarios tiene que ser true (que lleguen) o false (que no lleguen).');
+            }
+
+            if (!AvisosDelDuenoIaHelper::hay_columna_de_informes()) {
+                throw new AccionIaException(422, 'Esta versión del sistema todavía no puede cortar los informes diarios. Pedile a soporte que revise la actualización.');
+            }
+
+            $cambios['informes_diarios'] = $input['informes_diarios'];
+        }
+
         if (!count($cambios)) {
 
-            return ['faltan' => ['qué aviso querés prender o apagar (pedidos nuevos de la tienda, al toque o en horas fijas, o artículos que se quedan sin stock)']];
+            return ['faltan' => ['qué aviso querés prender o apagar (pedidos nuevos de la tienda, al toque o en horas fijas, artículos que se quedan sin stock, o los informes diarios del sistema)']];
         }
 
         if (isset($cambios['pedidos']) && $cambios['pedidos'] === AvisosDelDuenoIaHelper::PEDIDOS_HORAS && !isset($cambios['horas']) && !count($actuales['horas'])) {
@@ -283,6 +324,10 @@ class PropuestaAvisosDelDuenoIaHelper
             $nuevas['stock_cero'] = (bool) $cambios['stock_cero'];
         }
 
+        if (array_key_exists('informes_diarios', $cambios)) {
+            $nuevas['informes_diarios'] = (bool) $cambios['informes_diarios'];
+        }
+
         return $nuevas;
     }
 
@@ -303,6 +348,12 @@ class PropuestaAvisosDelDuenoIaHelper
         }
 
         return 'apagado';
+    }
+
+    /** «Te llegan» o «No te llegan»: los informes diarios del sistema. */
+    protected static function como_se_lee_informes($prendido): string
+    {
+        return $prendido ? 'Te llegan' : 'No te llegan';
     }
 
     protected static function como_se_lee_stock($prendido): string

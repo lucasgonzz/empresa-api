@@ -708,6 +708,57 @@ class PermisosDeLecturaIaHelper
     }
 
     /**
+     * Saca de una consulta vacía la OTRA entidad que la persona del turno no puede leer: `clientes_que_coinciden` de
+     * `consultar_proveedores` sin `client.index`, y `proveedores_que_coinciden` de `consultar_clientes` sin `provider.index`.
+     * También quita de la nota la mención a esa clave. El dueño y el administrador no pierden nada.
+     *
+     * @param  \App\Models\AiConversation  $conversation
+     * @param  string  $tool
+     * @param  mixed  $datos  Lo que devolvió el handler.
+     * @return mixed
+     */
+    public static function recortar_otra_entidad(AiConversation $conversation, $tool, $datos)
+    {
+        if (! is_array($datos)) {
+
+            return $datos;
+        }
+
+        if ((string) $tool === 'consultar_proveedores') {
+
+            $clave = 'clientes_que_coinciden';
+            $slug  = 'client.index';
+
+        } elseif ((string) $tool === 'consultar_clientes') {
+
+            $clave = 'proveedores_que_coinciden';
+            $slug  = 'provider.index';
+
+        } else {
+
+            return $datos;
+        }
+
+        $persona = self::persona_restringida($conversation);
+
+        if (is_null($persona) || PermisosIaHelper::puede($persona, $slug)) {
+
+            return $datos;
+        }
+
+        unset($datos[$clave]);
+
+        foreach (['nota', 'nota_de_la_otra_entidad'] as $campo_de_nota) {
+
+            if (isset($datos[$campo_de_nota]) && is_string($datos[$campo_de_nota])) {
+                $datos[$campo_de_nota] = str_replace(' y ' . $clave, '', $datos[$campo_de_nota]);
+            }
+        }
+
+        return $datos;
+    }
+
+    /**
      * La estructura sin esas claves, a cualquier profundidad.
      *
      * @param  array  $datos

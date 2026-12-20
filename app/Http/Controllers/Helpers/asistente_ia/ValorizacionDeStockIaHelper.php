@@ -238,6 +238,12 @@ class ValorizacionDeStockIaHelper
             $respuesta['por_lista'] = $por_lista;
         }
 
+        /*
+         * Misión asistente-diario-20261220 (Y4): los contadores de ejes distintos (con stock, con precio, con costo) viajan CERRADOS y con el total
+         * del catálogo, y el servidor arma la oración (`cuadre`): el modelo la dice tal cual y no suma contadores de ejes distintos.
+         */
+        $respuesta = array_merge($respuesta, self::contadores_que_cierran($preparado, $totales, $ver_costo, isset($input['filtros']) && is_array($input['filtros']) && count($input['filtros']) > 0));
+
         $respuesta['nota'] = self::nota_de_valorizar($ver_costo, $agrupar, !is_null($promos), $hallazgo_de_margen, count($por_lista) > 0);
 
         return $respuesta;
@@ -549,10 +555,29 @@ class ValorizacionDeStockIaHelper
             return RespuestaDeCargaIa::error('Ningún artículo cumple ese filtro, así que no armé ningún Excel. Decíselo a la persona tal cual.');
         }
 
+        /*
+         * Misión asistente-diario-20261220 (Y4): «Pásame por acá esos artículos» (eran 2) y el asistente mandó otra vez un Excel (Pesca Mayorista,
+         * conv 152). Con hasta TOPE_EN_EL_CHAT filas y la persona pidiendo verlo «por acá», no se arma archivo: las filas viajan para escribirlas.
+         */
+        $por_aca = self::pide_verlo_en_el_chat($conversation, $assistant_message);
+
+        if ($por_aca && $total <= self::TOPE_EN_EL_CHAT) {
+
+            return self::filas_para_el_chat($preparado, $columnas, $total);
+        }
+
+        $nota_lista_larga = $por_aca ? 'Son ' . $total . ': no entran en el chat, por eso va el Excel; decilo.' : null;
+
         // U3 de asistente-diario-20261215: pasado el techo de un archivo, el servidor reparte en varios (sin repetidos ni faltantes).
         if ($total > static::max_filas_de_un_archivo()) {
 
-            return static::exportar_en_partes((int) $owner_id, $conversation, $assistant_message, $input, $preparado, $columnas, $total);
+            $en_partes = static::exportar_en_partes((int) $owner_id, $conversation, $assistant_message, $input, $preparado, $columnas, $total);
+
+            if (!is_null($nota_lista_larga) && !empty($en_partes['ok'])) {
+                $en_partes['nota_lista_larga'] = $nota_lista_larga;
+            }
+
+            return $en_partes;
         }
 
         // El margen necesita el IVA y los impuestos de cada artículo: solo se cargan si se pidió (y se ve el costo).
@@ -594,9 +619,90 @@ class ValorizacionDeStockIaHelper
 
                 $respuesta['sin_costos'] = 'Quien lo pidió no tiene permiso para ver costos: el Excel va sin costo ni valor a costo.';
             }
+
+            // Y4: la persona pidió «por acá» y son demasiadas filas para el chat: se dice por qué va el Excel.
+            if (!is_null($nota_lista_larga)) {
+
+                $respuesta['nota_lista_larga'] = $nota_lista_larga;
+            }
         }
 
         return $respuesta;
+    }
+
+    /** Y4: hasta cuántas filas se escriben en el chat cuando la persona pide verlas «por acá» (más va el Excel). */
+    const TOPE_EN_EL_CHAT = 10;
+
+    /**
+     * true si el ÚLTIMO mensaje de la persona pide ver el listado «por acá» (en el chat) y no pide el Excel.
+     *
+     * «mandame el Excel por acá» pide el archivo (por este canal): sólo cuenta si además rechaza el Excel («sin Excel», «no me mandes un Excel»).
+     *
+     * @param  AiConversation|null  $conversation
+     * @param  \App\Models\AiMessage|null  $assistant_message  El assistant del turno: se mira el mensaje de la persona anterior a él.
+     * @return bool
+     */
+    protected static function pide_verlo_en_el_chat($conversation, $assistant_message)
+    {
+        if (is_null($conversation) || empty($conversation->id)) {
+
+            return false;
+        }
+
+        $consulta = \App\Models\AiMessage::where('ai_conversation_id', $conversation->id)->where('rol', 'user');
+
+        if (!is_null($assistant_message) && !empty($assistant_message->id)) {
+
+            $consulta->where('id', '<', $assistant_message->id);
+        }
+
+        $ultimo = $consulta->orderBy('id', 'DESC')->first();
+
+        if (is_null($ultimo)) {
+
+            return false;
+        }
+
+        $n = VeracidadDelTurnoIaHelper::normalizar((string) $ultimo->contenido);
+
+        $rechaza_el_excel = (bool) preg_match('/\b(?:sin excel|no me mandes (?:un |el )?excel|no quiero (?:un |el )?excel|no hace falta (?:un |el )?excel)\b/', $n);
+
+        if (strpos($n, 'excel') !== false && !$rechaza_el_excel) {
+
+            return false;
+        }
+
+        return $rechaza_el_excel || (bool) preg_match('/\b(?:por aca|por aqui|en el chat|por mensaje|por escrito|escribimelos|escribimelas|escribilos|escribilas)\b/', $n);
+    }
+
+    /**
+     * La respuesta de exportar_articulos_excel cuando la lista entra en el chat: las filas, sin archivo ni link.
+     *
+     * @param  array  $preparado  Lo que devuelve preparar().
+     * @param  array<int, string>  $columnas  Las columnas pedidas (o las de siempre).
+     * @param  int  $total
+     * @return array<string, mixed>
+     */
+    protected static function filas_para_el_chat(array $preparado, array $columnas, $total)
+    {
+        $ver_costo = $preparado['ver_costo'];
+
+        // Las del chat primero (sin costo si quien pregunta no lo puede ver) y después las demás que se pidieron.
+        $del_chat = array_merge(['nombre', 'codigo', 'stock'], $ver_costo ? ['costo'] : [], ['precio']);
+        $columnas_del_chat = array_values(array_unique(array_merge($del_chat, $columnas)));
+
+        $con_margen = count(array_intersect(self::COLUMNAS_DE_MARGEN, $columnas_del_chat)) > 0;
+
+        $filas = self::filas_del_conjunto(self::consulta_de_filas($preparado), $preparado, $columnas_del_chat, $con_margen);
+
+        return [
+            'ok'               => true,
+            'en_el_chat'       => true,
+            'filas'            => array_values($filas),
+            'total'            => (int) $total,
+            'filtros_legibles' => $preparado['legibles'],
+            'nota'             => 'La persona lo pidió por acá: escribí estas filas en el texto, una por renglón; no hay archivo ni link.',
+        ];
     }
 
     /**
@@ -1138,7 +1244,9 @@ class ValorizacionDeStockIaHelper
                     ->whereRaw(self::expresion_costo_unitario($preparado) . ' - COALESCE(' . self::expresion_precio($preparado) . ', 0) >= ' . self::TOLERANCIA_IGUAL_AL_COSTO, self::bindings_del_costo($preparado));
             } elseif ($recorte === 'precio_igual_al_costo') {
                 // Igual al costo: la diferencia (en cualquier sentido) es menor a TOLERANCIA_IGUAL_AL_COSTO pesos.
+                // Y4: sin precio no hay «precio igual al costo» (el mismo criterio que el contador de valorizar_stock).
                 $base->where('articles.cost', '>', 0)
+                    ->whereRaw('COALESCE(' . self::expresion_precio($preparado) . ', 0) > 0')
                     ->whereRaw('ABS(COALESCE(' . self::expresion_precio($preparado) . ', 0) - ' . self::expresion_costo_unitario($preparado) . ') < ' . self::TOLERANCIA_IGUAL_AL_COSTO, self::bindings_del_costo($preparado));
             }
         }
@@ -1288,7 +1396,7 @@ class ValorizacionDeStockIaHelper
             . ' COALESCE(SUM(CASE WHEN ' . $con_stock . ' AND NOT (' . $tiene_costo . ') THEN 1 ELSE 0 END), 0) as sin_costo,'
             . ' COALESCE(SUM(CASE WHEN ' . $con_stock . ' AND ' . $tiene_costo . ' AND COALESCE(' . $precio . ', 0) <= ' . $costo . ' THEN 1 ELSE 0 END), 0) as precio_bajo,'
             . ' COALESCE(SUM(CASE WHEN ' . $con_stock . ' AND ' . $tiene_costo . ' AND ' . $costo . ' - COALESCE(' . $precio . ', 0) >= ' . self::TOLERANCIA_IGUAL_AL_COSTO . ' THEN 1 ELSE 0 END), 0) as precio_menor,'
-            . ' COALESCE(SUM(CASE WHEN ' . $con_stock . ' AND ' . $tiene_costo . ' AND ABS(COALESCE(' . $precio . ', 0) - ' . $costo . ') < ' . self::TOLERANCIA_IGUAL_AL_COSTO . ' THEN 1 ELSE 0 END), 0) as precio_igual,'
+            . ' COALESCE(SUM(CASE WHEN ' . $con_stock . ' AND ' . $tiene_costo . ' AND COALESCE(' . $precio . ', 0) > 0 AND ABS(COALESCE(' . $precio . ', 0) - ' . $costo . ') < ' . self::TOLERANCIA_IGUAL_AL_COSTO . ' THEN 1 ELSE 0 END), 0) as precio_igual,'
             . ' COALESCE(SUM(CASE WHEN ' . $con_stock . ' AND ' . $tiene_costo . ' THEN 1 ELSE 0 END), 0) as con_stock_y_costo,'
             . ' COALESCE(SUM(CASE WHEN ' . $stock . ' < 0 THEN 1 ELSE 0 END), 0) as negativos';
 
@@ -1756,6 +1864,58 @@ class ValorizacionDeStockIaHelper
     const TOPE_DE_LISTAS = 10;
 
     /**
+     * Los contadores de valorizar_stock que cierran entre sí y con el catálogo, y la oración que los dice (misión asistente-diario-20261220, Y4).
+     *
+     * 🔴 EL CASO REAL (Pesca Mayorista, conversación 152). El asistente dio 1.059 artículos con stock y después «1.056 de los 1.056» con precio igual al
+     * costo más «2 sin precio»: no cierra (1.058). Los contadores son de EJES DISTINTOS (con stock, con costo, con precio) y el total del catálogo no
+     * viajaba: preguntado si de todo el catálogo sólo 1.056 tenían stock, contestó que no lo había medido. Ahora viajan `con_stock_y_precio`, `con_stock_y_costo`
+     * (sólo con permiso de costo), `total_articulos_activos` (el mismo filtro de activo del sistema: user_id, status active, sin borrados, y los filtros
+     * pedidos) y `cuadre`, una oración armada por el servidor.
+     *
+     * @param  array  $preparado  Lo que devuelve preparar().
+     * @param  \stdClass  $totales  El agregado total de valorizar().
+     * @param  bool  $ver_costo
+     * @param  bool  $con_filtros  true si la persona filtró: el cuadre dice que el total es «en ese filtro».
+     * @return array<string, mixed>
+     */
+    protected static function contadores_que_cierran(array $preparado, $totales, $ver_costo, $con_filtros)
+    {
+        $con_stock = (int) $totales->con_stock;
+        $sin_precio = (int) $totales->sin_precio;
+        $con_precio = $con_stock - $sin_precio;
+        $total_activos = (int) (clone $preparado['base_filtrada'])->count();
+
+        $contadores = ['con_stock_y_precio' => $con_precio];
+
+        $oracion = 'De ' . self::miles($con_stock) . ' artículos con stock: ' . self::miles($con_precio) . ' con precio y ' . self::miles($sin_precio) . ' sin precio';
+
+        if ($ver_costo) {
+
+            $con_costo = (int) $totales->con_stock_y_costo;
+
+            $contadores['con_stock_y_costo'] = $con_costo;
+
+            $oracion .= '; ' . self::miles($con_costo) . ' con costo y ' . self::miles((int) $totales->sin_costo) . ' sin costo';
+        }
+
+        $contadores['total_articulos_activos'] = $total_activos;
+        $contadores['cuadre'] = $oracion . '. En total hay ' . self::miles($total_activos) . ' artículos activos' . ($con_filtros ? ' en ese filtro' : '') . '.';
+
+        return $contadores;
+    }
+
+    /**
+     * Un entero con puntos de miles («1.059»).
+     *
+     * @param  int  $numero
+     * @return string
+     */
+    protected static function miles($numero)
+    {
+        return number_format((int) $numero, 0, ',', '.');
+    }
+
+    /**
      * 🔴 Misión asistente-diario-20261209 (J2b). Pesca (08/12) recibió «ganancia potencial de $4,53» sobre $152 millones de stock:
      * 942 de 1.053 artículos tienen el precio base IGUAL al costo (margen 0). La cifra era cierta y engañosa. Si al menos la mitad de
      * los artículos con stock y costo tienen el precio igual al costo, agrega `hallazgo_margen_cero` (cuántos, de cuántos y un texto
@@ -1778,7 +1938,11 @@ class ValorizacionDeStockIaHelper
         $respuesta['hallazgo_margen_cero'] = [
             'articulos' => $iguales,
             'de'        => $con_costo,
-            'texto'     => $iguales . ' de ' . $con_costo . ' artículos con stock tienen el precio igual al costo (margen 0)',
+            'texto'     => $iguales . ' de ' . $con_costo . ' artículos con stock tienen el precio igual al costo (margen 0)'
+                // Y4 (asistente-diario-20261220): el denominador es «con stock Y con costo»; se aclara de cuántos con stock habla (Pesca, conv 152).
+                . ($con_costo < (int) $totales->con_stock
+                    ? ' — contando los ' . $con_costo . ' que tienen costo cargado; de los ' . (int) $totales->con_stock . ' con stock, ' . (int) $totales->sin_costo . ' no tienen costo'
+                    : ''),
         ];
 
         if (abs((float) $respuesta['ganancia_potencial']) < self::PROPORCION_DE_GANANCIA_DE_CENTAVOS * (float) $respuesta['valor_a_costo']) {
@@ -1882,6 +2046,9 @@ class ValorizacionDeStockIaHelper
         if ($con_por_lista) {
             $nota .= 'por_lista valora el stock a cada lista de precio (de la principal a la última): valor_a_precio de arriba es el de la lista principal; si la persona vende por otra lista, usá la fila de esa lista. ';
         }
+
+        // Y4 (asistente-diario-20261220): los contadores salen de ejes distintos; la oración armada por el servidor es la que cierra.
+        $nota .= 'Para contar los números usá cuadre tal cual; no sumes contadores de ejes distintos. ';
 
         return trim($nota . 'Si quieren la lista artículo por artículo, ofrecé el Excel con exportar_articulos_excel (mismos filtros).');
     }
