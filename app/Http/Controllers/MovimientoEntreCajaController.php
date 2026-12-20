@@ -47,12 +47,15 @@ class MovimientoEntreCajaController extends Controller
         }
 
         // Lanza 403 (OperacionDeCajaInvalidaException) si el empleado no ve alguna de las dos cajas.
-        CajaVisibilidadHelper::validar_cajas_de_tesoreria([$model->from_caja_id, $model->to_caja_id], $this->userId(), $this->user(false));
+        CajaVisibilidadHelper::validar_cajas_de_tesoreria([$model->from_caja_id, $model->to_caja_id], $this->userId(), $this->user(false), true);
 
         return $model;
     }
 
     public function store(Request $request) {
+        // Permiso de operación del empleado (H1): antes de validar cajas o escribir.
+        CajaVisibilidadHelper::exigir_permiso_de_operacion($this->user(false), 'movimiento_entre_caja.store', 'crear movimientos entre cajas');
+
         // Sin las dos puntas no hay transferencia: antes era un 500 al crear la fila.
         if (empty($request->from_caja_id) || empty($request->to_caja_id)) {
             return response()->json(['message' => 'Elegí la caja de origen y la de destino.'], 422);
@@ -89,6 +92,8 @@ class MovimientoEntreCajaController extends Controller
     }
 
     public function update(Request $request, $id) {
+        CajaVisibilidadHelper::exigir_permiso_de_operacion($this->user(false), 'movimiento_entre_caja.update', 'editar movimientos entre cajas');
+
         $model = $this->transferencia_de_la_cuenta($id);
         if ($model instanceof \Illuminate\Http\JsonResponse) {
             return $model;
@@ -98,6 +103,8 @@ class MovimientoEntreCajaController extends Controller
     }
 
     public function destroy($id) {
+        CajaVisibilidadHelper::exigir_permiso_de_operacion($this->user(false), 'movimiento_entre_caja.delete', 'eliminar movimientos entre cajas');
+
         $model = $this->transferencia_de_la_cuenta($id);
         if ($model instanceof \Illuminate\Http\JsonResponse) {
             return $model;

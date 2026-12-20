@@ -198,10 +198,13 @@ class CajaVisibilidadHelper
      * @param array $caja_ids Ids de caja de la operación (se normalizan: enteros, sin ceros ni repetidos).
      * @param int $owner_id Id del dueño de la cuenta.
      * @param \App\Models\User|null $auth_user Actor autenticado (null si no hay).
+     * @param bool $ignorar_inexistentes false (por defecto) para ids que vienen del PEDIDO (alta): una caja que no es
+     *     del dueño da 422. true para ids de registros YA GUARDADOS (show/update/destroy de un gasto o una transferencia):
+     *     una caja que ya no existe (se borró después) no bloquea a nadie; se ignora y sólo cuentan las existentes.
      * @return void
      * @throws \App\Exceptions\OperacionDeCajaInvalidaException 422 o 403 con mensaje accionable.
      */
-    public static function validar_cajas_de_tesoreria(array $caja_ids, $owner_id, $auth_user)
+    public static function validar_cajas_de_tesoreria(array $caja_ids, $owner_id, $auth_user, $ignorar_inexistentes = false)
     {
         // Ids normalizados: enteros positivos, únicos y en orden de aparición.
         $ids = [];
@@ -223,7 +226,7 @@ class CajaVisibilidadHelper
             ->with('treasury_users', 'users')->get()->keyBy('id');
 
         foreach ($ids as $caja_id) {
-            if (!$cajas->has($caja_id)) {
+            if (!$cajas->has($caja_id) && !$ignorar_inexistentes) {
                 $mensaje = sprintf(self::MENSAJE_CAJA_INEXISTENTE, $caja_id);
                 self::rechazar($mensaje, 422, []);
             }
@@ -240,6 +243,11 @@ class CajaVisibilidadHelper
         foreach ($ids as $caja_id) {
             $caja = $cajas->get($caja_id);
 
+            // Caja borrada de un registro ya guardado: no hay nada que ver ni que proteger.
+            if (is_null($caja)) {
+                continue;
+            }
+
             if (!self::ve_en_tesoreria($caja, $auth_user)) {
                 $no_permitidas[] = (int) $caja->id;
                 $nombres[] = '«' . $caja->name . '»';
@@ -250,6 +258,51 @@ class CajaVisibilidadHelper
             $mensaje = sprintf(self::MENSAJE_CAJA_NO_OPERABLE, implode(', ', $nombres));
             self::rechazar($mensaje, 403, ['cajas_no_permitidas' => $no_permitidas]);
         }
+    }
+
+    /**
+     * Exige un permiso de operación a un empleado no administrador (ronda 2, H1). Dueño, administrador y llamadas
+     * sin usuario autenticado (automáticos) pasan siempre. Lanza el 403 ANTES de que el llamador valide cajas o escriba.
+     *
+     * @param \App\Models\User|null $auth_user Actor autenticado.
+     * @param string $slug Permiso (p. ej. `expense.store`).
+     * @param string $accion Acción en infinitivo para el mensaje (p. ej. «crear gastos»).
+     * @return void
+     * @throws \App\Exceptions\OperacionDeCajaInvalidaException 403 «No tenés permiso para <acción>. Pedíselo al dueño.»
+     */
+    public static function exigir_permiso_de_operacion($auth_user, $slug, $accion)
+    {
+        if (is_null($auth_user) || self::es_admin($auth_user)) {
+            return;
+        }
+
+        if (!$auth_user->permissions->contains('slug', $slug)) {
+            self::rechazar('No tenés permiso para ' . $accion . '. Pedíselo al dueño.', 403, []);
+        }
+    }
+
+    /**
+     * Respuesta de rechazo para una acción sobre UNA caja por id (ronda 2, H2): 404 si la caja no es del dueño
+     * (inexistente o de otro dueño) y 403 si hay un empleado no administrador que no la ve en Tesorería.
+     *
+     * @param int|string $caja_id Id de la caja de la ruta.
+     * @param int $owner_id Id del dueño de la cuenta.
+     * @param \App\Models\User|null $auth_user Actor autenticado.
+     * @return \Illuminate\Http\JsonResponse|null El rechazo, o null si puede seguir.
+     */
+    public static function rechazo_de_caja_por_id($caja_id, $owner_id, $auth_user)
+    {
+        $caja = Caja::where('id', (int) $caja_id)->where('user_id', $owner_id)->withAll()->first();
+
+        if (is_null($caja)) {
+            return response()->json(['message' => 'La caja no existe en tu cuenta. Actualizá la pantalla y elegí otra.'], 404);
+        }
+
+        if (!is_null($auth_user) && !self::ve_en_tesoreria($caja, $auth_user)) {
+            return response()->json(['message' => \App\Http\Controllers\AperturaCajaController::MENSAJE_CAJA_NO_VISIBLE], 403);
+        }
+
+        return null;
     }
 
     /**

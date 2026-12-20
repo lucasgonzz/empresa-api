@@ -55,7 +55,7 @@ class ExpenseController extends Controller
             return response()->json(['message' => 'El gasto no existe en tu cuenta.'], 404);
         }
 
-        CajaVisibilidadHelper::validar_cajas_de_tesoreria(CajaVisibilidadHelper::caja_ids_de_gasto($model), $this->userId(), $this->user(false));
+        CajaVisibilidadHelper::validar_cajas_de_tesoreria(CajaVisibilidadHelper::caja_ids_de_gasto($model), $this->userId(), $this->user(false), true);
 
         return $model;
     }
@@ -148,6 +148,9 @@ class ExpenseController extends Controller
     }
 
     public function store(Request $request) {
+
+        // Permiso de operación del empleado (H1): primero, antes de validar cajas o escribir.
+        CajaVisibilidadHelper::exigir_permiso_de_operacion($this->user(false), 'expense.store', 'crear gastos');
 
         // Cajas de la cuenta y visibles en Tesorería para el actor: va PRIMERO, antes de cualquier otra
         // prevalidación, para que un 422 de apertura no revele datos de una caja ajena.
@@ -253,6 +256,8 @@ class ExpenseController extends Controller
 
     public function update(Request $request, $id) {
 
+        CajaVisibilidadHelper::exigir_permiso_de_operacion($this->user(false), 'expense.update', 'editar gastos');
+
         // Existe en la cuenta y el actor ve todas sus cajas: antes de tocar nada (ni centros de costo).
         $gasto = $this->gasto_de_la_cuenta($id);
         if ($gasto instanceof \Illuminate\Http\JsonResponse) {
@@ -297,6 +302,8 @@ class ExpenseController extends Controller
     }
 
     public function destroy(Request $request, $id) {
+        CajaVisibilidadHelper::exigir_permiso_de_operacion($this->user(false), 'expense.delete', 'eliminar gastos');
+
         // Existe en la cuenta y el actor ve todas sus cajas: antes de compensar o borrar.
         $model = $this->gasto_de_la_cuenta($id);
         if ($model instanceof \Illuminate\Http\JsonResponse) {
