@@ -47,8 +47,11 @@ class SaleFiscalPreviewHelper
         /** @var mixed $secuencia Número de consulta que manda la pantalla; se devuelve tal cual. */
         $secuencia = $request->input('secuencia');
 
-        // 1. La opción por negocio, leída fresca de la base (la copia de la sesión puede estar vieja).
-        if (!(bool) User::where('id', $dueno->id)->value('vender_factura_a_iva_summary')) {
+        // 1. Las opciones por negocio (resumen de Factura A o precios sin IVA), leídas frescas de la base
+        // (la copia de la sesión puede estar vieja). Alcanza con que una de las dos esté prendida.
+        $opciones = User::where('id', $dueno->id)->first(['vender_factura_a_iva_summary', 'vender_net_unit_prices']);
+
+        if (is_null($opciones) || !($opciones->vender_factura_a_iva_summary || $opciones->vender_net_unit_prices)) {
             return self::respuesta(403, ['estado' => 'opcion_apagada', 'secuencia' => $secuencia]);
         }
 
