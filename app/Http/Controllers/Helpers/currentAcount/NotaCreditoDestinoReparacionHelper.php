@@ -339,12 +339,14 @@ class NotaCreditoDestinoReparacionHelper
 
         $actual = self::foto($cuenta);
 
-        if (json_encode($actual) === json_encode($respaldo['antes'])) {
+        // Se compara lo relevante (importes, estados, imputaciones y saldos), no las fechas de modificación: una escritura
+        // posterior ajena en updated_at del proveedor no puede bloquear la reversión.
+        if (json_encode(self::semantica($actual)) === json_encode(self::semantica($respaldo['antes']))) {
             $salida->info('La cuenta ya está como antes de la reparación. No hay cambios.');
             return false;
         }
 
-        if (json_encode($actual) !== json_encode($respaldo['despues'])) {
+        if (json_encode(self::semantica($actual)) !== json_encode(self::semantica($respaldo['despues']))) {
             throw new RuntimeException('La cuenta cambió desde la reparación respaldada (hay movimientos o imputaciones posteriores). No se revierte para no pisarlos. No se escribió nada.');
         }
 
@@ -498,6 +500,10 @@ class NotaCreditoDestinoReparacionHelper
         foreach ($semantica['movimientos'] as $id => $movimiento) {
             unset($semantica['movimientos'][$id]['updated_at']);
         }
+
+        // Marcas de la cuenta y del proveedor: checkSaldos() las reescribe siempre (saldo numérico vs texto), así que una
+        // cuenta real consistente con fecha vieja NO tiene "diferencias" por eso. Sólo se guardan para restituirlas.
+        unset($semantica['cuenta_updated_at'], $semantica['proveedor_updated_at'], $semantica['proveedor_pagos_checkeados']);
 
         $imputaciones = [];
 
