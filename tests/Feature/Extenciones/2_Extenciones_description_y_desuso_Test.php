@@ -23,6 +23,8 @@ use Tests\TestCase;
  * primero, porque el catálogo de la base de un slot puede estar vacío o completo según cuándo se
  * mire —los dos casos se dieron el 13/8/2026, en la misma base y con horas de diferencia— y una
  * aserción que solo vale en uno de los dos estados es una que va a fallar sin que nada esté roto.
+ *
+ * Cambio de contrato (misión soporte-t250-m82): el padrón suma `nota_credito_proveedor_a_compra` y pasa de 108 a 109 filas.
  */
 class Extenciones_description_y_desuso_Test extends TestCase
 {
@@ -144,7 +146,7 @@ class Extenciones_description_y_desuso_Test extends TestCase
     {
         $padron = ExtencionEmpresaDescriptionSeeder::padron();
 
-        $this->assertCount(108, $padron, 'El padrón suma formulas_produccion, contabilidad, remitos_entregas, fce_mipyme, aviso_precio_compras y bienes_de_uso y centros_de_costo e importaciones y multiempresa a las 98 extensiones anteriores.');
+        $this->assertCount(109, $padron, 'El padrón suma formulas_produccion, contabilidad, remitos_entregas, fce_mipyme, aviso_precio_compras y bienes_de_uso y centros_de_costo e importaciones y multiempresa a las 98 extensiones anteriores y nota_credito_proveedor_a_compra (108 a 109).');
 
         $slugs = [];
         $en_desuso = 0;
@@ -161,7 +163,7 @@ class Extenciones_description_y_desuso_Test extends TestCase
         }
 
         $this->assertContains('compatibilidad_vehiculos', $slugs);
-        $this->assertCount(108, array_unique($slugs), 'Hay slugs repetidos en el padrón.');
+        $this->assertCount(109, array_unique($slugs), 'Hay slugs repetidos en el padrón.');
         $this->assertEquals(18, $en_desuso, 'Las marcadas en desuso no son 18: las 12 anteriores (11 de la misión 53 más article_price_range) más las 6 que reemplaza agentes_ia.');
     }
 

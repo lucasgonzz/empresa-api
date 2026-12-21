@@ -25,6 +25,8 @@ use Illuminate\Support\Facades\Schema;
  * mismo commit de aceptacion.
  *
  * @group unidades-de-negocio
+ *
+ * Cambio de contrato (misión soporte-t250-m82): el padrón suma `nota_credito_proveedor_a_compra` y pasa de 108 a 109 filas.
  */
 class Seeders_permisos_reset_y_catalogo_ia_Test extends UnidadesDeNegocioTestCase
 {
@@ -99,8 +101,8 @@ class Seeders_permisos_reset_y_catalogo_ia_Test extends UnidadesDeNegocioTestCas
             $slugs[] = $fila['slug'];
         }
 
-        $this->assertCount(108, $padron, 'El padron suma multiempresa a las 106 anteriores.');
-        $this->assertCount(108, array_unique($slugs), 'Hay slugs repetidos en el padron.');
+        $this->assertCount(109, $padron, 'El padron suma multiempresa a las 106 anteriores y nota_credito_proveedor_a_compra (108 a 109).');
+        $this->assertCount(109, array_unique($slugs), 'Hay slugs repetidos en el padron.');
         $this->assertContains('multiempresa', $slugs);
     }
 

@@ -29,6 +29,8 @@ use Illuminate\Support\Facades\Schema;
  * `api-datos-tableros`) suman cada una la suya: quien mergee despues ajusta el numero.
  *
  * IMPORTANTE (PHP 7.4): el codigo tiene que correr en PHP 7.4 (ver RESTRICCIONES.md de la mision).
+ *
+ * Cambio de contrato (misión soporte-t250-m82): el padrón suma `nota_credito_proveedor_a_compra` y pasa de 108 a 109 filas.
  */
 class Seeders_padron_reset_y_catalogo_ia_Test extends BienesDeUsoTestCase
 {
@@ -111,8 +113,8 @@ class Seeders_padron_reset_y_catalogo_ia_Test extends BienesDeUsoTestCase
             $slugs[] = $fila['slug'];
         }
 
-        $this->assertCount(108, $padron, 'El padron suma bienes_de_uso, centros_de_costo y api_datos e importaciones y multiempresa a las 103 anteriores.');
-        $this->assertCount(108, array_unique($slugs), 'Hay slugs repetidos en el padron.');
+        $this->assertCount(109, $padron, 'El padron suma bienes_de_uso, centros_de_costo y api_datos e importaciones y multiempresa a las 103 anteriores y nota_credito_proveedor_a_compra (108 a 109).');
+        $this->assertCount(109, array_unique($slugs), 'Hay slugs repetidos en el padron.');
         $this->assertContains('bienes_de_uso', $slugs);
     }
 
