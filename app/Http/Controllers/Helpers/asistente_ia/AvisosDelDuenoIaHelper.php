@@ -89,6 +89,12 @@ class AvisosDelDuenoIaHelper
 
     const PREFIJO_STOCK = 'recordatorio:stock_cero:';
 
+    /**
+     * Misión asistente-diario-20261221: lo que se suma al texto del límite de IA cuando el dueño contesta un aviso de
+     * pedido de la tienda. Esos avisos no usan IA y siguen saliendo, y el límite solo se lee como «se cortó todo».
+     */
+    const ACLARACION_PEDIDOS_SIN_SALDO = 'Los avisos de pedidos de la tienda no usan ese saldo: te siguen llegando igual.';
+
     /** Como los recordatorios: pasadas estas horas el aviso ya no sirve y no se ofrece más. */
     const HORAS_DE_GRACIA = RecordatoriosDelAsistenteHelper::HORAS_DE_GRACIA;
 
@@ -1381,6 +1387,87 @@ class AvisosDelDuenoIaHelper
         }
 
         return self::enumerar($nombres);
+    }
+
+    /* ─────────────────────────────── la aclaración sin saldo ─────────────────────────────── */
+
+    /**
+     * La aclaración que va después del texto del límite de IA cuando el dueño contesta un aviso de pedido de la tienda
+     * (misión asistente-diario-20261221). No llama a la IA y nunca lanza: ante cualquier error devuelve null y el límite
+     * sale solo, como siempre.
+     *
+     * Sólo la devuelve si: (1) la conversación es del dueño (user_id y auth_user_id), (2) la última respuesta del
+     * asistente anterior a la de este turno es un aviso de pedido sellado de este dueño y esta conversación (por wamid
+     * o, sin wamid, por texto idéntico) y (3) los avisos de pedidos no están apagados.
+     *
+     * @param  \App\Models\User  $dueno
+     * @param  \App\Models\AiConversation  $conversation
+     * @param  \App\Models\AiMessage  $assistant  La respuesta de este turno (la que se está armando).
+     * @return string|null
+     */
+    public static function aclaracion_sin_saldo(User $dueno, AiConversation $conversation, AiMessage $assistant)
+    {
+        try {
+
+            /* 1. Sólo la conversación del propio dueño (no la de un empleado ni la de otro negocio). */
+            if ((int) $conversation->user_id !== (int) $dueno->id || (int) $conversation->auth_user_id !== (int) $dueno->id) {
+
+                return null;
+            }
+
+            /* 3. Con los avisos de pedidos apagados la aclaración sería mentira. */
+            if (self::preferencias($dueno)['pedidos'] === self::PEDIDOS_APAGADO) {
+
+                return null;
+            }
+
+            /* 2. Lo último que dijo el asistente antes de este turno. */
+            $anterior = AiMessage::where('ai_conversation_id', (int) $conversation->id)
+                ->where('rol', 'assistant')
+                ->where('id', '<', (int) $assistant->id)
+                ->orderBy('id', 'DESC')
+                ->first();
+
+            if (is_null($anterior)) {
+
+                return null;
+            }
+
+            $wamid = trim((string) $anterior->whatsapp_message_id);
+            $contenido = trim((string) $anterior->contenido);
+
+            $avisos = AiAvisoDelAsistente::where('owner_id', (int) $dueno->id)
+                ->where('ai_conversation_id', (int) $conversation->id)
+                ->whereIn('tipo', [AiAvisoDelAsistente::TIPO_PEDIDO_TIENDA, AiAvisoDelAsistente::TIPO_PEDIDOS_HORA])
+                ->whereNotNull('avisado_por_whatsapp_at')
+                ->get(['whatsapp_message_id', 'texto']);
+
+            foreach ($avisos as $aviso) {
+
+                $wamid_del_aviso = trim((string) $aviso->whatsapp_message_id);
+
+                /* Con wamid se reconoce por wamid; sin wamid, por el texto idéntico. */
+                $es_el_aviso = $wamid_del_aviso !== ''
+                    ? ($wamid !== '' && $wamid === $wamid_del_aviso)
+                    : ($contenido !== '' && $contenido === trim((string) $aviso->texto));
+
+                if ($es_el_aviso) {
+
+                    return self::ACLARACION_PEDIDOS_SIN_SALDO;
+                }
+            }
+
+            return null;
+
+        } catch (\Throwable $e) {
+
+            Log::warning('AvisosDelDuenoIaHelper: no se pudo armar la aclaración sin saldo', [
+                'owner_id' => (int) $dueno->id,
+                'error'    => $e->getMessage(),
+            ]);
+
+            return null;
+        }
     }
 
     /* ─────────────────────────────── el sello ─────────────────────────────── */

@@ -181,6 +181,13 @@ class ExtencionEmpresaDescriptionSeeder extends Seeder
                 'description' => ExtencionMultiempresaSeeder::DESCRIPCION,
             ],
             [
+                // Misión soporte-t250-m82 (ticket 250): la descripción vive en el seeder standalone.
+                'slug'        => 'nota_credito_proveedor_a_compra',
+                'modulo'      => ExtencionNotaCreditoProveedorACompraSeeder::MODULO,
+                'en_desuso'   => false,
+                'description' => ExtencionNotaCreditoProveedorACompraSeeder::DESCRIPCION,
+            ],
+            [
                 // Misión remitos-entregas (a3a): la descripción vive en el seeder standalone.
                 'slug'        => 'remitos_entregas',
                 'modulo'      => 'Ventas y comprobantes',

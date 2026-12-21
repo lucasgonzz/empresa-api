@@ -411,7 +411,17 @@ class AsistenteController extends Controller
             $con_la_confirmacion = ConfirmacionSinSaldoIaHelper::respuesta($conversation, $assistant_message, $estado_del_tope);
 
             /* El del tope diario («mañana se renueva») o el del mensual, según cuál se pasó. */
-            $assistant_message->contenido = is_null($con_la_confirmacion) ? TopeDeTokensHelper::mensaje_limite($estado_del_tope) : $con_la_confirmacion;
+            if (is_null($con_la_confirmacion)) {
+
+                /*
+                 * Misión asistente-diario-20261221: si el dueño contesta un aviso de pedido de la tienda, el límite sólo se
+                 * lee como «se cortaron los avisos». Esos avisos no usan IA: se aclara que siguen llegando.
+                 */
+                $aclaracion = AvisosDelDuenoIaHelper::aclaracion_sin_saldo($dueno, $conversation, $assistant_message);
+                $con_la_confirmacion = TopeDeTokensHelper::mensaje_limite($estado_del_tope) . (is_null($aclaracion) ? '' : "\n\n" . $aclaracion);
+            }
+
+            $assistant_message->contenido = $con_la_confirmacion;
             $assistant_message->estado = 'listo';
             $assistant_message->save();
 

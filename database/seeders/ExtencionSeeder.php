@@ -580,6 +580,13 @@ class ExtencionSeeder extends Seeder
                 'name' => 'Unidades de negocio (multiempresa)',
                 'slug' => 'multiempresa',
             ],
+            [
+                // Mision soporte-t250-m82 (ticket 250): la nota de credito de proveedor se aplica a la compra elegida. Queda
+                // APAGADA (la prende el dueño o el admin por cliente). Para bases existentes:
+                // ExtencionNotaCreditoProveedorACompraSeeder.
+                'name' => 'Nota de crédito de proveedor a la compra elegida',
+                'slug' => 'nota_credito_proveedor_a_compra',
+            ],
 
         ];
         foreach ($extencions as $extencion) {

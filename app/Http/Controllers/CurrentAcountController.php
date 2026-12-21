@@ -10,6 +10,7 @@ use App\Http\Controllers\Helpers\caja\DeleteCajaCompensacionHelper;
 use App\Http\Controllers\Helpers\PruebaHitosHelper;
 use App\Http\Controllers\Helpers\ChequeHelper;
 use App\Http\Controllers\Helpers\currentAcount\CuentaCorrienteLock;
+use App\Http\Controllers\Helpers\currentAcount\NotaCreditoDestinoHelper;
 use App\Http\Controllers\Helpers\currentAcount\CurrentAcountCajaHelper;
 use App\Http\Controllers\Helpers\currentAcount\CuentaCorrientePeriodoHelper;
 use App\Http\Controllers\Helpers\CurrentAcountDeletePagoHelper;
@@ -524,15 +525,48 @@ class CurrentAcountController extends Controller
         // Cuentas por unidad (c3): sólo si el pedido trae unidad; se valida ANTES de abrir la transacción (422 sin escribir).
         $unidad = $this->unidad_del_pedido($request);
 
+        /*
+         * Misión soporte-t250-m82 (ticket 250, Arfren): destino opcional de la NC de proveedor. Sin `to_pay_id` (ausente, null
+         * o vacío) todo sigue como siempre: la NC entra a la cola FIFO. Con `to_pay_id` se valida ANTES de abrir la
+         * transacción (422 sin escribir; nunca se cae a FIFO en silencio) y de nuevo bajo el candado, más abajo. El motor de
+         * imputación ya dirige la NC al destino y sigue FIFO con el sobrante: acá sólo se le pasa lo que el usuario eligió.
+         */
+        $to_pay_id = NotaCreditoDestinoHelper::destino_pedido($request);
+
+        if (!is_null($to_pay_id)) {
+
+            $motivo_previo = NotaCreditoDestinoHelper::motivo_previo($request, $to_pay_id, $this->userId(), $unidad);
+
+            if (!is_null($motivo_previo)) {
+                return response()->json(['message' => $motivo_previo['message'], 'error_destino_nota_credito' => $motivo_previo['codigo']], 422);
+            }
+        }
+
         DB::beginTransaction();
 
         try {
 
             CuentaCorrienteLock::bloquear_duenio($duenio);
 
+            /*
+             * Con el candado ya tomado se vuelve a leer el destino (FOR UPDATE): entre la validación previa y acá otra NC o un
+             * pago pudo saldarlo. Si ya no sirve se corta sin crear nada (rollback), no se aplica a otra deuda.
+             */
+            if (!is_null($to_pay_id)) {
+
+                $motivo_bajo_candado = NotaCreditoDestinoHelper::motivo_bajo_candado($to_pay_id, $request->credit_account_id);
+
+                if (!is_null($motivo_bajo_candado)) {
+
+                    DB::rollBack();
+
+                    return response()->json(['message' => $motivo_bajo_candado['message'], 'error_destino_nota_credito' => $motivo_bajo_candado['codigo']], 422);
+                }
+            }
+
             // notaCredito() ya termina con checkSaldos() de la cuenta entera: el recálculo parcial
             // que venía acá (checkCurrentAcountSaldo, las últimas 3 filas) sobraba.
-            $nota_credito = CurrentAcountHelper::notaCredito($request->credit_account_id, $request->form['nota_credito'], $request->form['description'], $request->model_name, $request->model_id);
+            $nota_credito = CurrentAcountHelper::notaCredito($request->credit_account_id, $request->form['nota_credito'], $request->form['description'], $request->model_name, $request->model_id, null, null, null, is_null($to_pay_id) ? null : (int) $to_pay_id);
 
             // Con unidad, la NC se graba en ella y la cuenta se re-imputa para que la NC (que nació FIFO) salde sólo deudas de su unidad.
             if (!is_null($unidad)) {
@@ -559,6 +593,12 @@ class CurrentAcountController extends Controller
         }
 
         $this->sendAddModelNotification($request->model_name, $request->model_id);
+
+        // Con destino pedido la respuesta suma `destino` (campo nuevo y opcional: la SPA vieja no lo lee).
+        if (!is_null($to_pay_id)) {
+            return response()->json(['current_acount' => $nota_credito, 'destino' => NotaCreditoDestinoHelper::resumen_del_destino($to_pay_id, $nota_credito)], 201);
+        }
+
         return response()->json(['current_acount' => $nota_credito], 201);
     }
 

@@ -28,6 +28,8 @@ use Illuminate\Support\Facades\Schema;
  * `Contabilidad/18_...`, `FormulasProduccion/9_...` y `FceMipyme/8_...`.
  *
  * IMPORTANTE (PHP 7.4): el codigo tiene que correr en PHP 7.4 (ver RESTRICCIONES.md de la mision).
+ *
+ * Cambio de contrato (misión soporte-t250-m82): el padrón suma `nota_credito_proveedor_a_compra` y pasa de 108 a 109 filas.
  */
 class Seeders_reset_y_catalogos_Test extends ApiDatosTestCase
 {
@@ -107,7 +109,7 @@ class Seeders_reset_y_catalogos_Test extends ApiDatosTestCase
         $this->assertNotEmpty($entrada['description'], 'La extension lleva descripcion.');
         $this->assertNotEmpty($entrada['modulo'], 'La extension lleva modulo.');
         $this->assertFalse((bool) $entrada['en_desuso'], 'La extension esta vigente.');
-        $this->assertCount(108, ExtencionEmpresaDescriptionSeeder::padron(), 'El padron suma api_datos, centros_de_costo, bienes_de_uso e importaciones y multiempresa (103 a 108).');
+        $this->assertCount(109, ExtencionEmpresaDescriptionSeeder::padron(), 'El padron suma api_datos, centros_de_costo, bienes_de_uso e importaciones y multiempresa y nota_credito_proveedor_a_compra (103 a 109).');
         $this->assertSame(18, $en_desuso, 'Las 18 en desuso no cambian.');
 
         $this->assertTrue(class_exists(\Database\Seeders\ExtencionApiDatosSeeder::class), 'Falta el seeder standalone ExtencionApiDatosSeeder.');
