@@ -33,7 +33,7 @@ use Illuminate\Support\Facades\Queue;
  *
  * Reloj fijo (RecordatoriosTestCase): viernes 16/10/2026 a las 10:30.
  *
- * PHP 7.4: sin match, sin ?->, sin str_contains, sin argumentos nombrados, sin union types.
+ * PHP 7.4: sin match, sin el operador nullsafe, sin str_contains, sin argumentos nombrados, sin union types.
  */
 class V21_1_Limite_despues_de_un_aviso_de_pedido_Test extends RecordatoriosTestCase
 {
