@@ -28,8 +28,7 @@ use Illuminate\Support\Facades\DB;
  *
  * Los textos son los del plan (CA7, CA8 y CA9) y los lee la SPA en el `message` del 422: no llevan clave `errors`.
  *
- * IMPORTANTE (PHP 7.4): sin match, str_contains, nullsafe (?->), argumentos nombrados, union types, promoción de
- * constructor, readonly, enum ni #[...].
+ * IMPORTANTE: corre en PHP 7.4 de producción; nada de sintaxis de PHP 8 en este archivo.
  */
 class NotaCreditoDestinoHelper
 {

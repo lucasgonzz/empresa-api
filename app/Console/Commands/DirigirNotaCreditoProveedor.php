@@ -17,8 +17,7 @@ use Illuminate\Console\Command;
  * Ejemplo (Arfren): primero `php artisan cuenta_corriente:dirigir_nota_credito --cuenta=343 --nota=2347 --destino=2346` (simula),
  * revisar el diff y recién después agregar `--aplicar --respaldo=/ruta/absoluta/fuera/del/codigo.json`.
  *
- * IMPORTANTE (PHP 7.4): sin match, str_contains, nullsafe (?->), argumentos nombrados, union types, promoción de
- * constructor, readonly, enum ni #[...].
+ * IMPORTANTE: corre en PHP 7.4 de producción; nada de sintaxis de PHP 8 en este archivo.
  */
 class DirigirNotaCreditoProveedor extends Command
 {

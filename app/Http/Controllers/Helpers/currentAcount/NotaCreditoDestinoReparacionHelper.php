@@ -32,8 +32,7 @@ use RuntimeException;
  * al ir y volver por JSON. La comparación "semántica" ignora las marcas de tiempo propias de la reimputación (la rutina borra
  * y vuelve a crear las filas de `pagado_por`, y reescribe `updated_at`); la restauración, en cambio, las devuelve exactas.
  *
- * IMPORTANTE (PHP 7.4): sin match, str_contains, nullsafe (?->), argumentos nombrados, union types, promoción de
- * constructor, readonly, enum ni #[...].
+ * IMPORTANTE: corre en PHP 7.4 de producción; nada de sintaxis de PHP 8 en este archivo.
  */
 class NotaCreditoDestinoReparacionHelper
 {
