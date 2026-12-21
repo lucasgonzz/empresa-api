@@ -60,7 +60,7 @@ class AutopartesExtensionTest extends AutopartesTestCase
     }
 
     /**
-     * CA1 — el padrón sigue en 108 extensiones, con la descripción nueva y sin el nombre de grupo viejo,
+     * CA1 — el padrón sigue en 109 extensiones (108 + nota_credito_proveedor_a_compra, misión soporte-t250-m82), con la descripción nueva y sin el nombre de grupo viejo,
      * y el seeder general (instalaciones nuevas) usa el nombre desambiguado.
      *
      * @return void
@@ -68,7 +68,7 @@ class AutopartesExtensionTest extends AutopartesTestCase
     public function test_el_padron_y_el_seeder_general_usan_los_nombres_nuevos(): void
     {
         $padron = ExtencionEmpresaDescriptionSeeder::padron();
-        $this->assertCount(108, $padron);
+        $this->assertCount(109, $padron);
 
         $by_slug = [];
         foreach ($padron as $row) {
