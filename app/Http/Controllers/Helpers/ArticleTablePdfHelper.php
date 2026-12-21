@@ -51,6 +51,36 @@ class ArticleTablePdfHelper
     }
 
     /**
+     * Los mismos ids que `resolve_article_ids()` pero SIN hidratar modelos ni escribir historial de
+     * filtrado: para el aviso de artículos sin precio (misión soporte-t179-m47), que sólo cuenta.
+     *
+     * - `articles_id` y el caso vacío: idénticos a `resolve_article_ids()`.
+     * - `filters`: la misma búsqueda (SearchController::search: mismos filtros, `status = active`,
+     *   papelera y orden) pidiendo la consulta (`$return_query = true`), que corta antes del
+     *   `get()` y del `log_action`; los ids salen con `toBase()->pluck('id')` (consulta cruda: ni relaciones ni modelos).
+     *
+     * @param  \Illuminate\Http\Request  $request
+     * @return int[]
+     */
+    public static function resolve_article_ids_without_hydrating(Request $request): array
+    {
+        $articles_id = $request->query('articles_id');
+
+        if ($request->has('articles_id') && ! is_null($articles_id) && $articles_id !== '') {
+            return self::unique_positive_ids(explode('-', (string) $articles_id));
+        }
+
+        if ($request->has('filters')) {
+            $filters = json_decode($request->query('filters'), true);
+            $result = (new SearchController())->search($request, 'article', $filters, 0, false, false, true);
+
+            return self::unique_positive_ids($result['query']->toBase()->pluck('id')->toArray());
+        }
+
+        return [];
+    }
+
+    /**
      * Carga los artículos con las relaciones que usa el PDF y los devuelve en el orden de $ids.
      *
      * La consulta NO tiene orderBy a propósito: el orden que importa es el de $ids (el del
@@ -83,8 +113,15 @@ class ArticleTablePdfHelper
             },
         ];
 
-        /** Lista de precios opcional para resolver `article_final_price` desde el pivot. */
-        if (! is_null($price_type_id) && $price_type_id !== '' && UserHelper::uses_listas_de_precio()) {
+        /**
+         * Lista de precios opcional para resolver `article_final_price` desde el pivot. Con el flag
+         * `listas_de_precio` apagado también se cargan en el modo por extensión (precios por
+         * categoría/rango), para leer el pivote de la lista sin una consulta por artículo.
+         */
+        if (
+            ! is_null($price_type_id) && $price_type_id !== ''
+            && (UserHelper::uses_listas_de_precio() || ArticleTablePdfPriceTypeHelper::uses_list_mode_by_extension(UserHelper::user()))
+        ) {
             $article_with[] = 'price_types';
         }
 

@@ -1352,6 +1352,17 @@ class ArticleController extends Controller
             abort(404, 'No hay artículos para generar el PDF');
         }
 
+        /** Dueño de la sesión con sus extensiones (un empleado usa la configuración de su dueño). */
+        $owner_user = UserHelper::getFullModel();
+
+        /**
+         * En el modo por extensión (flag apagado + precios por categoría/rango) una lista de la URL
+         * que no es del dueño no se resuelve en silencio con el precio general: 404.
+         */
+        if (ArticleTablePdfPriceTypeHelper::requested_price_type_is_invalid($request->query('price_type_id'), $owner_user)) {
+            abort(404, 'La lista de precios pedida no existe');
+        }
+
         /**
          * Lista con la que se cargan los precios: la fija del diseño si la tiene (manda sobre la
          * URL); si no, la del pedido como siempre.
@@ -1359,7 +1370,7 @@ class ArticleController extends Controller
         $effective_price_type_id = ArticleTablePdfPriceTypeHelper::effective_price_type_id(
             $profile,
             $request->query('price_type_id'),
-            UserHelper::getFullModel()
+            $owner_user
         );
 
         $articles = ArticleTablePdfHelper::load_articles_in_order(
@@ -1369,6 +1380,37 @@ class ArticleController extends Controller
         );
 
         new ArticleTablePdf($profile, $articles);
+    }
+
+    /**
+     * Aviso previo al catálogo PDF por lista (misión soporte-t179-m47): cuántos de los artículos a
+     * imprimir no tienen precio en la lista en juego y saldrían con la celda vacía. Recibe los mismos
+     * parámetros que `tablePdf` (diseño, `articles_id` o `filters`, `price_type_id`). La lógica vive en
+     * `ArticleTablePdfPriceTypeHelper::missing_price_summary()`.
+     *
+     * @param \Illuminate\Http\Request $request
+     * @return \Illuminate\Http\JsonResponse {sin_precio, total, lista}
+     */
+    function tablePdfMissingListPrice(Request $request)
+    {
+        $profile = PdfColumnProfile::where('user_id', $this->userId())
+            ->where('model_name', 'article')
+            ->where('id', (int) $request->query('pdf_column_profile_id'))
+            ->firstOrFail();
+
+        $owner_user = UserHelper::getFullModel();
+
+        if (ArticleTablePdfPriceTypeHelper::requested_price_type_is_invalid($request->query('price_type_id'), $owner_user)) {
+            abort(404, 'La lista de precios pedida no existe');
+        }
+
+        return response()->json(ArticleTablePdfPriceTypeHelper::missing_price_summary(
+            $profile,
+            $owner_user,
+            $request->query('price_type_id'),
+            ArticleTablePdfHelper::resolve_article_ids_without_hydrating($request),
+            $this->userId()
+        ));
     }
 
     /**
