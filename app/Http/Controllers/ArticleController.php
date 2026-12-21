@@ -1408,7 +1408,7 @@ class ArticleController extends Controller
             $profile,
             $owner_user,
             $request->query('price_type_id'),
-            ArticleTablePdfHelper::resolve_article_ids($request),
+            ArticleTablePdfHelper::resolve_article_ids_without_hydrating($request),
             $this->userId()
         ));
     }

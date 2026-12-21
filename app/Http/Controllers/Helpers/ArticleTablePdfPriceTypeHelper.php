@@ -262,7 +262,7 @@ class ArticleTablePdfPriceTypeHelper
             $row = $query->selectRaw(
                 'COUNT(*) as total, SUM(CASE WHEN EXISTS (SELECT 1 FROM '.$pivot_table.' pt WHERE pt.article_id = articles.id AND pt.price_type_id = ? AND pt.final_price IS NOT NULL) THEN 0 ELSE 1 END) as without_price',
                 [(int) $price_type->id]
-            )->first();
+            )->toBase()->first();
 
             $total += (int) $row->total;
             $without_price += (int) $row->without_price;
