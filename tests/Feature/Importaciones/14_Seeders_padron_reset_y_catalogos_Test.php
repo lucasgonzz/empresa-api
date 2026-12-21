@@ -24,6 +24,8 @@ use Illuminate\Support\Facades\Schema;
  * `Migraciones/MigracionesIdempotentesTest` (las 5 migraciones) si se actualizan en este commit.
  *
  * IMPORTANTE (PHP 7.4): el codigo tiene que correr en PHP 7.4 (ver RESTRICCIONES.md de la mision).
+ *
+ * Cambio de contrato (misión soporte-t250-m82): el padrón suma `nota_credito_proveedor_a_compra` y pasa de 108 a 109 filas.
  */
 class Seeders_padron_reset_y_catalogos_Test extends ImportacionesTestCase
 {
@@ -103,8 +105,8 @@ class Seeders_padron_reset_y_catalogos_Test extends ImportacionesTestCase
             $slugs[] = $fila['slug'];
         }
 
-        $this->assertCount(108, $padron, 'El padron suma importaciones a las 106 anteriores.');
-        $this->assertCount(108, array_unique($slugs), 'Hay slugs repetidos en el padron.');
+        $this->assertCount(109, $padron, 'El padron suma importaciones a las 106 anteriores y nota_credito_proveedor_a_compra (108 a 109).');
+        $this->assertCount(109, array_unique($slugs), 'Hay slugs repetidos en el padron.');
         $this->assertContains('importaciones', $slugs);
     }
 
