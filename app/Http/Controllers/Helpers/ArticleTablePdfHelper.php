@@ -83,8 +83,15 @@ class ArticleTablePdfHelper
             },
         ];
 
-        /** Lista de precios opcional para resolver `article_final_price` desde el pivot. */
-        if (! is_null($price_type_id) && $price_type_id !== '' && UserHelper::uses_listas_de_precio()) {
+        /**
+         * Lista de precios opcional para resolver `article_final_price` desde el pivot. Con el flag
+         * `listas_de_precio` apagado también se cargan en el modo por extensión (precios por
+         * categoría/rango), para leer el pivote de la lista sin una consulta por artículo.
+         */
+        if (
+            ! is_null($price_type_id) && $price_type_id !== ''
+            && (UserHelper::uses_listas_de_precio() || ArticleTablePdfPriceTypeHelper::uses_list_mode_by_extension(UserHelper::user()))
+        ) {
             $article_with[] = 'price_types';
         }
 

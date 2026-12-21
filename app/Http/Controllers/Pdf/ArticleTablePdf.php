@@ -105,7 +105,7 @@ class ArticleTablePdf extends fpdf
          * sale como siempre. Con lista fija manda sobre la `?price_type_id=` de la URL y la columna
          * de precio final imprime solo el precio de esa lista (celda vacía si el artículo no lo tiene).
          */
-        $this->fixed_price_type = ArticleTablePdfPriceTypeHelper::fixed_price_type($pdf_column_profile, $this->user);
+        $this->fixed_price_type = ArticleTablePdfPriceTypeHelper::fixed_price_type($pdf_column_profile, $this->user, $this->price_type_id);
 
         if (! is_null($this->fixed_price_type)) {
             $this->price_type_id = $this->fixed_price_type->id;

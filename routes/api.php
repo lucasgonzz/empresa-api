@@ -417,6 +417,10 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
     // Importante: esta ruta debe ir ANTES del resource para que no la capture `article/{id}` (show)
     Route::get('article/get-insumos', 'ArticleController@get_insumos');
 
+    // Aviso de artículos sin precio en la lista del catálogo PDF (misión soporte-t179-m47). Dos segmentos
+    // después de `article/`: el resource `article/{article}` no la captura.
+    Route::get('article/table-pdf/sin-precio-de-lista', 'ArticleController@tablePdfMissingListPrice');
+
     // Prompt 308: cambio MANUAL de proveedor de un artículo (dos flags independientes) y su
     // preview de descuentos para el modal (prompt 309). Igual que get-insumos: deben ir ANTES
     // del resource para que `article/{article}` (PUT/GET del resource) no las capture.
