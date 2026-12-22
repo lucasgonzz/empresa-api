@@ -183,7 +183,7 @@ class WhatsappOrderRetentionHelper
         // Pendientes del detalle anterior: siguen mientras nada los cubra (un renglón nuevo, por ejemplo la variante elegida, los resuelve).
         foreach ($previous['pending'] as $previous_pending) {
             $words = self::distinctive_words_cached($previous_pending, $owner_id, $cache);
-            if (! empty($words) && self::covered($words, $covering)) {
+            if (! empty($words) && (self::covered($words, $covering) || self::covered_by_a_line($words, $names_by_id, $owner_id, $cache))) {
                 continue;
             }
             if (! self::contains_text($pending, $previous_pending)) {
@@ -913,7 +913,7 @@ class WhatsappOrderRetentionHelper
             foreach ($pieces as $piece_index => $piece) {
                 $words = $pieces_words[$piece_index];
 
-                if (empty($words) || self::covered($words, $covering)) {
+                if (empty($words) || self::covered($words, $covering) || self::covered_by_a_line($words, $names_by_id, $owner_id, $cache)) {
                     continue;
                 }
 
@@ -1128,6 +1128,52 @@ class WhatsappOrderRetentionHelper
         }
 
         return true;
+    }
+
+    /**
+     * ¿Algún renglón del pedido ya resuelve la pieza aunque le falte UNA palabra? (misión asistente-diario-20261222, AA5).
+     *
+     * Ferre Total: «Tenés tela mosquitero de 150» quedó en «Falta confirmar» aunque el renglón «TEJIDO MOSQUITERO ALUMINIO 1,50M» ya
+     * estaba cotizado, porque el catálogo dice «tejido» y no «tela». Se da por cubierta una pieza de 2 o más palabras si un renglón
+     * tiene todas menos una y la que falta NO es la más rara del catálogo: la rara es la que identifica el producto («tela media
+     * sombra» sigue pendiente si el renglón no dice «sombra»). En un empate en el mínimo, todas las empatadas tienen que estar.
+     *
+     * @param  array<int,string>  $words  Palabras distintivas de la pieza.
+     * @param  array<int,string>  $line_names  Nombres de los renglones finales.
+     * @param  int  $owner_id  Dueño del catálogo.
+     * @param  array<string,int>  $cache  Caché de la llamada (palabra => artículos).
+     * @return bool
+     */
+    protected static function covered_by_a_line(array $words, array $line_names, int $owner_id, array &$cache): bool
+    {
+        if (count($words) < 2) {
+            return false;
+        }
+
+        $counts = [];
+        foreach ($words as $word) {
+            $counts[$word] = self::article_count($word, $owner_id, $cache);
+        }
+        $rarest = min($counts);
+
+        foreach ($line_names as $name) {
+            $tokens  = self::tokens_of([$name]);
+            $missing = array_values(array_filter($words, function ($word) use ($tokens) {
+                return ! self::word_in_tokens($word, $tokens);
+            }));
+
+            if (count($missing) === 1 && $counts[$missing[0]] > $rarest) {
+                Log::channel('daily')->info('WhatsappOrderRetentionHelper: pieza cubierta por la palabra que identifica.', [
+                    'palabras' => $words,
+                    'faltaba'  => $missing[0],
+                    'renglon'  => $name,
+                ]);
+
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
