@@ -208,6 +208,7 @@ class ConversacionesAnterioresIaHelper
                 $en_el_rango->selectRaw('1')
                     ->from('ai_messages')
                     ->whereColumn('ai_messages.ai_conversation_id', 'ai_conversations.id');
+                AiMessage::excluir_cortados($en_el_rango);
 
                 if (!is_null($desde)) {
                     $en_el_rango->where('ai_messages.created_at', '>=', $desde->toDateTimeString());
@@ -503,6 +504,14 @@ class ConversacionesAnterioresIaHelper
             return '';
         }
 
+        // Un turno cortado mueve last_message_at: cuenta el último mensaje que el agente ve, si es anterior.
+        $ultimo_visible = self::momento(AiMessage::where('ai_conversation_id', $anterior->id)->max('created_at'));
+
+        if (!is_null($ultimo_visible) && $ultimo_visible->lt($termino)) {
+
+            $termino = $ultimo_visible;
+        }
+
         $minutos = (int) floor($termino->diffInSeconds($inicio) / 60);
 
         if ($minutos > self::MINUTOS_DE_CONTINUACION) {
@@ -711,6 +720,7 @@ class ConversacionesAnterioresIaHelper
                 ->from('ai_messages')
                 ->whereColumn('ai_messages.ai_conversation_id', 'ai_conversations.id')
                 ->where('ai_messages.estado', '!=', 'pendiente');
+            AiMessage::excluir_cortados($con_mensajes);
         });
     }
 
@@ -743,6 +753,7 @@ class ConversacionesAnterioresIaHelper
                         ->from('ai_messages')
                         ->whereColumn('ai_messages.ai_conversation_id', 'ai_conversations.id')
                         ->where('ai_messages.contenido', 'like', $like);
+                    AiMessage::excluir_cortados($en_un_mensaje);
                 })
                 ->orWhereExists(function ($en_una_carga) use ($like, $like_json) {
                     $en_una_carga->selectRaw('1')

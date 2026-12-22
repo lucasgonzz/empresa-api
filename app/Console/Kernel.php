@@ -62,6 +62,14 @@ class Kernel extends ConsoleKernel
                 }
             });
 
+        // Horario editado en el sistema (misión agente-empleados-horario-laboral): sólo si quedó algo sin confirmar.
+        $schedule->command('horarios:enviar-al-admin')->everyFiveMinutes()->withoutOverlapping(5)->runInBackground()
+            ->when(function () {
+                return $this->gate_de_datos(function () {
+                    return \App\Services\BusinessHoursAdminSync::hay_para_enviar();
+                });
+            });
+
         // «El local» del admin (misión el-local-fase-2, 3/11/2026): sin eventos, sin clave o en pausa no arranca nada.
         $schedule->command('local:enviar-actividad')->everyMinute()->withoutOverlapping(5)->runInBackground()
             ->when(function () {

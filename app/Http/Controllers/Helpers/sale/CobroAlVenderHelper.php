@@ -39,8 +39,9 @@ class CobroAlVenderHelper
             return null;
         }
 
-        if (!PuntosConfigHelper::filtra_por_medio(PuntosConfigHelper::programa_activo($owner_id))
-            || !SistemaDePuntos::soporta_filtro_por_medio_de_pago()) {
+        // Se puede cobrar al vender con un programa de puntos por medio de pago o, sin él, con la opción
+        // del comercio "cobros por entregar en fecha de cobro" prendida.
+        if (!self::programa_por_medio_activo($owner_id) && !CobrosPorEntregarHelper::activo($owner_id)) {
             return self::error('El cobro al vender requiere un programa activo que dé puntos según el medio de pago.');
         }
 
@@ -91,7 +92,9 @@ class CobroAlVenderHelper
             self::rechazar('La venta no tiene un débito en su cuenta corriente para imputar el cobro.');
         }
 
-        if (!PuntosReglaDeVenta::where('user_id', $sale->user_id)->where('sale_id', $sale->id)->exists()) {
+        // La regla de puntos congelada sólo existe (y sólo se exige) cuando hay programa por medio de pago.
+        if (self::programa_por_medio_activo((int) $sale->user_id)
+            && !PuntosReglaDeVenta::where('user_id', $sale->user_id)->where('sale_id', $sale->id)->exists()) {
             self::rechazar('No se pudo guardar la regla de puntos del cobro al vender.');
         }
 
@@ -131,20 +134,44 @@ class CobroAlVenderHelper
             self::rechazar($first[0] ?? 'No se pudo registrar el cobro al vender.');
         }
 
+        // Marca explícita del pago: así edición, anulación y reintentos lo encuentran aunque no haya
+        // programa de puntos. Sin la columna (deploy antes de migrar) no se escribe nada.
+        if (CobrosPorEntregarHelper::hay_columna_de_cobro_al_vender()) {
+            $payment->cobro_al_vender_sale_id = $sale->id;
+            $payment->save();
+        }
+
         return ['pago' => $payment, 'filas' => $rows];
+    }
+
+    /**
+     * Indica si el comercio tiene un programa de puntos activo que filtra por medio de pago.
+     *
+     * @param int $owner_id Dueño del comercio.
+     * @return bool
+     */
+    private static function programa_por_medio_activo(int $owner_id): bool
+    {
+        return PuntosConfigHelper::filtra_por_medio(PuntosConfigHelper::programa_activo($owner_id))
+            && SistemaDePuntos::soporta_filtro_por_medio_de_pago();
     }
 
     /** Busca el cobro original mientras exista. El programa puede haberse apagado después de vender. */
     public static function cobro_vigente(Sale $sale): ?CurrentAcount
     {
-        if (!SistemaDePuntos::soporta_filtro_por_medio_de_pago()) {
-            return null;
-        }
+        $payment_id = SistemaDePuntos::soporta_filtro_por_medio_de_pago()
+            ? PuntosReglaDeVenta::where('user_id', $sale->user_id)->where('sale_id', $sale->id)->value('cobro_current_acount_id')
+            : null;
 
-        $payment_id = PuntosReglaDeVenta::where('user_id', $sale->user_id)->where('sale_id', $sale->id)
-            ->value('cobro_current_acount_id');
+        // Sin regla de puntos (comercio sin programa): se busca por la marca del pago.
         if (!$payment_id) {
-            return null;
+            if (!CobrosPorEntregarHelper::hay_columna_de_cobro_al_vender()) {
+                return null;
+            }
+
+            return CurrentAcount::where('cobro_al_vender_sale_id', $sale->id)->where('user_id', $sale->user_id)
+                ->where('client_id', $sale->client_id)
+                ->where('status', 'pago_from_client')->whereNotNull('haber')->lockForUpdate()->first();
         }
 
         return CurrentAcount::where('id', $payment_id)->where('user_id', $sale->user_id)

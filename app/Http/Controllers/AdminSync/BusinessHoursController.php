@@ -3,12 +3,15 @@
 namespace App\Http\Controllers\AdminSync;
 
 use App\Http\Controllers\Controller;
+use App\Http\Controllers\Helpers\asistente_ia\AsistenteCanalHelper;
 use App\Models\BusinessHoursConfig;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Validator;
 
 /**
@@ -16,7 +19,14 @@ use Illuminate\Support\Facades\Validator;
  * PUT api/admin-sync/business-hours, autenticado con X-Admin-Api-Key (middleware
  * admin.api.key), igual que el resto de los endpoints AdminSync.
  *
- * Es el UNICO escritor de business_hours_configs.
+ * No es el unico escritor de business_hours_configs: el negocio tambien carga el horario desde su sistema
+ * (BusinessHoursHelper). Entre los dos gana la ultima edicion humana, que viaja en `editado_en`:
+ *
+ *   | La fila local / lo que llega                                  | Resultado                              |
+ *   |---------------------------------------------------------------|----------------------------------------|
+ *   | sin `editado_en`                                              | se aplica                              |
+ *   | llega una fecha mayor, o igual sin envio pendiente            | se aplica y baja `pendiente_admin`     |
+ *   | llega sin fecha (o ilegible), menor, o igual con pendiente    | 409, no se toca y queda pendiente      |
  *
  * 🔴 CUATRO REGLAS QUE GOBIERNAN ESTE CONTROLLER (y que alguien va a querer simplificar):
  *
@@ -64,6 +74,7 @@ class BusinessHoursController extends Controller
      *  - semana         (array):       los 7 dias ya resueltos, verbatim.
      *  - dias_crudos    (array):       los dias tal como estan cargados. Comodidad de lectura.
      *  - user_id        (int|null):    opcional; el emisor de hoy NO lo manda.
+     *  - editado_en     (string|null): ISO8601 de la ultima edicion humana en el admin.
      *
      * @param  \Illuminate\Http\Request  $request
      * @return \Illuminate\Http\JsonResponse
@@ -190,6 +201,8 @@ class BusinessHoursController extends Controller
             'recibido_at'    => Carbon::now(),
         ];
 
+        $editado_en = $this->fecha_de_edicion($request->input('editado_en'));
+
         try {
             /*
              * updateOrCreate por user_id: es lo que hace idempotente al endpoint. El unique
@@ -203,11 +216,20 @@ class BusinessHoursController extends Controller
              * termina en 500 y el admin lo marca `failed` por una carrera que se resuelve sola:
              * en la segunda vuelta la fila ya existe y el updateOrCreate hace UPDATE.
              */
-            $this->guardar_con_reintento($owner->id, $valores);
+            $fecha_local = $this->guardar_con_reintento($owner->id, $valores, $editado_en);
         } catch (\Throwable $e) {
             Log::error('AdminSync business-hours: ' . $e->getMessage());
 
             return response()->json(['error' => 'internal error'], 500);
+        }
+
+        /* El negocio cargo desde su sistema algo mas nuevo: no se piso, y el admin lo va a recibir por C2. */
+        if ($fecha_local !== null) {
+            return response()->json([
+                'error'      => 'horario_mas_nuevo_en_el_sistema',
+                'message'    => 'El negocio cargó desde su sistema un horario más nuevo. No se pisó.',
+                'editado_en' => $fecha_local->toIso8601String(),
+            ], 409);
         }
 
         Log::info('AdminSync business-hours OK', [
@@ -232,24 +254,43 @@ class BusinessHoursController extends Controller
     }
 
     /**
+     * La fecha de edicion que mando el admin, en la zona de la aplicacion (Eloquent guarda la hora "de pared" del
+     * objeto: con otra zona el instante quedaria corrido). Lo que no se puede leer cuenta como ausente.
+     *
+     * @param  mixed  $valor
+     * @return \Carbon\Carbon|null
+     */
+    protected function fecha_de_edicion($valor): ?Carbon
+    {
+        if (! is_string($valor) || preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/', $valor) !== 1) {
+            return null;
+        }
+
+        try {
+            return Carbon::parse($valor)->setTimezone(config('app.timezone'))->startOfSecond();
+        } catch (\Throwable $e) {
+            return null;
+        }
+    }
+
+    /**
      * Guarda la fila del owner, reintentando una vez si dos pushes entraron en paralelo.
      *
      * Solo se reintenta el choque de concurrencia (violacion de unique / deadlock), que es el
-     * que se resuelve solo en la segunda vuelta porque para entonces la fila ya existe y el
-     * updateOrCreate pasa a hacer UPDATE. Cualquier otro QueryException (columna que no existe,
+     * que se resuelve solo en la segunda vuelta porque para entonces la fila ya existe y la
+     * escritura pasa a ser un UPDATE. Cualquier otro QueryException (columna que no existe,
      * tabla sin migrar, valor invalido) se propaga tal cual: reintentarlo seria repetir el
      * mismo error dos veces y tapar el motivo real.
      *
-     * @param  int    $user_id  Owner dueño de la fila.
-     * @param  array  $valores  Campos a guardar.
-     * @return void
+     * @param  int                  $user_id     Owner dueño de la fila.
+     * @param  array                $valores     Campos a guardar.
+     * @param  \Carbon\Carbon|null  $editado_en  Fecha de edicion que mando el admin.
+     * @return \Carbon\Carbon|null  Null si se aplico; la fecha local si se rechazo por mas nueva.
      */
-    protected function guardar_con_reintento(int $user_id, array $valores)
+    protected function guardar_con_reintento(int $user_id, array $valores, ?Carbon $editado_en): ?Carbon
     {
         try {
-            BusinessHoursConfig::updateOrCreate(['user_id' => $user_id], $valores);
-
-            return;
+            return $this->guardar_si_no_es_viejo($user_id, $valores, $editado_en);
         } catch (\Illuminate\Database\QueryException $e) {
             /** SQLSTATE: 23000 = violacion de integridad (el unique), 40001 = deadlock. */
             $sqlstate = (string) $e->getCode();
@@ -264,15 +305,54 @@ class BusinessHoursController extends Controller
             ]);
         }
 
-        BusinessHoursConfig::updateOrCreate(['user_id' => $user_id], $valores);
+        return $this->guardar_si_no_es_viejo($user_id, $valores, $editado_en);
+    }
+
+    /**
+     * Aplica la regla "gana la ultima edicion" con la fila bloqueada.
+     *
+     * @param  int                  $user_id
+     * @param  array                $valores
+     * @param  \Carbon\Carbon|null  $editado_en
+     * @return \Carbon\Carbon|null  Null si se aplico; la fecha local si se rechazo.
+     */
+    protected function guardar_si_no_es_viejo(int $user_id, array $valores, ?Carbon $editado_en): ?Carbon
+    {
+        return DB::transaction(function () use ($user_id, $valores, $editado_en) {
+            $fila  = BusinessHoursConfig::where('user_id', $user_id)->lockForUpdate()->first();
+            $local = $fila === null ? null : $fila->editado_en;
+
+            if ($local !== null) {
+                $gana_el_admin = $editado_en !== null
+                    && ($editado_en->greaterThan($local) || ($editado_en->equalTo($local) && ! $fila->pendiente_admin));
+
+                if (! $gana_el_admin) {
+                    // Queda pendiente para que el admin reciba el horario mas nuevo.
+                    $fila->pendiente_admin = true;
+                    $fila->save();
+
+                    return $local;
+                }
+            }
+
+            /* Con la migracion sin correr no existen las columnas: se guarda como siempre. */
+            if (Schema::hasColumn('business_hours_configs', 'editado_en')) {
+                $valores['editado_en']      = $editado_en;
+                $valores['pendiente_admin'] = false;
+            }
+
+            BusinessHoursConfig::updateOrCreate(['user_id' => $user_id], $valores);
+
+            return null;
+        });
     }
 
     /**
      * Owner al que se le guarda el horario.
      *
-     * Mismo criterio que SistemaQueryController::resolve_owner(): primero un `user_id` explicito
-     * del body (el emisor de hoy NO lo manda, pero el contrato lo deja abierto), y si no, el
-     * owner de la instancia.
+     * Primero un `user_id` explicito del body (el emisor de hoy NO lo manda, pero el contrato lo deja abierto), y
+     * si no, el dueño de la instancia segun AsistenteCanalHelper::dueno(): el de USER_ID o el unico que haya. Es el
+     * mismo criterio con el que se envia el horario al admin; con varios dueños y sin USER_ID, ninguno.
      *
      * @param  \Illuminate\Http\Request  $request
      * @return \App\Models\User|null
@@ -289,7 +369,6 @@ class BusinessHoursController extends Controller
             }
         }
 
-        // Por defecto: la cuenta principal de la instalacion.
-        return BusinessHoursConfig::owner_de_la_instancia();
+        return AsistenteCanalHelper::dueno();
     }
 }

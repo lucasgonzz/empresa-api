@@ -904,6 +904,7 @@ class CatalogoDeEscrituraIaHelper
         'payment_method'               => 'credenciales (public_key, access_token)',
         'deposit_movement'             => 'el stock se mueve por sus pantallas',
         // Misión movimientos-deposito-auditoria (3/10/2026): el ABM de estados sumó store().
+        'unidad_medida'                => 'unidades de medida: se crean desde ABM > Articulos y las del sistema no se tocan',
         'deposit_movement_status'      => 'estados de movimientos de depósito: se configuran desde ABM > Inventario y los fijos del sistema (En proceso, Recibido) no se tocan',
         'stock_movement'               => 'el stock se mueve por sus pantallas',
         // Misión centros-de-costo (d1).

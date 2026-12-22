@@ -4828,8 +4828,11 @@ class ProcessRow {
             return $unidad_medida->id;
         }
 
+        // Sin mayúsculas, tildes ni espacios dobles: "Milímetro" encuentra "Milimetro".
         $normalizar = function ($nombre) {
-            return mb_strtolower(trim(preg_replace('/\s+/u', ' ', (string) $nombre)));
+            $nombre = mb_strtolower(trim(preg_replace('/\s+/u', ' ', (string) $nombre)));
+
+            return strtr($nombre, ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u']);
         };
         $nombre = $normalizar($valor);
         $unidad_medida = $this->unidad_medidas->first(function ($unidad) use ($normalizar, $nombre) {
@@ -5679,7 +5682,8 @@ class ProcessRow {
 
     function set_unidad_medidas() {
 
-        $this->unidad_medidas = UnidadMedida::orderBy('id', 'ASC')->get();
+        // Las del sistema más las propias del dueño: nunca las de otro comercio.
+        $this->unidad_medidas = UnidadMedida::delDuenoConGlobales($this->user->id)->orderBy('id', 'ASC')->get();
     }
 
     function row_property_values($row) : array {

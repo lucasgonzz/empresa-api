@@ -82,6 +82,9 @@ class DeleteModelsHelper
         // y no borra nada. Sin esto el `PUT api/delete/budget` de la selección del listado lo contaba
         // como eliminado y la SPA lo sacaba de pantalla aunque seguía vivo.
         'budget',
+        // Unidad de medida del sistema, de otro dueño o en uso (misión unidades-medida-familias):
+        // UnidadMedidaController::destroy() responde 403, 404 o 422 y no borra nada.
+        'unidad_medida',
     ];
 
     /**
@@ -136,6 +139,9 @@ class DeleteModelsHelper
             // 9/10/2026): sin este caso el aviso decía "La eliminación masiva de movimiento_caja".
             case 'movimiento_caja':
                 return 'movimientos de caja';
+            // Misión unidades-medida-familias.
+            case 'unidad_medida':
+                return 'unidades de medida';
         }
 
         return $model_name;

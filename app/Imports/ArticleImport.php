@@ -811,7 +811,7 @@ class ArticleImport implements ToCollection
             }
         }
 
-        $data = ArticleImportHelper::get_unidad_medida($data, $this->columns, $row);
+        $data = ArticleImportHelper::get_unidad_medida($data, $this->columns, $row, $this->user->id);
 
         ArticleImportHelper::guardar_proveedor($this->columns, $row, $this->ct, $this->user);
 

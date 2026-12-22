@@ -403,6 +403,7 @@ class FotosDeLaConversacionIaHelper
                                           ->from('ai_messages')
                                           ->whereColumn('ai_messages.ai_conversation_id', 'ai_conversations.id')
                                           ->where('ai_messages.created_at', '>=', $desde);
+                                        AiMessage::excluir_cortados($q);
                                     });
 
         /*

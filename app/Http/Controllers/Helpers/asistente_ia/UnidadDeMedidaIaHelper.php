@@ -33,8 +33,9 @@ use App\Models\UnidadMedida;
  * carga genérica (PropuestaGenericaIaHelper::resolver_relacion, campo `unidad_medida_id`): una sola
  * forma de entender "kilos" en todo el asistente.
  *
- * `unidad_medidas` es un catálogo GLOBAL (sin `user_id`, lo siembra UnidadMedidaSeeder): se trae
- * entero (son una decena de filas) y se compara en PHP.
+ * `unidad_medidas` tiene las del sistema (`user_id` NULL, las siembra UnidadMedidaSeeder) y las
+ * propias de cada comercio: se traen las del sistema más las del dueño (misión
+ * unidades-medida-familias) y se comparan en PHP.
  *
  * PHP 7.4: sin match, str_contains, nullsafe, argumentos nombrados ni union types.
  */
@@ -54,23 +55,31 @@ class UnidadDeMedidaIaHelper
         'metro'      => ['metro', 'metros', 'mt', 'mts', 'm', 'mtr', 'mtrs'],
         'centimetro' => ['centimetro', 'centimetros', 'cm', 'cms'],
         'unidad'     => ['unidad', 'unidades', 'u', 'un', 'uni', 'unid', 'unids', 'ud', 'uds'],
+        'tonelada'   => ['tonelada', 'toneladas', 'tn', 'tns', 'ton'],
+        'miligramo'  => ['miligramo', 'miligramos', 'mg', 'mgs'],
+        'mililitro'  => ['mililitro', 'mililitros', 'ml', 'mls'],
+        'milimetro'  => ['milimetro', 'milimetros', 'mm'],
+        'kilometro'  => ['kilometro', 'kilometros', 'km', 'kms'],
+        'docena'     => ['docena', 'docenas', 'doc'],
     ];
 
-    /** Cuántas unidades viajan como opciones cuando no hay ninguna coincidencia (hoy son 8). */
+    /** Cuántas unidades viajan como opciones cuando no hay ninguna coincidencia. */
     const TOPE_DE_OPCIONES = 50;
 
     /**
      * La unidad de medida que nombró la persona, o la respuesta negativa con las opciones.
      *
      * @param  string  $texto  Lo que dijo la persona ("kilos", "kg", "Kilo").
+     * @param  int|null  $owner_id  Dueño del comercio; sin dueño se busca solo entre las del sistema.
      * @return \App\Models\UnidadMedida|array  El modelo, o `faltan` con `unidades_de_medida` [{id, nombre}].
      */
-    public static function resolver($texto)
+    public static function resolver($texto, $owner_id = null)
     {
         $texto = trim((string) $texto);
 
         // Sin nada que buscar se pregunta con la lista completa: es la única pregunta útil.
-        $todas = UnidadMedida::orderBy('name')->orderBy('id')->limit(self::TOPE_DE_OPCIONES)->get();
+        // Se busca entre todas las visibles; el tope recorta solo las opciones que viajan.
+        $todas = UnidadMedida::delDuenoConGlobales($owner_id)->orderBy('name')->orderBy('id')->get();
 
         if ($texto === '') {
 
@@ -168,7 +177,8 @@ class UnidadDeMedidaIaHelper
 
     /**
      * Minúsculas, sin tildes, sin puntos y con los espacios colapsados: "KG." → "kg", "Centímetro"
-     * → "centimetro".
+     * → "centimetro". El punto o la coma entre dígitos se conserva como punto decimal: "2,5" → "2.5"
+     * (misión unidades-medida-familias: "Bolsa 2.5 kg" no es "Bolsa 25 kg").
      *
      * @param  string  $texto
      * @return string
@@ -177,7 +187,10 @@ class UnidadDeMedidaIaHelper
     {
         $texto = mb_strtolower(trim((string) $texto));
 
-        $texto = strtr($texto, ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u', 'ñ' => 'n', '.' => '']);
+        $texto = strtr($texto, ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u', 'ñ' => 'n']);
+
+        $texto = (string) preg_replace('/(?<=\d),(?=\d)/', '.', $texto);
+        $texto = (string) preg_replace('/(?<!\d)\.|\.(?!\d)/', '', $texto);
 
         return trim((string) preg_replace('/\s+/u', ' ', $texto));
     }
@@ -296,6 +309,10 @@ class UnidadDeMedidaIaHelper
         $opciones = [];
 
         foreach ($unidades as $unidad) {
+
+            if (count($opciones) >= self::TOPE_DE_OPCIONES) {
+                break;
+            }
 
             $opciones[] = ['id' => (int) $unidad->id, 'nombre' => (string) $unidad->name];
         }

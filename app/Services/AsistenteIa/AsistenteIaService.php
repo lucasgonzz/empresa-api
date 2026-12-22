@@ -23,6 +23,7 @@ use App\Http\Controllers\Helpers\asistente_ia\CargaSinPropuestaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ConfianzaDelAgenteIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ConfirmacionDeterministaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\EdicionDeFotoIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\EnlacesExactosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\EnvioSinPropuestaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ImagenPrometidaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ImagenPorWhatsappIaHelper;
@@ -772,6 +773,44 @@ class AsistenteIaService
 
             return $respaldo;
         }
+    }
+
+    /**
+     * El texto final con sus enlaces cotejados contra los que devolvieron las herramientas de ESTE turno
+     * (misión asistente-diario-20261222, AA1). Ver EnlacesExactosIaHelper.
+     *
+     * @param  string  $texto  Respuesta que está por guardarse.
+     * @param  array  $messages  Payload del turno, con los bloques `tool_result`.
+     * @param  AiConversation  $conversation  De ella sale el dueño, para conocer el host de su API.
+     * @return string
+     */
+    protected function con_los_enlaces_de_las_herramientas($texto, array $messages, AiConversation $conversation)
+    {
+        /* Sin enlaces no hay nada que cotejar (ni que consultar en la base). */
+        if (! count(EnlacesExactosIaHelper::enlaces_de($texto))) {
+            return $texto;
+        }
+
+        $conocidos = [];
+
+        foreach ($messages as $message) {
+            if (! isset($message['content']) || ! is_array($message['content'])) {
+                continue;
+            }
+
+            foreach ($message['content'] as $bloque) {
+                if (is_array($bloque) && isset($bloque['type']) && $bloque['type'] === 'tool_result' && isset($bloque['content'])) {
+                    $conocidos = array_merge($conocidos, EnlacesExactosIaHelper::enlaces_en($bloque['content']));
+                }
+            }
+        }
+
+        $hosts = array_values(array_filter([
+            parse_url(LinkDePdfIaHelper::base_publica($conversation->user_id), PHP_URL_HOST),
+            parse_url((string) config('app.url'), PHP_URL_HOST),
+        ]));
+
+        return EnlacesExactosIaHelper::con_los_enlaces_exactos($texto, array_values(array_unique($conocidos)), $hosts)['texto'];
     }
 
     /**
@@ -2272,6 +2311,15 @@ class AsistenteIaService
             if (trim($sin_la_invitacion) !== '') {
                 $final_text = $sin_la_invitacion;
             }
+        }
+
+        /*
+         * Misión asistente-diario-20261222 (AA1): un enlace mal copiado (una letra del dominio o del token) vuelve al
+         * exacto que devolvió la herramienta. Va ANTES de la guarda de archivos: así un link de archivo mal copiado se
+         * corrige en vez de cambiarse por el aviso.
+         */
+        if ($final_text !== '') {
+            $final_text = $this->con_los_enlaces_de_las_herramientas($final_text, $messages, $conversation);
         }
 
         /*
@@ -3801,10 +3849,15 @@ AUTO_RESUELTO;
   el nombre de nuevo. En "directo", el id de lo que acabás de crear viene en detalle.registro.
 - Si para un gasto (o una tarea con gasto) la subcategoría que nombró la persona no existe, la
   creás vos con proponer_alta de expense_concept (y la categoría de gasto con expense_category si
-  tampoco existe) y seguís con el gasto. Nunca la mandes a crearla a la pantalla de Gastos.
+  tampoco existe) y seguís con el gasto, o con subcategoria_nueva + categoria en la misma tarjeta
+  del gasto; antes de crear una, si en esa categoría ya hay una subcategoría que corresponde por
+  significado, ofrecé ésa primero. Nunca la mandes a crearla a la pantalla de Gastos.
 - 🔴 Si la fecha que pidieron es futura, lo único que puede faltar es el monto y la
   subcategoría: NO preguntes cómo se paga ni a qué caja va, porque eso se pregunta el día que la
   tarea se marca como hecha.
+- Lo que una herramienta dice de lo que vos mandaste (un id o un nombre que no coincide) es para
+  vos: corregilo y volvé a llamar.
+  Nunca le cuentes a la persona que el sistema no reconoció algo que mandaste ni otros errores internos.
 - Si la herramienta devuelve "faltan", preguntá eso. Si devuelve "error", contá ese motivo
   tal cual y no agregues otro; la excepción es el que empieza con "No se armó ninguna tarjeta"
   y trae opciones: ese es para vos, no para la persona — elegí de las opciones y volvé a llamar

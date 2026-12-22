@@ -2,6 +2,7 @@
 
 namespace Database\Seeders;
 
+use App\Http\Controllers\Helpers\UnidadMedidaHelper;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 
@@ -9,57 +10,39 @@ use Illuminate\Support\Facades\DB;
  * Completa la magnitud y el factor base de las unidades de medida existentes (mision
  * formulas-produccion-lotes, sub-bloque a2a), para bases de produccion anteriores a la mision.
  *
- * `unidad_medidas` es un catalogo global: este seeder NO crea ni borra filas, solo actualiza
- * `magnitude` y `base_factor` donde `magnitude` todavia es null, reconociendo cada unidad por su
+ * Este seeder NO crea ni borra filas, solo actualiza `magnitude` y `base_factor` de las unidades
+ * del sistema (`user_id` null) donde `magnitude` todavia es null, reconociendo cada una por su
  * nombre (sin distinguir mayusculas ni tildes) y sus alias comunes ("Kg", "Lts", "Mt"...). Una
- * unidad que no se reconoce (Rollo, Par) queda sin magnitud y solo admite "igual que el insumo"
- * en las formulas. Idempotente: no pisa lo que ya tenga magnitud.
+ * unidad que no se reconoce (Rollo) queda sin magnitud y solo admite "igual que el insumo" en las
+ * formulas. Idempotente: no pisa lo que ya tenga magnitud. Las propias de un comercio no se tocan:
+ * su familia la eligio el dueño en el ABM.
  *
  * Correr con: `php artisan db:seed --class=UnidadMedidaMagnitudesSeeder`.
  */
 class UnidadMedidaMagnitudesSeeder extends Seeder
 {
     /**
-     * Magnitud y factor por nombre normalizado (minusculas, sin tildes, sin puntos ni espacios).
-     * Factor = cuantas unidades base (g, ml, cm, unidad) vale una unidad.
+     * Magnitud y factor por nombre normalizado (minusculas, sin tildes, sin puntos ni espacios),
+     * armados desde el catalogo de UnidadMedidaHelper. Factor = cuantas unidades base (g, ml, cm,
+     * unidad) vale una unidad. Las que no tienen magnitud (Rollo) no figuran.
      *
      * @return array nombre_normalizado => [magnitud, factor]
      */
     public static function tabla()
     {
-        return [
-            'kilo'       => ['mass', 1000],
-            'kg'         => ['mass', 1000],
-            'kgs'        => ['mass', 1000],
-            'kilogramo'  => ['mass', 1000],
-            'kilogramos' => ['mass', 1000],
-            'kilos'      => ['mass', 1000],
-            'gramo'      => ['mass', 1],
-            'gramos'     => ['mass', 1],
-            'gr'         => ['mass', 1],
-            'grs'        => ['mass', 1],
-            'g'          => ['mass', 1],
-            'litro'      => ['volume', 1000],
-            'litros'     => ['volume', 1000],
-            'lt'         => ['volume', 1000],
-            'lts'        => ['volume', 1000],
-            'l'          => ['volume', 1000],
-            'mililitro'  => ['volume', 1],
-            'mililitros' => ['volume', 1],
-            'ml'         => ['volume', 1],
-            'centimetro' => ['length', 1],
-            'centimetros' => ['length', 1],
-            'cm'         => ['length', 1],
-            'metro'      => ['length', 100],
-            'metros'     => ['length', 100],
-            'mt'         => ['length', 100],
-            'mts'        => ['length', 100],
-            'm'          => ['length', 100],
-            'unidad'     => ['unit', 1],
-            'unidades'   => ['unit', 1],
-            'un'         => ['unit', 1],
-            'u'          => ['unit', 1],
-        ];
+        $tabla = [];
+
+        foreach (UnidadMedidaHelper::CATALOGO as $definicion) {
+            if (is_null($definicion['magnitude'])) {
+                continue;
+            }
+
+            foreach ($definicion['alias'] as $alias) {
+                $tabla[$alias] = [$definicion['magnitude'], $definicion['base_factor']];
+            }
+        }
+
+        return $tabla;
     }
 
     /**
@@ -70,11 +53,7 @@ class UnidadMedidaMagnitudesSeeder extends Seeder
      */
     public static function normalizar($nombre)
     {
-        $nombre = mb_strtolower(trim((string) $nombre), 'UTF-8');
-
-        $nombre = strtr($nombre, ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u']);
-
-        return str_replace(['.', ' '], '', $nombre);
+        return UnidadMedidaHelper::normalizar($nombre);
     }
 
     /**
@@ -86,7 +65,7 @@ class UnidadMedidaMagnitudesSeeder extends Seeder
     {
         $tabla = self::tabla();
 
-        DB::table('unidad_medidas')->whereNull('magnitude')->orderBy('id')->get()->each(function ($unidad) use ($tabla) {
+        DB::table('unidad_medidas')->whereNull('user_id')->whereNull('magnitude')->orderBy('id')->get()->each(function ($unidad) use ($tabla) {
 
             $clave = self::normalizar($unidad->name);
 
