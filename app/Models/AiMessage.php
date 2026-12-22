@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Exceptions\AsistenteIaException;
+use App\Http\Controllers\Helpers\asistente_ia\AccesoDelEmpleadoAlAgenteHelper;
 use App\Http\Controllers\Helpers\asistente_ia\AdjuntosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ArchivosAdjuntosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\AudioDelMensajeIaHelper;
@@ -137,8 +138,41 @@ class AiMessage extends Model
         'demora_respuesta_seg' => 'integer',
     ];
 
+    /** Nombre del scope que oculta los turnos cortados por acceso u horario. */
+    const SCOPE_CORTADOS = 'sin_cortados';
+
+    /**
+     * Una consulta que SÍ ve los turnos cortados. Sólo para lo que la persona ve en pantalla, el polling y la
+     * idempotencia del admin, y el borrado. Para el agente, un turno cortado no existió.
+     *
+     * @return \Illuminate\Database\Eloquent\Builder
+     */
+    public static function con_cortados()
+    {
+        return static::withoutGlobalScope(self::SCOPE_CORTADOS);
+    }
+
+    /**
+     * La condición que deja afuera los turnos cortados. La usan el global scope y las subconsultas crudas sobre
+     * `ai_messages`, que no pasan por el modelo. Conserva los `error_mensaje` en null.
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder|\Illuminate\Database\Query\Builder  $query
+     * @return \Illuminate\Database\Eloquent\Builder|\Illuminate\Database\Query\Builder
+     */
+    public static function excluir_cortados($query)
+    {
+        return $query->where(function ($visible) {
+            $visible->whereNull('ai_messages.error_mensaje')
+                ->orWhere('ai_messages.error_mensaje', '!=', AccesoDelEmpleadoAlAgenteHelper::MARCA);
+        });
+    }
+
     protected static function booted()
     {
+        static::addGlobalScope(self::SCOPE_CORTADOS, function ($query) {
+            self::excluir_cortados($query);
+        });
+
         static::updating(function (AiMessage $message) {
             if ($message->rol !== 'assistant'
                 || !$message->isDirty('estado') || $message->getOriginal('estado') !== 'pendiente'
@@ -410,7 +444,10 @@ class AiMessage extends Model
      */
     public function imagenes()
     {
-        return $this->hasMany(AiMessageImagen::class, 'ai_message_id')->orderBy('orden');
+        // Sin el scope: las fotos de un mensaje que ya se tiene en la mano se muestran, cortado o no.
+        return $this->hasMany(AiMessageImagen::class, 'ai_message_id')
+            ->withoutGlobalScope(AiMessageImagen::SCOPE_CORTADOS)
+            ->orderBy('orden');
     }
 
     /**

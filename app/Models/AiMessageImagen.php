@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Http\Controllers\Helpers\asistente_ia\AccesoDelEmpleadoAlAgenteHelper;
 use Illuminate\Database\Eloquent\Model;
 
 /**
@@ -33,6 +34,26 @@ class AiMessageImagen extends Model
         'bytes'         => 'integer',
         'gestionada_at' => 'datetime',
     ];
+
+    /** Nombre del scope que oculta las fotos de un turno cortado por acceso u horario. */
+    const SCOPE_CORTADOS = 'sin_cortados';
+
+    /**
+     * Las fotos de un turno cortado no existen para quien las busca por fuera de su mensaje.
+     *
+     * @return void
+     */
+    protected static function booted()
+    {
+        static::addGlobalScope(self::SCOPE_CORTADOS, function ($query) {
+            $query->whereNotExists(function ($cortado) {
+                $cortado->selectRaw('1')
+                    ->from('ai_messages as cortados')
+                    ->whereColumn('cortados.id', 'ai_message_imagenes.ai_message_id')
+                    ->where('cortados.error_mensaje', AccesoDelEmpleadoAlAgenteHelper::MARCA);
+            });
+        });
+    }
 
     /**
      * Mensaje que trajo la foto.

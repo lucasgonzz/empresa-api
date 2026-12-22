@@ -673,7 +673,7 @@ class AsistenteController extends Controller
             return null;
         }
 
-        return AiMessage::where('ai_messages.whatsapp_message_id', $whatsapp_message_id)
+        return AiMessage::con_cortados()->where('ai_messages.whatsapp_message_id', $whatsapp_message_id)
                         ->where('ai_messages.rol', 'assistant')
                         ->whereIn('ai_messages.ai_conversation_id', function ($query) use ($dueno, $persona) {
                             $query->select('id')
@@ -753,7 +753,7 @@ class AsistenteController extends Controller
                     return $this->estado_solo_sistema();
                 }
 
-                $actual = AiMessage::whereKey($mensaje->id)->lockForUpdate()->firstOrFail();
+                $actual = AiMessage::con_cortados()->whereKey($mensaje->id)->lockForUpdate()->firstOrFail();
                 if ($actual->entrega_whatsapp_hasta && $actual->entrega_whatsapp_hasta->isFuture()) {
                     return response()->json(['estado' => 'pendiente', 'contenido' => null, 'adjuntos' => []], 200);
                 }
@@ -837,7 +837,7 @@ class AsistenteController extends Controller
         $datos = $request->validate(['entrega_token' => 'required|uuid']);
         $mensaje = $this->mensaje_de_whatsapp_del_dueno($id);
         abort_unless($mensaje, 404);
-        AiMessage::whereKey($mensaje->id)->where('entrega_whatsapp_token', $datos['entrega_token'])
+        AiMessage::con_cortados()->whereKey($mensaje->id)->where('entrega_whatsapp_token', $datos['entrega_token'])
             ->update(['entrega_whatsapp_token' => null, 'entrega_whatsapp_hasta' => null]);
 
         return response()->json(['ok' => true]);
@@ -856,7 +856,7 @@ class AsistenteController extends Controller
     {
         $dueno = AsistenteCanalHelper::dueno();
 
-        return AiMessage::whereKey((int) $id)->where('canal', AiMessage::CANAL_WHATSAPP)
+        return AiMessage::con_cortados()->whereKey((int) $id)->where('canal', AiMessage::CANAL_WHATSAPP)
             ->whereHas('conversation', function ($consulta) use ($dueno) {
                 $consulta->where('user_id', $dueno->id);
             })->first();

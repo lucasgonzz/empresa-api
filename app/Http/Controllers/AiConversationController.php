@@ -23,7 +23,6 @@ use App\Jobs\ResponderMensajeChatIaJob;
 use App\Models\AiConversation;
 use App\Models\MostradorReporte;
 use App\Models\AiMessage;
-use App\Models\AiMessageImagen;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -216,7 +215,7 @@ class AiConversationController extends Controller
 
             // Las tarjetas de carga se van con la conversación (misión asistente-ia-acciones).
             AccionesIaHelper::borrar_de_conversacion($conversation->id);
-            AiMessage::where('ai_conversation_id', $conversation->id)->delete();
+            AiMessage::con_cortados()->where('ai_conversation_id', $conversation->id)->delete();
             $conversation->delete();
 
             return response()->json(['deleted' => true], 200);
@@ -257,7 +256,7 @@ class AiConversationController extends Controller
          * `with('imagenes')`: las fotos que mandó el dueño viajan en cada mensaje (P5 de la misión
          * asistente-capacidades-y-hilos) y sin el eager load serían 30 consultas por página.
          */
-        $paginator = AiMessage::where('ai_conversation_id', $conversation->id)
+        $paginator = AiMessage::con_cortados()->where('ai_conversation_id', $conversation->id)
             ->with('imagenes')
             ->orderBy('id', 'DESC')
             ->paginate($per_page, ['*'], 'page', $page);
@@ -729,7 +728,7 @@ class AiConversationController extends Controller
             return response()->json(['message' => 'Conversación no encontrada.'], 404);
         }
 
-        $message = AiMessage::where('ai_conversation_id', $conversation->id)
+        $message = AiMessage::con_cortados()->where('ai_conversation_id', $conversation->id)
             ->with('imagenes')
             ->where('id', $message_id)
             ->first();
@@ -778,7 +777,7 @@ class AiConversationController extends Controller
             return response()->json(['message' => 'Mensaje no encontrado.'], 404);
         }
 
-        $imagen = AiMessageImagen::where('ai_message_id', $message->id)
+        $imagen = $message->imagenes()
             ->where('orden', (int) $orden)
             ->first();
 
@@ -1072,7 +1071,7 @@ class AiConversationController extends Controller
      */
     protected function mensaje_de_la_persona($message_id)
     {
-        return AiMessage::whereIn('ai_conversation_id', $this->conversaciones_de_la_persona()->select('id'))
+        return AiMessage::con_cortados()->whereIn('ai_conversation_id', $this->conversaciones_de_la_persona()->select('id'))
             ->where('id', (int) $message_id)
             ->first();
     }
