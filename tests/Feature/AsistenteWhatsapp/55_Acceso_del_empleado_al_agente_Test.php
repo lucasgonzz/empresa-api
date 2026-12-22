@@ -2,6 +2,9 @@
 
 namespace Tests\Feature\AsistenteWhatsapp;
 
+use App\Http\Controllers\Helpers\asistente_ia\ConversacionesAnterioresIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\FotosDeLaConversacionIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\ReferenciaALoAnteriorIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\TopeDeTokensHelper;
 use App\Jobs\ResponderMensajeChatIaJob;
 use App\Models\AiConversation;
@@ -12,10 +15,12 @@ use App\Models\Article;
 use App\Models\BusinessHoursConfig;
 use App\Models\User;
 use App\Services\AsistenteIa\AsistenteIaService;
+use App\Services\AsistenteIa\ConsolidacionDeMemoriaService;
 use App\Services\AsistenteIa\HerramientasDeCarga;
 use Carbon\Carbon;
 use Database\Seeders\testing\TestingFerreteriaSeeder;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
@@ -186,8 +191,8 @@ class Acceso_del_empleado_al_agente_Test extends AsistenteWhatsappTestCase
     // ---------------------------------------------------------------------------------- CA5
 
     /**
-     * CA5: sin horario, con `configurado: false` o con el día sin configurar no se bloquea; y si el próximo día
-     * está sin configurar, el aviso sale sin fecha de apertura.
+     * CA5 (§12, E2): sin horario o con `configurado: false` no se bloquea; con horarios cargados, un día sin
+     * configurar cuenta como cerrado para el empleado y se saltea al anunciar la próxima apertura.
      *
      * @test
      */
@@ -203,18 +208,26 @@ class Acceso_del_empleado_al_agente_Test extends AsistenteWhatsappTestCase
         $this->cargar_semana([], false);
         $this->pasa_al_modelo($this->mandar_como_empleado(), 'configurado false');
 
-        /* El lunes sin configurar. */
-        $this->cargar_semana([1 => null]);
-        $this->pasa_al_modelo($this->mandar_como_empleado(), 'lunes sin configurar');
-
-        Queue::assertPushed(ResponderMensajeChatIaJob::class, 3);
-
-        /* El martes sin configurar: el lunes a las 20:00 no se promete ninguna apertura. */
-        $this->cargar_semana([2 => null]);
-        $this->reloj('2027-01-04 20:00:00');
+        Queue::assertPushed(ResponderMensajeChatIaJob::class, 2);
         Queue::fake();
 
-        $this->cortado($this->mandar_como_empleado(), self::FUERA_DE_HORARIO, 'martes sin configurar');
+        /* El lunes sin configurar, con el resto de la semana cargado: es cerrado. */
+        $this->cargar_semana([1 => null]);
+        $this->cortado($this->mandar_como_empleado(), self::FUERA_DE_HORARIO . ' El negocio abre mañana a las 08:00.', 'lunes sin configurar');
+
+        /* El martes sin configurar: el lunes a las 20:00 se saltea hasta el miércoles. */
+        $this->cargar_semana([2 => null]);
+        $this->reloj('2027-01-04 20:00:00');
+        $this->cortado($this->mandar_como_empleado(), self::FUERA_DE_HORARIO . ' El negocio abre el miércoles a las 08:00.', 'martes sin configurar');
+
+        /* Sólo lunes a viernes cargados, la carga natural. */
+        $this->cargar_semana([0 => null, 6 => null]);
+
+        $this->reloj('2027-01-10 23:00:00');
+        $this->cortado($this->mandar_como_empleado(), self::FUERA_DE_HORARIO . ' El negocio abre mañana a las 08:00.', 'domingo 23:00');
+
+        $this->reloj('2027-01-09 10:00:00');
+        $this->cortado($this->mandar_como_empleado(), self::FUERA_DE_HORARIO . ' El negocio abre el lunes a las 08:00.', 'sábado');
 
         Queue::assertNothingPushed();
     }
@@ -269,7 +282,7 @@ class Acceso_del_empleado_al_agente_Test extends AsistenteWhatsappTestCase
         $reintento = $this->mandar_como_empleado(['whatsapp_message_id' => $wamid])->assertStatus(202);
 
         $this->assertSame((int) $primero->json('ai_message_id'), (int) $reintento->json('ai_message_id'));
-        $this->assertSame(2, AiMessage::where('whatsapp_message_id', $wamid)->count(), 'Un solo turno (user y assistant).');
+        $this->assertSame(2, AiMessage::withoutGlobalScopes()->where('whatsapp_message_id', $wamid)->count(), 'Un solo turno (user y assistant).');
 
         /* Foto y audio sin transcribir fuera de hora. */
         $this->reloj('2027-01-04 14:00:00');
@@ -375,7 +388,7 @@ class Acceso_del_empleado_al_agente_Test extends AsistenteWhatsappTestCase
         $this->assertNull($primero->json('contenido'));
         $this->mandar_como_empleado($mensaje)->assertStatus(409);
 
-        $assistant = AiMessage::where('whatsapp_message_id', $wamid)->where('rol', 'assistant')->firstOrFail();
+        $assistant = AiMessage::withoutGlobalScopes()->where('whatsapp_message_id', $wamid)->where('rol', 'assistant')->firstOrFail();
 
         $this->getJson('api/admin-sync/asistente/mensajes/' . $assistant->id, $this->headers())
             ->assertStatus(200)
@@ -410,7 +423,7 @@ class Acceso_del_empleado_al_agente_Test extends AsistenteWhatsappTestCase
 
         $this->assertSame(
             [self::MARCA, self::MARCA],
-            AiMessage::where('whatsapp_message_id', $wamid)->orderBy('id')->pluck('error_mensaje')->all()
+            AiMessage::withoutGlobalScopes()->where('whatsapp_message_id', $wamid)->orderBy('id')->pluck('error_mensaje')->all()
         );
 
         $this->reloj('2027-01-04 16:30:00');
@@ -428,6 +441,208 @@ class Acceso_del_empleado_al_agente_Test extends AsistenteWhatsappTestCase
         $this->assertNotFalse(strpos($payload, 'Hola de nuevo'));
         $this->assertFalse(strpos($payload, 'flete'), 'El pedido hecho fuera de hora no viaja al modelo.');
         $this->assertFalse(strpos($payload, 'fuera del horario'), 'El aviso tampoco viaja al modelo.');
+    }
+
+    // ---------------------------------------------------------------------------------- CA21
+
+    /**
+     * CA21: una foto mandada fuera de horario no viaja después, ni en el mismo hilo ni como «última tanda».
+     *
+     * @test
+     */
+    public function test_la_foto_cortada_no_viaja_despues()
+    {
+        $this->cargar_semana();
+        $this->tildes($this->empleado, 1, 1);
+        $this->reloj('2027-01-04 15:50:00');
+
+        $conversation = $this->hilo_con_una_charla($this->empleado);
+
+        $cortado = $this->mandar_como_empleado([
+            'texto'    => '',
+            'tipo'     => 'imagen',
+            'imagenes' => [UploadedFile::fake()->image('factura.jpg', 400, 400)],
+        ]);
+        $this->cortado($cortado, self::FUERA_DE_HORARIO . ' El negocio abre hoy a las 16:00.', 'foto');
+
+        $this->reloj('2027-01-04 16:05:00');
+        $siguiente = $this->mandar_como_empleado(['texto' => 'Hola']);
+        $this->pasa_al_modelo($siguiente, '16:05');
+        $this->assertSame((int) $conversation->id, (int) $siguiente->json('ai_conversation_id'));
+
+        $this->assertSame(
+            [],
+            FotosDeLaConversacionIaHelper::tanda_de($conversation->id, $this->comercio->id, $siguiente->json('ai_message_id')),
+            'La foto cortada no es la última tanda.'
+        );
+
+        $payload = json_encode(
+            (new AsistenteIaService())->build_messages_payload($conversation->fresh(), $siguiente->json('ai_message_id')),
+            JSON_UNESCAPED_UNICODE
+        );
+
+        $this->assertFalse(strpos($payload, '"type":"image"'), 'No viaja ningún bloque de imagen.');
+    }
+
+    /**
+     * CA21: un hilo nuevo, a minutos de un turno cortado, no lo lleva en el prompt de sistema.
+     *
+     * @test
+     */
+    public function test_lo_cortado_no_pasa_a_un_hilo_nuevo()
+    {
+        $this->cargar_semana();
+        $this->tildes($this->empleado, 1, 1);
+        $this->reloj('2027-01-04 15:55:00');
+
+        $this->hilo_con_una_charla($this->empleado);
+        $this->cortado(
+            $this->mandar_como_empleado(['texto' => 'Anotá un gasto de 5000 de flete']),
+            self::FUERA_DE_HORARIO . ' El negocio abre hoy a las 16:00.',
+            'pedido cortado'
+        );
+
+        $this->reloj('2027-01-04 16:05:00');
+
+        $nueva = AiConversation::create([
+            'user_id'         => $this->comercio->id,
+            'auth_user_id'    => $this->empleado->id,
+            'origen'          => AiConversation::ORIGEN_WHATSAPP,
+            'last_message_at' => now(),
+        ]);
+        $this->mensaje($nueva, 'user', 'listo', ['contenido' => 'Seguimos']);
+
+        $prompt = ConversacionesAnterioresIaHelper::bloque_para_prompt($nueva->fresh(), true);
+
+        $this->assertNotFalse(strpos($prompt, 'martillo'), 'Fixture: el hilo anterior está en el prompt.');
+        $this->assertFalse(strpos($prompt, 'flete'), 'El pedido cortado no está.');
+        $this->assertFalse(strpos($prompt, 'fuera del horario'), 'El aviso tampoco.');
+    }
+
+    /**
+     * CA21: «esos» sigue apuntando al último mensaje real del agente, no al aviso de fuera de horario.
+     *
+     * @test
+     */
+    public function test_la_nota_de_esos_saltea_lo_cortado()
+    {
+        $this->cargar_semana();
+        $this->tildes($this->empleado, 1, 1);
+        $this->reloj('2027-01-04 15:55:00');
+
+        Article::create(['user_id' => $this->comercio->id, 'name' => 'Amoladora Horario Laboral', 'status' => 'active']);
+
+        $conversation = $this->hilo_con_una_charla($this->empleado);
+        $this->mensaje($conversation, 'user', 'listo', ['contenido' => '¿Qué quedó sin stock?']);
+        $this->mensaje($conversation, 'assistant', 'listo', ['contenido' => 'Sin stock: Amoladora Horario Laboral.']);
+
+        $this->cortado(
+            $this->mandar_como_empleado(['texto' => 'Anotá un gasto de flete', 'ai_conversation_id' => $conversation->id]),
+            self::FUERA_DE_HORARIO . ' El negocio abre hoy a las 16:00.',
+            'pedido cortado'
+        );
+
+        $this->reloj('2027-01-04 16:05:00');
+        $this->mensaje($conversation, 'user', 'listo', ['contenido' => 'Poné esos en stock 0']);
+        $assistant = $this->mensaje($conversation, 'assistant', 'pendiente');
+
+        $this->assertStringContainsString(
+            'Amoladora Horario Laboral',
+            (string) ReferenciaALoAnteriorIaHelper::nota($conversation->fresh(), $assistant)
+        );
+    }
+
+    /**
+     * CA21: el repaso nocturno de la memoria no recibe lo que un administrador pidió fuera de horario.
+     *
+     * @test
+     */
+    public function test_la_memoria_nocturna_no_recibe_lo_cortado()
+    {
+        $this->cargar_semana();
+        $this->empleado->forceFill(['admin_access' => 1])->save();
+        $this->tildes($this->empleado, 1, 1);
+        $this->reloj('2027-01-04 14:00:00');
+
+        $this->hilo_con_una_charla($this->empleado);
+        $this->cortado(
+            $this->mandar_como_empleado(['texto' => 'Anotá un gasto de 5000 de flete']),
+            self::FUERA_DE_HORARIO . ' El negocio abre hoy a las 16:00.',
+            'pedido cortado'
+        );
+
+        $this->reloj('2027-01-05 03:00:00');
+        app(ConsolidacionDeMemoriaService::class)->repasar($this->comercio->fresh(), '2027-01-04');
+
+        $enviado = '';
+
+        foreach (Http::recorded() as $par) {
+            $enviado .= json_encode($par[0]->data(), JSON_UNESCAPED_UNICODE);
+        }
+
+        $this->assertNotFalse(strpos($enviado, 'martillo'), 'Fixture: el repaso mandó el hilo.');
+        $this->assertFalse(strpos($enviado, 'flete'));
+        $this->assertFalse(strpos($enviado, 'fuera del horario'));
+    }
+
+    // ---------------------------------------------------------------------------------- CA22
+
+    /**
+     * CA22 (nace en verde: es la guarda de E1): lo cortado se sigue viendo en el chat con su foto, lo encuentra el
+     * polling y el reintento, y se borra con la conversación.
+     *
+     * @test
+     */
+    public function test_lo_cortado_se_sigue_viendo_y_se_borra()
+    {
+        $this->cargar_semana();
+        $this->empleado->forceFill(['admin_access' => 1])->save();
+        $this->tildes($this->empleado, 1, 1);
+        $this->reloj('2027-01-04 14:00:00');
+
+        $aviso = self::FUERA_DE_HORARIO . ' El negocio abre hoy a las 16:00.';
+        $conversation = $this->hilo_con_una_charla($this->empleado);
+        $wamid = 'wamid.hl.visible.' . uniqid();
+        $datos = [
+            'texto'               => 'Mirá esta factura de flete',
+            'tipo'                => 'imagen',
+            'imagenes'            => [UploadedFile::fake()->image('factura.jpg', 400, 400)],
+            'whatsapp_message_id' => $wamid,
+        ];
+
+        /* cortado() ya mira el polling del admin por id. */
+        $primero = $this->mandar_como_empleado($datos);
+        $this->cortado($primero, $aviso, 'foto');
+
+        $reintento = $this->mandar_como_empleado($datos)->assertStatus(202);
+        $this->assertSame((int) $primero->json('ai_message_id'), (int) $reintento->json('ai_message_id'));
+
+        $this->actingAs($this->empleado, 'web');
+        $ruta = 'api/ai-conversations/' . $conversation->id;
+
+        $mensajes = collect($this->getJson($ruta . '/messages')->assertStatus(200)->json('models.data'));
+        $pedido = $mensajes->firstWhere('contenido', 'Mirá esta factura de flete');
+
+        $this->assertNotNull($pedido, 'El pedido cortado está en el listado.');
+        $this->assertNotNull($mensajes->firstWhere('contenido', $aviso), 'El aviso también.');
+        $this->assertCount(1, $pedido['imagenes'], 'Con su foto.');
+
+        $this->getJson($ruta . '/messages/' . $pedido['id'])->assertStatus(200);
+        /* El endpoint de la foto lee storage_path() y no el disco doblado: se deja el archivo ahí y se borra. */
+        $ruta_del_disco = DB::table('ai_message_imagenes')->where('ai_message_id', $pedido['id'])->value('path');
+        $archivo = storage_path('app/' . $ruta_del_disco);
+        @mkdir(dirname($archivo), 0775, true);
+        file_put_contents($archivo, Storage::disk('local')->get($ruta_del_disco));
+
+        try {
+            $this->get('api/ai-mensajes/' . $pedido['id'] . '/imagen/1')->assertStatus(200);
+        } finally {
+            unlink($archivo);
+            @rmdir(dirname($archivo));
+        }
+
+        $this->deleteJson($ruta)->assertStatus(200);
+        $this->assertSame(0, DB::table('ai_messages')->where('ai_conversation_id', $conversation->id)->count());
     }
 
     // ---------------------------------------------------------------------------------- helpers
@@ -567,7 +782,7 @@ class Acceso_del_empleado_al_agente_Test extends AsistenteWhatsappTestCase
         $respuesta->assertStatus(202);
 
         $this->assertSame('listo', $respuesta->json('estado'), $caso);
-        $this->assertSame($texto, (string) AiMessage::find($respuesta->json('ai_message_id'))->contenido, $caso);
+        $this->assertSame($texto, (string) AiMessage::withoutGlobalScopes()->find($respuesta->json('ai_message_id'))->contenido, $caso);
 
         $polling = $this->getJson('api/admin-sync/asistente/mensajes/' . $respuesta->json('ai_message_id'), $this->headers())
             ->assertStatus(200);

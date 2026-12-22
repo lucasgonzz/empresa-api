@@ -219,6 +219,57 @@ class Conflicto_y_envio_al_admin_Test extends EmpresaTestCase
     }
 
     /**
+     * CA23 (§12, E3): en una base compartida, el push del admin y el envío tocan sólo la fila del dueño de la
+     * instancia (`USER_ID`); sin `USER_ID` y con dos dueños no se escribe ni se envía nada.
+     *
+     * @return void
+     */
+    public function test_con_dos_duenos_manda_el_de_la_instancia()
+    {
+        $primero = $this->owner();
+        $segundo = User::create([
+            'name'     => 'Segundo comercio',
+            'email'    => 'hl-segundo-' . uniqid() . '@test.local',
+            'password' => 'no-se-usa',
+        ]);
+
+        config(['app.USER_ID' => $segundo->id]);
+
+        $this->push('09:00')->assertStatus(200);
+
+        $this->assertSame(
+            [(int) $segundo->id],
+            array_map('intval', DB::table('business_hours_configs')->pluck('user_id')->all()),
+            'El push sólo escribe la fila del segundo.'
+        );
+
+        /* El primero también tiene algo pendiente: no se manda, la clave es del segundo. */
+        BusinessHoursConfig::create(['user_id' => $primero->id, 'timezone' => self::TZ, 'configurado' => false, 'semana' => [], 'dias_crudos' => []]);
+        DB::table('business_hours_configs')->update(['editado_en' => '2027-01-04 10:00:00', 'pendiente_admin' => 1]);
+
+        $this->enviar();
+
+        $this->assertCount(1, $this->envios);
+        $this->assertSame('lunes', json_decode($this->envios[0]->body(), true)['dias'][0]['dia']);
+        $this->assertSame(
+            [(int) $primero->id],
+            array_map('intval', DB::table('business_hours_configs')->where('pendiente_admin', 1)->pluck('user_id')->all()),
+            'Sólo baja el pendiente del segundo.'
+        );
+
+        /* Sin USER_ID y con dos dueños: nada. */
+        config(['app.USER_ID' => null]);
+        DB::table('business_hours_configs')->update(['pendiente_admin' => 1]);
+        $antes = DB::table('business_hours_configs')->orderBy('user_id')->get()->toJson();
+
+        $this->push('11:00', '2027-01-04T12:00:00-03:00')->assertStatus(422);
+        $this->enviar();
+
+        $this->assertCount(1, $this->envios);
+        $this->assertSame($antes, DB::table('business_hours_configs')->orderBy('user_id')->get()->toJson());
+    }
+
+    /**
      * Corre el comando del envío.
      *
      * @return void

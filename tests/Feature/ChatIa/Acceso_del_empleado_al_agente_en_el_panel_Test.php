@@ -137,8 +137,8 @@ class Acceso_del_empleado_al_agente_en_el_panel_Test extends TestCase
             $this->assertSame('listo', $respuesta->json('assistant_message.estado'), $caso);
             $this->assertSame($texto, $respuesta->json('assistant_message.contenido'), $caso);
 
-            $assistant = AiMessage::find($respuesta->json('assistant_message.id'));
-            $user_message = AiMessage::find($respuesta->json('user_message.id'));
+            $assistant = AiMessage::withoutGlobalScopes()->find($respuesta->json('assistant_message.id'));
+            $user_message = AiMessage::withoutGlobalScopes()->find($respuesta->json('user_message.id'));
 
             $this->assertSame(self::MARCA, (string) $assistant->error_mensaje, $caso);
             $this->assertSame(self::MARCA, (string) $user_message->error_mensaje, $caso);
