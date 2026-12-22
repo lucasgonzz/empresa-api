@@ -5,8 +5,11 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 
 /**
- * Espejo local del horario comercial que empuja admin-api (ClientScheduleSyncService) por
- * PUT api/admin-sync/business-hours. Una fila por owner, con unique('user_id') en el motor.
+ * Horario comercial del negocio. Una fila por owner, con unique('user_id') en el motor.
+ *
+ * Se escribe por dos caminos: el push de admin-api (PUT api/admin-sync/business-hours) y la carga desde el sistema
+ * (PUT api/business-hours, BusinessHoursHelper). `editado_en` decide quién gana (la última edición humana) y
+ * `pendiente_admin` marca lo editado acá que el admin todavía no confirmó (BusinessHoursAdminSync).
  *
  * 🔴 TRES COSAS QUE NO HAY QUE "SIMPLIFICAR" DE VUELTA:
  *
@@ -25,15 +28,14 @@ use Illuminate\Database\Eloquent\Model;
  *     que lea esta fila puede colapsar null a false: seria decirle a un comprador que el
  *     comercio esta cerrado un martes a las 10.
  *
- *  3. El UNICO escritor de esta tabla es App\Http\Controllers\AdminSync\BusinessHoursController.
- *     La fuente de verdad del horario vive en el admin; acá es un espejo. No hay pantalla en
- *     empresa-spa para editarlo y no se agrega.
+ *  3. Los dos escritores bloquean la fila dentro de una transaccion antes de comparar `editado_en`: sin eso, un
+ *     push y un guardado simultaneos se comparan contra la misma fecha vieja.
  */
 class BusinessHoursConfig extends Model
 {
     /**
-     * Sin restriccion de asignacion masiva: el controller de AdminSync es el unico punto de
-     * escritura y arma el array completo a mano.
+     * Sin restriccion de asignacion masiva: los dos puntos de escritura (el controller de AdminSync y
+     * BusinessHoursHelper) arman el array completo a mano.
      *
      * @var array<int, string>
      */
@@ -49,6 +51,8 @@ class BusinessHoursConfig extends Model
         'semana'      => 'array',
         'dias_crudos' => 'array',
         'recibido_at' => 'datetime',
+        'editado_en'      => 'datetime',
+        'pendiente_admin' => 'boolean',
     ];
 
     /**
