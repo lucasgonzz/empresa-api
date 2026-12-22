@@ -231,8 +231,14 @@ SUMMARY;
      */
     private const ATTENDED_BY_AND_NO_REPEAT_RULE = 'Si el cliente dice "compré de X", "me atendió X" o "compré con X", X es la persona del comercio que lo atendió, no el cliente: no lo llames X ni anotes nada a nombre de X. No vuelvas a pedir un dato que el cliente ya te dio en el chat, por texto o en una foto que te llegó (un ticket, una lata): usalo; si la foto no te llegó adjunta, pedilo una sola vez.';
 
-    /** «No puedo leer/ver/abrir las imágenes», en cualquiera de sus formas (AA4). */
-    private const CANNOT_READ_PHOTOS_PATTERN = '/\bno\s+(?:puedo|logro|alcanzo\s+a)\s+(?:leer|ver|abrir|interpretar)\b[^.!?\n]{0,60}\b(?:im[aá]gen(?:es)?|fotos?)\b/iu';
+    /**
+     * «No puedo leer/ver/abrir (el detalle de) las imágenes» (AA4): la negación GENERAL. Entre el verbo y «imágenes/fotos» sólo van
+     * artículos y relleno; «no alcanzo a leer el código en la foto» habla de un dato puntual y no coincide.
+     */
+    private const CANNOT_READ_PHOTOS_PATTERN = '/\bno\s+(?:puedo|logro|alcanzo\s+a)\s+(?:leer|ver|abrir|interpretar)\s+(?:(?:bien|todav[ií]a|el|la|las|los|lo|tus|sus|tu|su|esas?|estas?|ese|de|del|detalle|contenido)\s+){0,4}(?:im[aá]gen(?:es)?|fotos?)\b/iu';
+
+    /** Una oración que además nombra un dato puntual o hace una pregunta es útil para el cliente y no se saca (AA4). */
+    private const KEEP_PHOTO_SENTENCE_PATTERN = '/[?¿]|\b(?:c[oó]digo|etiqueta|n[uú]mero|serie)\b/iu';
 
     /** Lo que sale cuando la respuesta entera era «no puedo leer las imágenes» (AA4). */
     private const PHOTOS_RECEIVED_REPLY = 'Recibí las fotos. ¿Qué producto te interesa?';
@@ -2884,17 +2890,25 @@ RULE;
         }
 
         $kept_lines = [];
+        $removed    = 0;
 
         foreach (preg_split('/\R/u', $body) as $line) {
             $kept = [];
 
             foreach (preg_split('/(?<=[.!?])\s+/u', $line) as $sentence) {
-                if (! preg_match(self::CANNOT_READ_PHOTOS_PATTERN, $sentence)) {
+                if (preg_match(self::CANNOT_READ_PHOTOS_PATTERN, $sentence) && ! preg_match(self::KEEP_PHOTO_SENTENCE_PATTERN, $sentence)) {
+                    $removed++;
+                } else {
                     $kept[] = $sentence;
                 }
             }
 
             $kept_lines[] = trim(implode(' ', $kept));
+        }
+
+        // Nada que sacar: el texto sale byte a byte como vino.
+        if ($removed === 0) {
+            return $body;
         }
 
         $clean = trim((string) preg_replace("/\n{3,}/", "\n\n", implode("\n", $kept_lines)));
