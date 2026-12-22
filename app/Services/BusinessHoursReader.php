@@ -504,17 +504,19 @@ final class BusinessHoursReader
      * Un día sin dato corta la búsqueda y devuelve null: no se promete una apertura que no se sabe.
      *
      * @param Carbon $momento Instante desde el que se busca.
+     * @param bool $saltear_sin_configurar true = un día sin configurar (`abierto` null) se toma como cerrado y
+     *                                     la búsqueda sigue. Lo usa el corte del empleado.
      *
      * @return array|null ['dias' => 0..7, 'dia_label' => string, 'hora' => 'HH:MM']
      */
-    public function proxima_apertura(Carbon $momento): ?array
+    public function proxima_apertura(Carbon $momento, bool $saltear_sin_configurar = false): ?array
     {
         $local = $momento->copy()->setTimezone($this->timezone());
 
         for ($dias = 0; $dias <= self::DIAS_DE_LA_SEMANA; $dias++) {
             $dia = $this->dia_de_fecha($local->copy()->addDays($dias));
 
-            if ($dia['abierto'] === false) {
+            if ($dia['abierto'] === false || ($saltear_sin_configurar && $dia['abierto'] === null)) {
                 continue;
             }
 

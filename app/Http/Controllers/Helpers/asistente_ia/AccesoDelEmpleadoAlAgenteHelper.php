@@ -11,6 +11,9 @@ use Carbon\Carbon;
  * persona. La usan el canal de WhatsApp y el chat del panel, al RECIBIR el mensaje: un turno aceptado en horario se
  * contesta aunque el negocio cierre mientras se procesa.
  *
+ * Con horarios cargados, un día sin configurar cuenta como cerrado: con sólo lunes a viernes, el domingo no se
+ * contesta. Sin ningún horario cargado no se bloquea.
+ *
  * PHP 7.4: sin match, str_contains, argumentos nombrados ni union types.
  */
 class AccesoDelEmpleadoAlAgenteHelper
@@ -36,8 +39,8 @@ class AccesoDelEmpleadoAlAgenteHelper
     /**
      * ¿Hay que cortar el turno de esta persona?
      *
-     * El dueño nunca se corta. `admin_access` no exceptúa: el dueño tildó a propósito. Sin dato de horario no se
-     * bloquea, y con las columnas sin migrar (null) rige el default: habilitado y a cualquier hora.
+     * El dueño nunca se corta. `admin_access` no exceptúa: el dueño tildó a propósito. Sin ningún horario cargado
+     * no se bloquea, y con las columnas sin migrar (null) rige el default: habilitado y a cualquier hora.
      *
      * @param  \App\Models\User  $dueno  Dueño del comercio: de él es el horario.
      * @param  \App\Models\User  $persona  Quien escribe.
@@ -64,14 +67,36 @@ class AccesoDelEmpleadoAlAgenteHelper
         $reader = BusinessHoursReader::for_user((int) $dueno->id);
         $now = Carbon::now();
 
-        if ($reader->estado_en($now) !== BusinessHoursReader::INSTANTE_CERRADO) {
+        if (!self::cerrado_para_el_empleado($reader, $now)) {
             return null;
         }
 
         return [
             'motivo' => self::FUERA_DE_HORARIO,
-            'texto'  => self::TEXTO_FUERA_DE_HORARIO . self::frase_de_apertura($reader->proxima_apertura($now)),
+            'texto'  => self::TEXTO_FUERA_DE_HORARIO . self::frase_de_apertura($reader->proxima_apertura($now, true)),
         ];
+    }
+
+    /**
+     * ¿El negocio está cerrado a los efectos de este corte?
+     *
+     * A diferencia de estado_en() —que para el resto de los consumidores sigue diciendo «sin dato»—, acá un día
+     * sin configurar de un negocio que sí cargó horarios es cerrado. Un día que abre pero sin rangos legibles no
+     * bloquea.
+     *
+     * @param  \App\Services\BusinessHoursReader  $reader
+     * @param  \Carbon\Carbon  $now
+     * @return bool
+     */
+    private static function cerrado_para_el_empleado(BusinessHoursReader $reader, Carbon $now): bool
+    {
+        $state = $reader->estado_en($now);
+
+        if ($state !== BusinessHoursReader::INSTANTE_SIN_DATO) {
+            return $state === BusinessHoursReader::INSTANTE_CERRADO;
+        }
+
+        return $reader->hay_dato() && $reader->dia_de_fecha($now)['abierto'] === null;
     }
 
     /**
