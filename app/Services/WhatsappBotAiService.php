@@ -231,6 +231,12 @@ SUMMARY;
      */
     private const ATTENDED_BY_AND_NO_REPEAT_RULE = 'Si el cliente dice "compré de X", "me atendió X" o "compré con X", X es la persona del comercio que lo atendió, no el cliente: no lo llames X ni anotes nada a nombre de X. No vuelvas a pedir un dato que el cliente ya te dio en el chat, por texto o en una foto que te llegó (un ticket, una lata): usalo; si la foto no te llegó adjunta, pedilo una sola vez.';
 
+    /** «No puedo leer/ver/abrir las imágenes», en cualquiera de sus formas (AA4). */
+    private const CANNOT_READ_PHOTOS_PATTERN = '/\bno\s+(?:puedo|logro|alcanzo\s+a)\s+(?:leer|ver|abrir|interpretar)\b[^.!?\n]{0,60}\b(?:im[aá]gen(?:es)?|fotos?)\b/iu';
+
+    /** Lo que sale cuando la respuesta entera era «no puedo leer las imágenes» (AA4). */
+    private const PHOTOS_RECEIVED_REPLY = 'Recibí las fotos. ¿Qué producto te interesa?';
+
     /**
      * Nota del turno cuando el cliente pide cargar lo que mandó a una cuenta corriente (misión asistente-diario-20261222, AA2). Ferre
      * Total, chat 171: foto + «Carga esto a la cc de Industrias Bellmor» y el agente preguntó qué producto había que cargar. El
@@ -891,6 +897,11 @@ RULE;
                 ? $this->quitar_marca_de_venta($texto_del_modelo)
                 : ['texto' => $texto_del_modelo, 'marco' => false, 'otra_marca' => false];
             $resultado        = $this->split_markers($venta['texto']);
+
+            // AA4: con fotos en la ráfaga, «no puedo leer las imágenes» no sale.
+            if (count($this->burst_photo_messages($history))) {
+                $resultado['body'] = $this->without_cannot_read_photos((string) $resultado['body']);
+            }
 
             // ¿El modelo escribió la marca de consulta de cotizar envío? Se mira en el texto crudo porque
             // `split_markers` descarta la consulta cuando también hay un [PEDIDO:…] (el pedido gana).
@@ -2544,6 +2555,8 @@ RULE;
         }
 
         $turns = [];
+        // AA4 (asistente-diario-20261222): ids de las fotos que efectivamente viajaron como bloque de imagen.
+        $sent_image_ids = [];
 
         // Misión asistente-diario-20261205 (U5, F4): a qué mensaje del chat responde cada entrante que cita (una sola consulta).
         $reply_lines = $this->reply_context_lines($history_messages);
@@ -2556,6 +2569,10 @@ RULE;
                 // Devuelve null si el archivo no está, no se puede leer o el mime no le sirve a
                 // Anthropic: ese turno degrada a texto y la conversación sigue.
                 $content = $this->build_vision_content($message, $body);
+
+                if (! is_null($content)) {
+                    $sent_image_ids[] = (int) $message->id;
+                }
             }
 
             if (is_null($content)) {
@@ -2620,6 +2637,14 @@ RULE;
             // No hay ningún turno de usuario (caso borde: historial vacío tras el filtro
             // de arriba); se agrega el catálogo como único mensaje para poder llamar a la API.
             $turns[] = ['role' => 'user', 'content' => $catalog_block];
+        }
+
+        // AA4: si de una ráfaga de fotos no viajaron todas, el modelo tiene que saber cuántas llegaron y cuántas ve.
+        $burst_note = $this->photo_burst_note($history_messages, $sent_image_ids, $vision_message_ids, ! is_null($config) && (bool) $config->ai_vision_enabled);
+
+        if ($burst_note !== '') {
+            $last_index = count($turns) - 1;
+            $turns[$last_index]['content'] = $this->merge_turn_contents($turns[$last_index]['content'], $burst_note, "\n\n");
         }
 
         return $turns;
@@ -2748,6 +2773,131 @@ RULE;
 
         // Con visión el contenido son bloques: la línea entra como un bloque de texto al principio.
         return array_merge([['type' => 'text', 'text' => $prefix]], $this->as_content_blocks($content));
+    }
+
+    /**
+     * Las fotos de la ráfaga final sin responder (entrantes seguidos desde el final del historial hasta el primer saliente), con o
+     * sin archivo guardado (misión asistente-diario-20261222, AA4).
+     *
+     * @param \Illuminate\Support\Collection<int, WhatsappChatMessage> $history_messages
+     *
+     * @return array<int, WhatsappChatMessage> De la más nueva a la más vieja.
+     */
+    private function burst_photo_messages($history_messages): array
+    {
+        $photos = [];
+
+        for ($index = $history_messages->count() - 1; $index >= 0; $index--) {
+            $message = $history_messages->get($index);
+
+            // El primer mensaje saliente corta la ráfaga.
+            if ($message->direction !== 'in') {
+                break;
+            }
+
+            if ((string) $message->media_type === 'image') {
+                $photos[] = $message;
+            }
+        }
+
+        return $photos;
+    }
+
+    /**
+     * La nota con el conteo de la ráfaga (AA4). Ferre Total, chat 115: 7 fotos seguidas y el agente contestó «no puedo leer el
+     * detalle de las imágenes» porque no sabía cuántas habían llegado ni cuántas veía. Sólo viaja si son 2 o más y falta alguna.
+     * No repite el literal de PHOTO_NOT_ATTACHED_MARK, que se usa para contar las fotos que no viajaron.
+     *
+     * De paso deja en el log por qué no viajó cada una, para que el análisis diario pueda medir la causa.
+     *
+     * @param \Illuminate\Support\Collection<int, WhatsappChatMessage> $history_messages
+     * @param array<int,int> $sent_image_ids Fotos que viajaron como imagen.
+     * @param array<int,int> $vision_message_ids Fotos elegidas para viajar (dentro del tope).
+     * @param bool $vision_enabled `ai_vision_enabled` del negocio.
+     *
+     * @return string La nota, o '' si no hace falta.
+     */
+    private function photo_burst_note($history_messages, array $sent_image_ids, array $vision_message_ids, bool $vision_enabled): string
+    {
+        $photos = $this->burst_photo_messages($history_messages);
+        $total  = count($photos);
+
+        if ($total < 2) {
+            return '';
+        }
+
+        $sent    = 0;
+        $reasons = [];
+
+        foreach ($photos as $photo) {
+            $id = (int) $photo->id;
+
+            if (in_array($id, $sent_image_ids, true)) {
+                $sent++;
+            } elseif (! $vision_enabled) {
+                $reasons[$id] = 'vision_apagada';
+            } elseif (trim((string) $photo->media_path) === '') {
+                $reasons[$id] = 'sin_archivo';
+            } elseif (! in_array($id, $vision_message_ids, true)) {
+                $reasons[$id] = 'fuera_del_tope';
+            } else {
+                // Elegida y no viajó: el archivo no está, pesa demasiado o su formato no sirve (ver build_vision_content()).
+                $reasons[$id] = 'ilegible mime=' . (string) $photo->media_mime . ' bytes=' . (int) $photo->media_size;
+            }
+        }
+
+        if ($sent === $total) {
+            return '';
+        }
+
+        Log::channel('daily')->info('WhatsappBotAiService: no viajaron todas las fotos de la ráfaga.', [
+            'chat_id' => (int) $photos[0]->whatsapp_chat_id,
+            'fotos'   => $total,
+            'enviadas' => $sent,
+            'motivos' => $reasons,
+        ]);
+
+        $start = '[Nota interna del sistema, el cliente no la ve] El cliente mandó ' . $total . ' fotos seguidas y ';
+
+        if ($sent > 0) {
+            return $start . 'te llegaron adjuntas ' . $sent . ', las más recientes. Contestá sobre lo que ves en esas, decí que viste ' . $sent . ' de las ' . $total
+                . ' y pedí que te reenvíe las otras si le interesan. Nunca digas que no podés leer imágenes.';
+        }
+
+        return $start . 'no te llegó ninguna adjunta: decí que las recibiste y que el equipo las revisa, y preguntá qué le interesa. Nunca digas que no podés leer imágenes.';
+    }
+
+    /**
+     * Saca las oraciones que dicen que no puede leer o ver las fotos (AA4). La regla del prompt ya lo prohíbe y el modelo lo dijo
+     * igual, así que se saca del texto que sale. Sólo se llama cuando hubo fotos en la ráfaga.
+     *
+     * @param string $body Texto para el cliente, sin marcas.
+     *
+     * @return string El texto sin esas oraciones; el reemplazo fijo si no quedaba nada; igual si no había ninguna.
+     */
+    private function without_cannot_read_photos(string $body): string
+    {
+        if (! preg_match(self::CANNOT_READ_PHOTOS_PATTERN, $body)) {
+            return $body;
+        }
+
+        $kept_lines = [];
+
+        foreach (preg_split('/\R/u', $body) as $line) {
+            $kept = [];
+
+            foreach (preg_split('/(?<=[.!?])\s+/u', $line) as $sentence) {
+                if (! preg_match(self::CANNOT_READ_PHOTOS_PATTERN, $sentence)) {
+                    $kept[] = $sentence;
+                }
+            }
+
+            $kept_lines[] = trim(implode(' ', $kept));
+        }
+
+        $clean = trim((string) preg_replace("/\n{3,}/", "\n\n", implode("\n", $kept_lines)));
+
+        return $clean === '' ? self::PHOTOS_RECEIVED_REPLY : $clean;
     }
 
     /**
