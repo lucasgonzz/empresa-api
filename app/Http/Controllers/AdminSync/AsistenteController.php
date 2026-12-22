@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\AdminSync;
 
 use App\Http\Controllers\Controller;
+use App\Http\Controllers\Helpers\asistente_ia\AccesoDelEmpleadoAlAgenteHelper;
 use App\Http\Controllers\Helpers\asistente_ia\AdjuntosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\AsistenteCanalHelper;
 use App\Http\Controllers\Helpers\asistente_ia\AsistenteImagenHelper;
@@ -317,18 +318,25 @@ class AsistenteController extends Controller
         $supero_el_tope = $estado_del_tope['supero'];
 
         /*
+         * Misión agente-empleados-horario-laboral: ¿el agente le puede contestar a esta persona ahora? Se decide una
+         * sola vez, acá: después de la idempotencia (un reintento devuelve la primera respuesta aunque el horario haya
+         * cambiado) y antes de elegir la conversación, que puede llamar a la IA.
+         */
+        $corte = AccesoDelEmpleadoAlAgenteHelper::corte($dueno, $persona);
+
+        /*
          * 🔴 Y un audio que Kapso no pudo transcribir NO dice nada del tema: viaja como texto
          * vacío para que HiloPorTemaIaHelper no lo tome por un pedido nuevo (el literal
          * AUDIO_SIN_TRANSCRIPCION tiene 23 caracteres y pasaría el umbral de largo). El mensaje
          * igual se guarda con su texto real unas líneas más abajo: esto es solo con qué se decide
          * el hilo.
          */
-        $texto_del_tema = ($sin_transcribir || $supero_el_tope) ? '' : $texto;
+        $texto_del_tema = ($sin_transcribir || $supero_el_tope || $corte) ? '' : $texto;
 
         $cita = (int) $request->input('ai_conversation_id');
         $seleccionada = AsistenteCanalHelper::elegir_conversacion($dueno, $cita, $texto_del_tema, $persona);
 
-        $turno = DB::transaction(function () use ($dueno, $persona, $cita, $seleccionada, $whatsapp_message_id, $texto, $tipo, $imagenes) {
+        $turno = DB::transaction(function () use ($dueno, $persona, $cita, $seleccionada, $whatsapp_message_id, $texto, $tipo, $imagenes, $corte) {
             // Dos reintentos simultáneos del mismo wamid comparten esta reserva del dueño.
             User::whereKey($dueno->id)->lockForUpdate()->firstOrFail();
             $existente = $this->mensaje_ya_recibido($dueno, $persona, $whatsapp_message_id);
@@ -369,7 +377,7 @@ class AsistenteController extends Controller
                 $conversation = AsistenteCanalHelper::nueva_conversacion($dueno, $persona);
             }
 
-            return $this->guardar_turno($dueno, $conversation, $whatsapp_message_id, $texto, $tipo, $imagenes);
+            return $this->guardar_turno($dueno, $conversation, $whatsapp_message_id, $texto, $tipo, $imagenes, $corte);
         });
 
         if ($turno instanceof JsonResponse) {
@@ -377,6 +385,21 @@ class AsistenteController extends Controller
         }
 
         [$conversation, $assistant_message, $inferir_titulo] = $turno;
+
+        /*
+         * Turno cortado: el assistant ya nació 'listo' con el texto fijo. Ni job, ni IA, ni confirmación de tarjetas.
+         * Va antes del audio sin transcribir y del tope porque gana sobre los dos. A un contestador automático no
+         * se le contesta: si no, los dos contestadores se responden sin fin.
+         */
+        if ($corte) {
+
+            if (!count($imagenes) && RespuestaAutomaticaIaHelper::es_respuesta_automatica($texto)) {
+
+                return $this->callar_respuesta_automatica($assistant_message);
+            }
+
+            return $this->respuesta_del_turno($assistant_message);
+        }
 
         /*
          * 🔴 Un audio que llegó sin transcribir no sale a la IA: se contesta acá, con un texto fijo.
@@ -412,17 +435,7 @@ class AsistenteController extends Controller
              */
             if (!count($imagenes) && RespuestaAutomaticaIaHelper::es_respuesta_automatica($texto)) {
 
-                $assistant_message->contenido = RespuestaAutomaticaIaHelper::NOTA;
-                $assistant_message->estado = 'listo';
-                $assistant_message->error_mensaje = RespuestaAutomaticaIaHelper::MARCA;
-                $assistant_message->save();
-
-                Log::info('AdminSync\AsistenteController: sin saldo, no se contestó a una respuesta automática.', [
-                    'ai_conversation_id' => $assistant_message->ai_conversation_id,
-                    'ai_message_id'      => $assistant_message->id,
-                ]);
-
-                return $this->conversacion_solo_sistema();
+                return $this->callar_respuesta_automatica($assistant_message);
             }
 
             /*
@@ -490,7 +503,43 @@ class AsistenteController extends Controller
         return $this->respuesta_del_turno($assistant_message);
     }
 
-    private function guardar_turno(User $dueno, AiConversation $conversation, ?string $whatsapp_message_id, string $texto, string $tipo, array $imagenes): array
+    /**
+     * A un contestador automático no se le contesta: el assistant queda 'listo' con la nota para el panel y la marca,
+     * y al admin se le responde como a una conversación que se sigue desde el sistema (409), que lee como «no mandar
+     * nada». Lo usan el corte por tope y el corte por acceso del empleado.
+     *
+     * @param  \App\Models\AiMessage  $assistant_message  La respuesta del turno.
+     * @return JsonResponse
+     */
+    private function callar_respuesta_automatica(AiMessage $assistant_message): JsonResponse
+    {
+        $assistant_message->contenido = RespuestaAutomaticaIaHelper::NOTA;
+        $assistant_message->estado = 'listo';
+        $assistant_message->error_mensaje = RespuestaAutomaticaIaHelper::MARCA;
+        $assistant_message->save();
+
+        Log::info('AdminSync\AsistenteController: no se contestó a una respuesta automática.', [
+            'ai_conversation_id' => $assistant_message->ai_conversation_id,
+            'ai_message_id'      => $assistant_message->id,
+        ]);
+
+        return $this->conversacion_solo_sistema();
+    }
+
+    /**
+     * Crea los dos mensajes del turno (el de la persona y el del asistente).
+     *
+     * @param  \App\Models\User  $dueno
+     * @param  \App\Models\AiConversation  $conversation
+     * @param  string|null  $whatsapp_message_id
+     * @param  string  $texto
+     * @param  string  $tipo
+     * @param  array  $imagenes
+     * @param  array|null  $corte  Lo que devolvió AccesoDelEmpleadoAlAgenteHelper::corte(); con corte el assistant
+     *                             nace 'listo' con el texto fijo y los dos mensajes llevan la marca.
+     * @return array  [conversación, assistant, si hay que inferir el título]
+     */
+    private function guardar_turno(User $dueno, AiConversation $conversation, ?string $whatsapp_message_id, string $texto, string $tipo, array $imagenes, ?array $corte = null): array
     {
         /*
          * Mismo criterio que AiConversationController::send_message(): el título se infiere solo
@@ -515,6 +564,7 @@ class AsistenteController extends Controller
             'canal'               => AiMessage::CANAL_WHATSAPP,
             'tipo'                => $tipo,
             'whatsapp_message_id' => $whatsapp_message_id,
+            'error_mensaje'       => $corte ? AccesoDelEmpleadoAlAgenteHelper::MARCA : null,
         ]);
 
         if (count($imagenes)) {
@@ -526,7 +576,9 @@ class AsistenteController extends Controller
         $assistant_message = AiMessage::create([
             'ai_conversation_id'   => $conversation->id,
             'rol'                  => 'assistant',
-            'estado'               => 'pendiente',
+            'estado'               => $corte ? 'listo' : 'pendiente',
+            'contenido'            => $corte ? $corte['texto'] : null,
+            'error_mensaje'        => $corte ? AccesoDelEmpleadoAlAgenteHelper::MARCA : null,
             'canal'                => AiMessage::CANAL_WHATSAPP,
             /* El mismo wamid en las dos filas del turno: es lo que hace idempotente el reintento. */
             'whatsapp_message_id'  => $whatsapp_message_id,

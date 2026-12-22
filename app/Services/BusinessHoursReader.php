@@ -7,16 +7,18 @@ use Carbon\Carbon;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Lectura de los horarios del negocio que empuja `admin-api`
- * (`PUT /api/admin-sync/business-hours`, emisor: `ClientScheduleSyncService`).
+ * Lectura de los horarios del negocio, que llegan por dos caminos: el push de `admin-api`
+ * (`PUT /api/admin-sync/business-hours`, emisor: `ClientScheduleSyncService`) y la carga desde el propio sistema
+ * (ABM > Horarios, `BusinessHoursHelper`). Gana la última edición.
  *
  * Contesta las dos preguntas que el agente necesita —"¿hasta qué hora abren hoy?" y
  * "¿abren el día X?"— sin que el consumidor toque JSON crudo.
  *
  * 🔴 CUATRO REGLAS QUE GOBIERNAN ESTE LECTOR:
  *
- *  1. **No reimplementa la resolución.** `semana` llega YA RESUELTA del admin, con la
- *     precedencia de "Todos los días" y el override del día puntual aplicadas allá. Acá se
+ *  1. **No reimplementa la resolución.** `semana` se guarda YA RESUELTA (la resuelve quien la escribe:
+ *     el admin, o `BusinessHoursWeekResolver` cuando se carga desde el sistema), con la
+ *     precedencia de "Todos los días" y el override del día puntual aplicadas. Acá se
  *     lee tal cual. Si las dos puntas resolvieran el mismo invariante por su cuenta, el día
  *     que se agregue un caso (feriados, medio día) quedarían dos criterios y uno se olvidaría.
  *
@@ -384,7 +386,7 @@ final class BusinessHoursReader
      * diría a un comprador que está cerrado un martes a las 10 de la mañana.
      *
      * ⚠️ Es a nivel DÍA ("abre en algún momento"), no a nivel instante: `true` no significa
-     * que esté abierto ahora mismo.
+     * que esté abierto ahora mismo. Para un instante está `estado_en()`.
      *
      * @return bool|null
      */
@@ -448,6 +450,116 @@ final class BusinessHoursReader
             'estado'  => $hoy['estado'],
             'motivo'  => $motivo,
         ];
+    }
+
+    /** Resultado de estado_en(): el instante cae adentro de un rango. */
+    const INSTANTE_ABIERTO = 'abierto';
+
+    /** Resultado de estado_en(): se sabe que en ese instante está cerrado. */
+    const INSTANTE_CERRADO = 'cerrado';
+
+    /** Resultado de estado_en(): no se sabe. 🔴 No es "cerrado". */
+    const INSTANTE_SIN_DATO = 'sin_dato';
+
+    /**
+     * ¿Cómo está el negocio en un instante puntual?
+     *
+     * El rango es [desde, hasta) en la zona del negocio; `hasta = 23:59` vale hasta el fin del día, que es la
+     * convención para «cierra a medianoche». Manda `abierto` del día: false es cerrado, null es sin dato, y true
+     * sin ningún rango legible también es sin dato.
+     *
+     * @param Carbon $momento Instante a evaluar, en cualquier zona.
+     *
+     * @return string 'abierto' | 'cerrado' | 'sin_dato'
+     */
+    public function estado_en(Carbon $momento): string
+    {
+        $local = $momento->copy()->setTimezone($this->timezone());
+        $dia   = $this->dia_de_fecha($local);
+
+        if ($dia['abierto'] === false) {
+            return self::INSTANTE_CERRADO;
+        }
+
+        $rangos = $dia['abierto'] === true ? $this->rangos_usables($dia['rangos']) : [];
+
+        if (count($rangos) === 0) {
+            return self::INSTANTE_SIN_DATO;
+        }
+
+        $hora = $local->format('H:i');
+
+        foreach ($rangos as $rango) {
+            if ($hora >= $rango['desde'] && ($hora < $rango['hasta'] || $rango['hasta'] === '23:59')) {
+                return self::INSTANTE_ABIERTO;
+            }
+        }
+
+        return self::INSTANTE_CERRADO;
+    }
+
+    /**
+     * La primera apertura posterior al instante, mirando hasta una semana adelante.
+     *
+     * Un día sin dato corta la búsqueda y devuelve null: no se promete una apertura que no se sabe.
+     *
+     * @param Carbon $momento Instante desde el que se busca.
+     *
+     * @return array|null ['dias' => 0..7, 'dia_label' => string, 'hora' => 'HH:MM']
+     */
+    public function proxima_apertura(Carbon $momento): ?array
+    {
+        $local = $momento->copy()->setTimezone($this->timezone());
+
+        for ($dias = 0; $dias <= self::DIAS_DE_LA_SEMANA; $dias++) {
+            $dia = $this->dia_de_fecha($local->copy()->addDays($dias));
+
+            if ($dia['abierto'] === false) {
+                continue;
+            }
+
+            $rangos = $dia['abierto'] === true ? $this->rangos_usables($dia['rangos']) : [];
+
+            if (count($rangos) === 0) {
+                return null;
+            }
+
+            foreach ($rangos as $rango) {
+                // Hoy sólo sirven las aperturas que todavía no pasaron.
+                if ($dias > 0 || $rango['desde'] > $local->format('H:i')) {
+                    return ['dias' => $dias, 'dia_label' => $dia['dia_label'], 'hora' => $rango['desde']];
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Los rangos con las dos horas en 'HH:MM', ordenados por apertura. Lo ilegible se descarta.
+     *
+     * @param array $rangos Rangos tal como vinieron en `semana`.
+     *
+     * @return array<int, array<string, string>>
+     */
+    private function rangos_usables(array $rangos): array
+    {
+        $usables = [];
+
+        foreach ($rangos as $rango) {
+            $desde = isset($rango['desde']) && is_string($rango['desde']) ? $rango['desde'] : '';
+            $hasta = isset($rango['hasta']) && is_string($rango['hasta']) ? $rango['hasta'] : '';
+
+            if (preg_match('/^\d{2}:\d{2}$/', $desde) === 1 && preg_match('/^\d{2}:\d{2}$/', $hasta) === 1) {
+                $usables[] = ['desde' => $desde, 'hasta' => $hasta];
+            }
+        }
+
+        usort($usables, function ($a, $b) {
+            return strcmp($a['desde'], $b['desde']);
+        });
+
+        return $usables;
     }
 
     /**

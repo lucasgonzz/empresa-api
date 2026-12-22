@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Http\Controllers\Helpers\PruebaHelper;
 use App\Http\Controllers\Helpers\MostradorHelper;
 use App\Http\Controllers\Helpers\UserHelper;
+use App\Http\Controllers\Helpers\asistente_ia\AccesoDelEmpleadoAlAgenteHelper;
 use App\Http\Controllers\Helpers\asistente_ia\AccionesIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ArchivosAdjuntosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\AsistenteImagenHelper;
@@ -431,7 +432,18 @@ class AiConversationController extends Controller
     /** @return array|JsonResponse Los mensajes guardados o una respuesta sin job. */
     private function guardar_turno(Request $request, AiConversation $conversation, string $contenido, array $imagenes, array $archivos, $audio)
     {
-        $traspasa = $conversation->origen_canal === AiMessage::CANAL_WHATSAPP
+        /*
+         * Misión agente-empleados-horario-laboral: el mismo corte que en WhatsApp. La persona se relee de la base
+         * porque la de la sesión puede tener las tildes de cuando inició sesión.
+         */
+        $corte = AccesoDelEmpleadoAlAgenteHelper::corte(
+            User::find($conversation->user_id),
+            User::find(UserHelper::userId(false))
+        );
+
+        // Un turno cortado no traspasa el hilo de WhatsApp al sistema: no se contestó nada acá.
+        $traspasa = !$corte
+            && $conversation->origen_canal === AiMessage::CANAL_WHATSAPP
             && $conversation->sistema_exclusivo_at === null
             && !IaAppHelper::es_pedido_de_la_app($request);
         if ($traspasa && (int) $request->input('agentes_version') === 1 && !$request->boolean('traspasar_a_sistema')) {
@@ -555,6 +567,7 @@ class AiConversationController extends Controller
             'estado'             => 'listo',
             'canal'              => $canal,
             'tipo'               => $tipo,
+            'error_mensaje'      => $corte ? AccesoDelEmpleadoAlAgenteHelper::MARCA : null,
         ]);
 
         $this->guardar_adjuntos($user_message, (int) $conversation->user_id, $imagenes, $archivos, $audio, $request->input('duracion_seg'));
@@ -587,7 +600,14 @@ class AiConversationController extends Controller
          * las filas de consumo de cada respuesta, así que la de este turno recién cuenta con su primera
          * llamada a la IA; medirlo acá sigue siendo lo correcto (el corte decide si esa llamada se hace).
          */
-        $estado_del_tope = TopeDeTokensHelper::estado(User::find($conversation->user_id));
+        // Con corte por acceso no se mide: el turno no va a gastar nada.
+        $estado_del_tope = $corte ? null : TopeDeTokensHelper::estado(User::find($conversation->user_id));
+
+        if ($corte) {
+            $datos_del_assistant['estado'] = 'listo';
+            $datos_del_assistant['contenido'] = $corte['texto'];
+            $datos_del_assistant['error_mensaje'] = AccesoDelEmpleadoAlAgenteHelper::MARCA;
+        }
 
         $assistant_message = AiMessage::create($datos_del_assistant);
 
@@ -604,6 +624,17 @@ class AiConversationController extends Controller
          * llamada a la API. El assistant nace 'listo' y no se despacha ni el job de respuesta ni el
          * de título. Sin tope configurado, estado()['supero'] es false y todo sigue como siempre.
          */
+        if ($corte) {
+            // Ni job ni título. El audio no se va a transcribir: se cierra como en el corte por tope.
+            AudioDelMensajeIaHelper::cerrar_si_quedo_pendiente($user_message);
+
+            return response()->json([
+                'user_message'         => $user_message,
+                'assistant_message'    => $assistant_message,
+                'sistema_exclusivo_at' => $conversation->sistema_exclusivo_at,
+            ], 201);
+        }
+
         if ($estado_del_tope['supero']) {
             // A1: se guarda para resolver la confirmación del «sí» después de la transacción (ver send_message()).
             $this->corte_por_tope = ['conversation' => $conversation, 'assistant' => $assistant_message, 'estado' => $estado_del_tope];

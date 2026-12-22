@@ -4882,6 +4882,11 @@ CONFIRMACION;
 
         $recientes = AiMessage::where('ai_conversation_id', $conversation->id)
             ->where('estado', 'listo')
+            // Un turno cortado por acceso u horario no viaja: lo pedido ahí no se ejecuta después.
+            ->where(function ($query) {
+                $query->whereNull('error_mensaje')
+                    ->orWhere('error_mensaje', '!=', \App\Http\Controllers\Helpers\asistente_ia\AccesoDelEmpleadoAlAgenteHelper::MARCA);
+            })
             ->when(! is_null($hasta_id), function ($query) use ($hasta_id) {
                 $query->where('id', '<', (int) $hasta_id);
             })
