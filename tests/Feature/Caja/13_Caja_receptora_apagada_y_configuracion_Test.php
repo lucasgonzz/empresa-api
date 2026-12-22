@@ -163,4 +163,41 @@ class Caja_receptora_apagada_y_configuracion_Test extends CajaReceptoraTestCase
 
         $this->assertEquals(self::SALDO_CAJA_A, $propia->json('model.saldo'), 'El dueño sigue viendo el detalle de su caja.');
     }
+
+    /**
+     * CA3 (ter): la actualización masiva genérica (`PUT api/update/caja`) no es una puerta trasera: un empleado no
+     * administrador no puede encender la opción por ahí (422, nada encolado, columna intacta) y el dueño conserva
+     * el comportamiento de siempre (200 y la actualización queda encolada).
+     *
+     * @test
+     * @return void
+     */
+    public function test_actualizacion_masiva_de_cajas_solo_dueno_o_admin()
+    {
+        $cuerpo = [
+            'from_filter' => false,
+            'models_id'   => [$this->caja_principal->id],
+            'update_form' => [
+                ['type' => 'checkbox', 'key' => 'recibe_transferencias_de_empleados', 'value' => 1],
+            ],
+        ];
+
+        $antes = \App\Models\MasiveUpdate::count();
+
+        // Brisa (empleada no administradora): rechazada antes de buscar o encolar nada.
+        $this->actuar_como($this->brisa);
+
+        $response = $this->putJson('api/update/caja', $cuerpo);
+
+        $response->assertStatus(422);
+        $this->assertSame('Sólo el dueño o un administrador puede modificar cajas.', $response->json('message'));
+        $this->assertSame(0, $this->flag_de($this->caja_principal), 'La opción no cambia.');
+        $this->assertSame($antes, \App\Models\MasiveUpdate::count(), 'No se encola ninguna actualización masiva.');
+
+        // El dueño sigue pudiendo: se acepta y se encola como hoy.
+        $this->actuar_como($this->owner);
+
+        $this->putJson('api/update/caja', $cuerpo)->assertStatus(200);
+        $this->assertSame($antes + 1, \App\Models\MasiveUpdate::count(), 'El dueño encola su actualización.');
+    }
 }
