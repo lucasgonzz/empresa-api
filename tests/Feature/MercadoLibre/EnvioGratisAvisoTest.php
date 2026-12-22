@@ -179,6 +179,34 @@ class EnvioGratisAvisoTest extends MercadoLibreTestCase
         $this->assert_tabla($sync->error_message);
     }
 
+    public function test_publicada_con_envio_gratis_notifica_al_dueno_porque_lo_paga_el()
+    {
+        $this->conector_ml();
+        $this->fake_ml($this->rutas(['mode' => 'me2', 'free_shipping' => true]));
+
+        $sync = $this->sincronizar();
+
+        $this->assertSame('exitosa', $sync->status, (string) $sync->error_message);
+        Notification::assertSentToTimes($this->owner, GlobalNotification::class, 1);
+        Notification::assertSentTo($this->owner, GlobalNotification::class, function ($notification) use ($sync) {
+            $bloque = $notification->info_to_show[0];
+
+            return $notification->color_variant === 'warning'
+                && $bloque['title'] === $sync->article->name
+                && strpos($bloque['parrafos'][0], 'ATENCIÓN') === 0
+                && strpos($bloque['parrafos'][0], 'lo pagás vos') !== false;
+        });
+    }
+
+    public function test_publicada_con_envio_a_cargo_del_comprador_no_notifica()
+    {
+        $this->conector_ml();
+        $this->fake_ml($this->rutas());
+
+        $this->assertSame('exitosa', $this->sincronizar()->status);
+        Notification::assertNothingSent();
+    }
+
     public function test_ca3_la_tabla_usa_pocas_llamadas_y_se_cachea()
     {
         $this->conector_ml();
