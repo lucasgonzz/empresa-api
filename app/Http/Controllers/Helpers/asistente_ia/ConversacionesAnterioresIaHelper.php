@@ -504,6 +504,14 @@ class ConversacionesAnterioresIaHelper
             return '';
         }
 
+        // Un turno cortado mueve last_message_at: cuenta el último mensaje que el agente ve, si es anterior.
+        $ultimo_visible = self::momento(AiMessage::where('ai_conversation_id', $anterior->id)->max('created_at'));
+
+        if (!is_null($ultimo_visible) && $ultimo_visible->lt($termino)) {
+
+            $termino = $ultimo_visible;
+        }
+
         $minutos = (int) floor($termino->diffInSeconds($inicio) / 60);
 
         if ($minutos > self::MINUTOS_DE_CONTINUACION) {
