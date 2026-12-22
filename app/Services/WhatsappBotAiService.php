@@ -22,6 +22,7 @@ use App\Models\WhatsappChatMessage;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 
 /**
  * Agente de IA del módulo de WhatsApp (grupo 137, Prompt 03): genera la respuesta
@@ -222,6 +223,26 @@ SUMMARY;
      * o archivo ilegible). Sin ella el modelo veía sólo «[Imagen recibida]» y no sabía que era una foto que él no puede ver.
      */
     private const PHOTO_NOT_ATTACHED_MARK = '[foto del cliente que no te llegó adjunta]';
+
+    /**
+     * Regla fija (misión asistente-diario-20261222, AA3). Ferre Total, chat 109: «Hoy compré de Yoana» se tomó como el nombre del
+     * cliente y después se pidió tres veces el producto, aun con la foto del ticket. Va después de la regla de medidas y antes de
+     * las capas opcionales.
+     */
+    private const ATTENDED_BY_AND_NO_REPEAT_RULE = 'Si el cliente dice "compré de X", "me atendió X" o "compré con X", X es la persona del comercio que lo atendió, no el cliente: no lo llames X ni anotes nada a nombre de X. No vuelvas a pedir un dato que el cliente ya te dio en el chat, por texto o en una foto que te llegó (un ticket, una lata): usalo; si la foto no te llegó adjunta, pedilo una sola vez.';
+
+    /**
+     * Nota del turno cuando el cliente pide cargar lo que mandó a una cuenta corriente (misión asistente-diario-20261222, AA2). Ferre
+     * Total, chat 171: foto + «Carga esto a la cc de Industrias Bellmor» y el agente preguntó qué producto había que cargar. El
+     * servidor decide CUÁNDO viaja ({@see self::asks_to_charge_to_account()}); el efecto es consigna.
+     */
+    const CHARGE_TO_ACCOUNT_NOTE = '[Nota interna del sistema, el cliente no la ve] El cliente pide cargar lo que mandó a una cuenta corriente: es un pedido a cuenta, no un producto llamado «carga». Si te llegó una foto, tomala como la lista del pedido: armá el pedido con lo que se lee y está en el catálogo y dejá como ?<lo que pidió> lo que no se lee o no está; no inventes productos ni cantidades ni busques «carga». No digas que ya quedó cargado: decí que lo pasás al equipo para cargarlo a esa cuenta y terminá con [PEDIDO:…] con la cuenta que nombró.';
+
+    /**
+     * «cargá / cargalo / carguen … a (la|mi) cc / cta cte / cuenta (corriente)», sobre el texto en minúsculas y sin tildes. «Carga
+     * de gas» o «carga para matafuego» no tienen «a la cuenta» detrás y quedan afuera.
+     */
+    private const CHARGE_TO_ACCOUNT_PATTERN = '/\bcarg(?:a|as|ar|ame|alo|ala|alos|alas|ale|uen|ues)\b[^.?!\n]{0,40}?\b(?:a|en)\s+(?:la\s+|mi\s+)?(?:cc|c\s?c|cta\.?\s*cte|cuenta(?:\s+corriente)?)\b/';
 
     /**
      * Traducción del mime guardado al `media_type` que acepta la API de Anthropic.
@@ -784,6 +805,9 @@ RULE;
             // T6 (asistente-diario-20261216, S13): la consulta ya prometida y todavía abierta no se repite turno tras turno.
             $consulta_note = $chat->exists && $chat->follow_up === WhatsappChat::FOLLOW_UP_CONSULTA && $this->agent_already_promised_a_consulta($history) ? self::CONSULTA_YA_AVISADA_NOTE : '';
             $turn_block   = $consulta_note === '' ? $turn_block : ($turn_block === '' ? $consulta_note : $turn_block . "\n\n" . $consulta_note);
+            // AA2 (asistente-diario-20261222): «cargá esto a la cc de X» es un pedido a cuenta, no un producto llamado «carga».
+            $charge_note  = $this->asks_to_charge_to_account((string) $pending_customer_messages) ? self::CHARGE_TO_ACCOUNT_NOTE : '';
+            $turn_block   = $charge_note === '' ? $turn_block : ($turn_block === '' ? $charge_note : $turn_block . "\n\n" . $charge_note);
             $messages = $this->build_messages_payload($history, $articles, $owner_user, $config, $carried_articles, $photo_urls, $turn_block, $strict_mode, $agreed_articles, $sold_out_articles, $line_suffixes);
 
             /*
@@ -1946,6 +1970,8 @@ RULE;
         $blocks[] = self::NOT_A_CUSTOMER_RULE;
         // R13: la medida pedida tiene que coincidir con la del producto que se ofrece (sólo consigna, sin guarda de texto).
         $blocks[] = self::MEASURE_MATCH_RULE;
+        // AA3 (asistente-diario-20261222): «compré de X» es quien atendió, y no se repite una pregunta ya contestada.
+        $blocks[] = self::ATTENDED_BY_AND_NO_REPEAT_RULE;
 
         $business_name = $this->business_name($config);
         if ($business_name !== '') {
@@ -2597,6 +2623,18 @@ RULE;
         }
 
         return $turns;
+    }
+
+    /**
+     * ¿Los mensajes sin responder del cliente piden cargar algo a una cuenta corriente? (AA2).
+     *
+     * @param string $pending_customer_messages Entrantes sin respuesta, concatenados.
+     *
+     * @return bool
+     */
+    private function asks_to_charge_to_account(string $pending_customer_messages): bool
+    {
+        return preg_match(self::CHARGE_TO_ACCOUNT_PATTERN, Str::ascii(mb_strtolower($pending_customer_messages, 'UTF-8'))) === 1;
     }
 
     /**
