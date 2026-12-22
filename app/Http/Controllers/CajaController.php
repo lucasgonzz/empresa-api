@@ -105,6 +105,7 @@ class CajaController extends Controller
             'address_id'            => $request->address_id,
             'employee_id'            => $request->employee_id,
             'notas'                 => $request->notas,
+            'recibe_transferencias_de_empleados' => $this->recibe_transferencias_del_pedido($request),
             'user_id'               => $this->userId(),
         ]);
 
@@ -122,7 +123,30 @@ class CajaController extends Controller
     }  
 
     public function show($id) {
+
+        // La caja tiene que ser del dueño de la cuenta: `fullModel` busca sólo por id y entregaba la de otro comercio.
+        if (!Caja::where('id', $id)->where('user_id', $this->userId())->exists()) {
+            return response()->json(['message' => 'La caja no existe en tu cuenta. Actualizá la pantalla y elegí otra.'], 404);
+        }
+
         return response()->json(['model' => $this->con_visibilidad($this->fullModel('Caja', $id))], 200);
+    }
+
+    /**
+     * Valor de `recibe_transferencias_de_empleados` para el alta: sólo el dueño, un administrador o una llamada sin
+     * usuario pueden encenderlo; un empleado no administrador siempre crea la caja con la opción apagada.
+     *
+     * @param \Illuminate\Http\Request $request
+     * @return bool
+     */
+    protected function recibe_transferencias_del_pedido(Request $request) {
+        $auth_user = $this->user(false);
+
+        if (!is_null($auth_user) && !CajaVisibilidadHelper::es_admin($auth_user)) {
+            return false;
+        }
+
+        return filter_var($request->input('recibe_transferencias_de_empleados', false), FILTER_VALIDATE_BOOLEAN);
     }
 
     /**
@@ -165,6 +189,13 @@ class CajaController extends Controller
         $model->moneda_id           = $request->moneda_id;
         $model->address_id          = $request->address_id;
         $model->employee_id          = $request->employee_id;
+
+        // Caja receptora de transferencias de empleados: sólo si el pedido trae la clave (una SPA vieja no la apaga).
+        // Editar ya es sólo del dueño o un administrador (rechazo_de_edicion).
+        if ($request->has('recibe_transferencias_de_empleados')) {
+            $model->recibe_transferencias_de_empleados = filter_var($request->input('recibe_transferencias_de_empleados'), FILTER_VALIDATE_BOOLEAN);
+        }
+
         $model->save();
 
         GeneralHelper::attachModels($model, 'current_acount_payment_methods', $request->current_acount_payment_methods);
