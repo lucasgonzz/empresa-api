@@ -499,7 +499,7 @@ class ProductService extends MercadoLibreService
         // comprador y ESE es el que se publica y el que queda anotado.
         $payload_a_publicar = null;
         $sin_envio_gratis = false;
-        $advertencias = $this->validar_con_mercado_libre($article, $meli_payload, $payload_a_publicar, $sin_envio_gratis);
+        $advertencias = $this->validar_con_mercado_libre($meli_payload, $payload_a_publicar, $sin_envio_gratis, $article);
         // El payload con envío gratis (el de siempre) es el que se usa para probar otros precios.
         $payload_validado = $meli_payload;
         if (is_array($payload_a_publicar)) {
@@ -566,6 +566,8 @@ class ProductService extends MercadoLibreService
         if ($sin_envio_gratis && !$this->tiene_causa($advertencias, 'shipping.free_shipping.cost_exceeded')) {
             $avisos[] = 'El envío gratis superaba el precio de venta, así que se publicó con el envío a cargo del comprador.';
         }
+
+        $this->notificar_envio_gratis_a_cargo_del_vendedor($article, $advertencias, $item, $avisos);
 
         // La descripción va aparte: ML pide crear el ítem sin descripción y agregarla después.
         $texto = MercadoLibreArticuloService::texto_de_descripcion($article);
@@ -680,13 +682,13 @@ class ProductService extends MercadoLibreService
      * Si el rechazo es por `shipping.free_shipping.cost_exceeded` como error, reintenta una vez con
      * el envío a cargo del comprador y, si valida, devuelve ese payload en `$payload_a_publicar`.
      *
-     * @param Article $article Artículo que se publica (para informar el rechazo).
      * @param array<string, mixed> $meli_payload Payload del alta.
      * @param array<string, mixed>|null $payload_a_publicar Salida: el payload que hay que publicar (el mismo, o con `shipping` agregado).
      * @param bool $sin_envio_gratis Salida: true si hubo que pasar el envío a cargo del comprador.
+     * @param Article|null $article Artículo que se publica (nombre de categoría al informar el rechazo).
      * @return array<int, array<string, mixed>> Advertencias de ML que no frenan; vacío si validó limpio.
      */
-    protected function validar_con_mercado_libre(Article $article, array $meli_payload, &$payload_a_publicar = null, &$sin_envio_gratis = false)
+    protected function validar_con_mercado_libre(array $meli_payload, &$payload_a_publicar = null, &$sin_envio_gratis = false, Article $article = null)
     {
         $response = $this->meli_authenticated_request('post', 'items/validate', $meli_payload);
 
@@ -778,10 +780,10 @@ class ProductService extends MercadoLibreService
      * @param \Illuminate\Http\Client\Response $response Respuesta del alta o su validación.
      * @param array<string, mixed> $meli_payload Datos enviados.
      * @param array<string, mixed> $payload_validado Payload con envío gratis, para probar precios.
-     * @param Article $article
+     * @param Article|null $article
      * @return MercadoLibreOperacionException
      */
-    protected function rechazo_del_alta($response, array $meli_payload, array $payload_validado, Article $article)
+    protected function rechazo_del_alta($response, array $meli_payload, array $payload_validado, Article $article = null)
     {
         $body = $response->json();
         $causas = is_array($body) && isset($body['cause']) && is_array($body['cause']) ? array_values($body['cause']) : [];
@@ -844,30 +846,41 @@ class ProductService extends MercadoLibreService
     }
 
     /**
-     * Las líneas de "Datos que se enviaron", tomadas del payload (lo que ML recibió).
+     * Las líneas de "Datos que se enviaron", tomadas del payload (lo que ML recibió). Un dato que el
+     * payload no trae se omite.
      *
      * @param array<string, mixed> $meli_payload
-     * @param Article $article Para el nombre local de la categoría.
+     * @param Article|null $article Para el nombre local de la categoría.
      * @return array<int, string>
      */
-    protected function lineas_de_datos_enviados(array $meli_payload, Article $article)
+    protected function lineas_de_datos_enviados(array $meli_payload, Article $article = null)
     {
         $tipos = ['gold_special' => 'Clásica', 'gold_pro' => 'Premium', 'free' => 'Gratuita'];
         $condiciones = ['new' => 'Nuevo', 'used' => 'Usado', 'refurbished' => 'Reacondicionado'];
 
-        $tipo = (string) $meli_payload['listing_type_id'];
-        $condicion = (string) $meli_payload['condition'];
-        $categoria_id = (string) $meli_payload['category_id'];
-        $categoria_nombre = $article->meli_category ? trim((string) $article->meli_category->meli_category_name) : '';
+        $lineas = [];
+        if (isset($meli_payload['price'])) {
+            $lineas[] = '• Precio: $'.MercadoLibreArticuloService::formatear_precio($meli_payload['price']).'.';
+        }
+        if (isset($meli_payload['listing_type_id'])) {
+            $tipo = (string) $meli_payload['listing_type_id'];
+            $lineas[] = '• Tipo de publicación: '.($tipos[$tipo] ?? $tipo).'.';
+        }
+        if (isset($meli_payload['condition'])) {
+            $condicion = (string) $meli_payload['condition'];
+            $lineas[] = '• Condición: '.($condiciones[$condicion] ?? $condicion).'.';
+        }
+        if (isset($meli_payload['category_id'])) {
+            $categoria_id = (string) $meli_payload['category_id'];
+            $categoria_nombre = $article && $article->meli_category ? trim((string) $article->meli_category->meli_category_name) : '';
+            $lineas[] = '• Categoría: '.($categoria_nombre !== '' ? $categoria_nombre.' ('.$categoria_id.')' : $categoria_id).'.';
+        }
+        if (isset($meli_payload['available_quantity'])) {
+            $lineas[] = '• Stock: '.$meli_payload['available_quantity'].'.';
+        }
+        $lineas[] = '• Paquete: '.$this->descripcion_del_paquete($meli_payload).'.';
 
-        return [
-            '• Precio: $'.MercadoLibreArticuloService::formatear_precio($meli_payload['price']).'.',
-            '• Tipo de publicación: '.($tipos[$tipo] ?? $tipo).'.',
-            '• Condición: '.($condiciones[$condicion] ?? $condicion).'.',
-            '• Categoría: '.($categoria_nombre !== '' ? $categoria_nombre.' ('.$categoria_id.')' : $categoria_id).'.',
-            '• Stock: '.$meli_payload['available_quantity'].'.',
-            '• Paquete: '.$this->descripcion_del_paquete($meli_payload).'.',
-        ];
+        return $lineas;
     }
 
     /**
@@ -1208,6 +1221,34 @@ class ProductService extends MercadoLibreService
         $tabla = $this->tabla_de_precios_con_envio_gratis($payload_validado, $causas);
 
         return is_null($tabla) ? $aviso : $aviso."\n".$tabla;
+    }
+
+    /**
+     * Si ML dejó la publicación con envío gratis pese a haber avisado que cuesta más que el
+     * producto, además del aviso en la sincronización se notifica al dueño: es plata que paga él y
+     * el aviso de una sincronización exitosa se puede no mirar nunca. Una falla al notificar no
+     * cambia el resultado: la publicación ya existe.
+     *
+     * @param Article $article
+     * @param array<int, array<string, mixed>> $advertencias
+     * @param array<string, mixed> $item Ítem que devolvió `POST items`.
+     * @param array<int, string> $avisos Avisos ya armados; el del costo de envío es el primero.
+     * @return void
+     */
+    protected function notificar_envio_gratis_a_cargo_del_vendedor(Article $article, array $advertencias, array $item, array $avisos)
+    {
+        if (($item['shipping']['free_shipping'] ?? null) !== true
+            || !$this->tiene_causa($advertencias, 'shipping.free_shipping.cost_exceeded')) {
+            return;
+        }
+
+        try {
+            ErrorHandler::notify((int) $article->user_id, 'Mercado Libre: publicación con envío gratis a tu cargo', [
+                ['title' => $article->name, 'parrafos' => [$avisos[0]]],
+            ], 'warning');
+        } catch (\Throwable $e) {
+            Log::warning('Sync ML artículo '.$article->id.': no se pudo notificar el envío gratis: '.$e->getMessage());
+        }
     }
 
     // ------------------------------------------------------------------------------------------
