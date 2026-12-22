@@ -16,7 +16,7 @@ use Illuminate\Support\Facades\Log;
  * (herramientas o prompt), o si su host es el del sistema mal escrito. Cualquier otro enlace (Mercado Pago, la tienda
  * de un fabricante) sale como vino.
  *
- * PHP 7.4: sin match, str_contains, ?->, argumentos nombrados ni union types.
+ * PHP 7.4: sin match, str_contains, argumentos nombrados ni union types.
  */
 class EnlacesExactosIaHelper
 {

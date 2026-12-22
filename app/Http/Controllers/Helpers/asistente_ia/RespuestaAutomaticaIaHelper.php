@@ -14,7 +14,7 @@ use Illuminate\Support\Str;
  * Es CONSERVADORA: se piden al menos DOS frases distintas de una lista cerrada de contestador. Una sola («nuestro
  * horario de atención es de 9 a 18») puede ser el dueño escribiendo algo para cargar.
  *
- * PHP 7.4: sin match, str_contains, ?->, argumentos nombrados ni union types.
+ * PHP 7.4: sin match, str_contains, argumentos nombrados ni union types.
  */
 class RespuestaAutomaticaIaHelper
 {
