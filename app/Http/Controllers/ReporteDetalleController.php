@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Controllers\Helpers\caja\CajaVisibilidadHelper;
 use App\Http\Controllers\Helpers\contabilidad\ContabilidadRepository;
 use App\Http\Controllers\Helpers\contabilidad\FlujoCajaHelper;
 use App\Http\Controllers\Helpers\contabilidad\PosicionFiscalHelper;
@@ -115,6 +116,14 @@ class ReporteDetalleController extends Controller
 
         if ($request->filled('caja_id')) {
             $filtros['caja_id'] = $request->input('caja_id');
+        }
+
+        // Empleado no administrador: no puede pedir el detalle de una caja que no ve en Tesorería.
+        // $caja_ids_visibles = null para dueño/admin (sin acotar).
+        $caja_ids_visibles = CajaVisibilidadHelper::ids_visibles_en_tesoreria($user_id, $this->user(false));
+
+        if (!is_null($caja_ids_visibles) && isset($filtros['caja_id']) && !in_array((int) $filtros['caja_id'], $caja_ids_visibles, true)) {
+            return response()->json(['message' => AperturaCajaController::MENSAJE_CAJA_NO_VISIBLE], 403);
         }
 
         if ($request->filled('categoria')) {
@@ -247,6 +256,11 @@ class ReporteDetalleController extends Controller
 
                 if (isset($filtros['caja_id'])) {
                     $filtros_transito['caja_id'] = $filtros['caja_id'];
+                }
+
+                // Un empleado sólo ve las liquidaciones de las cajas que ve en Tesorería.
+                if (!is_null($caja_ids_visibles)) {
+                    $filtros_transito['caja_ids_visibles'] = $caja_ids_visibles;
                 }
 
                 $total = FlujoCajaHelper::liquidaciones_pendientes_total($user_id, $moneda_id, $filtros_transito);

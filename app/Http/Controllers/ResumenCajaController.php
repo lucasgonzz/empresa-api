@@ -3,6 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\CommonLaravel\ImageController;
+use App\Http\Controllers\Helpers\caja\CajaVisibilidadHelper;
+use App\Http\Controllers\Helpers\caja\ResumenCajaVisibilidadHelper;
 use App\Http\Controllers\Pdf\ResumenCajaPdf;
 use App\Models\AperturaCaja;
 use App\Models\Caja;
@@ -14,6 +16,7 @@ use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 
 class ResumenCajaController extends Controller
 {
@@ -24,6 +27,10 @@ class ResumenCajaController extends Controller
         $models = ResumenCaja::where('user_id', $this->userId())
                         ->orderBy('created_at', 'DESC')
                         ->withAll();
+
+        // Un empleado ve sólo los resúmenes cuyas cajas ve todas en Tesorería (dueño/admin: todos).
+        $models = ResumenCajaVisibilidadHelper::acotar_resumenes_a_tesoreria($models, $this->userId(), $this->user(false));
+
         if (!is_null($from_date)) {
             if (!is_null($until_date)) {
                 $models = $models->whereDate('created_at', '>=', $from_date)
@@ -68,9 +75,14 @@ class ResumenCajaController extends Controller
         // Tomamos snapshot de saldo actual de cada caja al momento de generar el resumen.
         // Movimientos: sólo los dentro del [desde, hasta])
 
-        $cajas = Caja::where('address_id', $request->address_id)
+        // Sólo cajas de la cuenta del dueño (antes se tomaban cajas de otros comercios).
+        $cajas = Caja::where('user_id', $this->userId())
+                        ->where('address_id', $request->address_id)
                         ->where('employee_id', $request->employee_id)
                         ->get();
+
+        // Un empleado no puede armar un resumen que incluya cajas que no ve en Tesorería: 403 sin crear nada.
+        CajaVisibilidadHelper::validar_cajas_de_tesoreria($cajas->pluck('id')->all(), $this->userId(), $this->user(false));
 
         $sales_cc = Sale::where('user_id', $this->userId())
                         /** Excluye ventas contenedoras de facturación: no son ventas reales. */
@@ -164,19 +176,40 @@ class ResumenCajaController extends Controller
     }  
 
     public function show($id) {
+        list($resumen, $rechazo) = ResumenCajaVisibilidadHelper::rechazo_de_resumen_por_id($id, $this->userId(), $this->user(false));
+
+        if (!is_null($rechazo)) {
+            return $rechazo;
+        }
+
         return response()->json(['model' => $this->fullModel('ResumenCaja', $id)], 200);
     }
 
     public function update(Request $request, $id) {
-        $model = ResumenCaja::find($id);
-        $model->name                = $request->name;
-        $model->save();
+        list($model, $rechazo) = ResumenCajaVisibilidadHelper::rechazo_de_resumen_por_id($id, $this->userId(), $this->user(false));
+
+        if (!is_null($rechazo)) {
+            return $rechazo;
+        }
+
+        // La tabla `resumen_cajas` no tiene columna `name`: asignarla rompía el UPDATE con un 500.
+        // Sólo se escribe si la columna existe; si no, el update no cambia datos y responde el modelo.
+        if (Schema::hasColumn('resumen_cajas', 'name')) {
+            $model->name = $request->name;
+            $model->save();
+        }
+
         $this->sendAddModelNotification('ResumenCaja', $model->id);
         return response()->json(['model' => $this->fullModel('ResumenCaja', $model->id)], 200);
     }
 
     public function destroy($id) {
-        $model = ResumenCaja::find($id);
+        list($model, $rechazo) = ResumenCajaVisibilidadHelper::rechazo_de_resumen_por_id($id, $this->userId(), $this->user(false));
+
+        if (!is_null($rechazo)) {
+            return $rechazo;
+        }
+
         ImageController::deleteModelImages($model);
         $model->delete();
         $this->sendDeleteModelNotification('ResumenCaja', $model->id);
@@ -188,6 +221,18 @@ class ResumenCajaController extends Controller
 
         if (is_null($model)) {
             abort(404);
+        }
+
+        // Con sesión de un empleado, el resumen debe tener todas sus cajas visibles. Sin sesión
+        // (ventana de transición de links) no se sabe quién descarga: ya decidió el middleware.
+        $auth_user = $this->user(false);
+
+        if (!is_null($auth_user)) {
+            list($resumen, $rechazo) = ResumenCajaVisibilidadHelper::rechazo_de_resumen_por_id($id, $model->user_id, $auth_user);
+
+            if (!is_null($rechazo)) {
+                abort($rechazo->getStatusCode(), $rechazo->getData()->message);
+            }
         }
 
         new ResumenCajaPdf($model);

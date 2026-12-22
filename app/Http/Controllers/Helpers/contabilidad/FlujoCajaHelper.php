@@ -57,6 +57,11 @@ class FlujoCajaHelper
         // Mismo criterio que el Estado de Resultados (misión prueba-listas-siempre, 3/11/2026).
         $moneda_efectiva = EstadoResultadosHelper::moneda_efectiva($user_id, $moneda);
 
+        // Ids de caja que el actor ve en Tesorería (null = sin acotar). Se saca de los filtros que
+        // viajan al repositorio de contabilidad, que no lo conoce; la plata en tránsito sí lo usa.
+        $caja_ids_visibles = $filtros_extra['caja_ids_visibles'] ?? null;
+        unset($filtros_extra['caja_ids_visibles']);
+
         if ($moneda_efectiva === 'dolares') {
             $flujo = self::armar_flujo_dolares($user_id, $desde, $hasta, $filtros_extra);
         } elseif ($moneda_efectiva === 'consolidado') {
@@ -65,11 +70,38 @@ class FlujoCajaHelper
             $flujo = self::armar_flujo_pesos($user_id, $desde, $hasta, $filtros_extra);
         }
 
+        // Empleado no administrador: el desglose por caja sólo muestra las cajas que ve en Tesorería
+        // (las filas sin caja quedan). Los totales del negocio no se tocan.
+        if (is_array($caja_ids_visibles)) {
+            $flujo['ingresos_por_caja_metodo'] = self::filtrar_filas_por_caja_visible($flujo['ingresos_por_caja_metodo'] ?? [], $caja_ids_visibles);
+            $flujo['egresos_por_caja_metodo'] = self::filtrar_filas_por_caja_visible($flujo['egresos_por_caja_metodo'] ?? [], $caja_ids_visibles);
+        }
+
         // Plata en tránsito: sección aparte, fuera del flujo neto del período (regla dura del
         // prompt). No se combina con `combinar_lineas()`; se calcula una sola vez acá.
-        $flujo['plata_en_transito'] = self::plata_en_transito($user_id, $moneda_efectiva, $filtros_extra);
+        $flujo['plata_en_transito'] = self::plata_en_transito($user_id, $moneda_efectiva, array_merge($filtros_extra, is_null($caja_ids_visibles) ? [] : ['caja_ids_visibles' => $caja_ids_visibles]));
 
         return $flujo;
+    }
+
+    /**
+     * Deja sólo las filas del desglose por caja cuya caja es visible (o no tiene caja).
+     *
+     * @param  array $filas Filas `{caja_id, current_acount_payment_method_id, total}`.
+     * @param  int[] $caja_ids_visibles Ids de caja que el actor ve en Tesorería.
+     * @return array Filas permitidas, reindexadas.
+     */
+    private static function filtrar_filas_por_caja_visible($filas, $caja_ids_visibles)
+    {
+        $permitidas = [];
+
+        foreach ($filas as $fila) {
+            if (is_null($fila['caja_id']) || in_array((int) $fila['caja_id'], $caja_ids_visibles, true)) {
+                $permitidas[] = $fila;
+            }
+        }
+
+        return $permitidas;
     }
 
     /**
@@ -481,6 +513,15 @@ class FlujoCajaHelper
 
         if (!empty($filtros_extra['caja_id'])) {
             $query->where('movimiento_cajas.caja_id', $filtros_extra['caja_id']);
+        }
+
+        // Empleado no administrador: sólo liquidaciones de las cajas que ve en Tesorería.
+        if (isset($filtros_extra['caja_ids_visibles']) && is_array($filtros_extra['caja_ids_visibles'])) {
+            if (count($filtros_extra['caja_ids_visibles']) === 0) {
+                $query->whereRaw('1 = 0');
+            } else {
+                $query->whereIn('movimiento_cajas.caja_id', $filtros_extra['caja_ids_visibles']);
+            }
         }
 
         return $query;
