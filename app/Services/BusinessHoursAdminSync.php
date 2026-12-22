@@ -24,6 +24,9 @@ class BusinessHoursAdminSync
     /** Clave de caché que limita el aviso al log a uno por hora. */
     const WARNING_CACHE_KEY = 'business_hours_admin_sync_warning';
 
+    /** Clave de caché que limita a uno por día el aviso de que no hay dueño de la instancia. */
+    const NO_OWNER_CACHE_KEY = 'business_hours_admin_sync_no_owner';
+
     /**
      * ¿Hay algo para mandar y a dónde? Es el gate del programador de tareas.
      *
@@ -54,6 +57,8 @@ class BusinessHoursAdminSync
         $owner = AsistenteCanalHelper::dueno();
 
         if (is_null($owner)) {
+            $this->avisar_sin_dueno();
+
             return;
         }
 
@@ -129,6 +134,18 @@ class BusinessHoursAdminSync
     {
         if (Cache::add(self::WARNING_CACHE_KEY, 1, 3600)) {
             Log::warning('horarios:enviar-al-admin: el horario quedó pendiente, se reintenta: ' . $reason);
+        }
+    }
+
+    /**
+     * Hay horarios pendientes y no se sabe de qué dueño son los de esta instancia: se avisa una vez por día.
+     *
+     * @return void
+     */
+    private function avisar_sin_dueno(): void
+    {
+        if (BusinessHoursConfig::where('pendiente_admin', true)->exists() && Cache::add(self::NO_OWNER_CACHE_KEY, 1, 86400)) {
+            Log::warning('horarios:enviar-al-admin: hay horarios pendientes y no se puede determinar el dueño de la instancia (revisar USER_ID).');
         }
     }
 
