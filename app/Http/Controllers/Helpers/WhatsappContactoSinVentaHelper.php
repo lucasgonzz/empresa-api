@@ -79,6 +79,15 @@ class WhatsappContactoSinVentaHelper
      */
     const COTIZA_AL_COMERCIO = '/\b(?:te|les)\s+(?:lo|la|los|las)\s+(?:cotizo|cotizamos|cotice|cotizaremos)\b|\b(?:te|les)\s+(?:cotizo|cotizamos|cotice|cotizaremos)\b/';
 
+    /** AA6 (asistente-diario-20261222): cuántos días hacia atrás vale el pedido de lista de precios que hizo el comercio. */
+    const DIAS_DEL_PEDIDO_DE_LISTA = 7;
+
+    /** AA6: un verbo de pedido dirigido al contacto, sobre el texto normalizado. «Te paso la lista» no tiene ninguno. */
+    const PIDE_AL_CONTACTO = '/\b(?:pedir|pedirte|pedirles|me\s+(?:envias|envies|enviarias|mandas|mandes|mandarias|pasas|pases|pasarias)|necesitaria|necesito)\b/';
+
+    /** AA6: que lo pedido es una lista o precios actualizados, sobre el texto normalizado. */
+    const LISTA_DE_PRECIOS = '/\blista\s+de\s+precios?\b|\bprecios?\s+actualizad|\blista\s+(?:actualizada|vigente)\b/';
+
     /** B7 (asistente-diario-20261217, W17): «andamos por la zona», sobre el texto normalizado. */
     const OFRECE_VISITA_ZONA = '/\b(?:andamos|ando|estamos|pasamos)\s+por\s+la\s+zona\b/';
 
@@ -90,6 +99,56 @@ class WhatsappContactoSinVentaHelper
 
     /** B7 (ronda 2): si el mensaje habla de esto, quien escribe es un cliente aunque diga «ando por la zona»: retirar, transferencia, pago, comprobante, pedido, compra, turno, presupuesto, «mis datos». */
     const NO_ES_UNA_OFERTA = '/\b(?:retir\w*|transfer\w*|pag\w*|comprobante\w*|pedido\w*|compra\w*|turno\w*|presupuesto\w*|mis\s+datos)\b/';
+
+    /**
+     * ¿El comercio le pidió a este contacto su lista de precios hace poco? (misión asistente-diario-20261222, AA6).
+     *
+     * 🔴 EL CASO REAL (Ferre Total, chats 115, 164, 166 y 167): el comercio pidió la lista desde el celular y la contestación del
+     * proveedor («ahí te envié la lista de precios vigente») se trató como la de un cliente. Se miran los salientes que escribió UNA
+     * PERSONA del comercio (no la IA) en los últimos DIAS_DEL_PEDIDO_DE_LISTA días: alguno tiene que traer un verbo de pedido dirigido
+     * al contacto y además «lista de precios» o «precios actualizados». No se mira sólo el último: un «gracias!» después no lo anula.
+     * Un chat de un cliente nunca es un proveedor.
+     *
+     * @param  \App\Models\WhatsappChat  $chat
+     * @return bool
+     */
+    public static function el_comercio_le_pidio_precios(WhatsappChat $chat)
+    {
+        try {
+
+            if (! $chat->exists) {
+
+                return false;
+            }
+
+            $salientes = WhatsappChatMessage::where('whatsapp_chat_id', (int) $chat->id)
+                                            ->where('direction', 'out')
+                                            ->whereIn('source', WhatsappChatHelper::FUENTES_DE_UNA_PERSONA)
+                                            ->where('created_at', '>=', now()->subDays(self::DIAS_DEL_PEDIDO_DE_LISTA))
+                                            ->orderBy('id', 'DESC')
+                                            ->limit(30)
+                                            ->pluck('body');
+
+            foreach ($salientes as $cuerpo) {
+
+                $texto = self::normalizar($cuerpo);
+
+                if (preg_match(self::PIDE_AL_CONTACTO, $texto) === 1 && preg_match(self::LISTA_DE_PRECIOS, $texto) === 1) {
+
+                    return ! self::es_tambien_un_cliente($chat);
+                }
+            }
+
+        } catch (\Throwable $e) {
+
+            Log::channel('daily')->warning('WhatsappContactoSinVentaHelper: no se pudo mirar si el comercio pidió precios; el agente contesta como siempre.', [
+                'chat_id' => (int) $chat->id,
+                'error'   => $e->getMessage(),
+            ]);
+        }
+
+        return false;
+    }
 
     /**
      * El proveedor del dueño del chat cuyo teléfono coincide con el del chat (últimos 10 dígitos), o null.

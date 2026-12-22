@@ -165,6 +165,12 @@ class GenerateWhatsappAiReplyJob implements ShouldQueue
             // Si el mismo mensaje además pide como un cliente (precio, pedido, «quiero»…), se lo atiende normal.
             $cotiza_sin_estar_cargado = is_null($proveedor) && WhatsappContactoSinVentaHelper::cotiza_al_comercio($chat) && ! WhatsappContactoSinVentaHelper::pide_como_un_cliente($chat);
 
+            // AA6 (asistente-diario-20261222): el comercio le pidió la lista de precios desde el celular y ahora contesta: es un proveedor.
+            // Sin la exclusión de `pide_como_un_cliente`: la contestación habla de «precios» y esa palabra la daría por cliente.
+            if (is_null($proveedor) && ! $cotiza_sin_estar_cargado && WhatsappContactoSinVentaHelper::el_comercio_le_pidio_precios($chat)) {
+                $cotiza_sin_estar_cargado = true;
+            }
+
             if (! is_null($proveedor) || $cotiza_sin_estar_cargado) {
                 if (! WhatsappContactoSinVentaHelper::ya_se_le_contesto_al_proveedor($chat)) {
                     $this->responder_sin_modelo(

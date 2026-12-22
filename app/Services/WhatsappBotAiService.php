@@ -806,7 +806,9 @@ RULE;
             $fecha_note   = WhatsappContactoSinVentaHelper::nota_de_fecha_y_horario((int) $config->user_id, (string) $pending_customer_messages);
             $turn_block   = $fecha_note === '' ? $turn_block : ($turn_block === '' ? $fecha_note : $turn_block . "\n\n" . $fecha_note);
             // R12: quien le dijo al comercio que le cotiza y después pide algo como un cliente: se le contesta lo que pide, sin ofrecerle productos por las suyas.
-            $cotiza_note  = $chat->exists && WhatsappContactoSinVentaHelper::cotiza_al_comercio($chat) ? WhatsappContactoSinVentaHelper::NOTA_DEL_TURNO_DE_QUIEN_COTIZA : '';
+            // AA6 (asistente-diario-20261222): lo mismo para quien contesta el pedido de lista de precios que le hizo el comercio.
+            $cotiza_note  = $chat->exists && (WhatsappContactoSinVentaHelper::cotiza_al_comercio($chat) || WhatsappContactoSinVentaHelper::el_comercio_le_pidio_precios($chat))
+                ? WhatsappContactoSinVentaHelper::NOTA_DEL_TURNO_DE_QUIEN_COTIZA : '';
             $turn_block   = $cotiza_note === '' ? $turn_block : ($turn_block === '' ? $cotiza_note : $turn_block . "\n\n" . $cotiza_note);
             // T6 (asistente-diario-20261216, S13): la consulta ya prometida y todavía abierta no se repite turno tras turno.
             $consulta_note = $chat->exists && $chat->follow_up === WhatsappChat::FOLLOW_UP_CONSULTA && $this->agent_already_promised_a_consulta($history) ? self::CONSULTA_YA_AVISADA_NOTE : '';
