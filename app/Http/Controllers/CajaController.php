@@ -111,7 +111,7 @@ class CajaController extends Controller
 
         // GeneralHelper::attachModels($model, 'current_acount_payment_methods', $request->current_acount_payment_methods);
 
-        GeneralHelper::attachModels($model, 'users', $request->users);
+        GeneralHelper::attachModels($model, 'users', $request->input('users') ?? []);  // Sin la clave `users` el alta daba 500 (foreach sobre null).
 
         GeneralHelper::attachModels($model, 'treasury_users', $request->input('treasury_users') ?? []);
 
