@@ -149,6 +149,19 @@ class AperturaCajaController extends Controller
 
     public function export($id) {
         $apertura_caja = AperturaCaja::find($id);
+
+        if (is_null($apertura_caja)) {
+            abort(404);
+        }
+
+        // Un empleado que no ve la caja en Tesorería no descarga sus aperturas. Sin sesión
+        // (ventana de transición de links) no se sabe quién descarga: sigue como siempre.
+        $rechazo = $this->rechazo_si_no_ve_la_caja($apertura_caja->caja_id);
+
+        if (!is_null($rechazo)) {
+            abort(403, self::MENSAJE_CAJA_NO_VISIBLE);
+        }
+
         return Excel::download(new AperturaCajaExport($id), $apertura_caja->caja->name.' '.$apertura_caja->created_at->format('d-m-y') . '.xlsx');
     }
 }
