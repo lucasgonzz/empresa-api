@@ -515,7 +515,10 @@ class AsistenteController extends Controller
     {
         $assistant_message->contenido = RespuestaAutomaticaIaHelper::NOTA;
         $assistant_message->estado = 'listo';
-        $assistant_message->error_mensaje = RespuestaAutomaticaIaHelper::MARCA;
+        // Un turno ya cortado conserva su marca: con otra volvería a ser visible para el agente.
+        if ((string) $assistant_message->error_mensaje !== AccesoDelEmpleadoAlAgenteHelper::MARCA) {
+            $assistant_message->error_mensaje = RespuestaAutomaticaIaHelper::MARCA;
+        }
         $assistant_message->save();
 
         Log::info('AdminSync\AsistenteController: no se contestó a una respuesta automática.', [
@@ -598,6 +601,23 @@ class AsistenteController extends Controller
     }
 
     /**
+     * ¿Es la respuesta a un contestador automático, la que no se entrega? Lleva la marca propia o, si además el
+     * turno estaba cortado, la marca del corte con la nota como contenido.
+     *
+     * @param  \App\Models\AiMessage  $message  El assistant del turno.
+     * @return bool
+     */
+    private function es_respuesta_automatica_callada(AiMessage $message): bool
+    {
+        if ((string) $message->error_mensaje === RespuestaAutomaticaIaHelper::MARCA) {
+            return true;
+        }
+
+        return (string) $message->error_mensaje === AccesoDelEmpleadoAlAgenteHelper::MARCA
+            && (string) $message->contenido === RespuestaAutomaticaIaHelper::NOTA;
+    }
+
+    /**
      * El 202 del contrato para un turno.
      *
      * `estado` viaja con el valor REAL del mensaje y no con el literal 'pendiente' del §7: en el
@@ -616,7 +636,7 @@ class AsistenteController extends Controller
         }
 
         // AA8: el reintento del mismo wamid de una respuesta automática sigue sin contestarse.
-        if ((string) $assistant->error_mensaje === RespuestaAutomaticaIaHelper::MARCA) {
+        if ($this->es_respuesta_automatica_callada($assistant)) {
             return $this->conversacion_solo_sistema();
         }
 
@@ -738,7 +758,7 @@ class AsistenteController extends Controller
         }
 
         // AA8: una respuesta automática sin contestar no se entrega, ni con reserva ni sin ella.
-        if ((string) $mensaje->error_mensaje === RespuestaAutomaticaIaHelper::MARCA) {
+        if ($this->es_respuesta_automatica_callada($mensaje)) {
 
             return $this->estado_solo_sistema();
         }
