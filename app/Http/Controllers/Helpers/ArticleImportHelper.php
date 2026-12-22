@@ -727,11 +727,16 @@ class ArticleImportHelper {
         }
     }
 
-    static function get_unidad_medida($data, $columns, $row) {
+    /**
+     * Suma a `$data` la unidad de la fila, si la columna se usa.
+     *
+     * @param int|null $owner_id Dueño del comercio; sin dueño se busca solo entre las del sistema.
+     */
+    static function get_unidad_medida($data, $columns, $row, $owner_id = null) {
     	$column_value = ImportHelper::getColumnValue($row, 'unidad_medida', $columns);
 
         if (ImportHelper::usa_columna($column_value)) {
-            $data['unidad_medida_id'] = Self::get_unidad_medida_id($column_value);
+            $data['unidad_medida_id'] = Self::get_unidad_medida_id($column_value, $owner_id);
         }
 
         return $data;
@@ -895,7 +900,7 @@ class ArticleImportHelper {
 		return $columns;
 	}
 	
-	static function get_unidad_medida_id($unidad_medida_excel) {
+	static function get_unidad_medida_id($unidad_medida_excel, $owner_id = null) {
 		$unidad_medida = null;
 
 		if ($unidad_medida_excel == 'Rol') {
@@ -912,7 +917,9 @@ class ArticleImportHelper {
 			$unidad_medida = $unidad_medida_excel;
 		}
 		
-		$unidad_medida_store = UnidadMedida::where('name', $unidad_medida)
+		$unidad_medida_store = UnidadMedida::delDuenoConGlobales($owner_id)
+											->where('name', $unidad_medida)
+											->orderBy('id')
 											->first();
 
 		if (!is_null($unidad_medida_store)) {
