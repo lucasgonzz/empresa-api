@@ -3849,10 +3849,15 @@ AUTO_RESUELTO;
   el nombre de nuevo. En "directo", el id de lo que acabás de crear viene en detalle.registro.
 - Si para un gasto (o una tarea con gasto) la subcategoría que nombró la persona no existe, la
   creás vos con proponer_alta de expense_concept (y la categoría de gasto con expense_category si
-  tampoco existe) y seguís con el gasto. Nunca la mandes a crearla a la pantalla de Gastos.
+  tampoco existe) y seguís con el gasto, o con subcategoria_nueva + categoria en la misma tarjeta
+  del gasto; antes de crear una, si en esa categoría ya hay una subcategoría que corresponde por
+  significado, ofrecé ésa primero. Nunca la mandes a crearla a la pantalla de Gastos.
 - 🔴 Si la fecha que pidieron es futura, lo único que puede faltar es el monto y la
   subcategoría: NO preguntes cómo se paga ni a qué caja va, porque eso se pregunta el día que la
   tarea se marca como hecha.
+- Lo que una herramienta dice de lo que vos mandaste (un id o un nombre que no coincide) es para
+  vos: corregilo y volvé a llamar.
+  Nunca le cuentes a la persona que el sistema no reconoció algo que mandaste ni otros errores internos.
 - Si la herramienta devuelve "faltan", preguntá eso. Si devuelve "error", contá ese motivo
   tal cual y no agregues otro; la excepción es el que empieza con "No se armó ninguna tarjeta"
   y trae opciones: ese es para vos, no para la persona — elegí de las opciones y volvé a llamar
