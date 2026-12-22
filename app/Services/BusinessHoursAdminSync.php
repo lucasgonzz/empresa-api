@@ -2,9 +2,9 @@
 
 namespace App\Services;
 
+use App\Http\Controllers\Helpers\asistente_ia\AsistenteCanalHelper;
 use App\Jobs\EnviarPedidoDeImagenAlAdminJob;
 use App\Models\BusinessHoursConfig;
-use App\Models\User;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -49,9 +49,9 @@ class BusinessHoursAdminSync
             return;
         }
 
-        /* La clave identifica a ESTE cliente en el admin: se manda sólo el horario del dueño de la instancia. */
-        $owner = User::whereKey((int) config('app.USER_ID'))->whereNull('owner_id')->first()
-            ?: BusinessHoursConfig::owner_de_la_instancia();
+        /* La clave identifica a ESTE cliente en el admin: se manda sólo el horario del dueño de la instancia, con
+           el mismo criterio con el que se recibe el push. */
+        $owner = AsistenteCanalHelper::dueno();
 
         if (is_null($owner)) {
             return;

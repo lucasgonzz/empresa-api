@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\AdminSync;
 
 use App\Http\Controllers\Controller;
+use App\Http\Controllers\Helpers\asistente_ia\AsistenteCanalHelper;
 use App\Models\BusinessHoursConfig;
 use App\Models\User;
 use Carbon\Carbon;
@@ -349,9 +350,9 @@ class BusinessHoursController extends Controller
     /**
      * Owner al que se le guarda el horario.
      *
-     * Mismo criterio que SistemaQueryController::resolve_owner(): primero un `user_id` explicito
-     * del body (el emisor de hoy NO lo manda, pero el contrato lo deja abierto), y si no, el
-     * owner de la instancia.
+     * Primero un `user_id` explicito del body (el emisor de hoy NO lo manda, pero el contrato lo deja abierto), y
+     * si no, el dueño de la instancia segun AsistenteCanalHelper::dueno(): el de USER_ID o el unico que haya. Es el
+     * mismo criterio con el que se envia el horario al admin; con varios dueños y sin USER_ID, ninguno.
      *
      * @param  \Illuminate\Http\Request  $request
      * @return \App\Models\User|null
@@ -368,7 +369,6 @@ class BusinessHoursController extends Controller
             }
         }
 
-        // Por defecto: la cuenta principal de la instalacion.
-        return BusinessHoursConfig::owner_de_la_instancia();
+        return AsistenteCanalHelper::dueno();
     }
 }
