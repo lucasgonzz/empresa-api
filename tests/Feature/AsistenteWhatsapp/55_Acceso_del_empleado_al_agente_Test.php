@@ -645,6 +645,97 @@ class Acceso_del_empleado_al_agente_Test extends AsistenteWhatsappTestCase
         $this->assertSame(0, DB::table('ai_messages')->where('ai_conversation_id', $conversation->id)->count());
     }
 
+    // ---------------------------------------------------------------------------------- notas de la revisión 2
+
+    /**
+     * Un contestador automático que además cayó fuera de horario tampoco existe para el agente: conserva la marca del
+     * corte y el admin sigue sin mandar nada.
+     *
+     * @test
+     */
+    public function test_el_contestador_cortado_no_vuelve_al_agente()
+    {
+        $this->cargar_semana();
+        $this->tildes($this->empleado, 1, 1);
+        $this->reloj('2027-01-04 14:00:00');
+
+        $conversation = $this->hilo_con_una_charla($this->empleado);
+        $wamid = 'wamid.hl.contestador.oculto.' . uniqid();
+        $mensaje = ['texto' => self::CONTESTADOR, 'whatsapp_message_id' => $wamid, 'ai_conversation_id' => $conversation->id];
+
+        $this->mandar_como_empleado($mensaje)->assertStatus(409);
+        $this->mandar_como_empleado($mensaje)->assertStatus(409);
+
+        $filas = DB::table('ai_messages')->where('whatsapp_message_id', $wamid)->orderBy('id')->get();
+
+        $this->assertSame([self::MARCA, self::MARCA], $filas->pluck('error_mensaje')->all(), 'Los dos conservan la marca del corte.');
+
+        $this->getJson('api/admin-sync/asistente/mensajes/' . $filas->last()->id, $this->headers())
+            ->assertStatus(200)
+            ->assertExactJson(['estado' => 'solo_sistema', 'contenido' => null, 'adjuntos' => []]);
+
+        $this->reloj('2027-01-04 16:30:00');
+        $siguiente = $this->mandar_como_empleado(['texto' => 'Hola de nuevo', 'ai_conversation_id' => $conversation->id]);
+        $this->pasa_al_modelo($siguiente, '16:30');
+
+        $payload = json_encode(
+            (new AsistenteIaService())->build_messages_payload($conversation->fresh(), $siguiente->json('ai_message_id')),
+            JSON_UNESCAPED_UNICODE
+        );
+
+        $this->assertNotFalse(strpos($payload, 'martillo'), 'El resto del hilo sigue viajando.');
+        $this->assertFalse(strpos($payload, 'No se contestó'), 'La nota del contestador cortado no viaja.');
+    }
+
+    /**
+     * «Terminó hace N minutos» y su ventana salen del último mensaje que el agente ve: un turno cortado no rejuvenece
+     * la conversación.
+     *
+     * @test
+     */
+    public function test_un_corte_no_rejuvenece_la_conversacion_anterior()
+    {
+        $this->cargar_semana();
+        $this->tildes($this->empleado, 1, 1);
+
+        /* Último mensaje real a las 15:00; el corte es a las 15:55 y la charla nueva a las 16:05. */
+        $this->assertStringNotContainsString('terminó hace', $this->prompt_tras_un_corte('2027-01-04 15:00:00'));
+
+        /* Último mensaje real a las 15:52: son 13 minutos reales, no 10 desde el corte. */
+        AiConversation::where('auth_user_id', $this->empleado->id)->delete();
+
+        $this->assertStringContainsString('terminó hace 13 minuto', $this->prompt_tras_un_corte('2027-01-04 15:52:00'));
+    }
+
+    /**
+     * Arma un hilo con charla real en `$ultimo_real`, le manda un turno cortado a las 15:55 y devuelve el bloque de
+     * conversaciones anteriores de una charla abierta a las 16:05.
+     *
+     * @param  string  $ultimo_real  'Y-m-d H:i:s'
+     * @return string
+     */
+    protected function prompt_tras_un_corte($ultimo_real)
+    {
+        $this->reloj($ultimo_real);
+        $anterior = $this->hilo_con_una_charla($this->empleado);
+
+        $this->reloj('2027-01-04 15:55:00');
+        $cortado = $this->mandar_como_empleado(['texto' => 'Anotá un gasto de flete', 'ai_conversation_id' => $anterior->id]);
+        $this->cortado($cortado, self::FUERA_DE_HORARIO . ' El negocio abre hoy a las 16:00.', 'pedido cortado');
+        $this->assertSame((int) $anterior->id, (int) $cortado->json('ai_conversation_id'));
+
+        $this->reloj('2027-01-04 16:05:00');
+        $nueva = AiConversation::create([
+            'user_id'         => $this->comercio->id,
+            'auth_user_id'    => $this->empleado->id,
+            'origen'          => AiConversation::ORIGEN_WHATSAPP,
+            'last_message_at' => now(),
+        ]);
+        $this->mensaje($nueva, 'user', 'listo', ['contenido' => 'Seguimos']);
+
+        return ConversacionesAnterioresIaHelper::bloque_para_prompt($nueva->fresh(), true);
+    }
+
     // ---------------------------------------------------------------------------------- helpers
 
     /**

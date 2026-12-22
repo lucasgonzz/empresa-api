@@ -7,8 +7,10 @@ use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Tests\EmpresaTestCase;
 
 /**
@@ -267,6 +269,30 @@ class Conflicto_y_envio_al_admin_Test extends EmpresaTestCase
 
         $this->assertCount(1, $this->envios);
         $this->assertSame($antes, DB::table('business_hours_configs')->orderBy('user_id')->get()->toJson());
+    }
+
+    /**
+     * Con algo pendiente y sin dueño de la instancia el comando no envía, pero lo dice en el log, sin repetirlo en
+     * cada corrida.
+     *
+     * @return void
+     */
+    public function test_sin_dueno_de_la_instancia_avisa_una_vez()
+    {
+        $this->push('09:00')->assertStatus(200);
+        DB::table('business_hours_configs')->update(['editado_en' => '2027-01-04 10:00:00', 'pendiente_admin' => 1]);
+
+        User::create(['name' => 'Otro comercio', 'email' => 'hl-otro-' . uniqid() . '@test.local', 'password' => 'no-se-usa']);
+        config(['app.USER_ID' => null]);
+
+        Cache::flush();
+        Log::spy();
+
+        $this->enviar();
+        $this->enviar();
+
+        $this->assertCount(0, $this->envios);
+        Log::shouldHaveReceived('warning')->once();
     }
 
     /**
