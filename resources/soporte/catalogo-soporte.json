@@ -60,6 +60,16 @@
 			"extenciones": []
 		},
 		{
+			"clave": "abm.solapa.articulos.unidades_de_medida",
+			"tipo": "solapa",
+			"grupo": "Articulos",
+			"texto": "Unidades de medida",
+			"view": "articulos",
+			"sub_view": "unidades-de-medida",
+			"sub_view_inicial": "categorias",
+			"extenciones": []
+		},
+		{
 			"clave": "abm.solapa.articulos.ubicaciones_de_articulo",
 			"tipo": "solapa",
 			"grupo": "Articulos",

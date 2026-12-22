@@ -74,6 +74,7 @@ class CatalogoDeDatosIaHelper
      */
     const TABLAS_CON_FILAS_GLOBALES = [
         'deposit_movement_statuses',
+        'unidad_medidas',
     ];
 
     /**
@@ -722,7 +723,7 @@ class CatalogoDeDatosIaHelper
      * @param  string|null  $tabla
      * @return bool
      */
-    protected static function tiene_filas_globales($tabla): bool
+    public static function tiene_filas_globales($tabla): bool
     {
         return ! is_null($tabla) && in_array($tabla, self::TABLAS_CON_FILAS_GLOBALES, true);
     }

@@ -188,6 +188,15 @@ class MasiveUpdateHelper
             return self::respuesta_de_encolado(422, ['message' => 'Los chats de WhatsApp se administran desde su conversación.']);
         }
 
+        /*
+         * 🔴 Las unidades de medida tampoco (misión unidades-medida-familias): por acá se podía
+         * reescribir una del sistema (compartida por todos los comercios de la base) o la de otro
+         * dueño, salteando lo que UnidadMedidaController::update() blinda.
+         */
+        if (strtolower($formated_model_name) === strtolower(\App\Models\UnidadMedida::class)) {
+            return self::respuesta_de_encolado(422, ['message' => 'Las unidades de medida no se actualizan en forma masiva.']);
+        }
+
         if ($model_name === 'article') {
             $rechazo_temprano = EjecucionPorTandasHelper::prechequear($owner_id);
             if ($rechazo_temprano !== null) {

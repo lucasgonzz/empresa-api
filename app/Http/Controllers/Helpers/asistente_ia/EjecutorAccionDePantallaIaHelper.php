@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Helpers\asistente_ia;
 
+use App\Http\Controllers\Helpers\CatalogoDeDatosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\CatalogoDeAccionesDePantallaIaHelper as Catalogo;
 use App\Http\Controllers\Helpers\asistente_ia\CatalogoDeEscrituraIaHelper as Escritura;
 use App\Models\AfipTicket;
@@ -1075,9 +1076,21 @@ class EjecutorAccionDePantallaIaHelper
 
         if (self::estado_de_la_tabla($tabla) === 'ok') {
 
-            $user_id = DB::table($tabla)->where('id', (int) $valor)->value('user_id');
+            $fila = DB::table($tabla)->where('id', (int) $valor)->first(['user_id']);
 
-            if (is_null($user_id) || (int) $user_id !== (int) $contexto->owner_id) {
+            // Fila del sistema (`user_id` NULL en un catálogo mixto): es de todos, así que se lee
+            // pero no se escribe, igual que un catálogo global.
+            if (!is_null($fila) && is_null($fila->user_id) && CatalogoDeDatosIaHelper::tiene_filas_globales($tabla)) {
+
+                if ($exigir_verificable) {
+
+                    throw new AccionIaException(422, self::MENSAJE_NO_VERIFICABLE);
+                }
+
+                return;
+            }
+
+            if (is_null($fila) || is_null($fila->user_id) || (int) $fila->user_id !== (int) $contexto->owner_id) {
 
                 throw new AccionIaException(422, self::MENSAJE_AJENO);
             }
@@ -1156,6 +1169,13 @@ class EjecutorAccionDePantallaIaHelper
             if ($estado === 'ok') {
 
                 $user_id = DB::table($padre)->where('id', (int) $valor)->value('user_id');
+
+                // Una fila del sistema (un artículo en "Kilo") no dice de quién es, pero no es ajena.
+                if (is_null($user_id) && CatalogoDeDatosIaHelper::tiene_filas_globales($padre)
+                    && DB::table($padre)->where('id', (int) $valor)->exists()) {
+
+                    continue;
+                }
 
                 if (is_null($user_id) || (int) $user_id !== (int) $contexto->owner_id) {
 

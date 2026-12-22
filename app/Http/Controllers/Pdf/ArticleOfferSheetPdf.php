@@ -616,7 +616,32 @@ class ArticleOfferSheetPdf extends fpdf
             return null;
         }
 
+        /*
+         * Con magnitud manda la magnitud y el factor, no el nombre ("Kilometro" contiene "kilo").
+         * Por debajo de la unidad base (Miligramo) un precio por kilo no le sirve a nadie.
+         */
+        $magnitude = $article->unidad_medida->magnitude;
+
+        if (!is_null($magnitude)) {
+            $factor = (float) $article->unidad_medida->base_factor;
+
+            if ($factor < 1 || ($magnitude !== 'mass' && $magnitude !== 'volume')) {
+                return null;
+            }
+
+            // Medida expresada en kilos o litros (1000 unidades base).
+            $per = $final / ($medida * $factor / 1000);
+
+            return '$'.Numbers::price($per).($magnitude === 'mass' ? ' el kilo' : ' el litro');
+        }
+
+        // Unidades sin magnitud (cargadas a mano): la regla por nombre de siempre.
         $name = mb_strtolower(trim($article->unidad_medida->name), 'UTF-8');
+        $name = strtr($name, ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u']);
+
+        if (strpos($name, 'kilometro') !== false || strpos($name, 'miligramo') !== false) {
+            return null;
+        }
 
         if (strpos($name, 'gramo') !== false && strpos($name, 'kilo') === false) {
             $per = $final / $medida * 1000;
