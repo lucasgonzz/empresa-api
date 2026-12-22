@@ -184,6 +184,24 @@ class MasiveUpdateHelper
             return self::respuesta_de_encolado(422, ['message' => 'La configuración de WhatsApp no se actualiza en forma masiva.']);
         }
 
+        /*
+         * 🔴 Las cajas sólo las modifica en forma masiva el dueño o un administrador (misión soporte-t249-m84).
+         * Esta actualización asigna cualquier clave `checkbox` del update_form al modelo: un empleado podía
+         * encender `recibe_transferencias_de_empleados` en cualquier caja salteando lo que
+         * `CajaController::update()` blinda (sólo dueño/admin). Mismo corte que los de arriba: antes de buscar
+         * o encolar nada, para las dos entradas, comparando la clase resuelta en minúsculas. Dueño y
+         * administradores (admin_access) siguen igual.
+         */
+        if (strtolower($formated_model_name) === strtolower(\App\Models\Caja::class)) {
+            $actor = \App\Models\User::find($auth_user_id);
+
+            // Sin usuario (llamada del sistema) pasa, igual que en CajaVisibilidadHelper; un empleado no administrador no.
+            if (!is_null($actor) && !\App\Http\Controllers\Helpers\caja\CajaVisibilidadHelper::es_admin($actor)) {
+                Log::info('Se interrumpio actualizacion: las cajas sólo las modifica en forma masiva el dueño o un administrador.');
+                return self::respuesta_de_encolado(422, ['message' => 'Sólo el dueño o un administrador puede modificar cajas.']);
+            }
+        }
+
         if (strtolower($formated_model_name) === strtolower(\App\Models\WhatsappChat::class)) {
             return self::respuesta_de_encolado(422, ['message' => 'Los chats de WhatsApp se administran desde su conversación.']);
         }

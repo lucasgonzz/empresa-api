@@ -44,6 +44,15 @@ class CajaVisibilidadHelper
     /** Mensaje (422) cuando la caja no existe en la cuenta del dueño (inexistente o de otro dueño). */
     const MENSAJE_CAJA_INEXISTENTE = 'La caja N° %s no existe en tu cuenta. Actualizá la pantalla y elegí otra.';
 
+    /** Mensaje (422) cuando el importe de una transferencia hacia una caja receptora no es un número mayor a cero. */
+    const MENSAJE_IMPORTE_INVALIDO = 'El importe de la transferencia tiene que ser mayor a cero.';
+
+    /** Mensaje (422) cuando origen y destino tienen monedas distintas; los `%s` son los nombres entre «». */
+    const MENSAJE_MONEDAS_DISTINTAS = 'No se puede transferir de %s a %s: son cajas de monedas distintas.';
+
+    /** Mensaje (422) cuando falta una punta de la transferencia o su id no es un entero válido. */
+    const MENSAJE_CAJAS_DE_TRANSFERENCIA = 'Elegí la caja de origen y la de destino.';
+
     /**
      * ¿El usuario es administrador a estos efectos? El dueño (sin `owner_id`) o un empleado con
      * `admin_access`. Es la misma noción que `is_admin` en la SPA.
@@ -381,7 +390,123 @@ class CajaVisibilidadHelper
     }
 
     /**
-     * Acota una query de transferencias entre cajas: sólo las que tienen las DOS puntas visibles.
+     * ¿La caja es «receptora» para este actor? Es decir: está marcada para recibir transferencias de empleados
+     * y el actor es un empleado NO administrador que no la ve en Tesorería. Para esa combinación (y sólo esa) el
+     * destino de una transferencia se acepta aunque no la vea. Dueño, administradores y empleados que ya la ven
+     * siguen por el camino general. No cambia `ve_en_tesoreria`: la caja sigue rechazada para todo lo demás.
+     *
+     * @param \App\Models\Caja $caja Caja con `treasury_users` y `users` cargadas.
+     * @param \App\Models\User $user Actor autenticado.
+     * @return bool
+     */
+    public static function es_receptora_para(Caja $caja, User $user)
+    {
+        return !self::es_admin($user)
+            && (bool) $caja->recibe_transferencias_de_empleados
+            && !self::ve_en_tesoreria($caja, $user);
+    }
+
+    /**
+     * Prevalidación del alta de una transferencia entre cajas. Reemplaza a `validar_cajas_de_tesoreria` en
+     * `MovimientoEntreCajaController@store`.
+     *
+     * Camino general (idéntico al de siempre): sin usuario, administrador, destino que no es receptora para el actor
+     * o destino inexistente en la cuenta. Camino de excepción (sólo si el destino es receptora para el actor):
+     * ids enteros exactos, origen del dueño y visible, origen distinto de destino, importe mayor a cero y misma
+     * moneda. Todo antes de la transacción y de cualquier escritura.
+     *
+     * @param mixed $from_caja_id Id de la caja origen tal cual llegó en el pedido.
+     * @param mixed $to_caja_id Id de la caja destino tal cual llegó en el pedido.
+     * @param mixed $amount Importe tal cual llegó en el pedido.
+     * @param int $owner_id Id del dueño de la cuenta.
+     * @param \App\Models\User|null $auth_user Actor autenticado (null si no hay).
+     * @return void
+     * @throws \App\Exceptions\OperacionDeCajaInvalidaException 422 o 403 con mensaje accionable.
+     */
+    public static function validar_cajas_de_transferencia($from_caja_id, $to_caja_id, $amount, $owner_id, $auth_user)
+    {
+        // a. Sin usuario o administrador: exactamente la validación de siempre.
+        if (is_null($auth_user) || self::es_admin($auth_user)) {
+            self::validar_cajas_de_tesoreria([$from_caja_id, $to_caja_id], $owner_id, $auth_user);
+            return;
+        }
+
+        // b. Un id que no es escalar (array, objeto) terminaba en un 500: se rechaza con mensaje claro.
+        if (!is_scalar($from_caja_id) || !is_scalar($to_caja_id)) {
+            self::rechazar(self::MENSAJE_CAJAS_DE_TRANSFERENCIA, 422, []);
+        }
+
+        // c. Si el destino no existe en la cuenta o no es receptora para el actor: camino general.
+        $destino = Caja::where('user_id', $owner_id)->where('id', (int) $to_caja_id)
+            ->with('treasury_users', 'users')->first();
+
+        if (is_null($destino) || !self::es_receptora_para($destino, $auth_user)) {
+            self::validar_cajas_de_tesoreria([$from_caja_id, $to_caja_id], $owner_id, $auth_user);
+            return;
+        }
+
+        // d. Camino de excepción: ids enteros positivos exactos (nada de "5abc" ni "5.0").
+        if (!preg_match('/^[1-9][0-9]*$/', (string) $from_caja_id) || !preg_match('/^[1-9][0-9]*$/', (string) $to_caja_id)) {
+            self::rechazar(self::MENSAJE_CAJAS_DE_TRANSFERENCIA, 422, []);
+        }
+
+        // El origen tiene que ser del dueño (422) y visible para el actor (403); una receptora no visible como
+        // origen da el mismo 403 de siempre: sólo sirve de destino.
+        self::validar_cajas_de_tesoreria([$from_caja_id], $owner_id, $auth_user);
+
+        if ((int) $from_caja_id === (int) $to_caja_id) {
+            self::rechazar(self::MENSAJE_CAJAS_DE_TRANSFERENCIA, 422, []);
+        }
+
+        // Un importe negativo hacia la receptora sería sacar plata de ella.
+        if (!is_numeric($amount) || (float) $amount <= 0) {
+            self::rechazar(self::MENSAJE_IMPORTE_INVALIDO, 422, []);
+        }
+
+        // Misma moneda (una caja sin moneda acepta cualquiera, igual que el selector de la SPA).
+        $origen = Caja::where('user_id', $owner_id)->where('id', (int) $from_caja_id)->first();
+
+        if (!is_null($origen) && !empty($origen->moneda_id) && !empty($destino->moneda_id)
+            && (int) $origen->moneda_id !== (int) $destino->moneda_id) {
+            $mensaje = sprintf(self::MENSAJE_MONEDAS_DISTINTAS, '«' . $origen->name . '»', '«' . $destino->name . '»');
+            self::rechazar($mensaje, 422, []);
+        }
+    }
+
+    /**
+     * ¿La transferencia es un envío PROPIO del actor a una caja receptora? Habilita que el empleado vea su
+     * comprobante (sólo lectura) aunque no vea el destino. Exige: actor empleado no administrador, que él la haya
+     * hecho, en la cuenta del dueño, con origen que ve en Tesorería y destino con la marca encendida.
+     *
+     * @param \App\Models\MovimientoEntreCaja $movimiento Transferencia ya guardada.
+     * @param int $owner_id Id del dueño de la cuenta.
+     * @param \App\Models\User|null $auth_user Actor autenticado.
+     * @return bool
+     */
+    public static function es_envio_propio_a_receptora($movimiento, $owner_id, $auth_user)
+    {
+        if (is_null($auth_user) || self::es_admin($auth_user)) {
+            return false;
+        }
+
+        if ((int) $movimiento->employee_id !== (int) $auth_user->id || (int) $movimiento->user_id !== (int) $owner_id) {
+            return false;
+        }
+
+        $origen = Caja::where('user_id', $owner_id)->where('id', $movimiento->from_caja_id)
+            ->with('treasury_users', 'users')->first();
+
+        if (is_null($origen) || !self::ve_en_tesoreria($origen, $auth_user)) {
+            return false;
+        }
+
+        return Caja::where('user_id', $owner_id)->where('id', $movimiento->to_caja_id)
+            ->where('recibe_transferencias_de_empleados', 1)->exists();
+    }
+
+    /**
+     * Acota una query de transferencias entre cajas: sólo las que tienen las DOS puntas visibles, más los envíos
+     * propios del actor hacia una caja receptora de transferencias de empleados (aunque no la vea).
      *
      * @param \Illuminate\Database\Eloquent\Builder $query Query sobre `MovimientoEntreCaja`.
      * @param int $owner_id Id del dueño.
@@ -400,7 +525,24 @@ class CajaVisibilidadHelper
             return $query->whereRaw('1 = 0');
         }
 
-        return $query->whereIn('from_caja_id', $visibles)->whereIn('to_caja_id', $visibles);
+        // Cajas del dueño marcadas como receptoras: el empleado ve sus PROPIOS envíos hacia ellas.
+        $receptoras = Caja::where('user_id', $owner_id)->where('recibe_transferencias_de_empleados', 1)
+            ->pluck('id')->map(function ($id) {
+                return (int) $id;
+            })->all();
+
+        // Sin receptoras la consulta queda idéntica a la de siempre (las dos puntas visibles).
+        if (count($receptoras) === 0) {
+            return $query->whereIn('from_caja_id', $visibles)->whereIn('to_caja_id', $visibles);
+        }
+
+        // Origen siempre visible; destino visible, o receptora con un envío del propio actor.
+        return $query->whereIn('from_caja_id', $visibles)->where(function ($q) use ($visibles, $receptoras, $auth_user) {
+            $q->whereIn('to_caja_id', $visibles)
+                ->orWhere(function ($propio) use ($receptoras, $auth_user) {
+                    $propio->where('employee_id', $auth_user->id)->whereIn('to_caja_id', $receptoras);
+                });
+        });
     }
 
     /**

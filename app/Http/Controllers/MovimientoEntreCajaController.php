@@ -36,14 +36,21 @@ class MovimientoEntreCajaController extends Controller
      * Responde por sí misma los rechazos (404 si no existe en la cuenta, 403 si una caja no es visible).
      *
      * @param int $id Id de la transferencia.
+     * @param bool $solo_lectura true sólo en `show`: un empleado puede ver su PROPIO envío a una caja receptora
+     *     sin ver el destino. `update` y `destroy` no lo pasan: siguen exigiendo ver las dos cajas.
      * @return \App\Models\MovimientoEntreCaja|\Illuminate\Http\JsonResponse El modelo, o la respuesta de rechazo.
      */
-    private function transferencia_de_la_cuenta($id)
+    private function transferencia_de_la_cuenta($id, $solo_lectura = false)
     {
         $model = MovimientoEntreCaja::where('user_id', $this->userId())->where('id', $id)->first();
 
         if (is_null($model)) {
             return response()->json(['message' => 'El movimiento entre cajas no existe en tu cuenta.'], 404);
+        }
+
+        // Comprobante propio de un envío a una caja receptora: se muestra sin pedir ver el destino (sólo lectura).
+        if ($solo_lectura && CajaVisibilidadHelper::es_envio_propio_a_receptora($model, $this->userId(), $this->user(false))) {
+            return $model;
         }
 
         // Lanza 403 (OperacionDeCajaInvalidaException) si el empleado no ve alguna de las dos cajas.
@@ -61,8 +68,9 @@ class MovimientoEntreCajaController extends Controller
             return response()->json(['message' => 'Elegí la caja de origen y la de destino.'], 422);
         }
 
-        // Prevalidación ANTES de la transacción y de cualquier escritura: cajas de la cuenta y visibles en Tesorería.
-        CajaVisibilidadHelper::validar_cajas_de_tesoreria([$request->from_caja_id, $request->to_caja_id], $this->userId(), $this->user(false));
+        // Prevalidación ANTES de la transacción y de cualquier escritura: cajas de la cuenta y visibles en Tesorería
+        // (con la excepción controlada del destino que es caja receptora de transferencias de empleados).
+        CajaVisibilidadHelper::validar_cajas_de_transferencia($request->from_caja_id, $request->to_caja_id, $request->amount, $this->userId(), $this->user(false));
 
         return \Illuminate\Support\Facades\DB::transaction(function () use ($request) {
             \App\Http\Controllers\Helpers\caja\MovimientoCajaHelper::validar_cajas_para_operacion([$request->from_caja_id, $request->to_caja_id]);
@@ -84,7 +92,7 @@ class MovimientoEntreCajaController extends Controller
     }  
 
     public function show($id) {
-        $model = $this->transferencia_de_la_cuenta($id);
+        $model = $this->transferencia_de_la_cuenta($id, true);
         if ($model instanceof \Illuminate\Http\JsonResponse) {
             return $model;
         }

@@ -22,6 +22,8 @@ class Caja extends Model
         'comision_porcentaje'    => 'float',
         'comision_iva_alicuota'  => 'float',
         'comision_iva_incluido'  => 'boolean',
+        // Caja que los empleados pueden usar como DESTINO de transferencias aunque no la vean (apagada por defecto).
+        'recibe_transferencias_de_empleados' => 'boolean',
     ];
 
     /**
