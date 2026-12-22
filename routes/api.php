@@ -194,6 +194,11 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\DiagnosticoConexion::cla
     Route::get('vender-keyboard-shortcut', 'VenderKeyboardShortcutController@show');
     Route::put('vender-keyboard-shortcut', 'VenderKeyboardShortcutController@update');
 
+    // Horarios comerciales del negocio (ABM > Horarios): leer, cualquier usuario del negocio; guardar, el dueño o un
+    // administrador (lo valida el controlador). No exige la extensión de IA.
+    Route::get('business-hours', 'BusinessHoursSettingsController@show');
+    Route::put('business-hours', 'BusinessHoursSettingsController@update');
+
     // Employee
     // Va antes del resource, igual que budget/{id}/duplicate.
     Route::post('employee/{id}/duplicate', 'CommonLaravel\EmployeeController@duplicate');

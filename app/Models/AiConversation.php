@@ -85,7 +85,7 @@ class AiConversation extends Model
     public function scopeConCanalDelPrimerMensaje($query)
     {
         return $query->addSelect([
-            'canal_del_primer_mensaje' => AiMessage::select('canal')
+            'canal_del_primer_mensaje' => AiMessage::con_cortados()->select('canal')
                 ->whereColumn('ai_conversation_id', 'ai_conversations.id')
                 ->where('ai_conversations.origen', MostradorReporte::ORIGEN_CONVERSACION)
                 ->where('rol', 'user')
@@ -103,7 +103,7 @@ class AiConversation extends Model
         if ($this->origen === MostradorReporte::ORIGEN_CONVERSACION) {
             $canal = array_key_exists('canal_del_primer_mensaje', $this->attributes)
                 ? $this->attributes['canal_del_primer_mensaje']
-                : $this->messages()->where('rol', 'user')->value('canal');
+                : $this->messages()->withoutGlobalScope(AiMessage::SCOPE_CORTADOS)->where('rol', 'user')->value('canal');
             if ($canal === AiMessage::CANAL_WHATSAPP) {
                 return $canal;
             }

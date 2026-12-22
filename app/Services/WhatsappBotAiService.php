@@ -12,6 +12,7 @@ use App\Http\Controllers\Helpers\WhatsappOrderRetentionHelper;
 use App\Http\Controllers\Helpers\WhatsappPriceUnitHelper;
 use App\Http\Controllers\Helpers\WhatsappOrderTotalHelper;
 use App\Http\Controllers\Helpers\WhatsappTurnCatalogHelper;
+use App\Http\Controllers\Helpers\asistente_ia\EnlacesExactosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ModelosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ProveedorIaHelper;
 use App\Models\User;
@@ -21,6 +22,7 @@ use App\Models\WhatsappChatMessage;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 
 /**
  * Agente de IA del módulo de WhatsApp (grupo 137, Prompt 03): genera la respuesta
@@ -221,6 +223,38 @@ SUMMARY;
      * o archivo ilegible). Sin ella el modelo veía sólo «[Imagen recibida]» y no sabía que era una foto que él no puede ver.
      */
     private const PHOTO_NOT_ATTACHED_MARK = '[foto del cliente que no te llegó adjunta]';
+
+    /**
+     * Regla fija (misión asistente-diario-20261222, AA3). Ferre Total, chat 109: «Hoy compré de Yoana» se tomó como el nombre del
+     * cliente y después se pidió tres veces el producto, aun con la foto del ticket. Va después de la regla de medidas y antes de
+     * las capas opcionales.
+     */
+    private const ATTENDED_BY_AND_NO_REPEAT_RULE = 'Si el cliente dice "compré de X", "me atendió X" o "compré con X", X es la persona del comercio que lo atendió, no el cliente: no lo llames X ni anotes nada a nombre de X. No vuelvas a pedir un dato que el cliente ya te dio en el chat, por texto o en una foto que te llegó (un ticket, una lata): usalo; si la foto no te llegó adjunta, pedilo una sola vez.';
+
+    /**
+     * «No puedo leer/ver/abrir (el detalle de) las imágenes» (AA4): la negación GENERAL. Entre el verbo y «imágenes/fotos» sólo van
+     * artículos y relleno; «no alcanzo a leer el código en la foto» habla de un dato puntual y no coincide.
+     */
+    private const CANNOT_READ_PHOTOS_PATTERN = '/\bno\s+(?:puedo|logro|alcanzo\s+a)\s+(?:leer|ver|abrir|interpretar)\s+(?:(?:bien|todav[ií]a|el|la|las|los|lo|tus|sus|tu|su|esas?|estas?|ese|de|del|detalle|contenido)\s+){0,4}(?:im[aá]gen(?:es)?|fotos?)\b/iu';
+
+    /** Una oración que además nombra un dato puntual o hace una pregunta es útil para el cliente y no se saca (AA4). */
+    private const KEEP_PHOTO_SENTENCE_PATTERN = '/[?¿]|\b(?:c[oó]digo|etiqueta|n[uú]mero|serie)\b/iu';
+
+    /** Lo que sale cuando la respuesta entera era «no puedo leer las imágenes» (AA4). */
+    private const PHOTOS_RECEIVED_REPLY = 'Recibí las fotos. ¿Qué producto te interesa?';
+
+    /**
+     * Nota del turno cuando el cliente pide cargar lo que mandó a una cuenta corriente (misión asistente-diario-20261222, AA2). Ferre
+     * Total, chat 171: foto + «Carga esto a la cc de Industrias Bellmor» y el agente preguntó qué producto había que cargar. El
+     * servidor decide CUÁNDO viaja ({@see self::asks_to_charge_to_account()}); el efecto es consigna.
+     */
+    const CHARGE_TO_ACCOUNT_NOTE = '[Nota interna del sistema, el cliente no la ve] El cliente pide cargar lo que mandó a una cuenta corriente: es un pedido a cuenta, no un producto llamado «carga». Si te llegó una foto, tomala como la lista del pedido: armá el pedido con lo que se lee y está en el catálogo y dejá como ?<lo que pidió> lo que no se lee o no está; no inventes productos ni cantidades ni busques «carga». No digas que ya quedó cargado: decí que lo pasás al equipo para cargarlo a esa cuenta y terminá con [PEDIDO:…] con la cuenta que nombró.';
+
+    /**
+     * «cargá / cargalo / carguen … a (la|mi) cc / cta cte / cuenta (corriente)», sobre el texto en minúsculas y sin tildes. «Carga
+     * de gas» o «carga para matafuego» no tienen «a la cuenta» detrás y quedan afuera.
+     */
+    private const CHARGE_TO_ACCOUNT_PATTERN = '/\bcarg(?:a|as|ar|ame|alo|ala|alos|alas|ale|uen|ues)\b[^.?!\n]{0,40}?\b(?:a|en)\s+(?:la\s+|mi\s+)?(?:cc|c\s?c|cta\.?\s*cte|cuenta(?:\s+corriente)?)\b/';
 
     /**
      * Traducción del mime guardado al `media_type` que acepta la API de Anthropic.
@@ -778,11 +812,16 @@ RULE;
             $fecha_note   = WhatsappContactoSinVentaHelper::nota_de_fecha_y_horario((int) $config->user_id, (string) $pending_customer_messages);
             $turn_block   = $fecha_note === '' ? $turn_block : ($turn_block === '' ? $fecha_note : $turn_block . "\n\n" . $fecha_note);
             // R12: quien le dijo al comercio que le cotiza y después pide algo como un cliente: se le contesta lo que pide, sin ofrecerle productos por las suyas.
-            $cotiza_note  = $chat->exists && WhatsappContactoSinVentaHelper::cotiza_al_comercio($chat) ? WhatsappContactoSinVentaHelper::NOTA_DEL_TURNO_DE_QUIEN_COTIZA : '';
+            // AA6 (asistente-diario-20261222): lo mismo para quien contesta el pedido de lista de precios que le hizo el comercio.
+            $cotiza_note  = $chat->exists && (WhatsappContactoSinVentaHelper::cotiza_al_comercio($chat) || WhatsappContactoSinVentaHelper::el_comercio_le_pidio_precios($chat))
+                ? WhatsappContactoSinVentaHelper::NOTA_DEL_TURNO_DE_QUIEN_COTIZA : '';
             $turn_block   = $cotiza_note === '' ? $turn_block : ($turn_block === '' ? $cotiza_note : $turn_block . "\n\n" . $cotiza_note);
             // T6 (asistente-diario-20261216, S13): la consulta ya prometida y todavía abierta no se repite turno tras turno.
             $consulta_note = $chat->exists && $chat->follow_up === WhatsappChat::FOLLOW_UP_CONSULTA && $this->agent_already_promised_a_consulta($history) ? self::CONSULTA_YA_AVISADA_NOTE : '';
             $turn_block   = $consulta_note === '' ? $turn_block : ($turn_block === '' ? $consulta_note : $turn_block . "\n\n" . $consulta_note);
+            // AA2 (asistente-diario-20261222): «cargá esto a la cc de X» es un pedido a cuenta, no un producto llamado «carga».
+            $charge_note  = $this->asks_to_charge_to_account((string) $pending_customer_messages) ? self::CHARGE_TO_ACCOUNT_NOTE : '';
+            $turn_block   = $charge_note === '' ? $turn_block : ($turn_block === '' ? $charge_note : $turn_block . "\n\n" . $charge_note);
             $messages = $this->build_messages_payload($history, $articles, $owner_user, $config, $carried_articles, $photo_urls, $turn_block, $strict_mode, $agreed_articles, $sold_out_articles, $line_suffixes);
 
             /*
@@ -837,7 +876,8 @@ RULE;
 
             // J6 (asistente-diario-20261209): [BUSCAR:…] → buscar y volver a llamar; promesa de verificar → un reintento. Hasta 3 llamadas.
             $reintento_por_promesa = false;
-            $texto_del_modelo = $this->completar_busquedas_y_promesas($texto_del_modelo, $messages, $system_prompt, $eleccion, $model, $chat, $proceso, $auth_user_id, $owner_user, $reintento_por_promesa);
+            $mensajes_usados       = $messages;
+            $texto_del_modelo = $this->completar_busquedas_y_promesas($texto_del_modelo, $messages, $system_prompt, $eleccion, $model, $chat, $proceso, $auth_user_id, $owner_user, $reintento_por_promesa, $mensajes_usados);
 
             // K1: la marca [TOTAL:...] se saca ANTES que las demás (split_markers borraría una marca desconocida sin procesarla) y,
             // con marca, el modelo no puede dejar un total suyo escrito: el único número es el del sistema.
@@ -848,12 +888,28 @@ RULE;
                 $texto_del_modelo = WhatsappOrderRetentionHelper::strip_unrequested_links($texto_del_modelo, (string) $pending_customer_messages);
             }
 
+            // AA1 (asistente-diario-20261222): un enlace del catálogo o de las instrucciones mal copiado sale exacto. Los conocidos
+            // incluyen lo que sumó la ronda de [BUSCAR] (`$mensajes_usados`): si no, el link de un producto buscado podría
+            // "corregirse" al de otro parecido.
+            if (count(EnlacesExactosIaHelper::enlaces_de($texto_del_modelo))) {
+                $texto_del_modelo = EnlacesExactosIaHelper::con_los_enlaces_exactos(
+                    $texto_del_modelo,
+                    EnlacesExactosIaHelper::enlaces_en([$system_prompt, $mensajes_usados]),
+                    array_values(array_filter([parse_url((string) config('app.url'), PHP_URL_HOST)]))
+                )['texto'];
+            }
+
             // Regla de venta (misión agente-regla-de-venta): con regla cargada el sistema saca del texto la marca
             // [CONSULTA:regla de venta] ANTES de las marcas de seguimiento (así no deriva); sin regla, el texto es el de siempre.
             $venta = $this->sales_rule_text($config) !== ''
                 ? $this->quitar_marca_de_venta($texto_del_modelo)
                 : ['texto' => $texto_del_modelo, 'marco' => false, 'otra_marca' => false];
             $resultado        = $this->split_markers($venta['texto']);
+
+            // AA4: con fotos en la ráfaga, «no puedo leer las imágenes» no sale.
+            if (count($this->burst_photo_messages($history))) {
+                $resultado['body'] = $this->without_cannot_read_photos((string) $resultado['body']);
+            }
 
             // ¿El modelo escribió la marca de consulta de cotizar envío? Se mira en el texto crudo porque
             // `split_markers` descarta la consulta cuando también hay un [PEDIDO:…] (el pedido gana).
@@ -956,10 +1012,11 @@ RULE;
      * @param int|null $auth_user_id
      * @param \App\Models\User|null $owner_user
      * @param bool $reintento_por_promesa Salida: true si hubo el reintento por promesa.
+     * @param array $mensajes_usados Salida: el último payload de mensajes que se mandó, con las notas de búsqueda.
      *
      * @return string El texto final del modelo, sin marcas [BUSCAR].
      */
-    private function completar_busquedas_y_promesas(string $texto, array $messages, string $system_prompt, array $eleccion, string $model, WhatsappChat $chat, $proceso, $auth_user_id, $owner_user, &$reintento_por_promesa): string
+    private function completar_busquedas_y_promesas(string $texto, array $messages, string $system_prompt, array $eleccion, string $model, WhatsappChat $chat, $proceso, $auth_user_id, $owner_user, &$reintento_por_promesa, array &$mensajes_usados = []): string
     {
         $llamadas          = 1;
         $busqueda_hecha    = false;
@@ -996,6 +1053,7 @@ RULE;
             ], $eleccion['thinking']));
 
             $llamadas++;
+            $mensajes_usados = $mensajes_actuales;
 
             if ($response->failed()) {
                 Log::channel('daily')->warning('WhatsappBotAiService: falló la llamada de seguimiento (búsqueda o promesa); se sigue con la respuesta anterior.', [
@@ -1931,6 +1989,8 @@ RULE;
         $blocks[] = self::NOT_A_CUSTOMER_RULE;
         // R13: la medida pedida tiene que coincidir con la del producto que se ofrece (sólo consigna, sin guarda de texto).
         $blocks[] = self::MEASURE_MATCH_RULE;
+        // AA3 (asistente-diario-20261222): «compré de X» es quien atendió, y no se repite una pregunta ya contestada.
+        $blocks[] = self::ATTENDED_BY_AND_NO_REPEAT_RULE;
 
         $business_name = $this->business_name($config);
         if ($business_name !== '') {
@@ -2503,6 +2563,8 @@ RULE;
         }
 
         $turns = [];
+        // AA4 (asistente-diario-20261222): ids de las fotos que efectivamente viajaron como bloque de imagen.
+        $sent_image_ids = [];
 
         // Misión asistente-diario-20261205 (U5, F4): a qué mensaje del chat responde cada entrante que cita (una sola consulta).
         $reply_lines = $this->reply_context_lines($history_messages);
@@ -2515,6 +2577,10 @@ RULE;
                 // Devuelve null si el archivo no está, no se puede leer o el mime no le sirve a
                 // Anthropic: ese turno degrada a texto y la conversación sigue.
                 $content = $this->build_vision_content($message, $body);
+
+                if (! is_null($content)) {
+                    $sent_image_ids[] = (int) $message->id;
+                }
             }
 
             if (is_null($content)) {
@@ -2581,7 +2647,27 @@ RULE;
             $turns[] = ['role' => 'user', 'content' => $catalog_block];
         }
 
+        // AA4: si de una ráfaga de fotos no viajaron todas, el modelo tiene que saber cuántas llegaron y cuántas ve.
+        $burst_note = $this->photo_burst_note($history_messages, $sent_image_ids, $vision_message_ids, ! is_null($config) && (bool) $config->ai_vision_enabled);
+
+        if ($burst_note !== '') {
+            $last_index = count($turns) - 1;
+            $turns[$last_index]['content'] = $this->merge_turn_contents($turns[$last_index]['content'], $burst_note, "\n\n");
+        }
+
         return $turns;
+    }
+
+    /**
+     * ¿Los mensajes sin responder del cliente piden cargar algo a una cuenta corriente? (AA2).
+     *
+     * @param string $pending_customer_messages Entrantes sin respuesta, concatenados.
+     *
+     * @return bool
+     */
+    private function asks_to_charge_to_account(string $pending_customer_messages): bool
+    {
+        return preg_match(self::CHARGE_TO_ACCOUNT_PATTERN, Str::ascii(mb_strtolower($pending_customer_messages, 'UTF-8'))) === 1;
     }
 
     /**
@@ -2695,6 +2781,139 @@ RULE;
 
         // Con visión el contenido son bloques: la línea entra como un bloque de texto al principio.
         return array_merge([['type' => 'text', 'text' => $prefix]], $this->as_content_blocks($content));
+    }
+
+    /**
+     * Las fotos de la ráfaga final sin responder (entrantes seguidos desde el final del historial hasta el primer saliente), con o
+     * sin archivo guardado (misión asistente-diario-20261222, AA4).
+     *
+     * @param \Illuminate\Support\Collection<int, WhatsappChatMessage> $history_messages
+     *
+     * @return array<int, WhatsappChatMessage> De la más nueva a la más vieja.
+     */
+    private function burst_photo_messages($history_messages): array
+    {
+        $photos = [];
+
+        for ($index = $history_messages->count() - 1; $index >= 0; $index--) {
+            $message = $history_messages->get($index);
+
+            // El primer mensaje saliente corta la ráfaga.
+            if ($message->direction !== 'in') {
+                break;
+            }
+
+            if ((string) $message->media_type === 'image') {
+                $photos[] = $message;
+            }
+        }
+
+        return $photos;
+    }
+
+    /**
+     * La nota con el conteo de la ráfaga (AA4). Ferre Total, chat 115: 7 fotos seguidas y el agente contestó «no puedo leer el
+     * detalle de las imágenes» porque no sabía cuántas habían llegado ni cuántas veía. Sólo viaja si son 2 o más y falta alguna.
+     * No repite el literal de PHOTO_NOT_ATTACHED_MARK, que se usa para contar las fotos que no viajaron.
+     *
+     * De paso deja en el log por qué no viajó cada una, para que el análisis diario pueda medir la causa.
+     *
+     * @param \Illuminate\Support\Collection<int, WhatsappChatMessage> $history_messages
+     * @param array<int,int> $sent_image_ids Fotos que viajaron como imagen.
+     * @param array<int,int> $vision_message_ids Fotos elegidas para viajar (dentro del tope).
+     * @param bool $vision_enabled `ai_vision_enabled` del negocio.
+     *
+     * @return string La nota, o '' si no hace falta.
+     */
+    private function photo_burst_note($history_messages, array $sent_image_ids, array $vision_message_ids, bool $vision_enabled): string
+    {
+        $photos = $this->burst_photo_messages($history_messages);
+        $total  = count($photos);
+
+        if ($total < 2) {
+            return '';
+        }
+
+        $sent    = 0;
+        $reasons = [];
+
+        foreach ($photos as $photo) {
+            $id = (int) $photo->id;
+
+            if (in_array($id, $sent_image_ids, true)) {
+                $sent++;
+            } elseif (! $vision_enabled) {
+                $reasons[$id] = 'vision_apagada';
+            } elseif (trim((string) $photo->media_path) === '') {
+                $reasons[$id] = 'sin_archivo';
+            } elseif (! in_array($id, $vision_message_ids, true)) {
+                $reasons[$id] = 'fuera_del_tope';
+            } else {
+                // Elegida y no viajó: el archivo no está, pesa demasiado o su formato no sirve (ver build_vision_content()).
+                $reasons[$id] = 'ilegible mime=' . (string) $photo->media_mime . ' bytes=' . (int) $photo->media_size;
+            }
+        }
+
+        if ($sent === $total) {
+            return '';
+        }
+
+        Log::channel('daily')->info('WhatsappBotAiService: no viajaron todas las fotos de la ráfaga.', [
+            'chat_id' => (int) $photos[0]->whatsapp_chat_id,
+            'fotos'   => $total,
+            'enviadas' => $sent,
+            'motivos' => $reasons,
+        ]);
+
+        $start = '[Nota interna del sistema, el cliente no la ve] El cliente mandó ' . $total . ' fotos seguidas y ';
+
+        if ($sent > 0) {
+            return $start . 'te llegaron adjuntas ' . $sent . ', las más recientes. Contestá sobre lo que ves en esas, decí que viste ' . $sent . ' de las ' . $total
+                . ' y pedí que te reenvíe las otras si le interesan. Nunca digas que no podés leer imágenes.';
+        }
+
+        return $start . 'no te llegó ninguna adjunta: decí que las recibiste y que el equipo las revisa, y preguntá qué le interesa. Nunca digas que no podés leer imágenes.';
+    }
+
+    /**
+     * Saca las oraciones que dicen que no puede leer o ver las fotos (AA4). La regla del prompt ya lo prohíbe y el modelo lo dijo
+     * igual, así que se saca del texto que sale. Sólo se llama cuando hubo fotos en la ráfaga.
+     *
+     * @param string $body Texto para el cliente, sin marcas.
+     *
+     * @return string El texto sin esas oraciones; el reemplazo fijo si no quedaba nada; igual si no había ninguna.
+     */
+    private function without_cannot_read_photos(string $body): string
+    {
+        if (! preg_match(self::CANNOT_READ_PHOTOS_PATTERN, $body)) {
+            return $body;
+        }
+
+        $kept_lines = [];
+        $removed    = 0;
+
+        foreach (preg_split('/\R/u', $body) as $line) {
+            $kept = [];
+
+            foreach (preg_split('/(?<=[.!?])\s+/u', $line) as $sentence) {
+                if (preg_match(self::CANNOT_READ_PHOTOS_PATTERN, $sentence) && ! preg_match(self::KEEP_PHOTO_SENTENCE_PATTERN, $sentence)) {
+                    $removed++;
+                } else {
+                    $kept[] = $sentence;
+                }
+            }
+
+            $kept_lines[] = trim(implode(' ', $kept));
+        }
+
+        // Nada que sacar: el texto sale byte a byte como vino.
+        if ($removed === 0) {
+            return $body;
+        }
+
+        $clean = trim((string) preg_replace("/\n{3,}/", "\n\n", implode("\n", $kept_lines)));
+
+        return $clean === '' ? self::PHOTOS_RECEIVED_REPLY : $clean;
     }
 
     /**

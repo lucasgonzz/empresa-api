@@ -2,60 +2,20 @@
 
 namespace Database\Seeders;
 
-use App\Models\UnidadMedida;
+use App\Http\Controllers\Helpers\UnidadMedidaHelper;
 use Illuminate\Database\Seeder;
 
 class UnidadMedidaSeeder extends Seeder
 {
     /**
-     * Run the database seeds. Cada unidad sembrada trae su magnitud y factor base (mision
-     * formulas-produccion-lotes): Rollo y Par no se pueden convertir, quedan sin magnitud.
+     * Siembra las unidades del sistema que falten, cada una con su magnitude y su factor base. El
+     * catalogo vive en UnidadMedidaHelper. Idempotente: en una base vacia respeta los ids 1 a 8 de
+     * las historicas y correrlo de nuevo no duplica nada.
      *
      * @return void
      */
     public function run()
     {
-        $models = [
-            [
-                'name'  => 'Unidad',
-                'magnitude'   => 'unit',
-                'base_factor' => 1,
-            ],
-            [
-                'name'  => 'Gramo',
-                'magnitude'   => 'mass',
-                'base_factor' => 1,
-            ],
-            [
-                'name'  => 'Kilo',
-                'magnitude'   => 'mass',
-                'base_factor' => 1000,
-            ],
-            [
-                'name'  => 'Litro',
-                'magnitude'   => 'volume',
-                'base_factor' => 1000,
-            ],
-            [
-                'name'  => 'Centimetro',
-                'magnitude'   => 'length',
-                'base_factor' => 1,
-            ],
-            [
-                'name'  => 'Metro',
-                'magnitude'   => 'length',
-                'base_factor' => 100,
-            ],
-            [
-                'name'  => 'Rollo',
-            ],
-            [
-                'name'  => 'Par',
-            ],
-        ];
-
-        foreach ($models as $model) {
-            UnidadMedida::create($model);
-        }
+        UnidadMedidaHelper::sembrar_faltantes();
     }
 }

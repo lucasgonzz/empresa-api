@@ -2203,7 +2203,7 @@ class PropuestaActualizacionMasivaIaHelper
 
             } elseif (isset(self::CAMPOS_DE_SELECT[$campo])) {
 
-                $traducido = self::cambio_de_select($campo, $operacion, $valor);
+                $traducido = self::cambio_de_select($campo, $operacion, $valor, $owner_id);
 
             } elseif (isset(self::CAMPOS_DE_CHECKBOX[$campo])) {
 
@@ -3072,14 +3072,15 @@ class PropuestaActualizacionMasivaIaHelper
 
     /**
      * asignar un IVA (por su porcentaje o su nombre: "21", "21 %", "exento") o una unidad de medida
-     * (por nombre). Son catálogos globales, sin dueño.
+     * (por nombre). El IVA es un catálogo global; las unidades de medida son las del sistema más las del dueño.
      *
      * @param  string  $campo
      * @param  string  $operacion
      * @param  mixed  $valor
+     * @param  int  $owner_id  Dueño del comercio: acota las unidades de medida a las suyas y las del sistema.
      * @return array
      */
-    protected static function cambio_de_select($campo, $operacion, $valor)
+    protected static function cambio_de_select($campo, $operacion, $valor, $owner_id)
     {
         $definicion = self::CAMPOS_DE_SELECT[$campo];
 
@@ -3110,7 +3111,7 @@ class PropuestaActualizacionMasivaIaHelper
             ];
         }
 
-        $unidad = self::resolver_unidad_de_medida($texto);
+        $unidad = self::resolver_unidad_de_medida($texto, $owner_id);
 
         if (RespuestaDeCargaIa::es_negativa($unidad)) {
 
@@ -3442,11 +3443,12 @@ class PropuestaActualizacionMasivaIaHelper
      * sin ninguna coincidencia devuelve `faltan` con TODAS las unidades en `unidades_de_medida`.
      *
      * @param  string  $texto
+     * @param  int  $owner_id  Dueño del comercio.
      * @return \App\Models\UnidadMedida|array
      */
-    protected static function resolver_unidad_de_medida($texto)
+    protected static function resolver_unidad_de_medida($texto, $owner_id)
     {
-        return UnidadDeMedidaIaHelper::resolver($texto);
+        return UnidadDeMedidaIaHelper::resolver($texto, $owner_id);
     }
 
     /**
