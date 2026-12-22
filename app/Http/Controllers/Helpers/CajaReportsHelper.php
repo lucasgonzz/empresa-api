@@ -37,8 +37,9 @@ class CajaReportsHelper {
 		$sales = Sale::where('user_id', $instance->userId())
                         /** Excluye ventas contenedoras de facturación: no son ventas reales. */
                         ->soloVentasReales()
-                        ->orderBy('created_at', 'ASC')
-                        ->where('terminada', 1);
+                        ->orderBy('created_at', 'ASC');
+        // Terminadas; con la opción de cobros por entregar prendida, también las pendientes de entrega.
+        $sales = \App\Http\Controllers\Helpers\sale\CobrosPorEntregarHelper::aplicar_filtro_de_terminada($sales, $instance->userId(), 'sales');
         if ($until_date != 0) {
             $sales = $sales->whereDate('created_at', '>=', $from_date)
                             ->whereDate('created_at', '<=', $until_date);

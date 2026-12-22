@@ -593,6 +593,26 @@ class UserController extends Controller
         }
 
         /**
+         * Opción del comercio "contar en la caja del día lo cobrado de las ventas pendientes de
+         * entrega" (`cobros_por_entregar_en_fecha_de_cobro`, misión soporte-t211-m85).
+         *
+         * Mismos guards y mismo motivo que `fechar_ventas_por_fecha_de_entrega`: es del comercio, se
+         * lee siempre del dueño, `ModelForm` postea el modelo entero y el empleado trae su propia
+         * columna en 0. Sólo el dueño la cambia, sólo si la clave vino y no es null; un PUT sin la
+         * clave (o de un empleado) no la apaga. Se escribe en `$owner_user`.
+         *
+         * El `hasColumn` cubre la ventana en la que se subió el código y todavía no corrió la
+         * migración: sin él, guardar Configuración daría un error SQL (500).
+         */
+        if ($owner_user && is_null($model->owner_id)
+            && $request->has('cobros_por_entregar_en_fecha_de_cobro')
+            && !is_null($request->cobros_por_entregar_en_fecha_de_cobro)
+            && \Illuminate\Support\Facades\Schema::hasColumn('users', 'cobros_por_entregar_en_fecha_de_cobro')) {
+            $owner_user->cobros_por_entregar_en_fecha_de_cobro = (int) $request->cobros_por_entregar_en_fecha_de_cobro;
+            $owner_user->save();
+        }
+
+        /**
          * Preferencia del comercio sobre si asignarle un proveedor a un articulo le aplica
          * automaticamente los descuentos de ese proveedor
          * (`ArticleProviderDiscountHelper::debe_aplicar_al_asignar`). Es la dinamica anterior al
