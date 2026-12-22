@@ -2598,9 +2598,13 @@ class ContabilidadRepository
 
         $query = Sale::query()
             ->soloVentasReales()
-            ->where('sales.user_id', $user_id)
-            ->where('sales.terminada', 1)
-            ->where(function ($q) {
+            ->where('sales.user_id', $user_id);
+
+        // Con la opción de cobros por entregar prendida, cuentan también las ventas de contado
+        // pendientes de entrega (apagada: el `terminada = 1` de siempre).
+        \App\Http\Controllers\Helpers\sale\CobrosPorEntregarHelper::aplicar_filtro_de_terminada($query, $user_id, 'sales');
+
+        $query->where(function ($q) {
                 $q->whereNull('sales.client_id')->orWhere('sales.omitir_en_cuenta_corriente', 1);
             })
             ->where('sales.created_at', '>=', $desde)
