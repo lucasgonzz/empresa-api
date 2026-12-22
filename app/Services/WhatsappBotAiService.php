@@ -12,6 +12,7 @@ use App\Http\Controllers\Helpers\WhatsappOrderRetentionHelper;
 use App\Http\Controllers\Helpers\WhatsappPriceUnitHelper;
 use App\Http\Controllers\Helpers\WhatsappOrderTotalHelper;
 use App\Http\Controllers\Helpers\WhatsappTurnCatalogHelper;
+use App\Http\Controllers\Helpers\asistente_ia\EnlacesExactosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ModelosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ProveedorIaHelper;
 use App\Models\User;
@@ -837,7 +838,8 @@ RULE;
 
             // J6 (asistente-diario-20261209): [BUSCAR:…] → buscar y volver a llamar; promesa de verificar → un reintento. Hasta 3 llamadas.
             $reintento_por_promesa = false;
-            $texto_del_modelo = $this->completar_busquedas_y_promesas($texto_del_modelo, $messages, $system_prompt, $eleccion, $model, $chat, $proceso, $auth_user_id, $owner_user, $reintento_por_promesa);
+            $mensajes_usados       = $messages;
+            $texto_del_modelo = $this->completar_busquedas_y_promesas($texto_del_modelo, $messages, $system_prompt, $eleccion, $model, $chat, $proceso, $auth_user_id, $owner_user, $reintento_por_promesa, $mensajes_usados);
 
             // K1: la marca [TOTAL:...] se saca ANTES que las demás (split_markers borraría una marca desconocida sin procesarla) y,
             // con marca, el modelo no puede dejar un total suyo escrito: el único número es el del sistema.
@@ -846,6 +848,17 @@ RULE;
                 $texto_del_modelo = WhatsappOrderTotalHelper::strip_model_totals($total_del_pedido['texto']);
                 // Armando un pedido los enlaces del catálogo sobran: salen salvo que el cliente haya pedido el link (soporte-t190-m64).
                 $texto_del_modelo = WhatsappOrderRetentionHelper::strip_unrequested_links($texto_del_modelo, (string) $pending_customer_messages);
+            }
+
+            // AA1 (asistente-diario-20261222): un enlace del catálogo o de las instrucciones mal copiado sale exacto. Los conocidos
+            // incluyen lo que sumó la ronda de [BUSCAR] (`$mensajes_usados`): si no, el link de un producto buscado podría
+            // "corregirse" al de otro parecido.
+            if (count(EnlacesExactosIaHelper::enlaces_de($texto_del_modelo))) {
+                $texto_del_modelo = EnlacesExactosIaHelper::con_los_enlaces_exactos(
+                    $texto_del_modelo,
+                    EnlacesExactosIaHelper::enlaces_en([$system_prompt, $mensajes_usados]),
+                    array_values(array_filter([parse_url((string) config('app.url'), PHP_URL_HOST)]))
+                )['texto'];
             }
 
             // Regla de venta (misión agente-regla-de-venta): con regla cargada el sistema saca del texto la marca
@@ -956,10 +969,11 @@ RULE;
      * @param int|null $auth_user_id
      * @param \App\Models\User|null $owner_user
      * @param bool $reintento_por_promesa Salida: true si hubo el reintento por promesa.
+     * @param array $mensajes_usados Salida: el último payload de mensajes que se mandó, con las notas de búsqueda.
      *
      * @return string El texto final del modelo, sin marcas [BUSCAR].
      */
-    private function completar_busquedas_y_promesas(string $texto, array $messages, string $system_prompt, array $eleccion, string $model, WhatsappChat $chat, $proceso, $auth_user_id, $owner_user, &$reintento_por_promesa): string
+    private function completar_busquedas_y_promesas(string $texto, array $messages, string $system_prompt, array $eleccion, string $model, WhatsappChat $chat, $proceso, $auth_user_id, $owner_user, &$reintento_por_promesa, array &$mensajes_usados = []): string
     {
         $llamadas          = 1;
         $busqueda_hecha    = false;
@@ -996,6 +1010,7 @@ RULE;
             ], $eleccion['thinking']));
 
             $llamadas++;
+            $mensajes_usados = $mensajes_actuales;
 
             if ($response->failed()) {
                 Log::channel('daily')->warning('WhatsappBotAiService: falló la llamada de seguimiento (búsqueda o promesa); se sigue con la respuesta anterior.', [

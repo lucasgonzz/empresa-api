@@ -23,6 +23,7 @@ use App\Http\Controllers\Helpers\asistente_ia\CargaSinPropuestaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ConfianzaDelAgenteIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ConfirmacionDeterministaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\EdicionDeFotoIaHelper;
+use App\Http\Controllers\Helpers\asistente_ia\EnlacesExactosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\EnvioSinPropuestaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ImagenPrometidaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ImagenPorWhatsappIaHelper;
@@ -772,6 +773,44 @@ class AsistenteIaService
 
             return $respaldo;
         }
+    }
+
+    /**
+     * El texto final con sus enlaces cotejados contra los que devolvieron las herramientas de ESTE turno
+     * (misión asistente-diario-20261222, AA1). Ver EnlacesExactosIaHelper.
+     *
+     * @param  string  $texto  Respuesta que está por guardarse.
+     * @param  array  $messages  Payload del turno, con los bloques `tool_result`.
+     * @param  AiConversation  $conversation  De ella sale el dueño, para conocer el host de su API.
+     * @return string
+     */
+    protected function con_los_enlaces_de_las_herramientas($texto, array $messages, AiConversation $conversation)
+    {
+        /* Sin enlaces no hay nada que cotejar (ni que consultar en la base). */
+        if (! count(EnlacesExactosIaHelper::enlaces_de($texto))) {
+            return $texto;
+        }
+
+        $conocidos = [];
+
+        foreach ($messages as $message) {
+            if (! isset($message['content']) || ! is_array($message['content'])) {
+                continue;
+            }
+
+            foreach ($message['content'] as $bloque) {
+                if (is_array($bloque) && isset($bloque['type']) && $bloque['type'] === 'tool_result' && isset($bloque['content'])) {
+                    $conocidos = array_merge($conocidos, EnlacesExactosIaHelper::enlaces_en($bloque['content']));
+                }
+            }
+        }
+
+        $hosts = array_values(array_filter([
+            parse_url(LinkDePdfIaHelper::base_publica($conversation->user_id), PHP_URL_HOST),
+            parse_url((string) config('app.url'), PHP_URL_HOST),
+        ]));
+
+        return EnlacesExactosIaHelper::con_los_enlaces_exactos($texto, array_values(array_unique($conocidos)), $hosts)['texto'];
     }
 
     /**
@@ -2272,6 +2311,15 @@ class AsistenteIaService
             if (trim($sin_la_invitacion) !== '') {
                 $final_text = $sin_la_invitacion;
             }
+        }
+
+        /*
+         * Misión asistente-diario-20261222 (AA1): un enlace mal copiado (una letra del dominio o del token) vuelve al
+         * exacto que devolvió la herramienta. Va ANTES de la guarda de archivos: así un link de archivo mal copiado se
+         * corrige en vez de cambiarse por el aviso.
+         */
+        if ($final_text !== '') {
+            $final_text = $this->con_los_enlaces_de_las_herramientas($final_text, $messages, $conversation);
         }
 
         /*
