@@ -82,11 +82,22 @@ class WhatsappContactoSinVentaHelper
     /** AA6 (asistente-diario-20261222): cuántos días hacia atrás vale el pedido de lista de precios que hizo el comercio. */
     const DIAS_DEL_PEDIDO_DE_LISTA = 7;
 
-    /** AA6: un verbo de pedido dirigido al contacto, sobre el texto normalizado. «Te paso la lista» no tiene ninguno. */
-    const PIDE_AL_CONTACTO = '/\b(?:pedir|pedirte|pedirles|me\s+(?:envias|envies|enviarias|mandas|mandes|mandarias|pasas|pases|pasarias)|necesitaria|necesito)\b/';
+    /** AA6: las palabras de relleno que pueden quedar entre el verbo y «la lista» («me envías nuevamente la lista»). */
+    const RELLENO_ANTES_DE_LA_LISTA = '(?:(?:la|las|los|el|una|un|su|tu|sus|tus|de|nueva|ultima|ultimas|nuevamente|por|favor|porfavor)\s+){0,5}';
 
-    /** AA6: que lo pedido es una lista o precios actualizados, sobre el texto normalizado. */
-    const LISTA_DE_PRECIOS = '/\blista\s+de\s+precios?\b|\bprecios?\s+actualizad|\blista\s+(?:actualizada|vigente)\b/';
+    /** AA6: cómo se nombra lo que se pide: la lista de precios o los precios actualizados. */
+    const LISTA_DE_PRECIOS = '(?:lista\s+de\s+precios?|lista\s+(?:actualizada|vigente)|precios?\s+actualizad\w*)';
+
+    /**
+     * AA6: un verbo de pedido dirigido al contacto PEGADO a la lista, sobre una oración normalizada. «Me pasás lo que necesitás»
+     * o «cualquier cosa que quieras pedir» no piden ninguna lista.
+     */
+    const PIDE_LA_LISTA = '/\b(?:pedirte|pedirles|(?:te|les)\s+(?:puedo|podria)\s+pedir|me\s+(?:envias|envies|enviarias|mandas|mandes|mandarias|pasas|pases|pasarias)|necesitaria|necesito)\s+'
+        . self::RELLENO_ANTES_DE_LA_LISTA . self::LISTA_DE_PRECIOS . '/';
+
+    /** AA6: el comercio está ENTREGANDO su lista («te paso», «ahí te mandé la lista»): ese mensaje no pide nada. */
+    const ENTREGA_LA_LISTA = '/\b(?:te|les)\s+(?:paso|mando|envio|adjunto|dejo|comparto|pase|mande|adjunte|deje|comparti)\s+'
+        . self::RELLENO_ANTES_DE_LA_LISTA . self::LISTA_DE_PRECIOS . '/';
 
     /** B7 (asistente-diario-20261217, W17): «andamos por la zona», sobre el texto normalizado. */
     const OFRECE_VISITA_ZONA = '/\b(?:andamos|ando|estamos|pasamos)\s+por\s+la\s+zona\b/';
@@ -105,9 +116,9 @@ class WhatsappContactoSinVentaHelper
      *
      * 🔴 EL CASO REAL (Ferre Total, chats 115, 164, 166 y 167): el comercio pidió la lista desde el celular y la contestación del
      * proveedor («ahí te envié la lista de precios vigente») se trató como la de un cliente. Se miran los salientes que escribió UNA
-     * PERSONA del comercio (no la IA) en los últimos DIAS_DEL_PEDIDO_DE_LISTA días: alguno tiene que traer un verbo de pedido dirigido
-     * al contacto y además «lista de precios» o «precios actualizados». No se mira sólo el último: un «gracias!» después no lo anula.
-     * Un chat de un cliente nunca es un proveedor.
+     * PERSONA del comercio (no la IA) en los últimos DIAS_DEL_PEDIDO_DE_LISTA días: alguno tiene que pedir la lista (ver
+     * {@see self::comercio_pide_la_lista()}). No se mira sólo el último: un «gracias!» después no lo anula. Un chat de un cliente nunca
+     * es un proveedor.
      *
      * @param  \App\Models\WhatsappChat  $chat
      * @return bool
@@ -131,9 +142,7 @@ class WhatsappContactoSinVentaHelper
 
             foreach ($salientes as $cuerpo) {
 
-                $texto = self::normalizar($cuerpo);
-
-                if (preg_match(self::PIDE_AL_CONTACTO, $texto) === 1 && preg_match(self::LISTA_DE_PRECIOS, $texto) === 1) {
+                if (self::comercio_pide_la_lista((string) $cuerpo)) {
 
                     return ! self::es_tambien_un_cliente($chat);
                 }
@@ -145,6 +154,31 @@ class WhatsappContactoSinVentaHelper
                 'chat_id' => (int) $chat->id,
                 'error'   => $e->getMessage(),
             ]);
+        }
+
+        return false;
+    }
+
+    /**
+     * ¿Este mensaje del comercio le pide la lista al contacto? (AA6). Si en algún lado dice que la entrega él, no. El verbo y la lista
+     * tienen que estar en la misma oración: por eso se parte antes de normalizar, que borra la puntuación.
+     *
+     * @param  string  $cuerpo  Mensaje saliente.
+     * @return bool
+     */
+    protected static function comercio_pide_la_lista($cuerpo)
+    {
+        if (preg_match(self::ENTREGA_LA_LISTA, self::normalizar($cuerpo)) === 1) {
+
+            return false;
+        }
+
+        foreach (preg_split('/[.!?\n]+/u', (string) $cuerpo) as $oracion) {
+
+            if (preg_match(self::PIDE_LA_LISTA, self::normalizar($oracion)) === 1) {
+
+                return true;
+            }
         }
 
         return false;
