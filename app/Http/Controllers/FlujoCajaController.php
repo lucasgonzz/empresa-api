@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Controllers\Helpers\caja\CajaVisibilidadHelper;
 use App\Http\Controllers\Helpers\contabilidad\FlujoCajaHelper;
 use App\Http\Controllers\Helpers\RangoFechasReporteHelper;
 use Illuminate\Http\Request;
@@ -50,6 +51,18 @@ class FlujoCajaController extends Controller
 
         if ($request->filled('address_id')) {
             $filtros_extra['address_id'] = $request->input('address_id');
+        }
+
+        // Empleado no administrador: sólo ve el desglose por caja de las cajas que ve en Tesorería.
+        // null = dueño/admin/sin usuario: no se acota nada.
+        $visibles = CajaVisibilidadHelper::ids_visibles_en_tesoreria($this->userId(), $this->user(false));
+
+        if (!is_null($visibles)) {
+            if (isset($filtros_extra['caja_id']) && !in_array((int) $filtros_extra['caja_id'], $visibles, true)) {
+                return response()->json(['message' => AperturaCajaController::MENSAJE_CAJA_NO_VISIBLE], 403);
+            }
+
+            $filtros_extra['caja_ids_visibles'] = $visibles;
         }
 
         $flujo_caja = FlujoCajaHelper::flujo_caja(
