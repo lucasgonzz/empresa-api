@@ -31,6 +31,16 @@ class PropuestaGastoIaHelper {
         . 'No la mandes a la pantalla de Gastos.';
 
     /**
+     * Lo que se le dice al modelo cuando la subcategoría nueva va en una categoría que ya tiene otras (misión
+     * asistente-diario-20261222, AA7): en Ferre Total se creó «931» existiendo «CARGAS SOCIALES».
+     */
+    const ANTES_DE_CONFIRMAR = 'Antes de que la persona confirme, si alguna de estas subcategorías corresponde por significado '
+        . '(por ejemplo formulario 931 → CARGAS SOCIALES), ofrecésela en la misma respuesta: "¿lo cargo en X o creo Y?".';
+
+    /** Cuántas subcategorías de la categoría viajan como máximo en la respuesta. */
+    const SUBCATEGORIAS_DE_LA_CATEGORIA_TOPE = 40;
+
+    /**
      * Herramienta proponer_gasto.
      *
      * @param  ContextoDeCargaIa  $contexto
@@ -322,6 +332,13 @@ class PropuestaGastoIaHelper {
          * sigue como siempre.
          */
         $extra = is_null($alta) ? [] : ['requiere_confirmacion' => true];
+
+        // AA7: antes de crear una subcategoría, el modelo mira las que ya hay en esa categoría. La tarjeta se arma igual.
+        if (!is_null($alta) && count($alta['subcategorias_de_la_categoria'])) {
+
+            $extra['subcategorias_de_la_categoria'] = $alta['subcategorias_de_la_categoria'];
+            $extra['antes_de_confirmar'] = self::ANTES_DE_CONFIRMAR;
+        }
 
         // N3: la subcategoría que se usó no es la del id que mandó el modelo: lo sabe y se lo cuenta a la persona.
         if (!is_null($aviso_subcategoria)) {
@@ -964,8 +981,36 @@ class PropuestaGastoIaHelper {
                 'expense_category_id' => is_null($categoria_existente) ? null : (int) $categoria_existente->id,
                 'alta_categoria'      => $alta_categoria,
                 'alta_concepto'       => $alta_concepto,
+                'subcategorias_de_la_categoria' => is_null($categoria_existente)
+                    ? []
+                    : self::subcategorias_de_la_categoria($contexto->owner_id, (int) $categoria_existente->id),
             ],
         ];
+    }
+
+    /**
+     * Las subcategorías de gasto de una categoría del dueño (AA7), por nombre.
+     *
+     * @param  int  $owner_id
+     * @param  int  $expense_category_id
+     * @return array  [['id' => int, 'nombre' => string], ...] con tope SUBCATEGORIAS_DE_LA_CATEGORIA_TOPE.
+     */
+    protected static function subcategorias_de_la_categoria($owner_id, $expense_category_id) {
+
+        $resultado = [];
+
+        $filas = ExpenseConcept::where('user_id', (int) $owner_id)
+                               ->where('expense_category_id', (int) $expense_category_id)
+                               ->orderBy('name')
+                               ->limit(self::SUBCATEGORIAS_DE_LA_CATEGORIA_TOPE)
+                               ->get(['id', 'name']);
+
+        foreach ($filas as $fila) {
+
+            $resultado[] = ['id' => (int) $fila->id, 'nombre' => (string) $fila->name];
+        }
+
+        return $resultado;
     }
 
     /**
@@ -1080,8 +1125,11 @@ class PropuestaGastoIaHelper {
             return ['subcategoria_id' => (int) $existente->id, 'aviso' => $aviso];
         }
 
+        // AA7 (asistente-diario-20261222): el texto es para el MODELO. Decía «nombraste…» y el modelo le contó al dueño que «el
+        // sistema no reconoció el nombre que mandé».
         $falta = $subcategoria_id > 0
-            ? 'qué subcategoría de gasto es: nombraste "' . $anunciada . '" y el id ' . $subcategoria_id . (is_null($del_id) ? ' no existe' : ' es "' . $del_id->name . '"')
+            ? 'qué subcategoría de gasto es: la subcategoría que anunciaste ("' . $anunciada . '") no coincide con el id ' . $subcategoria_id
+                . (is_null($del_id) ? ', que no existe' : ', que es "' . $del_id->name . '"') . ': usá el id de la lista o subcategoria_nueva'
             : 'qué subcategoría de gasto es: no hay ninguna llamada "' . $anunciada . '"';
 
         return RespuestaDeCargaIa::faltan(

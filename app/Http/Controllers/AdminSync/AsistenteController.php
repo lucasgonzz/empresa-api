@@ -10,6 +10,7 @@ use App\Http\Controllers\Helpers\asistente_ia\AvisosDelAsistenteHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ReaccionDelAsistenteHelper;
 use App\Http\Controllers\Helpers\asistente_ia\AvisosDelDuenoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\RecordatoriosDelAsistenteHelper;
+use App\Http\Controllers\Helpers\asistente_ia\RespuestaAutomaticaIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\ConfirmacionSinSaldoIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\TopeDeTokensHelper;
 use App\Http\Controllers\Helpers\MostradorHelper;
@@ -404,6 +405,27 @@ class AsistenteController extends Controller
         if ($supero_el_tope) {
 
             /*
+             * AA8 (asistente-diario-20261222): a un contestador automático de otra empresa no se le contesta «llegaste al
+             * límite». Sin saldo el modelo no corre, así que se detecta acá. El assistant queda `listo` con la nota en el
+             * panel y la marca, y al admin se le contesta como a una conversación que se sigue desde el sistema (409 /
+             * `solo_sistema`), que ya sabe leer como «no mandar nada». Un contenido vacío no sirve: el admin manda la disculpa.
+             */
+            if (!count($imagenes) && RespuestaAutomaticaIaHelper::es_respuesta_automatica($texto)) {
+
+                $assistant_message->contenido = RespuestaAutomaticaIaHelper::NOTA;
+                $assistant_message->estado = 'listo';
+                $assistant_message->error_mensaje = RespuestaAutomaticaIaHelper::MARCA;
+                $assistant_message->save();
+
+                Log::info('AdminSync\AsistenteController: sin saldo, no se contestó a una respuesta automática.', [
+                    'ai_conversation_id' => $assistant_message->ai_conversation_id,
+                    'ai_message_id'      => $assistant_message->id,
+                ]);
+
+                return $this->conversacion_solo_sistema();
+            }
+
+            /*
              * A1 (asistente-diario-20261217): un «sí» simple a una tarjeta vigente se ejecuta igual (no gasta IA, como el
              * botón Confirmar del panel) y se contesta lo que quedó hecho con el texto del límite al final. Sin
              * tarjeta, o ante cualquier duda, sale sólo el límite como siempre.
@@ -541,6 +563,11 @@ class AsistenteController extends Controller
             return $this->conversacion_solo_sistema();
         }
 
+        // AA8: el reintento del mismo wamid de una respuesta automática sigue sin contestarse.
+        if ((string) $assistant->error_mensaje === RespuestaAutomaticaIaHelper::MARCA) {
+            return $this->conversacion_solo_sistema();
+        }
+
         return response()->json([
             'ai_conversation_id' => (int) $assistant->ai_conversation_id,
             'ai_message_id'      => (int) $assistant->id,
@@ -656,6 +683,12 @@ class AsistenteController extends Controller
         if (is_null($mensaje)) {
 
             return response()->json(['message' => 'Mensaje no encontrado.'], 404);
+        }
+
+        // AA8: una respuesta automática sin contestar no se entrega, ni con reserva ni sin ella.
+        if ((string) $mensaje->error_mensaje === RespuestaAutomaticaIaHelper::MARCA) {
+
+            return $this->estado_solo_sistema();
         }
 
         if ($request->header('X-Reservar-Entrega-Whatsapp') === '1') {
