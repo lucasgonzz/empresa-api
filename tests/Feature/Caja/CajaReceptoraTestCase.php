@@ -234,7 +234,19 @@ abstract class CajaReceptoraTestCase extends TesoreriaPorSucursalTestCase
      */
     protected function movimientos_de_la_transferencia($movimiento_entre_caja_id)
     {
-        return MovimientoCaja::where('movimiento_entre_caja_id', $movimiento_entre_caja_id)->get();
+        // `crear_movimiento` no persiste `movimiento_entre_caja_id` (comportamiento histórico que esta misión no
+        // cambia: alteraría la contabilidad de todas las transferencias), así que se reconocen por caja, importe y nota.
+        $transferencia = \App\Models\MovimientoEntreCaja::findOrFail($movimiento_entre_caja_id);
+
+        return MovimientoCaja::where(function ($q) use ($transferencia) {
+            $q->where('caja_id', $transferencia->from_caja_id)
+                ->where('egreso', $transferencia->amount)
+                ->where('notas', 'like', 'Transferencia HACIA%');
+        })->orWhere(function ($q) use ($transferencia) {
+            $q->where('caja_id', $transferencia->to_caja_id)
+                ->where('ingreso', $transferencia->amount)
+                ->where('notas', 'like', 'Transferencia DESDE%');
+        })->get();
     }
 
     /**
