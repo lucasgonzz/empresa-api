@@ -74,6 +74,7 @@ class CatalogoDeDatosIaHelper
      */
     const TABLAS_CON_FILAS_GLOBALES = [
         'deposit_movement_statuses',
+        'unidad_medidas',
     ];
 
     /**

@@ -2519,7 +2519,7 @@ class PropuestaGenericaIaHelper
          */
         if ($relacion['tabla'] === 'unidad_medidas') {
 
-            $unidad = UnidadDeMedidaIaHelper::resolver($texto);
+            $unidad = UnidadDeMedidaIaHelper::resolver($texto, $contexto->owner_id);
 
             if (RespuestaDeCargaIa::es_negativa($unidad)) {
 
