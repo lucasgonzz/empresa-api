@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Http\Controllers\Helpers\sale\CobrosPorEntregarHelper;
 use App\Http\Controllers\Helpers\sale\CotizacionPorArticuloHelper;
 
 use App\Http\Controllers\Helpers\UserHelper;
@@ -446,11 +447,15 @@ class Sale extends Model
      * query que joinee otra vez `sales` no puede quedar con una columna ambigua. Para el listado
      * de siempre es el mismo SQL que tenía escrito a mano, solo cambia la calificación.
      *
+     * Con la opción del comercio `cobros_por_entregar_en_fecha_de_cobro` prendida, también entran las
+     * ventas pendientes de entrega (ver `CobrosPorEntregarHelper`); apagada es el mismo SQL de siempre.
+     *
      * @param  \Illuminate\Database\Eloquent\Builder $query
+     * @param  \App\Models\User|int|null $user Usuario del reporte; null usa el de la sesión.
      * @return \Illuminate\Database\Eloquent\Builder
      */
-    public function scopeDelModuloVentas($query) {
-        return $query->where('sales.terminada', 1)
+    public function scopeDelModuloVentas($query, $user = null) {
+        return CobrosPorEntregarHelper::aplicar_filtro_de_terminada($query, $user, 'sales')
                      ->where(function ($q) {
                          $q->whereNull('sales.sale_status_id')
                            ->orWhere('sales.sale_status_id', 0);
