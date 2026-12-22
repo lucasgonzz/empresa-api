@@ -156,9 +156,6 @@ class MovimientoCajaHelper {
 	            'sale_id'						=> isset($data['sale_id']) ? $data['sale_id'] : null,
 	            'expense_id'					=> isset($data['expense_id']) ? $data['expense_id'] : null,
 
-	            // Transferencia entre cajas que originó el movimiento (antes se perdía acá y no se podía rastrear).
-	            'movimiento_entre_caja_id'		=> isset($data['movimiento_entre_caja_id']) ? $data['movimiento_entre_caja_id'] : null,
-
 	            'caja_id'						=> $data['caja_id'],
 
 	            'fecha_liquidacion_estimada'	=> $fecha_liquidacion_estimada,
