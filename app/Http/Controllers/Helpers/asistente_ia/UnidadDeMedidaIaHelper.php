@@ -177,7 +177,8 @@ class UnidadDeMedidaIaHelper
 
     /**
      * Minúsculas, sin tildes, sin puntos y con los espacios colapsados: "KG." → "kg", "Centímetro"
-     * → "centimetro".
+     * → "centimetro". El punto o la coma entre dígitos se conserva como punto decimal: "2,5" → "2.5"
+     * (misión unidades-medida-familias: "Bolsa 2.5 kg" no es "Bolsa 25 kg").
      *
      * @param  string  $texto
      * @return string
@@ -186,7 +187,10 @@ class UnidadDeMedidaIaHelper
     {
         $texto = mb_strtolower(trim((string) $texto));
 
-        $texto = strtr($texto, ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u', 'ñ' => 'n', '.' => '']);
+        $texto = strtr($texto, ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u', 'ñ' => 'n']);
+
+        $texto = (string) preg_replace('/(?<=\d),(?=\d)/', '.', $texto);
+        $texto = (string) preg_replace('/(?<!\d)\.|\.(?!\d)/', '', $texto);
 
         return trim((string) preg_replace('/\s+/u', ' ', $texto));
     }

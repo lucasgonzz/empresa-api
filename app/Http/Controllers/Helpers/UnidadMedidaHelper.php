@@ -79,7 +79,9 @@ class UnidadMedidaHelper
     ];
 
     /**
-     * Nombre comparable: minusculas, sin tildes, sin puntos ni espacios.
+     * Nombre comparable: minusculas, sin tildes, sin puntos ni espacios, salvo el separador decimal.
+     * El punto o la coma ENTRE DIGITOS distingue ("Bolsa 2.5 kg" no es "Bolsa 25 kg") y los dos
+     * valen lo mismo; "KG." sigue siendo "kg".
      *
      * @param  string  $nombre
      * @return string
@@ -90,7 +92,13 @@ class UnidadMedidaHelper
 
         $nombre = strtr($nombre, ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u']);
 
-        return str_replace(['.', ' '], '', $nombre);
+        // La coma decimal se lee como punto.
+        $nombre = preg_replace('/(?<=\d),(?=\d)/', '.', $nombre);
+
+        // Se sacan los puntos que no tengan un digito a cada lado.
+        $nombre = preg_replace('/(?<!\d)\.|\.(?!\d)/', '', $nombre);
+
+        return str_replace(' ', '', $nombre);
     }
 
     /**
