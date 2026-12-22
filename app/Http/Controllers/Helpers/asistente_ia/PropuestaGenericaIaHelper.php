@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Helpers\asistente_ia;
 
+use App\Http\Controllers\Helpers\CatalogoDeDatosIaHelper;
 use App\Http\Controllers\Helpers\asistente_ia\CatalogoDeEscrituraIaHelper as Catalogo;
 use App\Models\AiMessage;
 use App\Models\AiMessageAction;
@@ -2471,7 +2472,18 @@ class PropuestaGenericaIaHelper
 
             } elseif (self::tabla_tiene($relacion['tabla'], 'user_id')) {
 
-                $consulta->where('user_id', $contexto->owner_id);
+                if (CatalogoDeDatosIaHelper::tiene_filas_globales($relacion['tabla'])) {
+
+                    // Las del sistema (`user_id` NULL) más las del dueño: unidades de medida y
+                    // estados de movimientos de depósito.
+                    $consulta->where(function ($q) use ($contexto) {
+                        $q->where('user_id', $contexto->owner_id)->orWhereNull('user_id');
+                    });
+
+                } else {
+
+                    $consulta->where('user_id', $contexto->owner_id);
+                }
             }
 
             if (self::tabla_tiene($relacion['tabla'], 'deleted_at')) {
@@ -2519,7 +2531,7 @@ class PropuestaGenericaIaHelper
          */
         if ($relacion['tabla'] === 'unidad_medidas') {
 
-            $unidad = UnidadDeMedidaIaHelper::resolver($texto);
+            $unidad = UnidadDeMedidaIaHelper::resolver($texto, $contexto->owner_id);
 
             if (RespuestaDeCargaIa::es_negativa($unidad)) {
 
