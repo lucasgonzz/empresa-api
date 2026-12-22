@@ -514,7 +514,12 @@ class PublicacionTest extends MercadoLibreTestCase
         $sync = $this->sync_pendiente($article);
         (new ProductService($this->owner->id))->sync_article($sync);
 
-        $this->assertCount(2, $this->cuerpos_de_validate());
+        // Desde ml-envio-aviso-no-frena, después del reintento se prueban otros precios para la tabla:
+        // al precio del artículo siguen siendo dos validaciones (la original y el reintento).
+        $al_precio_del_articulo = array_filter($this->cuerpos_de_validate(), function ($cuerpo) {
+            return (float) $cuerpo['price'] === 15000.0;
+        });
+        $this->assertCount(2, $al_precio_del_articulo, 'Se reintenta UNA sola vez.');
         $this->assertCount(0, $this->pedidos_ml('POST', 'items'), 'Si no valida ninguno de los dos, no se publica.');
 
         $sync = $sync->fresh();
@@ -681,7 +686,7 @@ class PublicacionTest extends MercadoLibreTestCase
                 'message' => 'Validation error',
                 'cause' => [
                     ['code' => 'shipping.lost_me1_by_user', 'message' => 'User has not mode me1', 'type' => 'warning'],
-                    ['code' => 'shipping.free_shipping.cost_exceeded', 'message' => 'Free shipping costs exceeds sale', 'type' => 'warning'],
+                    ['code' => 'shipping.free_shipping.cost_exceeded', 'message' => 'Free shipping costs exceeds sale', 'type' => 'error'],
                 ],
             ]],
         ]));

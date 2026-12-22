@@ -285,6 +285,27 @@ class ErrorHandler
     }
 
     /**
+     * Una línea con "•" y punto final por cada causa (sin repetir), con las indicaciones locales.
+     * A diferencia de `parse_meli_error`, no descarta las advertencias: el llamador ya separó qué
+     * frena y qué no.
+     *
+     * @param array<int, mixed> $causas Causas de la respuesta de Mercado Libre.
+     * @param int|null $status Estado HTTP.
+     * @param array<string, string> $indicaciones Mensajes locales para códigos particulares.
+     * @return array<int, string>
+     */
+    public static function lineas_de_causas(array $causas, ?int $status = null, array $indicaciones = []): array
+    {
+        $lineas = [];
+        foreach ($causas as $causa) {
+            $texto = self::detalle_de_respuesta(['cause' => [$causa]], $status, $indicaciones);
+            $lineas['• '.rtrim($texto, '.').'.'] = true;
+        }
+
+        return array_keys($lineas);
+    }
+
+    /**
      * Convierte códigos y estados conocidos en indicaciones locales. Nunca concatena el texto
      * del proveedor. Las advertencias se muestran solo cuando no llegaron errores bloqueantes.
      *

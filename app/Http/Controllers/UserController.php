@@ -514,6 +514,17 @@ class UserController extends Controller
         }
 
         /**
+         * Opción del negocio: cargar y ver en Vender los precios unitarios sin IVA en Factura A y en
+         * presupuestos a responsables inscriptos (ticket 251, misión 83). Es del dueño y sólo la cambia el
+         * dueño, con el mismo guard que las opciones de arriba: un empleado no la apaga al guardar su
+         * formulario y un request sin la clave no la cambia.
+         */
+        if ($owner_user && is_null($model->owner_id) && $request->has('vender_net_unit_prices')) {
+            $owner_user->vender_net_unit_prices = $request->boolean('vender_net_unit_prices');
+            $owner_user->save();
+        }
+
+        /**
          * Opción del negocio: consulta de cuentas corrientes limitada a los clientes asignados al vendedor
          * (ticket 241, misión 78). Es del dueño y sólo la cambia el dueño, con el mismo guard que las opciones
          * de arriba: un empleado no la apaga al guardar su formulario y un request sin la clave no la cambia.
