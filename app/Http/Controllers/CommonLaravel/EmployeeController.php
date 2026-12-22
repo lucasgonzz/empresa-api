@@ -9,6 +9,7 @@ use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
 
 class EmployeeController extends Controller
 {
@@ -132,7 +133,7 @@ class EmployeeController extends Controller
      *  - permisos (`permission_empresa_user`)
      *  - cajas que puede usar en Vender (`caja_user`) y cajas que ve en Tesoreria (`caja_treasury_user`)
      *  - sucursal, perfil de vendedor, acceso de administrador, alertas de ventas no cobradas,
-     *    guardar ventas sin cliente y las versiones por defecto / estable.
+     *    guardar ventas sin cliente, las versiones por defecto / estable y las dos tildes del agente.
      *
      * Lo que NO se copia, a proposito: nombre, documento, telefono y contrasena (son de la
      * persona nueva y los pide el formulario), la sesion (`session_id`, `login_at`...), y la caja
@@ -205,6 +206,14 @@ class EmployeeController extends Controller
                 'default_version'                               => $origen->default_version,
                 'estable_version'                               => $origen->estable_version,
             ]);
+
+            // Las tildes del agente se copian tal cual; null = la columna todavía no está migrada.
+            foreach (['agent_chat_enabled', 'agent_chat_only_business_hours'] as $column) {
+                if (!is_null($origen->{$column})) {
+                    $copia->{$column} = $origen->{$column};
+                }
+            }
+            $copia->save();
 
             $copia->permissions()->sync($origen->permissions()->pluck('permission_empresas.id')->all());
 
@@ -431,6 +440,32 @@ class EmployeeController extends Controller
     }
 
     /**
+     * Las dos tildes del agente personal que vinieron CON VALOR en el pedido.
+     *
+     * 🔴 Ausente o null = no se toca (en el alta rige el default de la base: 1/0). Si fueran a 0 como las demás,
+     * quedarían apagadas cada vez que el asistente cambia un permiso o que guarda una pestaña vieja.
+     *
+     * @param  Request  $request
+     * @return array<string, int>
+     */
+    private function tildes_del_agente(Request $request) {
+
+        $tildes = [];
+
+        foreach (['agent_chat_enabled', 'agent_chat_only_business_hours'] as $column) {
+
+            $value = $request->input($column);
+
+            // Con la migración sin correr la columna no existe: se ignora en vez de dar error de SQL.
+            if (!is_null($value) && Schema::hasColumn('users', $column)) {
+                $tildes[$column] = $this->tilde($value);
+            }
+        }
+
+        return $tildes;
+    }
+
+    /**
      * Las columnas de PERFIL del empleado (qué ve y qué puede hacer), normalizadas para la base.
      * Las usan `store()` y `update()`, para que el alta guarde exactamente lo mismo que la edición:
      * que el alta guardara un subconjunto es justamente lo que perdía el perfil de vendedor y las
@@ -445,6 +480,9 @@ class EmployeeController extends Controller
      *
      * NO incluye `default_version` / `estable_version`: ver update().
      *
+     * Las dos tildes del agente (`agent_chat_enabled`, `agent_chat_only_business_hours`) NO siguen la regla
+     * «ausente = 0»: ver tildes_del_agente().
+     *
      * @param  Request  $request
      * @return array<string, int|null>
      */
@@ -452,14 +490,14 @@ class EmployeeController extends Controller
 
         $dias = $request->dias_alertar_empleados_ventas_no_cobradas;
 
-        return [
+        return array_merge($this->tildes_del_agente($request), [
             'address_id'                                    => $this->id_o_null($request->address_id),
             'seller_id'                                     => $this->id_o_null($request->seller_id),
             'admin_access'                                  => $this->tilde($request->admin_access),
             'dias_alertar_empleados_ventas_no_cobradas'     => is_numeric($dias) ? (int) $dias : null,
             'ver_alertas_de_todos_los_empleados'            => $this->tilde($request->ver_alertas_de_todos_los_empleados),
             'puede_guardar_ventas_sin_cliente'              => $this->tilde($request->puede_guardar_ventas_sin_cliente),
-        ];
+        ]);
     }
 
     /**
