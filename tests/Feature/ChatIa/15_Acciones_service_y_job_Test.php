@@ -112,6 +112,8 @@ class Acciones_service_y_job_Test extends TestCase
         'exportar_compras_excel',
         // asistente-diario-20261216 (T3): al final de las de lectura.
         'consultar_equivalentes_y_vehiculos',
+        // (asistente-diario-20261223, AB2: consultar_carritos_abiertos al final del registro: va última)
+        'consultar_carritos_abiertos',
     ];
 
     /**

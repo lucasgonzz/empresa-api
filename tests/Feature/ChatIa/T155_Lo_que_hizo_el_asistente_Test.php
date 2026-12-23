@@ -240,7 +240,8 @@ class T155_Lo_que_hizo_el_asistente_Test extends TestCase
         // (asistente-diario-20261214-b, CA7: exportar_pedido_de_reposicion al final del registro: -7 → -8)
         // (asistente-diario-20261215, U1: exportar_compras_excel al final del registro: -8 → -9)
         // (asistente-diario-20261216, T3: consultar_equivalentes_y_vehiculos al final del registro: -9 → -10)
-        $this->assertSame('consultar_lo_que_hizo_el_asistente', $nombres[count($nombres) - 10], 'Al final del registro (prefijo del caché).');
+        // (asistente-diario-20261223, AB2: consultar_carritos_abiertos al final del registro: -10 → -11)
+        $this->assertSame('consultar_lo_que_hizo_el_asistente', $nombres[count($nombres) - 11], 'Al final del registro (prefijo del caché).');
 
         $sin_persona = AccionesHechasPorElAsistenteIaHelper::consultar($this->comercio->id, null, []);
         $this->assertFalse($sin_persona['ok']);

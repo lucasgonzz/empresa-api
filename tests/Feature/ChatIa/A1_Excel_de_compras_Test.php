@@ -495,8 +495,9 @@ class A1_Excel_de_compras_Test extends EmpresaTestCase
         $nombres = $servicio->nombres_de_lectura();
 
         // asistente-diario-20261216 (T3): consultar_equivalentes_y_vehiculos pasó a ser la última; ésta es la anteúltima.
-        $this->assertSame(self::HERRAMIENTA, $nombres[count($nombres) - 2], 'Va al final del registro de lectura (el prefijo del caché no se mueve).');
-        $this->assertSame('exportar_pedido_de_reposicion', $nombres[count($nombres) - 3]);
+        // (asistente-diario-20261223, AB2: consultar_carritos_abiertos al final del registro: -2 → -3 y -3 → -4)
+        $this->assertSame(self::HERRAMIENTA, $nombres[count($nombres) - 3], 'Va al final del registro de lectura (el prefijo del caché no se mueve).');
+        $this->assertSame('exportar_pedido_de_reposicion', $nombres[count($nombres) - 4]);
 
         $definicion = null;
 

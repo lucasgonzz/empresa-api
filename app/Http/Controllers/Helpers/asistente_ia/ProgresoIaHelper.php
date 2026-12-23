@@ -43,6 +43,8 @@ class ProgresoIaHelper
         'consultar_movimientos_de_stock'            => 'Revisando los movimientos del stock…',
         'consultar_actualizacion_masiva'            => 'Revisando cómo quedó la actualización masiva…',
         'consultar_equivalentes_y_vehiculos'        => 'Buscando equivalentes y vehículos…',
+        // Misión asistente-diario-20261223 (AB2): los carritos abiertos de la tienda.
+        'consultar_carritos_abiertos'               => 'Revisando los carritos de la tienda…',
         'exportar_ventas_excel'                     => 'Armando el Excel de ventas…',
         'exportar_pedido_de_reposicion'             => 'Armando los pedidos por proveedor…',
         'exportar_compras_excel'                    => 'Armando el Excel de compras…',

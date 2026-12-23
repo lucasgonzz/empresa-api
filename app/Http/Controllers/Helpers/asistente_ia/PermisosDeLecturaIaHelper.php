@@ -96,6 +96,8 @@ class PermisosDeLecturaIaHelper
         'consultar_actualizacion_masiva'       => [['article.index'], 'artículos'],
         // Misión asistente-diario-20261216 (T3): equivalentes, descripción completa y vehículos compatibles de un artículo.
         'consultar_equivalentes_y_vehiculos'   => [['article.index'], 'artículos'],
+        // Misión asistente-diario-20261223 (AB2): los carritos de la tienda, con el mismo permiso que pide `consultar_datos` para `carts`.
+        'consultar_carritos_abiertos'          => [['order.index'], 'la tienda online'],
         // `consultar_permisos_de_empleados` no figura a propósito: sólo la usa el dueño y el helper lo exige él mismo (con su mensaje).
         // Contabilidad.
         'consultar_reporte_contable'           => [['contabilidad.index'], 'contabilidad'],
