@@ -39,6 +39,7 @@ use App\Http\Controllers\Helpers\sale\SaleTotalesHelper;
 use App\Http\Controllers\Helpers\sale\UpdateHelper;
 use App\Http\Controllers\Helpers\sale\VentaOfflineHelper;
 use App\Http\Controllers\Helpers\puntos\PuntosAcumulacionHelper;
+use App\Http\Controllers\Helpers\comisiones\ventasTerminadas\VentaTerminadaComisionesHelper;
 use App\Http\Controllers\SaleController;
 use App\Http\Controllers\SellerCommissionController;
 /*
@@ -3702,4 +3703,42 @@ class SaleHelper extends Controller {
     //     $key = Self::build_article_sale_key_from_item($item);
     //     return $fecha_agregado_map[$key] ?? null;
     // }
+
+    /**
+     * Marca una venta como terminada de forma idempotente (ticket #216). Con la fila bloqueada
+     * (`lockForUpdate`) dentro de una transacción: si ya estaba terminada NO pisa `terminada_at` ni
+     * vuelve a correr las comisiones (antes Truvari creaba una `SellerCommission` por cada llamada).
+     * Sólo busca ventas del comercio: una venta de otro comercio se trata como inexistente.
+     * No toca stock, caja, cuenta corriente ni estados de pedido.
+     *
+     * @param  int  $sale_id       Id de la venta.
+     * @param  int  $user_id       Dueño del comercio (userId()).
+     * @param  int  $auth_user_id  Usuario autenticado (userId(false)), para las comisiones.
+     * @return array  ['resultado' => 'no_existe'|'ya_terminada'|'terminada', 'num' => número de la venta|null]
+     */
+    public static function marcar_como_terminada($sale_id, $user_id, $auth_user_id) {
+        return DB::transaction(function () use ($sale_id, $user_id, $auth_user_id) {
+
+            // Venta bloqueada, acotada al comercio (no existe o es ajena => null).
+            $sale = Sale::where('user_id', $user_id)->lockForUpdate()->find($sale_id);
+
+            if (is_null($sale)) {
+                return ['resultado' => 'no_existe', 'num' => null];
+            }
+
+            if ((int) $sale->terminada === 1) {
+                return ['resultado' => 'ya_terminada', 'num' => $sale->num];
+            }
+
+            $sale->terminada = 1;
+            $sale->terminada_at = Carbon::now();
+            $sale->save();
+
+            // Las comisiones por venta terminada corren una sola vez, al terminarla.
+            new VentaTerminadaComisionesHelper($sale, $auth_user_id);
+
+            return ['resultado' => 'terminada', 'num' => $sale->num];
+        });
+    }
+
 }
