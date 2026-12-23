@@ -346,12 +346,12 @@ class Resumen_de_ventas_y_mas_vendidos_Test extends TestCase
 
         $this->assertEquals(
             ['resumir_datos', 'consultar_resumen_de_ventas', 'consultar_reporte_contable', 'mostrar_imagenes_de_articulos'],
-            array_slice($nombres, -25, 4) // (asistente-diario-20261216, T3: consultar_equivalentes_y_vehiculos al final del registro: -24 → -25) (asistente-diario-20261214-b, CA7: exportar_pedido_de_reposicion al final del registro: -22 → -23) (asistente-diario-20261215, U1: exportar_compras_excel al final del registro: -23 → -24)
+            array_slice($nombres, -26, 4) // (asistente-diario-20261223, AB2: consultar_carritos_abiertos al final del registro: -25 → -26) (asistente-diario-20261216, T3: consultar_equivalentes_y_vehiculos al final del registro: -24 → -25) (asistente-diario-20261214-b, CA7: exportar_pedido_de_reposicion al final del registro: -22 → -23) (asistente-diario-20261215, U1: exportar_compras_excel al final del registro: -23 → -24)
         );
 
         $this->assertEquals(
             ['consultar_ventas_sin_cobrar', 'consultar_link_de_pdf', 'buscar_producto_por_codigo_de_barras'],
-            array_slice($nombres, -21, 3) // (asistente-diario-20261216, T3: consultar_equivalentes_y_vehiculos al final del registro: -20 → -21) (asistente-diario-20261214-b, CA7: exportar_pedido_de_reposicion al final del registro: -18 → -19) (asistente-diario-20261215, U1: exportar_compras_excel al final del registro: -19 → -20)
+            array_slice($nombres, -22, 3) // (asistente-diario-20261223, AB2: consultar_carritos_abiertos al final del registro: -21 → -22) (asistente-diario-20261216, T3: consultar_equivalentes_y_vehiculos al final del registro: -20 → -21) (asistente-diario-20261214-b, CA7: exportar_pedido_de_reposicion al final del registro: -18 → -19) (asistente-diario-20261215, U1: exportar_compras_excel al final del registro: -19 → -20)
         );
 
         // Y el handler deja la imagen en adjuntos(), sin cruzarla contra ningún texto.

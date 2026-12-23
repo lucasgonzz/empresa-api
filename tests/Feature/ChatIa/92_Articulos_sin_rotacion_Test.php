@@ -270,11 +270,12 @@ class Articulos_sin_rotacion_Test extends TestCase
         // misión asistente-diario-20261117 (parte B, A2) sumó consultar_lo_que_hizo_el_asistente AL FINAL: -7.
         $this->assertSame(
             // (asistente-diario-20261208: 3 herramientas nuevas al final del registro)
-            ['consultar_articulos_sin_rotacion', 'buscar_ficha_de_articulo', 'buscar_imagen_de_bebida', 'valorizar_stock', 'exportar_articulos_excel', 'consultar_rendimiento_de_compras', 'consultar_lo_que_hizo_el_asistente', 'consultar_faltantes', 'consultar_historial_de_articulo', 'consultar_movimientos_de_stock', 'exportar_ventas_excel', 'consultar_permisos_de_empleados', 'consultar_actualizacion_masiva', 'exportar_pedido_de_reposicion', 'exportar_compras_excel', 'consultar_equivalentes_y_vehiculos'],
+            ['consultar_articulos_sin_rotacion', 'buscar_ficha_de_articulo', 'buscar_imagen_de_bebida', 'valorizar_stock', 'exportar_articulos_excel', 'consultar_rendimiento_de_compras', 'consultar_lo_que_hizo_el_asistente', 'consultar_faltantes', 'consultar_historial_de_articulo', 'consultar_movimientos_de_stock', 'exportar_ventas_excel', 'consultar_permisos_de_empleados', 'consultar_actualizacion_masiva', 'exportar_pedido_de_reposicion', 'exportar_compras_excel', 'consultar_equivalentes_y_vehiculos', 'consultar_carritos_abiertos'],
             // asistente-diario-20261214-b (Q1, CA7 del PLAN): se suma exportar_pedido_de_reposicion AL FINAL, por eso el tramo pasa de -13 a -14.
             // asistente-diario-20261215 (U1): se suma exportar_compras_excel AL FINAL: el tramo pasa de -14 a -15.
             // asistente-diario-20261216 (T3): se suma consultar_equivalentes_y_vehiculos AL FINAL: el tramo pasa de -15 a -16.
-            array_slice($nombres, -16), 'Las capacidades nuevas se añaden al final del prefijo del caché.');
+            // (asistente-diario-20261223, AB2: consultar_carritos_abiertos al final del registro: -16 → -17)
+            array_slice($nombres, -17), 'Las capacidades nuevas se añaden al final del prefijo del caché.');
         $this->assertTrue($servicio->maneja_lectura('consultar_articulos_sin_rotacion'));
         $this->assertTrue(McpHerramientasHelper::existe('consultar_articulos_sin_rotacion'));
 

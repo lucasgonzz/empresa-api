@@ -176,6 +176,8 @@ class Tools_de_lectura_Test extends TestCase
             'exportar_compras_excel'                   => ['desde' => '2026-12-01', 'hasta' => '2026-12-02'],
             // asistente-diario-20261216 (T3): equivalentes, descripción y vehículos (el camino entero lo cubre U287).
             'consultar_equivalentes_y_vehiculos'       => ['articulo' => 'Articulo tools B'],
+            // (asistente-diario-20261223, AB2: consultar_carritos_abiertos al final del registro: va última)
+            'consultar_carritos_abiertos'              => [],
         ];
 
         $nombres = $this->service->nombres_de_lectura();
