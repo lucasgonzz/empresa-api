@@ -41,14 +41,15 @@ class DeliveryNoteController extends Controller
      */
     public function pending_sales()
     {
-        return response()->json(['models' => DeliveryNotePendingHelper::ventas_pendientes($this->userId())], 200);
+        // Con la opcion del dueño prendida las ventas suman sus servicios pendientes; apagada, la salida es la de siempre.
+        return response()->json(['models' => DeliveryNotePendingHelper::ventas_pendientes($this->userId(), DeliveryNotePendingHelper::remite_servicios($this->userId()))], 200);
     }
 
     /**
      * Pedido, remitido y pendiente de una venta, y los remitos que ya tiene.
      *
      * @param int $sale_id
-     * @return \Illuminate\Http\JsonResponse  ['sale_id', 'items', 'delivery_notes'].
+     * @return \Illuminate\Http\JsonResponse  ['sale_id', 'items', 'delivery_notes'] y 'services' (sólo con la opcion de servicios prendida).
      */
     public function sale($sale_id)
     {
@@ -60,12 +61,19 @@ class DeliveryNoteController extends Controller
 
         $remitos = DeliveryNote::where('sale_id', $venta->id)->where('user_id', $this->userId())->withAll()->orderBy('num')->get();
 
-        return response()->json([
+        $respuesta = [
             'sale_id'             => (int) $venta->id,
             'uses_delivery_notes' => (int) $venta->uses_delivery_notes,
             'items'               => DeliveryNotePendingHelper::items_de_venta($venta->id),
             'delivery_notes'      => $remitos,
-        ], 200);
+        ];
+
+        // Servicios de la venta: sólo con la opcion del dueño prendida (apagada, la respuesta no trae la clave).
+        if (DeliveryNotePendingHelper::remite_servicios($this->userId())) {
+            $respuesta['services'] = DeliveryNotePendingHelper::servicios_de_venta($venta->id);
+        }
+
+        return response()->json($respuesta, 200);
     }
 
     /**
