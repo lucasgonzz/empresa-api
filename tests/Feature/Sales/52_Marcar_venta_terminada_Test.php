@@ -160,7 +160,7 @@ class Marcar_venta_terminada_Test extends EmpresaTestCase
         $this->travel_segundos(2);
 
         $this->putJson('api/sale-set-terminada/' . $venta->id)
-             ->assertStatus(200)
+             ->assertStatus(201)
              ->assertJson([
                  'ya_estaba_terminada' => true,
                  'message'             => 'La venta N° ' . $venta->num . ' ya estaba marcada como terminada.',

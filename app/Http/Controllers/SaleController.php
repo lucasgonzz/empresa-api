@@ -2330,7 +2330,7 @@ class SaleController extends Controller
 
     /**
      * Marca una venta como terminada (la lógica vive en SaleHelper::marcar_como_terminada).
-     * 404 si no existe o es de otro comercio; 200 con `ya_estaba_terminada` si ya lo estaba;
+     * 404 si no existe o es de otro comercio; 201 con `ya_estaba_terminada` si ya lo estaba (mismo código que siempre);
      * 201 con la venta cuando se terminó recién.
      *
      * @param  int  $sale_id
@@ -2348,7 +2348,7 @@ class SaleController extends Controller
                 'sale'                => $this->fullModel('Sale', $sale_id),
                 'ya_estaba_terminada' => true,
                 'message'             => 'La venta N° ' . $resultado['num'] . ' ya estaba marcada como terminada.',
-            ], 200);
+            ], 201);
         }
 
         return response()->json(['sale' => $this->fullModel('Sale', $sale_id)], 201);
