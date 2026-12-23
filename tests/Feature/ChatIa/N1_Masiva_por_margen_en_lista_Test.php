@@ -458,7 +458,12 @@ class N1_Masiva_por_margen_en_lista_Test extends MasivaPorListaTestCase
 
         $propiedades = array_keys($items['properties']);
 
-        $this->assertSame('lista', end($propiedades), 'La propiedad nueva va AL FINAL de los cambios.');
+        /*
+         * Misión soporte-t254-m87: `base_del_importe` se sumó DESPUÉS de `lista` (lo nuevo va al final por el prefijo del caché).
+         * La regla se mantiene: ahora lo último es `base_del_importe` y `lista` sigue presente, inmediatamente anterior.
+         */
+        $this->assertSame('base_del_importe', end($propiedades), 'La propiedad nueva va AL FINAL de los cambios.');
+        $this->assertSame('lista', $propiedades[count($propiedades) - 2], 'lista sigue presente y es la inmediata anterior.');
 
         $this->assertStringContainsString('UNA tarjeta para todos', $definicion['description']);
     }
