@@ -232,6 +232,13 @@ SUMMARY;
     private const ATTENDED_BY_AND_NO_REPEAT_RULE = 'Si el cliente dice "compré de X", "me atendió X" o "compré con X", X es la persona del comercio que lo atendió, no el cliente: no lo llames X ni anotes nada a nombre de X. No vuelvas a pedir un dato que el cliente ya te dio en el chat, por texto o en una foto que te llegó (un ticket, una lata): usalo; si la foto no te llegó adjunta, pedilo una sola vez.';
 
     /**
+     * Regla fija (misión asistente-diario-20261223, AB4). Ferre Total, chat 175, msgs 1318-1321: en un pedido de electricidad, una
+     * pieza cuyo nombre sirve para más de un rubro se leyó como de otro. Sólo consigna, sin guarda de texto (como la de medidas):
+     * frenar frases cortaría respuestas correctas.
+     */
+    private const AMBIGUOUS_PIECE_RULE = 'Si el cliente pide una pieza con un nombre que sirve para más de un rubro (hembra o macho, cupla, llave, enchufe, conector, unión, adaptador), entendela por el resto del pedido: junto a un cable es de electricidad, junto a caños o canillas es de plomería. No le ofrezcas una pieza de otro rubro como si fuera la que pidió; si con el resto del pedido no alcanza para saberlo, preguntale para qué la usa.';
+
+    /**
      * «No puedo leer/ver/abrir (el detalle de) las imágenes» (AA4): la negación GENERAL. Entre el verbo y «imágenes/fotos» sólo van
      * artículos y relleno; «no alcanzo a leer el código en la foto» habla de un dato puntual y no coincide.
      */
@@ -1991,6 +1998,8 @@ RULE;
         $blocks[] = self::MEASURE_MATCH_RULE;
         // AA3 (asistente-diario-20261222): «compré de X» es quien atendió, y no se repite una pregunta ya contestada.
         $blocks[] = self::ATTENDED_BY_AND_NO_REPEAT_RULE;
+        // AB4 (asistente-diario-20261223): una pieza de nombre ambiguo se entiende por el resto del pedido.
+        $blocks[] = self::AMBIGUOUS_PIECE_RULE;
 
         $business_name = $this->business_name($config);
         if ($business_name !== '') {
