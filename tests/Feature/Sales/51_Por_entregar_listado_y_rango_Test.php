@@ -156,7 +156,7 @@ class Por_entregar_listado_y_rango_Test extends EmpresaTestCase
         $respuesta = $this->getJson('api/sale/from-date/por_entregar')->assertStatus(200);
 
         $this->assertSame(
-            ['V1', 'V10', 'V11', 'V2', 'V3', 'V4', 'V8', 'V9'],
+            ['V1', 'V2', 'V3', 'V4', 'V8', 'V9', 'V10', 'V11'],
             $this->nombres_en($respuesta),
             'La carga inicial de Por entregar tiene que traer todas las pendientes con fecha (también las de pedido web con flags en 0).'
         );
@@ -200,7 +200,7 @@ class Por_entregar_listado_y_rango_Test extends EmpresaTestCase
                           ->assertStatus(200);
 
         $this->assertSame(
-            ['V1', 'V10', 'V2', 'V3', 'V4'],
+            ['V1', 'V2', 'V3', 'V4', 'V10'],
             $this->nombres_en($respuesta),
             'El rango tiene que incluir el último día completo (V3 a las 15:30) y dejar afuera lo atrasado y el día siguiente.'
         );
