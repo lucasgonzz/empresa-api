@@ -53,6 +53,21 @@ class Servicios_en_remitos_edicion_nc_y_permisos_Test extends RemitosTestCase
     }
 
     /**
+     * Cambia el usuario de la sesion y olvida el usuario que `UserHelper::user()` y `MostradorHelper::puede_ver()`
+     * (la puerta `solo_administrador`) dejan en la sesion de prueba: sin esto, el empleado hereda el permiso del
+     * dueño del request anterior y la puerta lo deja pasar.
+     *
+     * @param \App\Models\User $user
+     * @return void
+     */
+    protected function actuar_como_limpiando_sesion($user)
+    {
+        session()->forget(['auth_user', 'owner']);
+
+        $this->remitos_actuar_como($user);
+    }
+
+    /**
      * CA7: sin remitos, subir el servicio de 500 a 600 deja pendiente 600; agregar "Flete zz" (2 u) lo muestra
      * con pendiente 2 y un solo renglon por servicio (nada duplicado); quitar el flete lo hace desaparecer.
      * Con 200 remitidos, subir de 500 a 600 es valido y deja pendiente 400.
@@ -285,29 +300,40 @@ class Servicios_en_remitos_edicion_nc_y_permisos_Test extends RemitosTestCase
 
         $this->assertEquals(1, $this->servicios_opcion_guardada($duenio->id), 'Sin la clave queda como estaba.');
 
-        /* El empleado manda 0 sobre su propio usuario: la del dueño sigue prendida. */
-        $empleado = $this->remitos_empleado([]);
+        /* Un empleado comun no pasa de la puerta: `PUT api/user/{id}` es sólo de dueño o administrador (403). */
+        $comun = $this->remitos_empleado([]);
 
-        $this->remitos_actuar_como($empleado);
+        $this->actuar_como_limpiando_sesion($comun);
 
-        $this->putJson('api/user/'.$empleado->id, array_merge(User::find($empleado->id)->toArray(), ['delivery_notes_include_services' => 0]))->assertStatus(200);
+        $this->putJson('api/user/'.$comun->id, array_merge(User::find($comun->id)->toArray(), ['delivery_notes_include_services' => 0]))->assertStatus(403);
 
-        $this->assertEquals(1, $this->servicios_opcion_guardada($duenio->id), 'El empleado no apaga la del dueño.');
-        $this->assertEquals(0, $this->servicios_opcion_guardada($empleado->id), 'La fila del empleado no se toca.');
+        $this->assertEquals(1, $this->servicios_opcion_guardada($duenio->id), 'El empleado comun no apaga la del dueño.');
 
-        /* Con la del dueño apagada, el empleado manda 1: no la prende. */
-        $this->remitos_volver_al_duenio();
+        /* Administrador que no es dueño (empleado con admin_access): llega al guardado, pero la opcion no es suya. */
+        $administrador = $this->remitos_empleado([]);
+
+        DB::table('users')->where('id', $administrador->id)->update(['admin_access' => 1]);
+
+        $this->actuar_como_limpiando_sesion($administrador->fresh());
+
+        $this->putJson('api/user/'.$administrador->id, array_merge(User::find($administrador->id)->toArray(), ['delivery_notes_include_services' => 0]))->assertStatus(200);
+
+        $this->assertEquals(1, $this->servicios_opcion_guardada($duenio->id), 'El administrador no apaga la opcion del dueño.');
+        $this->assertEquals(0, $this->servicios_opcion_guardada($administrador->id), 'La fila del administrador no se toca.');
+
+        /* Con la del dueño apagada, el administrador manda 1: no la prende ni en la del dueño ni en la suya. */
+        $this->actuar_como_limpiando_sesion(User::find($duenio->id));
         $this->prender_remitir_servicios(0);
-        $this->remitos_actuar_como($empleado);
+        $this->actuar_como_limpiando_sesion($administrador->fresh());
 
-        $this->putJson('api/user/'.$empleado->id, array_merge(User::find($empleado->id)->toArray(), ['delivery_notes_include_services' => 1]))->assertStatus(200);
+        $this->putJson('api/user/'.$administrador->id, array_merge(User::find($administrador->id)->toArray(), ['delivery_notes_include_services' => 1]))->assertStatus(200);
 
-        $this->assertEquals(0, $this->servicios_opcion_guardada($duenio->id), 'Un empleado no prende la opcion del dueño.');
-        $this->assertEquals(0, $this->servicios_opcion_guardada($empleado->id), 'La fila del empleado no se toca.');
+        $this->assertEquals(0, $this->servicios_opcion_guardada($duenio->id), 'Un administrador no prende la opcion del dueño.');
+        $this->assertEquals(0, $this->servicios_opcion_guardada($administrador->id), 'La fila del administrador no se toca.');
 
         /* El dueño la apaga por el endpoint. */
-        $this->remitos_volver_al_duenio();
         $this->prender_remitir_servicios(1);
+        $this->actuar_como_limpiando_sesion(User::find($duenio->id));
 
         $this->putJson('api/user/'.$duenio->id, array_merge(User::find($duenio->id)->toArray(), ['delivery_notes_include_services' => 0]))->assertStatus(200);
 
