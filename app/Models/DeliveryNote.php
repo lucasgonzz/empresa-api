@@ -22,7 +22,7 @@ class DeliveryNote extends Model
      */
     function scopeWithAll($query)
     {
-        $query->with('items.article', 'client', 'sale', 'address', 'invoice:id,num', 'invoice.afip_tickets:id,sale_id,cae,resultado,cbte_numero');
+        $query->with('items.article', 'items.service:id,name', 'client', 'sale', 'address', 'invoice:id,num', 'invoice.afip_tickets:id,sale_id,cae,resultado,cbte_numero');
     }
 
     /**
