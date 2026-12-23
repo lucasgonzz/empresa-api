@@ -72,6 +72,103 @@ class ListadoVentasHelper
     /** Mensaje del 403 de los cuatro Excel de ventas cuando quien los pide no es dueño ni administrador. */
     const MENSAJE_SIN_PERMISO_PARA_EXPORTAR = 'Solo el dueño o un administrador puede exportar las ventas a Excel.';
 
+    /** Textos visibles (iguales en la SPA, ver src/utils/rango_por_entregar.js) del rango de Por entregar. */
+    const MENSAJE_DESDE_INVALIDO = 'La fecha «Desde» no es válida.';
+    const MENSAJE_HASTA_INVALIDO = 'La fecha «Hasta» no es válida.';
+    const MENSAJE_DESDE_POSTERIOR_A_HASTA = 'La fecha «Desde» no puede ser posterior a «Hasta».';
+
+    /**
+     * "Pendiente de entrega" (misión soporte-t216-m86): venta real (no consolidación de facturación),
+     * sin terminar y con fecha de entrega cargada. Es el universo del endpoint de rango
+     * `sale/por-entregar/{desde}/{hasta}`. No mira `to_check/checked/confirmed`: una venta nacida de
+     * un pedido de la tienda online queda con los tres en 0 y igual está pendiente de entrega.
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder  $query  Query de `Sale` (ya acotada al comercio).
+     * @return \Illuminate\Database\Eloquent\Builder
+     */
+    public static function aplicar_pendientes_de_entrega($query) {
+        return $query->soloVentasReales()
+                     ->where('sales.terminada', 0)
+                     ->whereNotNull('sales.fecha_entrega');
+    }
+
+    /**
+     * Listado inicial de Por entregar (`sale/from-date/por_entregar` sin fechas). Es lo mismo que
+     * `aplicar_pendientes_de_entrega()` pero conserva a propósito el OR con los flags de depósito
+     * (`to_check`, `checked`, `confirmed`) para ser compatible hacia atrás: sólo se SUMAN filas
+     * (las de pedido web con fecha de entrega), una venta de depósito sin fecha que hoy llega sigue
+     * llegando, y la SPA la filtra igual que siempre. Antes este listado exigía algún flag, y por eso
+     * las ventas de pedido web (flags en 0) no aparecían hasta pulsar Buscar (ticket #216).
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder  $query  Query de `Sale` (ya acotada al comercio).
+     * @return \Illuminate\Database\Eloquent\Builder
+     */
+    public static function aplicar_listado_por_entregar($query) {
+        return $query->soloVentasReales()
+                     ->where('sales.terminada', 0)
+                     ->where(function($sub) {
+                         $sub->whereNotNull('sales.fecha_entrega')
+                             ->orWhere('sales.to_check', 1)
+                             ->orWhere('sales.checked', 1)
+                             ->orWhere('sales.confirmed', 1);
+                     });
+    }
+
+    /**
+     * Valida el rango `desde`/`hasta` de Por entregar: formato estricto `YYYY-MM-DD`, fecha real de
+     * calendario (2026-02-30 es inválida) y `desde <= hasta`.
+     *
+     * @param  mixed  $desde  Fecha de la URL.
+     * @param  mixed  $hasta  Fecha de la URL.
+     * @return string|null  Texto del error para el usuario, o null si el rango es válido.
+     */
+    public static function validar_rango_de_entrega($desde, $hasta) {
+        if (!self::es_fecha_valida($desde)) {
+            return self::MENSAJE_DESDE_INVALIDO;
+        }
+        if (!self::es_fecha_valida($hasta)) {
+            return self::MENSAJE_HASTA_INVALIDO;
+        }
+        // Con el formato fijo YYYY-MM-DD la comparación de strings es la cronológica.
+        if ($desde > $hasta) {
+            return self::MENSAJE_DESDE_POSTERIOR_A_HASTA;
+        }
+        return null;
+    }
+
+    /**
+     * Indica si el valor es exactamente `YYYY-MM-DD` y una fecha existente en el calendario.
+     *
+     * @param  mixed  $fecha
+     * @return bool
+     */
+    protected static function es_fecha_valida($fecha) {
+        if (!is_string($fecha) || !preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $fecha, $partes)) {
+            return false;
+        }
+        return checkdate((int) $partes[2], (int) $partes[3], (int) $partes[1]);
+    }
+
+    /**
+     * Acota `fecha_entrega` al rango por DÍAS COMPLETOS: desde las 00:00:00 de `desde` hasta antes de
+     * las 00:00:00 del día siguiente a `hasta` (intervalo semiabierto, igual que
+     * `Sale::scopeEnRangoDeFechas`). Un `whereBetween` con strings `Y-m-d` dejaba afuera al último día
+     * con hora distinta de 00:00 (una entrega «hasta 15:30» quedaba fuera). Sin `DATE()` para poder
+     * usar el índice. Las fechas ya deben estar validadas con `validar_rango_de_entrega()`.
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder  $query
+     * @param  string  $desde  `YYYY-MM-DD`.
+     * @param  string  $hasta  `YYYY-MM-DD`.
+     * @return \Illuminate\Database\Eloquent\Builder
+     */
+    public static function aplicar_rango_de_entrega($query, $desde, $hasta) {
+        $inicio = Carbon::createFromFormat('Y-m-d', $desde)->startOfDay();
+        $fin_exclusivo = Carbon::createFromFormat('Y-m-d', $hasta)->startOfDay()->addDay();
+
+        return $query->where('sales.fecha_entrega', '>=', $inicio->format('Y-m-d H:i:s'))
+                     ->where('sales.fecha_entrega', '<', $fin_exclusivo->format('Y-m-d H:i:s'));
+    }
+
     /**
      * Estado de la cuenta corriente de la venta tal como lo ve el navegador: el `status` de la
      * PRIMERA fila de `current_acounts` de esa venta (el `hasOne` `Sale::current_acount`). Ver el
