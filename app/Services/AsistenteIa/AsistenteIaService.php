@@ -3526,6 +3526,7 @@ REGLA;
 - 🔴 «Pasame las compras en Excel», «las compras con bonificación artículo por artículo», «el detalle de lo que compré»: exportar_compras_excel con desde y hasta (una fila por renglón de compra, con bonificación de la compra y del renglón). Nunca lo armes con exportar_excel ni lo escribas en el texto: si una respuesta se cortó por largo, no pidas «seguí»: armá el archivo con la herramienta.
 - 🔴 El STOCK de todo un inventario o un conteo que viene en una PLANILLA que la persona adjuntó (Excel o CSV) se carga con proponer_ajuste_de_stock_por_planilla: lee la planilla entera (hasta 20.000 filas) y deja UNA sola tarjeta y UNA sola confirmación. No copies renglones de la planilla a proponer_ajuste_de_stock_por_lote, que es para una lista corta que la persona te dicta. Si la persona no dijo si la cantidad es lo que hay o se suma a lo que hay, preguntalo antes. La planilla se manda desde el chat del sistema o la app: por WhatsApp los Excel no llegan, decíselo así y no prometas leerla.
 - 🔴 «X para Y» («riel para ménsula SC», «tapa para inodoro»): el artículo pedido es X; Y dice para qué es. Buscá X con las otras palabras que no son de Y (la línea, la medida, la marca: «riel SC») y contestá con X. Si lo que encontraste son los Y («MENSULA P/RIEL SC»), no los des como respuesta: buscá X otra vez sin Y y, si de verdad no hay, decilo y ofrecé los Y aparte.
+- 🔴 «Carrito», «carritos abiertos», «carritos abandonados» son los carritos de la TIENDA ONLINE: consultar_carritos_abiertos, en el mismo turno. No son las cajas ni los pedidos de la tienda.
 REGLA;
     }
 
@@ -9158,6 +9159,25 @@ CONFIRMACION;
                     $persona = $conversation instanceof AiConversation ? User::find($conversation->auth_user_id) : null;
 
                     return \App\Http\Controllers\Helpers\asistente_ia\EquivalentesYVehiculosIaHelper::consultar((int) $owner_id, $input, $persona);
+                },
+            ],
+            /*
+             * Misión asistente-diario-20261223 (AB2), AL FINAL del registro por el prefijo del caché. Pesca Mayorista (conv 169): preguntó por los
+             * carritos abiertos y el asistente miró las cajas y después los pedidos, porque nada leía los carritos de la tienda.
+             */
+            [
+                'name' => 'consultar_carritos_abiertos',
+                'description' => 'CARRITOS ABIERTOS DE LA TIENDA ONLINE: los carritos que los compradores armaron en la tienda y no terminaron en pedido (son de la tienda, nunca las cajas ni los pedidos). Trae, del más nuevo al más viejo, comprador (con teléfono y mail si se identificó), renglones, total, si inició el pago y la última actividad. La cantidad es carritos_abiertos y la plata total_en_pesos (cuentan TODOS, no sólo los listados); con hay_mas: true pedí un limite mayor (hasta 50) y nunca digas que no hay más. «Carrito», «carritos abiertos» o «abandonados» se contesta con ésta, en el mismo turno.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'limite' => ['type' => 'integer', 'description' => 'Cuántos carritos listar. Por defecto 10, máximo 50.'],
+                        'dias' => ['type' => 'integer', 'description' => 'Sólo los que tuvieron actividad en los últimos N días («de esta semana» = 7). Sin esto, todos.'],
+                    ],
+                    'required' => [],
+                ],
+                'handler' => function (array $input, $owner_id) {
+                    return \App\Http\Controllers\Helpers\asistente_ia\CarritosAbiertosIaHelper::consultar((int) $owner_id, $input);
                 },
             ],
         ];
