@@ -2169,6 +2169,41 @@ class AsistenteIaService
             }
 
             /*
+             * 🔴 MISIÓN asistente-diario-20261223 (AB1; 3D Tisk, conv 37, msg 34): «Listo: el Excel con los 388…» con un link escrito de memoria.
+             * La guarda de arriba no lo ve (el texto trae un `https://`) y la defensa de después del bucle sólo lo cambiaba por el aviso: la
+             * persona se quedaba sin archivo. Si el link no abre y ninguna herramienta `exportar_*` contestó ok, va el mismo y único reintento.
+             * Se mira el texto ya corregido por AA1: un link apenas mal copiado se arregla solo y no merece gastarlo.
+             */
+            if (! $cerrando
+                && is_null($texto_antes_del_reintento)
+                && $iterations < $max_iterations
+                && ($this->ahora() - $inicio_del_loop) <= self::PRESUPUESTO_SEGUNDOS
+                && ! $this->exportacion_ok_del_turno
+                && \App\Http\Controllers\Helpers\asistente_ia\LinksDeArchivosIaHelper::hay_links_que_no_abren(
+                    (int) $conversation->user_id,
+                    $this->con_los_enlaces_de_las_herramientas((string) $final_text, $messages, $conversation)
+                )) {
+
+                Log::warning('AsistenteIaService: el texto trae un link de archivo que no abre y el turno no exportó nada; se reintenta una vez.', [
+                    'ai_conversation_id'   => $conversation->id,
+                    'ai_message_id'        => $assistant_message->id,
+                    'iterations'           => $iterations,
+                    'herramientas_pedidas' => $herramientas_pedidas,
+                    'modelo'               => $model,
+                    'texto'                => mb_substr($final_text, 0, 300),
+                ]);
+
+                $texto_antes_del_reintento = $final_text;
+
+                $messages[] = ['role' => 'assistant', 'content' => $final_text];
+                $messages[] = ['role' => 'user', 'content' => \App\Http\Controllers\Helpers\asistente_ia\LinksDeArchivosIaHelper::nota_para_reintentar()];
+
+                $final_text = '';
+
+                continue;
+            }
+
+            /*
              * Misión asistente-diario-20261130 (P1): el stock y los precios de artículos que el texto afirma tienen
              * que salir de una consulta de ESTE turno (o de lo que escribió la persona). En TODOS los canales (panel,
              * app y WhatsApp; ronda R2, decisión de Lucas 30/11/2026). Si no, se reintenta una
@@ -3480,6 +3515,7 @@ REGLA;
   su precio final, salvo que el negocio trabaje con listas de precios: ahí el precio de venta es el de cada
   lista (precios_por_lista) y siempre decís de qué lista es; `price` es el precio manual y suele estar vacío:
   nunca lo informes como precio.
+- 🔴 Si piden una CATEGORÍA o una SUBCATEGORÍA («la categoría X», «el rubro X», «la subcategoría X»), el filtro es categoria (o sub_categoria) igual con ese nombre, nunca nombre contiene: el nombre de un artículo no dice de qué categoría es. exportar_articulos_excel trae TODAS las filas del filtro (la cantidad es su filas): nunca digas que hay un tope o un límite ni ofrezcas «subir el límite» si la herramienta no lo dijo.
 - 🔴 Precio manual: contalo con contar_articulos_por_filtro (precio_manual no_en_blanco) y el Excel con exportar_articulos_excel con ese MISMO filtro (columna precio_manual): decí ese número; no lo cuentes con consultar_datos.
 - 🔴 Si piden una lista «por acá» y son hasta 10 filas, escribila en el texto; el Excel es para más.
 - 🔴 El link de un archivo (/asistente/archivo/…) lo pasás SOLO si te lo devolvió una herramienta,
@@ -3491,6 +3527,7 @@ REGLA;
 - 🔴 «Pasame las compras en Excel», «las compras con bonificación artículo por artículo», «el detalle de lo que compré»: exportar_compras_excel con desde y hasta (una fila por renglón de compra, con bonificación de la compra y del renglón). Nunca lo armes con exportar_excel ni lo escribas en el texto: si una respuesta se cortó por largo, no pidas «seguí»: armá el archivo con la herramienta.
 - 🔴 El STOCK de todo un inventario o un conteo que viene en una PLANILLA que la persona adjuntó (Excel o CSV) se carga con proponer_ajuste_de_stock_por_planilla: lee la planilla entera (hasta 20.000 filas) y deja UNA sola tarjeta y UNA sola confirmación. No copies renglones de la planilla a proponer_ajuste_de_stock_por_lote, que es para una lista corta que la persona te dicta. Si la persona no dijo si la cantidad es lo que hay o se suma a lo que hay, preguntalo antes. La planilla se manda desde el chat del sistema o la app: por WhatsApp los Excel no llegan, decíselo así y no prometas leerla.
 - 🔴 «X para Y» («riel para ménsula SC», «tapa para inodoro»): el artículo pedido es X; Y dice para qué es. Buscá X con las otras palabras que no son de Y (la línea, la medida, la marca: «riel SC») y contestá con X. Si lo que encontraste son los Y («MENSULA P/RIEL SC»), no los des como respuesta: buscá X otra vez sin Y y, si de verdad no hay, decilo y ofrecé los Y aparte.
+- 🔴 «Carrito», «carritos abiertos», «carritos abandonados» son los carritos de la TIENDA ONLINE: consultar_carritos_abiertos, en el mismo turno. No son las cajas ni los pedidos de la tienda.
 REGLA;
     }
 
@@ -8761,7 +8798,7 @@ CONFIRMACION;
             ],
             [
                 'name' => 'exportar_articulos_excel',
-                'description' => 'Arma un EXCEL (.xlsx) con los ARTÍCULOS que cumplen un filtro y devuelve un LINK para bajarlo. Las filas las lee el SISTEMA (todas las que cumplen el filtro: un archivo hasta ' . \App\Http\Controllers\Helpers\asistente_ia\ValorizacionDeStockIaHelper::MAX_FILAS_DEL_EXCEL . ' filas y, si son más, varios archivos parejos sin repetidos ni faltantes hasta ' . \App\Http\Controllers\Helpers\asistente_ia\ValorizacionDeStockIaHelper::MAX_ARTICULOS_EN_PARTES . '; si trae archivos, pasá todos los links): vos mandás solo filtros y columnas, nunca las filas. Nunca partas el catálogo por letra. 🔴 Para "pasame los artículos / el stock / la lista de precios en un Excel" va ESTA, no exportar_excel (que es para tablas chicas que ya consultaste). Mismos filtros que contar_articulos_por_filtro; solo recorta: con_stock, sin_stock, stock_negativo, sin_precio, sin_costo, precio_menor_o_igual_al_costo, precio_menor_al_costo (por debajo del costo) o precio_igual_al_costo (igual al costo, por redondeo; "por debajo" nunca es "igual") (la revisión de precios). Columnas: nombre, codigo, codigo_de_proveedor, rubro (la CATEGORÍA), subrubro (la SUBCATEGORÍA), proveedor, marca, stock, costo, precio (el precio de VENTA final, el que muestra el sistema), valor_a_costo, valor_a_precio, en_tienda, margen (el % de ganancia que resulta del precio, con el precio neto de IVA), margen_cargado (el % de ganancia CARGADO en el artículo: el "margen de ganancia" que pide el dueño; si sale vacío, el artículo hereda el margen de su categoría, su proveedor o el negocio: nunca digas que no tiene margen, mirá la columna margen) ganancia_por_unidad y precio_manual (el precio MANUAL cargado, vacío si no tiene; sirve con el filtro precio_manual no_en_blanco) (sin columnas van las de siempre, margen y ganancia incluidos; las de costo, margen y ganancia solo si quien pregunta puede ver costos). Si piden el margen o la ganancia y mandás columnas, sumá margen_cargado, margen y ganancia_por_unidad; si piden categoría y subcategoría, rubro y subrubro. 🔴 Un Excel de artículos SIEMPRE sale de acá con las columnas que pidan, nunca armado a mano con exportar_excel: acá el precio es el de venta y las filas son TODAS las del filtro. La respuesta trae el link: pasáselo TAL CUAL, sin acortarlo; vence a los 7 días. Si trae "error", contá el motivo tal cual (si son demasiados, preguntá por qué filtrar). Nunca digas que no podés armar un Excel. Con formato "sistema" arma EL MISMO Excel que el botón Exportar del Listado (todas sus columnas; se puede modificar y volver a importar), en segundo plano, y devuelve export_id sin link: por MCP se sigue con estado_exportacion cada 1 minuto o más; no admite solo, deposito, columnas, titulo ni nombre_archivo.',
+                'description' => 'Arma un EXCEL (.xlsx) con los ARTÍCULOS que cumplen un filtro y devuelve un LINK para bajarlo. Las filas las lee el SISTEMA (todas las que cumplen el filtro: un archivo hasta ' . \App\Http\Controllers\Helpers\asistente_ia\ValorizacionDeStockIaHelper::MAX_FILAS_DEL_EXCEL . ' filas y, si son más, varios archivos parejos sin repetidos ni faltantes hasta ' . \App\Http\Controllers\Helpers\asistente_ia\ValorizacionDeStockIaHelper::MAX_ARTICULOS_EN_PARTES . '; si trae archivos, pasá todos los links): vos mandás solo filtros y columnas, nunca las filas. Nunca partas el catálogo por letra. 🔴 Para "pasame los artículos / el stock / la lista de precios en un Excel" va ESTA, no exportar_excel (que es para tablas chicas que ya consultaste). Mismos filtros que contar_articulos_por_filtro; solo recorta: con_stock, sin_stock, stock_negativo, sin_precio, sin_costo, precio_menor_o_igual_al_costo, precio_menor_al_costo (por debajo del costo) o precio_igual_al_costo (igual al costo, por redondeo; "por debajo" nunca es "igual") (la revisión de precios). Columnas: nombre, codigo, codigo_de_proveedor, rubro (la CATEGORÍA), subrubro (la SUBCATEGORÍA), proveedor, marca, stock, costo, precio (el precio de VENTA final, el que muestra el sistema), valor_a_costo, valor_a_precio, en_tienda, margen (el % de ganancia que resulta del precio, con el precio neto de IVA), margen_cargado (el % de ganancia CARGADO en el artículo: el "margen de ganancia" que pide el dueño; si sale vacío, el artículo hereda el margen de su categoría, su proveedor o el negocio: nunca digas que no tiene margen, mirá la columna margen) ganancia_por_unidad y precio_manual (el precio MANUAL cargado, vacío si no tiene; sirve con el filtro precio_manual no_en_blanco) (sin columnas van las de siempre, margen y ganancia incluidos; las de costo, margen y ganancia solo si quien pregunta puede ver costos). Si piden el margen o la ganancia y mandás columnas, sumá margen_cargado, margen y ganancia_por_unidad; si piden categoría y subcategoría, rubro y subrubro. 🔴 Un Excel de artículos SIEMPRE sale de acá con las columnas que pidan, nunca armado a mano con exportar_excel: acá el precio es el de venta y las filas son TODAS las del filtro. La respuesta trae el link: pasáselo TAL CUAL, sin acortarlo; vence a los 7 días. Si trae "error", contá el motivo tal cual (si son demasiados, preguntá por qué filtrar). Nunca digas que no podés armar un Excel. Con formato "sistema" arma EL MISMO Excel que el botón Exportar del Listado (todas sus columnas; se puede modificar y volver a importar), en segundo plano, y devuelve export_id sin link: por MCP se sigue con estado_exportacion cada 1 minuto o más; no admite solo, deposito, columnas, titulo ni nombre_archivo. Si piden una categoría o subcategoría, filtrá por categoria o sub_categoria (igual, con el nombre), no por nombre. No hay tope de filas: nunca ofrezcas subir un límite.',
                 'input_schema' => [
                     'type' => 'object',
                     'properties' => [
@@ -9148,6 +9185,25 @@ CONFIRMACION;
                     $persona = $conversation instanceof AiConversation ? User::find($conversation->auth_user_id) : null;
 
                     return \App\Http\Controllers\Helpers\asistente_ia\EquivalentesYVehiculosIaHelper::consultar((int) $owner_id, $input, $persona);
+                },
+            ],
+            /*
+             * Misión asistente-diario-20261223 (AB2), AL FINAL del registro por el prefijo del caché. Pesca Mayorista (conv 169): preguntó por los
+             * carritos abiertos y el asistente miró las cajas y después los pedidos, porque nada leía los carritos de la tienda.
+             */
+            [
+                'name' => 'consultar_carritos_abiertos',
+                'description' => 'CARRITOS ABIERTOS DE LA TIENDA ONLINE: los carritos que los compradores armaron en la tienda y no terminaron en pedido (son de la tienda, nunca las cajas ni los pedidos). Trae, del más nuevo al más viejo, comprador (con teléfono y mail si se identificó), renglones, total, si inició el pago y la última actividad. La cantidad es carritos_abiertos y la plata total_en_pesos (cuentan TODOS, no sólo los listados); con hay_mas: true pedí un limite mayor (hasta 50) y nunca digas que no hay más. «Carrito», «carritos abiertos» o «abandonados» se contesta con ésta, en el mismo turno.',
+                'input_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'limite' => ['type' => 'integer', 'description' => 'Cuántos carritos listar. Por defecto 10, máximo 50.'],
+                        'dias' => ['type' => 'integer', 'description' => 'Sólo los que tuvieron actividad en los últimos N días («de esta semana» = 7). Sin esto, todos.'],
+                    ],
+                    'required' => [],
+                ],
+                'handler' => function (array $input, $owner_id) {
+                    return \App\Http\Controllers\Helpers\asistente_ia\CarritosAbiertosIaHelper::consultar((int) $owner_id, $input);
                 },
             ],
         ];
