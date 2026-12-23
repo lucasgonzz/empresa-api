@@ -108,6 +108,22 @@ class PropuestaActualizacionMasivaIaHelper
     ];
 
     /**
+     * Misión soporte-t254-m87 (ticket 254, 3DTisk): las dos bases en que la persona puede decir un importe de costo.
+     * `con_iva` manda `cost_incluye_iva` al motor; `neto` no manda la clave (un monotributista legacy trata `false` como bruto).
+     */
+    const BASE_NETO = 'neto';
+    const BASE_CON_IVA = 'con_iva';
+
+    /** Etiqueta del renglón de la tarjeta que dice con qué base se leyó el importe del costo. */
+    const ETIQUETA_BASE_DEL_COSTO = 'Base del costo';
+
+    /** Texto del renglón cuando el importe incluye IVA. */
+    const TEXTO_BASE_CON_IVA = 'El importe incluye IVA: a cada artículo se le saca el IVA de su alícuota y se guarda el costo sin IVA (neto).';
+
+    /** Texto del renglón cuando el importe es sin IVA. */
+    const TEXTO_BASE_NETO = 'El importe es sin IVA (neto) y se guarda tal cual.';
+
+    /**
      * Los campos numéricos que la IA puede cambiar → propiedad del artículo (la `key` del
      * update_form lleva el prefijo set_ / increment_ / decrement_). `formato` dice cómo se lee el
      * valor en la tarjeta.
@@ -463,6 +479,23 @@ class PropuestaActualizacionMasivaIaHelper
 
         // Los renglones del análisis de precio van después de los de "Cambio": explican cómo se aplica.
         $avisos = [];
+
+        // Misión soporte-t254-m87: con qué base se leyó el importe del costo (y que se guarda neto).
+        if (!empty($cambios_traducidos['bases_del_costo'])) {
+
+            foreach (array_unique($cambios_traducidos['bases_del_costo']) as $base_del_costo) {
+
+                $texto_de_la_base = $base_del_costo === self::BASE_CON_IVA ? self::TEXTO_BASE_CON_IVA : self::TEXTO_BASE_NETO;
+
+                $renglones[] = ['etiqueta' => self::ETIQUETA_BASE_DEL_COSTO, 'valor' => $texto_de_la_base];
+
+                // Sólo con IVA va también a los avisos: la IA se lo cuenta a la persona.
+                if ($base_del_costo === self::BASE_CON_IVA) {
+
+                    $avisos[] = $texto_de_la_base;
+                }
+            }
+        }
 
         foreach ($analisis['renglones'] as $renglon) {
 
@@ -2133,6 +2166,8 @@ class PropuestaActualizacionMasivaIaHelper
         $legibles = [];
         $minimos_y_maximos = [];
         $avisos_de_minimo = [];
+        // Misión soporte-t254-m87: las bases (BASE_*) con que se leyeron los importes de costo.
+        $bases_del_costo = [];
 
         foreach ($cambios as $cambio) {
 
@@ -2221,6 +2256,22 @@ class PropuestaActualizacionMasivaIaHelper
                 return $traducido;
             }
 
+            // Misión soporte-t254-m87: la base del importe sólo aplica al costo.
+            if ($campo === 'costo') {
+
+                $traducido = self::aplicar_base_del_costo($traducido, $cambio, $operacion, $valor, $owner_id, $contexto);
+
+                if (RespuestaDeCargaIa::es_negativa($traducido)) {
+
+                    return $traducido;
+                }
+
+                if (isset($traducido['base_del_costo'])) {
+
+                    $bases_del_costo[] = $traducido['base_del_costo'];
+                }
+            }
+
             $update_form[] = $traducido['form'];
             $legibles[] = $traducido['texto'];
         }
@@ -2242,7 +2293,109 @@ class PropuestaActualizacionMasivaIaHelper
             $resultado['avisos_de_minimo'] = $avisos_de_minimo;
         }
 
+        // Solo si algún costo trajo su base: sin ella, la forma de siempre.
+        if (count($bases_del_costo)) {
+
+            $resultado['bases_del_costo'] = $bases_del_costo;
+        }
+
         return $resultado;
+    }
+
+    /**
+     * La base del importe de un cambio de costo (misión soporte-t254-m87, ticket 254 de 3DTisk).
+     *
+     * La ficha del artículo se carga con DOS campos (costo neto y costo con IVA) aunque se guarde uno solo, el neto. La masiva
+     * del asistente no exponía esa elección: un «poneles costo 6,62» se leía siempre como neto. Reglas, en orden:
+     *  1. `base_del_importe` se normaliza (con_iva|bruto|con iva → con_iva; neto|sin iva → neto); otro valor es un error claro.
+     *  2. Un monotributista (`es_monotributista_para_costeo`, el mismo criterio que la pantalla) ignora la base: sin cambios.
+     *  3. `setear` con un importe mayor a 0 y sin base: «faltan» (no se arma la tarjeta). `setear 0` no pregunta.
+     *  4. `con_iva`: `cost_incluye_iva = true` en el form y el legible lo dice.
+     *  5. `neto`: el form NO lleva la clave (un monotributista legacy trata `false` como bruto) y el legible lo dice.
+     *  6. Sin base y porcentaje: sin cambios (con porcentaje la base sólo cambia qué número se redondea).
+     *
+     * @param  array  $traducido  Lo que devolvió cambio_numerico(): ['form', 'texto'].
+     * @param  array  $cambio  El cambio tal como lo mandó el modelo (trae `base_del_importe`).
+     * @param  string  $operacion  setear | subir_porcentaje | bajar_porcentaje
+     * @param  mixed  $valor  El importe o el porcentaje.
+     * @param  int  $owner_id  El dueño de la cuenta.
+     * @param  ContextoDeCargaIa|null  $contexto  Si viene, de ahí sale el dueño sin otra consulta.
+     * @return array  ['form', 'texto'] (más 'base_del_costo' si hay base que mostrar) o la respuesta negativa.
+     */
+    protected static function aplicar_base_del_costo(array $traducido, array $cambio, $operacion, $valor, $owner_id, $contexto = null)
+    {
+        // La base normalizada: minúsculas, sin bordes y con guiones bajos en lugar de espacios o guiones.
+        $base_dicha = mb_strtolower(trim(EntradaDeCargaIa::texto($cambio, 'base_del_importe')));
+        $base_dicha = preg_replace('/[\s\-]+/u', '_', $base_dicha);
+
+        $base = null;
+
+        if (in_array($base_dicha, ['con_iva', 'bruto', 'con_iva_incluido'], true)) {
+
+            $base = self::BASE_CON_IVA;
+
+        } elseif (in_array($base_dicha, ['neto', 'sin_iva'], true)) {
+
+            $base = self::BASE_NETO;
+
+        } elseif ($base_dicha !== '') {
+
+            return RespuestaDeCargaIa::error('base_del_importe tiene que ser con_iva (el importe incluye IVA) o neto (sin IVA).');
+        }
+
+        // El dueño: del contexto si hay, si no de la base.
+        $owner = (!is_null($contexto) && !is_null($contexto->owner)) ? $contexto->owner : \App\Models\User::find((int) $owner_id);
+
+        // Un monotributista ve un solo campo de costo: la base no tiene sentido y se ignora.
+        if (\App\Http\Controllers\Helpers\article\ArticlePricesHelper::es_monotributista_para_costeo($owner)) {
+
+            return $traducido;
+        }
+
+        if ($operacion === 'setear' && is_numeric($valor) && ($valor + 0) > 0 && is_null($base)) {
+
+            return RespuestaDeCargaIa::faltan(
+                ['si el costo de ' . self::numero_legible($valor) . ' que dijo la persona incluye IVA o es sin IVA (neto): el sistema guarda siempre el costo sin IVA y, si incluye IVA, se lo saca con la alícuota de cada artículo'],
+                ['base_del_importe' => [self::BASE_CON_IVA, self::BASE_NETO]]
+            );
+        }
+
+        if ($base === self::BASE_CON_IVA) {
+
+            $traducido['form']['cost_incluye_iva'] = true;
+
+            if ($operacion === 'setear') {
+
+                $traducido['texto'] .= ' con IVA';
+
+            } else {
+
+                // El porcentaje va antes de «(redondeado)», si lo hay: «Costo sube 10 % sobre el costo con IVA (redondeado)».
+                $sufijo = ' (redondeado)';
+                $texto = $traducido['texto'];
+
+                if (substr($texto, -strlen($sufijo)) === $sufijo) {
+
+                    $traducido['texto'] = substr($texto, 0, -strlen($sufijo)) . ' sobre el costo con IVA' . $sufijo;
+
+                } else {
+
+                    $traducido['texto'] = $texto . ' sobre el costo con IVA';
+                }
+            }
+
+            $traducido['base_del_costo'] = self::BASE_CON_IVA;
+
+            return $traducido;
+        }
+
+        if ($base === self::BASE_NETO && $operacion === 'setear') {
+
+            $traducido['texto'] .= ' sin IVA';
+            $traducido['base_del_costo'] = self::BASE_NETO;
+        }
+
+        return $traducido;
     }
 
     /**
