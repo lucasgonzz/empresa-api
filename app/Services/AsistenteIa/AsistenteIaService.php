@@ -2169,6 +2169,41 @@ class AsistenteIaService
             }
 
             /*
+             * 🔴 MISIÓN asistente-diario-20261223 (AB1; 3D Tisk, conv 37, msg 34): «Listo: el Excel con los 388…» con un link escrito de memoria.
+             * La guarda de arriba no lo ve (el texto trae un `https://`) y la defensa de después del bucle sólo lo cambiaba por el aviso: la
+             * persona se quedaba sin archivo. Si el link no abre y ninguna herramienta `exportar_*` contestó ok, va el mismo y único reintento.
+             * Se mira el texto ya corregido por AA1: un link apenas mal copiado se arregla solo y no merece gastarlo.
+             */
+            if (! $cerrando
+                && is_null($texto_antes_del_reintento)
+                && $iterations < $max_iterations
+                && ($this->ahora() - $inicio_del_loop) <= self::PRESUPUESTO_SEGUNDOS
+                && ! $this->exportacion_ok_del_turno
+                && \App\Http\Controllers\Helpers\asistente_ia\LinksDeArchivosIaHelper::hay_links_que_no_abren(
+                    (int) $conversation->user_id,
+                    $this->con_los_enlaces_de_las_herramientas((string) $final_text, $messages, $conversation)
+                )) {
+
+                Log::warning('AsistenteIaService: el texto trae un link de archivo que no abre y el turno no exportó nada; se reintenta una vez.', [
+                    'ai_conversation_id'   => $conversation->id,
+                    'ai_message_id'        => $assistant_message->id,
+                    'iterations'           => $iterations,
+                    'herramientas_pedidas' => $herramientas_pedidas,
+                    'modelo'               => $model,
+                    'texto'                => mb_substr($final_text, 0, 300),
+                ]);
+
+                $texto_antes_del_reintento = $final_text;
+
+                $messages[] = ['role' => 'assistant', 'content' => $final_text];
+                $messages[] = ['role' => 'user', 'content' => \App\Http\Controllers\Helpers\asistente_ia\LinksDeArchivosIaHelper::nota_para_reintentar()];
+
+                $final_text = '';
+
+                continue;
+            }
+
+            /*
              * Misión asistente-diario-20261130 (P1): el stock y los precios de artículos que el texto afirma tienen
              * que salir de una consulta de ESTE turno (o de lo que escribió la persona). En TODOS los canales (panel,
              * app y WhatsApp; ronda R2, decisión de Lucas 30/11/2026). Si no, se reintenta una

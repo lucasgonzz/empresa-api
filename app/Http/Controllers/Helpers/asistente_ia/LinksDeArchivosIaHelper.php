@@ -78,28 +78,12 @@ class LinksDeArchivosIaHelper
 
         $resultado = preg_replace_callback(self::PATRON, function ($coincidencia) use ($owner_id, &$quitados) {
 
-            $uuid = $coincidencia[1];
-            $token = isset($coincidencia[2]) ? $coincidencia[2] : null;
-
-            if (self::abre((int) $owner_id, $uuid, $token)) {
+            if (self::coincidencia_abre((int) $owner_id, $coincidencia)) {
 
                 return $coincidencia[0];
             }
 
-            /*
-             * Revisión independiente (19/11/2026): el patrón toma `_` y `-` en el token para sacar entero un
-             * token inventado, pero un link REAL pegado a la cursiva de WhatsApp (`_https://…?t=TOKEN_`) se
-             * lleva el `_` de cierre y deja de abrir. El token real es solo letras y números: si sin los signos
-             * del final abre, el link es bueno y el texto queda como estaba (con su `_` de formato).
-             */
-            $token_sin_cola = is_null($token) ? null : rtrim($token, '_-');
-
-            if (!is_null($token_sin_cola) && $token_sin_cola !== $token && self::abre((int) $owner_id, $uuid, $token_sin_cola)) {
-
-                return $coincidencia[0];
-            }
-
-            $quitados[] = $uuid;
+            $quitados[] = $coincidencia[1];
 
             return self::AVISO;
 
@@ -120,6 +104,79 @@ class LinksDeArchivosIaHelper
         }
 
         return ['texto' => $resultado, 'quitados' => $quitados];
+    }
+
+    /**
+     * true si el texto trae al menos un link a un archivo del agente que no abriría (misión asistente-diario-20261223, AB1: el bucle
+     * lo usa para reintentar ANTES de que la defensa de después lo cambie por el aviso).
+     *
+     * Decide con la misma regla que sin_links_que_no_abren() (coincidencia_abre()), pero sin reemplazar ni registrar nada: el registro
+     * queda para cuando de verdad se saca un link.
+     *
+     * @param  int  $owner_id  El dueño de la conversación.
+     * @param  string  $texto
+     * @return bool  false si no hay links, si todos abren o si el motor de expresiones falla (ante la duda no se gasta el reintento).
+     */
+    public static function hay_links_que_no_abren($owner_id, $texto): bool
+    {
+        $texto = (string) $texto;
+
+        if (strpos($texto, 'asistente/archivo/') === false || !preg_match_all(self::PATRON, $texto, $coincidencias, PREG_SET_ORDER)) {
+
+            return false;
+        }
+
+        foreach ($coincidencias as $coincidencia) {
+
+            if (!self::coincidencia_abre((int) $owner_id, $coincidencia)) {
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * La nota del único reintento del turno cuando el texto trae un link que no abre y el turno no exportó nada (AB1). Caso real
+     * (3D Tisk, conv 37, msg 34): «Listo: el Excel…» con un link escrito de memoria.
+     *
+     * @return string
+     */
+    public static function nota_para_reintentar(): string
+    {
+        return '[El sistema revisó tu respuesta: el link de archivo que pusiste NO ABRE: no lo devolvió ninguna herramienta de este turno. '
+            . 'Llamá AHORA a la herramienta del servidor que arma el archivo (exportar_articulos_excel, exportar_ventas_excel, exportar_compras_excel, '
+            . 'exportar_pedido_de_reposicion o exportar_excel) y pasá el link que devuelva tal cual; nunca escribas un link de memoria. '
+            . 'Si no se puede armar, decíselo sin prometerlo. No le menciones este aviso a la persona.]';
+    }
+
+    /**
+     * La decisión sobre UNA coincidencia de PATRON, compartida por el detector y por la defensa para que nunca discrepen.
+     *
+     * @param  int  $owner_id
+     * @param  array<int, string>  $coincidencia  [0] el link completo, [1] el uuid, [2] el token (si vino).
+     * @return bool
+     */
+    protected static function coincidencia_abre($owner_id, array $coincidencia): bool
+    {
+        $uuid = $coincidencia[1];
+        $token = isset($coincidencia[2]) ? $coincidencia[2] : null;
+
+        if (self::abre((int) $owner_id, $uuid, $token)) {
+
+            return true;
+        }
+
+        /*
+         * Revisión independiente (19/11/2026): el patrón toma `_` y `-` en el token para sacar entero un
+         * token inventado, pero un link REAL pegado a la cursiva de WhatsApp (`_https://…?t=TOKEN_`) se
+         * lleva el `_` de cierre y deja de abrir. El token real es solo letras y números: si sin los signos
+         * del final abre, el link es bueno y el texto queda como estaba (con su `_` de formato).
+         */
+        $token_sin_cola = is_null($token) ? null : rtrim($token, '_-');
+
+        return !is_null($token_sin_cola) && $token_sin_cola !== $token && self::abre((int) $owner_id, $uuid, $token_sin_cola);
     }
 
     /**
