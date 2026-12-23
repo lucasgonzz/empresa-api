@@ -41,7 +41,7 @@ use Tests\EmpresaTestCase;
  * cual; un monotributista y los porcentajes siguen como antes; una base inválida da un motivo claro; y la línea de ejemplos no
  * dice «no se mueve» cuando el precio sí se mueve.
  *
- * PHP 7.4: sin match, str_contains, ?->, argumentos nombrados, union types.
+ * PHP 7.4: sin match, str_contains, argumentos nombrados, union types.
  *
  * @group chat-ia
  */
