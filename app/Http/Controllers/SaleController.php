@@ -97,11 +97,11 @@ class SaleController extends Controller
 
         if ($modulo == 'por_entregar') {
 
-            $models = $models->where(function($query) {
-                                    $query->where('to_check', 1)
-                                          ->orWhere('checked', 1)
-                                          ->orWhere('confirmed', 1);
-                                })->where('terminada', 0);
+            /*
+             * Pendientes de entrega, incluidas las de pedido web (flags en 0) y las atrasadas. El criterio
+             * vive en ListadoVentasHelper (ticket #216); la SPA filtra igual que siempre.
+             */
+            $models = ListadoVentasHelper::aplicar_listado_por_entregar($models);
 
         } else if ($modulo == 'por_estado') {
             
@@ -195,17 +195,28 @@ class SaleController extends Controller
         return response()->json(['models' => $models], 200);
     }
 
+    /**
+     * Ventas pendientes de entrega entre dos fechas (días completos, ambos inclusive).
+     * Fechas inválidas o desde > hasta devuelven 422 con el texto para el usuario (nunca 500).
+     *
+     * @param  string  $from_depositos  Fecha `desde` (`YYYY-MM-DD`).
+     * @param  string|null  $from_date  Fecha `hasta` (`YYYY-MM-DD`).
+     * @return \Illuminate\Http\JsonResponse
+     */
     public function por_entregar($from_depositos, $from_date = null) {
+        $error = ListadoVentasHelper::validar_rango_de_entrega($from_depositos, $from_date);
+        if (!is_null($error)) {
+            return response()->json(['message' => $error], 422);
+        }
+
         $models = Sale::where('user_id', $this->userId())
-                        /** Las consolidadas nunca tienen pendientes de entrega: siempre terminadas. */
-                        ->soloVentasReales()
                         ->orderBy('created_at', 'DESC')
                         ->withAll();
 
         SaleArticlesEagerLoadHelper::apply_images_if_preferred($models, $this->userId());
 
-        $models = $models->where('terminada', 0)
-                        ->whereBetween('fecha_entrega', [$from_depositos, $from_date])
+        $models = ListadoVentasHelper::aplicar_pendientes_de_entrega($models);
+        $models = ListadoVentasHelper::aplicar_rango_de_entrega($models, $from_depositos, $from_date)
                         ->get();
 
         return response()->json(['models' => $models], 200);
@@ -2317,15 +2328,29 @@ class SaleController extends Controller
         return response()->json(['models' => $clients], 200);
     }
 
+    /**
+     * Marca una venta como terminada (la lógica vive en SaleHelper::marcar_como_terminada).
+     * 404 si no existe o es de otro comercio; 200 con `ya_estaba_terminada` si ya lo estaba;
+     * 201 con la venta cuando se terminó recién.
+     *
+     * @param  int  $sale_id
+     * @return \Illuminate\Http\JsonResponse
+     */
     function set_terminada($sale_id) {
-        $sale = Sale::find($sale_id);
-        if (!is_null($sale)) {
-            $sale->terminada = 1;
-            $sale->terminada_at = Carbon::now();
-            $sale->save();
+        $resultado = SaleHelper::marcar_como_terminada($sale_id, $this->userId(), $this->userId(false));
 
-            new VentaTerminadaComisionesHelper($sale, $this->userId(false));
+        if ($resultado['resultado'] == 'no_existe') {
+            return response()->json(['message' => 'La venta no existe o ya fue eliminada.'], 404);
         }
+
+        if ($resultado['resultado'] == 'ya_terminada') {
+            return response()->json([
+                'sale'                => $this->fullModel('Sale', $sale_id),
+                'ya_estaba_terminada' => true,
+                'message'             => 'La venta N° ' . $resultado['num'] . ' ya estaba marcada como terminada.',
+            ], 200);
+        }
+
         return response()->json(['sale' => $this->fullModel('Sale', $sale_id)], 201);
     }
 
