@@ -125,6 +125,53 @@ class DeliveryNoteSaleGuardHelper
             return 'Del artículo '.$nombre.' ya se remitieron '.DeliveryNoteHelper::cantidad_corta($renglon['delivered']).': no podés dejarlo en '.DeliveryNoteHelper::cantidad_corta($queda);
         }
 
+        return self::motivo_por_servicios_remitidos($sale, $items);
+    }
+
+    /**
+     * Misma guarda que la de los articulos, para los SERVICIOS ya remitidos de la venta (mision
+     * soporte-t251-m88): un servicio con remitos vigentes no se puede quitar de la venta ni dejar por debajo de
+     * lo remitido. No depende de la opcion del dueño (aunque la apague, lo ya remitido sigue protegido) y sólo
+     * corre en ventas por remitos (el que llama ya descarto las demas).
+     *
+     * @param \App\Models\Sale $sale  La venta ya bloqueada.
+     * @param array $items  Renglones que manda la SPA (los de servicio traen `is_service`, `id` y `amount`).
+     * @return string|null  Mensaje del 422, o null si se puede editar.
+     */
+    protected static function motivo_por_servicios_remitidos($sale, $items)
+    {
+        // Nuevo pedido por servicio segun lo que manda la SPA (un servicio puede venir en dos renglones).
+        $nuevo = [];
+
+        foreach ($items as $item) {
+
+            if (!isset($item['is_service']) || !isset($item['id'])) {
+                continue;
+            }
+
+            $clave = (int) $item['id'];
+            $nuevo[$clave] = (isset($nuevo[$clave]) ? $nuevo[$clave] : 0.0) + (float) (isset($item['amount']) ? $item['amount'] : 0);
+        }
+
+        foreach (DeliveryNotePendingHelper::servicios_de_venta($sale->id) as $servicio) {
+
+            if ($servicio['delivered'] <= 0) {
+                continue;
+            }
+
+            $queda = isset($nuevo[$servicio['service_id']]) ? round($nuevo[$servicio['service_id']], 2) : 0.0;
+
+            if ($queda >= $servicio['delivered']) {
+                continue;
+            }
+
+            if (!isset($nuevo[$servicio['service_id']])) {
+                return 'Del servicio '.$servicio['service_name'].' ya se remitieron '.DeliveryNoteHelper::cantidad_corta($servicio['delivered']).': no podés quitarlo de la venta';
+            }
+
+            return 'Del servicio '.$servicio['service_name'].' ya se remitieron '.DeliveryNoteHelper::cantidad_corta($servicio['delivered']).': no podés dejarlo en '.DeliveryNoteHelper::cantidad_corta($queda);
+        }
+
         return null;
     }
 

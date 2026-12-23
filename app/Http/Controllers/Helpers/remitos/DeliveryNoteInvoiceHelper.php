@@ -162,6 +162,10 @@ class DeliveryNoteInvoiceHelper
                 $total = 0.0;
 
                 foreach ($remito->items as $renglon) {
+                    // Los renglones de servicio (soporte-t251-m88) no se reparten: el servicio sale completo, una sola vez.
+                    if (!is_null($renglon->service_id)) {
+                        continue;
+                    }
                     $cantidad = isset($calculo['asignado'][$renglon->id]) ? $calculo['asignado'][$renglon->id] : 0.0;
                     if ($cantidad > 0) {
                         $clave = DeliveryNotePendingHelper::key($renglon->article_id, $renglon->article_variant_id);
@@ -725,6 +729,7 @@ class DeliveryNoteInvoiceHelper
             ->join('sales as s', 's.id', '=', 'n.invoice_sale_id')
             ->whereNull('s.deleted_at')
             ->where('n.sale_id', $venta->id)
+            ->whereNull('i.service_id') // los renglones de servicio no cuentan como articulo facturado
             ->get(['i.article_id', 'i.article_variant_id', 'i.invoiced_amount']) as $fila) {
 
             $clave = DeliveryNotePendingHelper::key($fila->article_id, $fila->article_variant_id);
@@ -749,6 +754,11 @@ class DeliveryNoteInvoiceHelper
         foreach ($remitos as $remito) {
 
             foreach ($remito->items as $renglon) {
+
+                // Renglon de servicio (soporte-t251-m88): no reparte articulos, queda con cantidad facturada 0.
+                if (!is_null($renglon->service_id)) {
+                    continue;
+                }
 
                 $clave = DeliveryNotePendingHelper::key($renglon->article_id, $renglon->article_variant_id);
 
