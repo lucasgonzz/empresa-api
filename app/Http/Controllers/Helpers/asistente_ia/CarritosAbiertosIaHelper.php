@@ -17,7 +17,7 @@ use Illuminate\Support\Facades\Schema;
  * queda con él) y con al menos un renglón (la tienda borra el carrito que se queda vacío). La tabla es compartida con la tienda: acá
  * SÓLO se lee.
  *
- * PHP 7.4: sin match, str_contains, ?->, argumentos nombrados ni union types.
+ * PHP 7.4: sin match, str_contains, operador nullsafe, argumentos nombrados ni union types.
  */
 class CarritosAbiertosIaHelper
 {
