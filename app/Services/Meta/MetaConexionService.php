@@ -36,7 +36,10 @@ use Illuminate\Support\Facades\Log;
  */
 class MetaConexionService
 {
-    /** Los 8 permisos que pide la configuración de Login for Business. */
+    /**
+     * Los 8 permisos que usa la conexión completa. Lo que hoy se le reclama al dueño sale de
+     * `permisos_pedidos()`: `ads_management` cuenta sólo con los anuncios prendidos.
+     */
     const PERMISOS_PEDIDOS = [
         'pages_show_list', 'pages_read_engagement', 'pages_manage_posts', 'instagram_basic',
         'instagram_content_publish', 'business_management', 'ads_read', 'ads_management',
@@ -69,6 +72,24 @@ class MetaConexionService
     public static function disponible()
     {
         return (bool) config('services.meta.disponible');
+    }
+
+    /**
+     * Los permisos que esta instalación necesita hoy (misión meta-app-review, 23/12/2026).
+     *
+     * Meta aprueba `ads_management` en una segunda presentación: con `META_ANUNCIOS_DISPONIBLE` apagado nadie lo
+     * usa, y pedirlo le mostraría «Faltan permisos» a todo comercio que conecte.
+     *
+     * @return array<int,string>
+     */
+    public static function permisos_pedidos()
+    {
+        if (config('services.meta.anuncios_disponibles')) {
+
+            return self::PERMISOS_PEDIDOS;
+        }
+
+        return array_values(array_diff(self::PERMISOS_PEDIDOS, ['ads_management']));
     }
 
     /* ─────────────────────────────── connect ─────────────────────────────── */
@@ -406,7 +427,7 @@ class MetaConexionService
         $conexion['vence_at'] = $conector->expires_at ? $conector->expires_at->toIso8601String() : null;
         $conexion['conectada_at'] = !empty($extra['conectada_at']) ? Carbon::parse($extra['conectada_at'])->toIso8601String() : null;
         $conexion['cuenta_meta'] = ['id' => (string) $conector->platform_user_id, 'nombre' => isset($extra['cuenta_meta_nombre']) ? $extra['cuenta_meta_nombre'] : null];
-        $conexion['permisos_faltantes'] = array_values(array_diff(self::PERMISOS_PEDIDOS, $scopes));
+        $conexion['permisos_faltantes'] = array_values(array_diff(self::permisos_pedidos(), $scopes));
 
         if (!empty($extra['pagina_id'])) {
 

@@ -38,7 +38,7 @@ class Estado_activos_y_seleccion_Test extends MetaTestCase
 
     /**
      * 🔴 CA10. El estado de un comercio conectado trae todo lo del contrato, calcula los permisos que faltan de los
-     * 8 pedidos y NO contiene el token (ni la palabra `access_token`). No consulta a Graph.
+     * pedidos y NO contiene el token (ni la palabra `access_token`). No consulta a Graph.
      *
      * @group meta
      * @test
@@ -69,8 +69,9 @@ class Estado_activos_y_seleccion_Test extends MetaTestCase
         $this->assertSame(['id' => '201', 'usuario' => 'ferreteria.prueba'], $conexion['instagram']);
         $this->assertSame(['id' => 'act_301', 'nombre' => 'Cuenta Principal', 'moneda' => 'ARS'], $conexion['cuenta_publicitaria']);
 
-        // El conector de la escena tiene 6 de los 8 permisos: faltan business_management y ads_management.
-        $this->assertEqualsCanonicalizing(['business_management', 'ads_management'], $conexion['permisos_faltantes']);
+        // El conector de la escena tiene 6 de los 8 permisos: faltan business_management y ads_management. Con el
+        // interruptor de anuncios apagado (el default) ads_management no se le reclama al dueño.
+        $this->assertSame(['business_management'], $conexion['permisos_faltantes']);
 
         // Ni el token ni su nombre de columna viajan a la SPA.
         $crudo = $respuesta->getContent();
@@ -78,6 +79,26 @@ class Estado_activos_y_seleccion_Test extends MetaTestCase
         $this->assertStringNotContainsString('access_token', $crudo);
 
         $this->assertSame([], $this->pedidos_a_graph(), 'El estado se arma con lo guardado: no consulta a Graph.');
+    }
+
+    /**
+     * `ads_management` sólo se reclama con el interruptor de anuncios prendido (misión meta-app-review,
+     * 23/12/2026): Meta lo aprueba en una segunda presentación, así que un comercio que conectó sin ese permiso no
+     * tiene que ver «Faltan permisos» mientras las campañas estén apagadas.
+     *
+     * @group meta
+     * @test
+     */
+    public function ads_management_falta_solo_con_los_anuncios_prendidos()
+    {
+        $this->fake_meta();
+        $this->conector_meta_conectado(['scopes' => array_values(array_diff(self::PERMISOS, ['ads_management']))]);
+
+        config(['services.meta.anuncios_disponibles' => false]);
+        $this->assertSame([], $this->getJson('api/integraciones/meta')->assertStatus(200)->json('conexion.permisos_faltantes'));
+
+        config(['services.meta.anuncios_disponibles' => true]);
+        $this->assertSame(['ads_management'], $this->getJson('api/integraciones/meta')->assertStatus(200)->json('conexion.permisos_faltantes'));
     }
 
     /**
