@@ -1985,8 +1985,16 @@ class PropuestaActualizacionMasivaIaHelper
 
                         $ejemplo['costo_antes'] = round($costo_antes, 2);
                         $ejemplo['costo_despues'] = round((float) $guardado->cost, 2);
-                        // Tiene precio manual si, recalculado, `price` sigue cargado: el precio de venta no sigue al costo.
-                        $ejemplo['precio_manual'] = !is_null($guardado->price) && (float) $guardado->price > 0;
+                        /*
+                         * Tiene precio manual si, recalculado, `price` sigue cargado Y el precio de venta no sale del cálculo.
+                         * 🔴 Misión soporte-t254-m87 (C1): con listas de precio sin la lista «Precio final», el precio sale del costo
+                         * aunque `price` esté cargado (ArticleHelper::precio_sale_del_calculo); mirar sólo `price > 0` hacía decir
+                         * «el precio de venta no se mueve» cuando sí se movía. Se lee el artículo recargado dentro de la transacción.
+                         */
+                        $recargado = Article::find((int) $id);
+
+                        $ejemplo['precio_manual'] = !is_null($guardado->price) && (float) $guardado->price > 0
+                            && !is_null($recargado) && !ArticleHelper::precio_sale_del_calculo($recargado, $owner);
                     }
 
                     $ejemplos[] = $ejemplo;
@@ -2082,8 +2090,24 @@ class PropuestaActualizacionMasivaIaHelper
             // Con cambio de costo (y permiso para verlo): cómo cambia el costo y, si lo tiene, que el precio manual no se mueve.
             if (isset($ejemplo['costo_antes'], $ejemplo['costo_despues'])) {
 
+                /*
+                 * 🔴 Misión soporte-t254-m87 (C2): «no se mueve» sólo si antes y después son iguales. Un precio manual con el
+                 * final_price guardado desactualizado (recargos, descuentos, redondeo, IVA de antes) se recalcula aunque el costo
+                 * no participe: ahí se dice que el costo no lo mueve y de dónde sale la diferencia.
+                 */
+                $sufijo_de_precio_manual = '';
+
+                if (!empty($ejemplo['precio_manual'])) {
+
+                    $se_mueve = abs((float) $ejemplo['antes'] - (float) $ejemplo['despues']) >= 0.005;
+
+                    $sufijo_de_precio_manual = $se_mueve
+                        ? '; tiene precio manual: el costo no lo mueve, la diferencia sale de recalcular el precio manual (recargos, descuentos o redondeo)'
+                        : '; tiene precio manual: el precio de venta no se mueve';
+                }
+
                 $linea .= ' (costo ' . FormatoIaHelper::monto($ejemplo['costo_antes']) . ' → ' . FormatoIaHelper::monto($ejemplo['costo_despues'])
-                    . (!empty($ejemplo['precio_manual']) ? '; tiene precio manual: el precio de venta no se mueve' : '') . ')';
+                    . $sufijo_de_precio_manual . ')';
             }
 
             $lineas[] = $linea;
