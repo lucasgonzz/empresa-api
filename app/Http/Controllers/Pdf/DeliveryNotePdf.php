@@ -179,6 +179,26 @@ class DeliveryNotePdf extends fpdf {
 	}
 
 	/**
+	 * Nombre con el que sale un renglon en el PDF (mision soporte-t251-m88): el del articulo; si el renglon es de
+	 * servicio, el del servicio; si no tiene ninguno de los dos, vacio (como siempre).
+	 *
+	 * @param \App\Models\DeliveryNoteItem $item  Renglon con sus relaciones `article` y `service` cargadas.
+	 * @return string
+	 */
+	public static function item_name($item)
+	{
+		if (!is_null($item->article)) {
+			return (string) $item->article->name;
+		}
+
+		if (!is_null($item->service)) {
+			return (string) $item->service->name;
+		}
+
+		return '';
+	}
+
+	/**
 	 * Renglones del remito.
 	 *
 	 * @return void
@@ -203,7 +223,7 @@ class DeliveryNotePdf extends fpdf {
 
 			$cells = [
 				Numbers::price($item->amount),
-				is_null($item->article) ? '' : $item->article->name,
+				self::item_name($item),
 				$lots['lote'],
 				$lots['vence'],
 			];

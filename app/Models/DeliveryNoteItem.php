@@ -42,4 +42,15 @@ class DeliveryNoteItem extends Model
     {
         return $this->belongsTo(Article::class)->withTrashed();
     }
+
+    /**
+     * Servicio de la venta que se entrega en este renglon (misión soporte-t251-m88). Es null en los renglones de
+     * articulo; en los de servicio el articulo es el que queda en null. No mueve stock.
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\BelongsTo
+     */
+    public function service()
+    {
+        return $this->belongsTo(Service::class);
+    }
 }

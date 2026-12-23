@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Helpers\remitos;
 
 use App\Models\Article;
 use App\Models\Sale;
+use App\Models\Service;
+use App\Models\User;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -171,13 +173,156 @@ class DeliveryNotePendingHelper
     }
 
     /**
+     * Si el comercio remite tambien los servicios de las ventas (opcion del dueño
+     * `users.delivery_notes_include_services`, apagada por defecto; mision soporte-t251-m88).
+     *
+     * @param int $owner_id  Dueño del comercio.
+     * @return bool
+     */
+    public static function remite_servicios($owner_id)
+    {
+        return (bool) User::where('id', $owner_id)->value('delivery_notes_include_services');
+    }
+
+    /**
+     * Pedido, remitido, acreditado y pendiente de los SERVICIOS de varias ventas (mision soporte-t251-m88).
+     *
+     * Independiente de la opcion del dueño: la usan la emision, la guarda de edicion y las lecturas. No toca
+     * `calcular()` ni `items_de_venta()` (Produccion y la factura de remitos indexan sólo por articulo).
+     *  - pedido    = suma de `sale_service.amount` por (venta, servicio); el precio es el ponderado
+     *                (suma de cantidad x precio / suma de cantidad), el ya guardado en la venta.
+     *  - remitido  = suma de `delivery_note_items.amount` con ese `service_id` de remitos NO anulados de la venta.
+     *  - acreditado = el mayor entre lo devuelto que guarda la venta (`sale_service.returned_amount`) y lo
+     *                asentado por las notas de credito (`current_acount_service`): una misma NC puede escribir en
+     *                los dos lados y el mayor evita contarla dos veces.
+     *  - pendiente = max(pedido - acreditado - remitido, 0).
+     * Son tres consultas agrupadas mas una de nombres. Sólo lee.
+     *
+     * @param array $sale_ids
+     * @return array  sale_id => lista de ['service_id', 'service_name', 'ordered', 'delivered', 'credited',
+     *                'pending', 'price'], en el orden de `sale_service.id`.
+     */
+    public static function calcular_servicios($sale_ids)
+    {
+        if (empty($sale_ids)) {
+            return [];
+        }
+
+        // Pedido de cada (venta, servicio), en el orden en que se cargo.
+        $filas = DB::table('sale_service')
+            ->whereIn('sale_id', $sale_ids)
+            ->orderBy('id')
+            ->get(['sale_id', 'service_id', 'amount', 'price', 'returned_amount']);
+
+        if ($filas->isEmpty()) {
+            return [];
+        }
+
+        // Lo ya remitido (remitos vigentes) por (venta, servicio).
+        $entregado = [];
+
+        foreach (DB::table('delivery_note_items as i')
+            ->join('delivery_notes as n', 'n.id', '=', 'i.delivery_note_id')
+            ->whereIn('n.sale_id', $sale_ids)
+            ->whereNull('n.annulled_at')
+            ->whereNotNull('i.service_id')
+            ->get(['n.sale_id', 'i.service_id', 'i.amount']) as $fila) {
+
+            $clave = $fila->sale_id.'#'.(int) $fila->service_id;
+            $entregado[$clave] = (isset($entregado[$clave]) ? $entregado[$clave] : 0.0) + (float) $fila->amount;
+        }
+
+        // Lo acreditado por notas de credito de la venta que llevan servicios.
+        $por_nota = [];
+
+        foreach (DB::table('current_acount_service as s')
+            ->join('current_acounts as c', 'c.id', '=', 's.current_acount_id')
+            ->whereIn('c.sale_id', $sale_ids)
+            ->where('c.status', 'nota_credito')
+            ->whereNotNull('c.haber')
+            ->get(['c.sale_id', 's.service_id', 's.amount']) as $fila) {
+
+            $clave = $fila->sale_id.'#'.(int) $fila->service_id;
+            $por_nota[$clave] = (isset($por_nota[$clave]) ? $por_nota[$clave] : 0.0) + (float) $fila->amount;
+        }
+
+        // Agrupa el pedido por (venta, servicio) preservando el orden de aparicion.
+        $grupos = [];
+        $service_ids = [];
+
+        foreach ($filas as $fila) {
+
+            $service_id = (int) $fila->service_id;
+
+            if (!isset($grupos[$fila->sale_id][$service_id])) {
+                $grupos[$fila->sale_id][$service_id] = ['ordered' => 0.0, 'importe' => 0.0, 'devuelto' => 0.0];
+            }
+
+            $grupos[$fila->sale_id][$service_id]['ordered'] += (float) $fila->amount;
+            $grupos[$fila->sale_id][$service_id]['importe'] += (float) $fila->amount * (float) $fila->price;
+            $grupos[$fila->sale_id][$service_id]['devuelto'] += (float) $fila->returned_amount;
+            $service_ids[$service_id] = true;
+        }
+
+        // Nombres, una sola lectura.
+        $nombres = Service::whereIn('id', array_keys($service_ids))->pluck('name', 'id')->all();
+
+        $resultado = [];
+
+        foreach ($grupos as $sale_id => $servicios) {
+
+            $lista = [];
+
+            foreach ($servicios as $service_id => $servicio) {
+
+                $clave = $sale_id.'#'.$service_id;
+                $pedido = round($servicio['ordered'], 2);
+                $remitido = isset($entregado[$clave]) ? round($entregado[$clave], 2) : 0.0;
+                $acreditado = max(round($servicio['devuelto'], 2), isset($por_nota[$clave]) ? round($por_nota[$clave], 2) : 0.0);
+
+                $lista[] = [
+                    'service_id'   => $service_id,
+                    'service_name' => isset($nombres[$service_id]) ? $nombres[$service_id] : null,
+                    'ordered'      => $pedido,
+                    'delivered'    => $remitido,
+                    'credited'     => $acreditado,
+                    'pending'      => max(round($pedido - $acreditado - $remitido, 2), 0.0),
+                    // Precio unitario ponderado por cantidad: el que ya tiene la venta, nada nuevo.
+                    'price'        => $servicio['ordered'] > 0 ? round($servicio['importe'] / $servicio['ordered'], 2) : 0.0,
+                ];
+            }
+
+            $resultado[$sale_id] = $lista;
+        }
+
+        return $resultado;
+    }
+
+    /**
+     * Servicios de una venta con su pedido, remitido, acreditado y pendiente.
+     *
+     * @param int $sale_id
+     * @return array  Misma forma que cada lista de `calcular_servicios` (vacio si la venta no tiene servicios).
+     */
+    public static function servicios_de_venta($sale_id)
+    {
+        $por_venta = self::calcular_servicios([$sale_id]);
+
+        return isset($por_venta[$sale_id]) ? $por_venta[$sale_id] : [];
+    }
+
+    /**
      * Ventas por remitos del dueño que todavia tienen algo por remitir.
      *
      * @param int $owner_id
+     * @param bool $con_servicios  false (por defecto): sólo articulos, salida identica a la de siempre (Produccion
+     *                             la llama asi). true: suma los servicios pendientes de cada venta (clave
+     *                             `services`) y los cuenta en `ordered_amount` y `pending_amount`.
      * @return array  Lista de ['sale_id', 'num', 'client_id', 'client_name', 'created_at',
-     *                'ordered_amount', 'pending_amount', 'items' => [articulos con pendiente]].
+     *                'ordered_amount', 'pending_amount', 'items' => [articulos con pendiente]] y, con
+     *                `$con_servicios`, 'services' => [['service_id', 'service_name', 'pending']].
      */
-    public static function ventas_pendientes($owner_id)
+    public static function ventas_pendientes($owner_id, $con_servicios = false)
     {
         $ventas = Sale::where('user_id', $owner_id)
             ->where('uses_delivery_notes', 1)
@@ -190,6 +335,9 @@ class DeliveryNotePendingHelper
         }
 
         $calculado = self::calcular($ventas->pluck('id')->all());
+
+        // Servicios de las ventas (sólo si se piden: la salida por defecto no los consulta).
+        $servicios_por_venta = $con_servicios ? self::calcular_servicios($ventas->pluck('id')->all()) : [];
 
         $resultado = [];
 
@@ -216,11 +364,31 @@ class DeliveryNotePendingHelper
                 }
             }
 
+            // Servicios pendientes de la venta: entran en los totales y se listan aparte.
+            $servicios_pendientes = [];
+
+            if ($con_servicios && isset($servicios_por_venta[$venta->id])) {
+
+                foreach ($servicios_por_venta[$venta->id] as $servicio) {
+
+                    $total_pedido += $servicio['ordered'];
+
+                    if ($servicio['pending'] > 0) {
+                        $total_pendiente += $servicio['pending'];
+                        $servicios_pendientes[] = [
+                            'service_id'   => $servicio['service_id'],
+                            'service_name' => $servicio['service_name'],
+                            'pending'      => $servicio['pending'],
+                        ];
+                    }
+                }
+            }
+
             if ($total_pendiente <= 0) {
                 continue;
             }
 
-            $resultado[] = [
+            $fila_de_venta = [
                 'sale_id'        => (int) $venta->id,
                 'num'            => $venta->num,
                 'client_id'      => $venta->client_id,
@@ -230,6 +398,12 @@ class DeliveryNotePendingHelper
                 'pending_amount' => round($total_pendiente, 2),
                 'items'          => $pendientes,
             ];
+
+            if ($con_servicios) {
+                $fila_de_venta['services'] = $servicios_pendientes;
+            }
+
+            $resultado[] = $fila_de_venta;
         }
 
         return $resultado;

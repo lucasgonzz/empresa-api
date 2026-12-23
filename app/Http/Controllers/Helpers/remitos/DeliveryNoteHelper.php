@@ -54,6 +54,12 @@ class DeliveryNoteHelper
     /** Texto del 422 cuando la muestra no dice de que deposito sale. */
     const MENSAJE_MUESTRA_SIN_DEPOSITO = 'Elegí el depósito de donde sale la muestra';
 
+    /** Texto del 422 cuando se remite un servicio y el comercio tiene la opcion apagada (soporte-t251-m88). */
+    const MENSAJE_SERVICIOS_APAGADO = 'Este comercio no remite servicios: el dueño lo activa en General → Remitos y entregas.';
+
+    /** Texto del 422 cuando una muestra lleva un servicio (soporte-t251-m88). */
+    const MENSAJE_MUESTRA_CON_SERVICIOS = 'Un remito de muestra lleva sólo artículos.';
+
     /**
      * Cantidad para un mensaje: coma decimal y sin ceros de mas ("5", "12", "5,5").
      *
@@ -110,6 +116,25 @@ class DeliveryNoteHelper
                 throw new InvalidArgumentException('El remito no tiene renglones.');
             }
 
+            // Renglones de servicio (soporte-t251-m88): sólo una entrega, y sólo si el dueño prendio la opcion.
+            $renglones_servicio = self::renglones_de_servicio($renglones);
+
+            if (!empty($renglones_servicio)) {
+
+                if ($es_muestra) {
+                    throw new InvalidArgumentException(self::MENSAJE_MUESTRA_CON_SERVICIOS);
+                }
+
+                if (!DeliveryNotePendingHelper::remite_servicios($owner_id)) {
+                    throw new InvalidArgumentException(self::MENSAJE_SERVICIOS_APAGADO);
+                }
+            }
+
+            // Desde aca `$renglones_articulo` son los renglones que mueven stock; los de servicio no lo tocan.
+            $renglones_articulo = array_values(array_filter($renglones, function ($renglon) {
+                return is_null($renglon['service_id']);
+            }));
+
             $address_id = self::resolver_deposito($data, $owner_id, $venta, $es_muestra);
 
             $client_id = null;
@@ -119,12 +144,13 @@ class DeliveryNoteHelper
                 list($client_id, $recipient_name) = self::resolver_destino_de_muestra($data, $owner_id);
             } else {
                 $client_id = $venta->client_id;
-                self::validar_contra_pedido($venta, $renglones);
+                self::validar_contra_pedido($venta, $renglones_articulo);
+                self::validar_servicios_contra_pedido($venta, $renglones_servicio, $owner_id);
             }
 
-            $articulos = self::cargar_articulos($renglones, $owner_id);
+            $articulos = self::cargar_articulos($renglones_articulo, $owner_id);
 
-            self::validar_lotes($renglones, $articulos, $address_id);
+            self::validar_lotes($renglones_articulo, $articulos, $address_id);
 
             $remito = DeliveryNote::create([
                 'user_id'        => $owner_id,
@@ -143,9 +169,30 @@ class DeliveryNoteHelper
 
             $precios = $es_muestra ? [] : self::precios_de_venta($venta->id);
 
+            // Precio ya guardado en la venta de cada servicio (sólo si el remito lleva alguno).
+            $precios_servicio = empty($renglones_servicio) ? [] : self::precios_de_servicios($venta->id);
+
             $motor = new StockMovementController();
 
             foreach ($renglones as $renglon) {
+
+                // Renglon de servicio: queda registrado con su cantidad y el precio de la venta, sin stock,
+                // sin costo y sin movimientos (el servicio no se descuenta de ningun deposito).
+                if (!is_null($renglon['service_id'])) {
+
+                    DeliveryNoteItem::create([
+                        'delivery_note_id'   => $remito->id,
+                        'article_id'         => null,
+                        'service_id'         => $renglon['service_id'],
+                        'article_variant_id' => null,
+                        'amount'             => $renglon['amount'],
+                        'price'              => isset($precios_servicio[$renglon['service_id']]) ? $precios_servicio[$renglon['service_id']] : null,
+                        'unit_cost'          => null,
+                        'stock_movement_id'  => null,
+                    ]);
+
+                    continue;
+                }
 
                 $articulo = $articulos[$renglon['article_id']];
 
@@ -257,7 +304,7 @@ class DeliveryNoteHelper
      */
     public static function listar($filtros, $owner_id)
     {
-        $consulta = DeliveryNote::where('user_id', $owner_id)->with('items.article', 'client', 'sale:id,num', 'invoice:id,num', 'invoice.afip_tickets:id,sale_id,cae,resultado,cbte_numero');
+        $consulta = DeliveryNote::where('user_id', $owner_id)->with('items.article', 'items.service:id,name', 'client', 'sale:id,num', 'invoice:id,num', 'invoice.afip_tickets:id,sale_id,cae,resultado,cbte_numero');
 
         if (!empty($filtros['from'])) {
             $consulta->whereDate('created_at', '>=', $filtros['from']);
@@ -284,7 +331,7 @@ class DeliveryNoteHelper
      * Normaliza los renglones del payload: articulo, variante, cantidad redondeada y lotes.
      *
      * @param mixed $items
-     * @return array  Lista de ['article_id', 'article_variant_id', 'amount', 'lots'].
+     * @return array  Lista de ['article_id', 'service_id', 'article_variant_id', 'amount', 'lots'] (uno de los dos ids es null).
      *
      * @throws \InvalidArgumentException  Si un renglon no trae articulo o su cantidad no es mayor a cero.
      */
@@ -294,7 +341,19 @@ class DeliveryNoteHelper
 
         foreach ((array) $items as $item) {
 
-            if (!is_array($item) || empty($item['article_id'])) {
+            if (!is_array($item)) {
+                throw new InvalidArgumentException('Cada renglón del remito tiene que indicar un artículo.');
+            }
+
+            // Un renglon es de articulo o de servicio (soporte-t251-m88), nunca de los dos.
+            $lleva_articulo = !empty($item['article_id']);
+            $lleva_servicio = !empty($item['service_id']);
+
+            if ($lleva_articulo && $lleva_servicio) {
+                throw new InvalidArgumentException('Cada renglón del remito tiene que indicar un artículo o un servicio, no los dos.');
+            }
+
+            if (!$lleva_articulo && !$lleva_servicio) {
                 throw new InvalidArgumentException('Cada renglón del remito tiene que indicar un artículo.');
             }
 
@@ -316,10 +375,24 @@ class DeliveryNoteHelper
                 }
             }
 
+            // Renglon de servicio: sin variante ni lotes.
+            if ($lleva_servicio) {
+                $renglones[] = [
+                    'article_id'         => null,
+                    'service_id'         => (int) $item['service_id'],
+                    'article_variant_id' => null,
+                    'amount'             => $cantidad,
+                    'lots'               => [],
+                ];
+
+                continue;
+            }
+
             $variante = isset($item['article_variant_id']) && (int) $item['article_variant_id'] > 0 ? (int) $item['article_variant_id'] : null;
 
             $renglones[] = [
                 'article_id'         => (int) $item['article_id'],
+                'service_id'         => null,
                 'article_variant_id' => $variante,
                 'amount'             => $cantidad,
                 'lots'               => $lotes,
@@ -451,6 +524,84 @@ class DeliveryNoteHelper
                 );
             }
         }
+    }
+
+    /**
+     * Renglones de servicio de una lista de renglones normalizados.
+     *
+     * @param array $renglones  Renglones normalizados (articulo o servicio).
+     * @return array  Sólo los que llevan `service_id`.
+     */
+    protected static function renglones_de_servicio($renglones)
+    {
+        return array_values(array_filter($renglones, function ($renglon) {
+            return !is_null($renglon['service_id']);
+        }));
+    }
+
+    /**
+     * Cada servicio tiene que estar en la venta y no pasarse de lo que queda por remitir (misión
+     * soporte-t251-m88). Un servicio puede venir en dos renglones: se suman.
+     *
+     * @param \App\Models\Sale $venta
+     * @param array $renglones_servicio  Renglones normalizados de servicio.
+     * @param int $owner_id  Dueño (sólo para nombrar un servicio que no es de la venta).
+     * @return void
+     *
+     * @throws \InvalidArgumentException  Con el texto que ve el usuario.
+     */
+    protected static function validar_servicios_contra_pedido($venta, $renglones_servicio, $owner_id)
+    {
+        if (empty($renglones_servicio)) {
+            return;
+        }
+
+        $pendiente = [];
+
+        foreach (DeliveryNotePendingHelper::servicios_de_venta($venta->id) as $fila) {
+            $pendiente[$fila['service_id']] = $fila;
+        }
+
+        // Lo que pide este remito por servicio.
+        $pedido_ahora = [];
+
+        foreach ($renglones_servicio as $renglon) {
+
+            $service_id = $renglon['service_id'];
+
+            if (!isset($pendiente[$service_id])) {
+
+                $nombre = \App\Models\Service::where('id', $service_id)->where('user_id', $owner_id)->value('name');
+
+                throw new InvalidArgumentException('El servicio '.(is_null($nombre) ? 'N° '.$service_id : $nombre).' no está en la venta.');
+            }
+
+            $pedido_ahora[$service_id] = (isset($pedido_ahora[$service_id]) ? $pedido_ahora[$service_id] : 0.0) + $renglon['amount'];
+
+            if (round($pedido_ahora[$service_id], 2) > $pendiente[$service_id]['pending']) {
+                throw new InvalidArgumentException(
+                    'Del servicio '.$pendiente[$service_id]['service_name'].' quedan '.self::cantidad_corta($pendiente[$service_id]['pending'])
+                    .' por remitir y el remito lleva '.self::cantidad_corta($pedido_ahora[$service_id])
+                );
+            }
+        }
+    }
+
+    /**
+     * Precio unitario de cada servicio de la venta (el ponderado ya guardado en ella).
+     *
+     * @param int $sale_id
+     * @return array  service_id => precio.
+     */
+    protected static function precios_de_servicios($sale_id)
+    {
+        $precios = [];
+
+        foreach (DeliveryNotePendingHelper::servicios_de_venta($sale_id) as $fila) {
+            $precios[$fila['service_id']] = $fila['price'];
+        }
+
+        return $precios;
     }
 
     /**
