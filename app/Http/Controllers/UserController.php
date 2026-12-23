@@ -525,6 +525,16 @@ class UserController extends Controller
         }
 
         /**
+         * Opción del negocio: remitir también los servicios de las ventas que se entregan por remitos (ticket 251,
+         * misión soporte-t251-m88). Es del dueño y sólo la cambia el dueño, con el mismo guard que las opciones de
+         * arriba: un empleado no la apaga al guardar su formulario y un request sin la clave no la cambia.
+         */
+        if ($owner_user && is_null($model->owner_id) && $request->has('delivery_notes_include_services')) {
+            $owner_user->delivery_notes_include_services = $request->boolean('delivery_notes_include_services');
+            $owner_user->save();
+        }
+
+        /**
          * Opción del negocio: consulta de cuentas corrientes limitada a los clientes asignados al vendedor
          * (ticket 241, misión 78). Es del dueño y sólo la cambia el dueño, con el mismo guard que las opciones
          * de arriba: un empleado no la apaga al guardar su formulario y un request sin la clave no la cambia.

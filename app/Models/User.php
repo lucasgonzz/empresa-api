@@ -73,6 +73,8 @@ class User extends Authenticatable
         'vender_factura_a_iva_summary' => 'boolean',
         // Opción del negocio: cargar y ver en Vender los precios unitarios sin IVA en Factura A y presupuestos a responsables inscriptos (apagada por defecto).
         'vender_net_unit_prices' => 'boolean',
+        // Opción del negocio: remitir también los servicios de las ventas que se entregan por remitos (misión soporte-t251-m88, apagada por defecto).
+        'delivery_notes_include_services' => 'boolean',
         // Opción del negocio: extender el nombre sugerido del PDF (cliente + tipo + número) a ventas, presupuestos y facturas (apagada por defecto).
         'pdf_name_extended_with_client_and_num' => 'boolean',
         // Opción del negocio: la columna Precio de los PDF muestra el unitario con el descuento del renglón (apagada por defecto).
