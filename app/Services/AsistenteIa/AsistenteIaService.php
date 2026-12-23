@@ -3574,17 +3574,42 @@ REGLA;
             return '';
         }
 
+        // Frase sobre los campos de costo que ve la cuenta (misión soporte-t254-m87), común a las tres ramas.
+        $campos_de_costo = $this->texto_de_los_campos_de_costo($owner);
+
         if (!\App\Http\Controllers\Helpers\article\ArticlePricesHelper::el_iva_participa_del_precio($owner)) {
 
-            return "- El costo de un artículo es lo que le pagás al proveedor: el IVA no se suma ni al costo ni al precio. No hay un costo \"con\" y otro \"sin\" IVA.\n";
+            return "- El costo de un artículo es lo que le pagás al proveedor: el IVA no se suma ni al costo ni al precio. No hay un costo \"con\" y otro \"sin\" IVA." . $campos_de_costo . "\n";
         }
 
         if (\App\Http\Controllers\Helpers\article\ArticlePricesHelper::iva_va_al_costo($owner)) {
 
-            return "- El costo guardado de un artículo es NETO, sin IVA; en esta cuenta el sistema le suma el IVA al costo antes del margen para calcular el precio. Nunca digas que el costo guardado incluye IVA.\n";
+            return "- El costo guardado de un artículo es NETO, sin IVA; en esta cuenta el sistema le suma el IVA al costo antes del margen para calcular el precio. Nunca digas que el costo guardado incluye IVA." . $campos_de_costo . "\n";
         }
 
-        return "- El costo guardado de un artículo es NETO, sin IVA: el IVA se suma en el precio de venta, después del margen. Nunca digas que el costo incluye IVA ni que \"el costo sin IVA no está\": es ese mismo.\n";
+        return "- El costo guardado de un artículo es NETO, sin IVA: el IVA se suma en el precio de venta, después del margen. Nunca digas que el costo incluye IVA ni que \"el costo sin IVA no está\": es ese mismo." . $campos_de_costo . "\n";
+    }
+
+    /**
+     * La frase que dice qué campos de costo VE la cuenta en la ficha del artículo y en la masiva.
+     *
+     * 🔴 Misión soporte-t254-m87 (ticket 254, 3DTisk): el prompt explicaba cómo se GUARDA el costo (uno solo, neto) y el modelo lo
+     * leyó como lo que la pantalla MUESTRA: dijo «no hay un campo aparte de costo con IVA». La ficha tiene dos campos sincronizados
+     * (neto y con IVA) salvo en un monotributista (legacy o migrado: criterio de CostInput.vue, `condicion_iva_precios != 'MT'`),
+     * que ve uno solo. No simplificar a «el_iva_participa_del_precio»: dejaría al monotributista legacy con una frase de dos
+     * campos que su pantalla no tiene.
+     *
+     * @param  \App\Models\User  $owner  El dueño de la cuenta.
+     * @return string  La frase, con un espacio al principio y sin salto de línea.
+     */
+    protected function texto_de_los_campos_de_costo($owner): string
+    {
+        if (\App\Http\Controllers\Helpers\article\ArticlePricesHelper::es_monotributista_para_costeo($owner)) {
+
+            return ' En la ficha de esta cuenta hay un solo campo de costo y la actualización masiva no pregunta si el importe incluye IVA.';
+        }
+
+        return ' En la ficha del artículo hay DOS campos de costo sincronizados: «Costo sin IVA (neto)» y «Costo con IVA (bruto)»; se escribe en cualquiera de los dos y el otro se calcula solo con la alícuota del artículo (ej.: 9.920 neto = 12.003,20 con IVA al 21 %). En la actualización masiva del costo también se elige si el importe es sin IVA o con IVA. Nunca digas que no hay un campo de costo con IVA: se guarda uno solo (el neto), pero se ve y se carga de las dos formas.';
     }
 
     /**
