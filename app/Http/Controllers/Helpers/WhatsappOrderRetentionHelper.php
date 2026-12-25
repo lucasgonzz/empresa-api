@@ -143,8 +143,15 @@ class WhatsappOrderRetentionHelper
         'ocho' => 8, 'nueve' => 9, 'diez' => 10, 'docena' => 12,
     ];
 
-    /** Oraciones del modelo que niegan algo (texto sin tildes, tokens unidos por espacio): no enumeran el pedido (R1). */
-    const MODEL_DENIAL_PATTERN = '/\bno hay\b|\bno (?:lo |la |los |las )?tengo\b|\bsin stock\b|\bno tenemos\b|\bno esta\b/u';
+    /**
+     * Oraciones del modelo que NO enumeran el pedido (texto sin tildes, tokens unidos por espacio): niegan, difieren, ofrecen o
+     * condicionan algo (R1). Ante la duda la oración entera no cuenta: perder un renglón lo deja en «Falta confirmar»; sumar uno
+     * de más le muestra al cliente un precio de algo que no pidió.
+     */
+    const MODEL_NOT_AN_ORDER_PATTERN = '/\b(?:no|sin|menos|salvo|excepto|si|cuando|despues|luego|adelante|todavia|aparte|pendiente|falta|faltan|vemos|consulto|consultamos|confirmo|confirmamos|sumo|sumamos|sumar|agrego|agregamos|agregar|queres|quieras|puedo|podemos)\b/u';
+
+    /** Palabras que pueden ir delante del producto y no lo cambian (R1): artículos, «sería» y el «te paso» de la enumeración. */
+    const ORDER_ITEM_LEAD_WORDS = ['el', 'la', 'los', 'las', 'y', 'e', 'o', 'seria', 'serian', 'entonces', 'dale', 'te', 'tambien', 'ademas'];
 
     /** Frases de consulta del principio de una pieza, que no son parte del pedido (R4): «consultar el precio de», «cuánto sale». */
     const QUERY_PREFIX_PATTERN = '/^(?:(?:te\s+)?(?:quer[ií]a\s+)?(?:consultar|saber|preguntar)(?:\s+(?:el|los))?\s+precios?\s+de(?:l)?|precio\s+de(?:l)?|cu[aá]nto\s+(?:sale|salen|cuesta|cuestan|est[aá]|est[aá]n))\s+/iu';
@@ -997,9 +1004,10 @@ class WhatsappOrderRetentionHelper
      * aguarrás de 1L, el pincel mecánico N°3 y el rodillo mini de 8 cm», con la marca sin el aguarrás: el detalle no lo
      * traía y quedaba en «Falta confirmar».
      *
-     * Sólo para una pieza del cliente que nada cubre, y sólo si: una oración sin negación nombra 2 o más renglones de la
-     * marca (es la enumeración del pedido), en esa oración está una palabra de la pieza que ningún renglón tiene, y hay
-     * EXACTAMENTE UN artículo del catálogo del turno, fuera de los renglones, con esa palabra. Ante la duda no agrega.
+     * Sólo para una pieza del cliente que nada cubre, y sólo si: una oración que afirma (sin preguntar, negar, diferir ni
+     * ofrecer) nombra 2 o más renglones de la marca; el producto que la pieza NOMBRA (no un complemento) es además un ítem
+     * de esa enumeración y ningún renglón lo tiene; y hay EXACTAMENTE UN artículo del catálogo del turno, fuera de los
+     * renglones, con esa palabra. Ante la duda no agrega.
      *
      * @param  \Illuminate\Support\Collection<int, \App\Models\WhatsappChatMessage>  $history  Historial en orden cronológico.
      * @param  array  $previous  Salida de `previous_order_lines()`.
@@ -1035,24 +1043,27 @@ class WhatsappOrderRetentionHelper
         $line_tokens = self::tokens_of(array_values($line_names));
 
         foreach (self::uncovered_pieces($history, $previous, $lines, $pending, $owner_id, $cache) as $item) {
+            /*
+             * La palabra que elige el artículo es la que NOMBRA el producto en la pieza, nunca un complemento: en «un pincel para
+             * barniz» es «pincel», no «barniz»; en «tarugos para durlock», «tarugos».
+             */
+            $word = self::head_word(self::clean_piece($item['piece']));
+
+            if ($word === '' || self::word_in_tokens($word, $line_tokens) || ! self::is_an_item_of($word, $sentences)) {
+                continue;
+            }
+
             $candidates = [];
 
-            foreach ($item['words'] as $word) {
-                if (self::word_in_tokens($word, $line_tokens)) {
-                    continue;
+            foreach ($turn_catalog as $id => $name) {
+                if (! in_array((int) $id, $line_ids, true) && self::word_in_tokens($word, self::tokens_of([(string) $name]))) {
+                    $candidates[(int) $id] = (string) $name;
                 }
+            }
 
-                foreach ($sentences as $sentence_tokens) {
-                    if (! self::word_in_tokens($word, $sentence_tokens)) {
-                        continue;
-                    }
-
-                    foreach ($turn_catalog as $id => $name) {
-                        if (! in_array((int) $id, $line_ids, true) && self::word_in_tokens($word, self::tokens_of([(string) $name]))) {
-                            $candidates[(int) $id] = (string) $name;
-                        }
-                    }
-                }
+            // Con un solo candidato, además su nombre no puede traer la palabra como destino («PINCEL PARA BARNIZ»).
+            if (count($candidates) === 1 && self::is_a_complement($word, (string) reset($candidates))) {
+                continue;
             }
 
             if (count($candidates) !== 1) {
@@ -1079,23 +1090,28 @@ class WhatsappOrderRetentionHelper
     }
 
     /**
-     * Las oraciones del modelo que enumeran el pedido: nombran 2 o más renglones y no niegan nada (R1).
+     * Las oraciones del modelo que enumeran el pedido: nombran 2 o más renglones y afirman (R1). No cuentan las preguntas
+     * ni las que niegan, difieren, ofrecen o condicionan (MODEL_NOT_AN_ORDER_PATTERN).
      *
      * @param  string  $model_text  Texto del modelo.
      * @param  array<int,string>  $line_names  id => nombre de los renglones.
      * @param  int  $owner_id  Dueño del catálogo.
      * @param  array<string,int>  $cache  Caché de la llamada.
-     * @return array<int,array<int,string>>  Los tokens de cada oración que cuenta.
+     * @return array<int,string>  Las oraciones que cuentan, con su texto.
      */
     protected static function enumerating_sentences(string $model_text, array $line_names, int $owner_id, array &$cache): array
     {
         $result = [];
 
-        // Se corta después del signo de cierre seguido de espacio (así «$4.203,54» no parte la oración) o en el salto de línea.
-        foreach (preg_split('/(?<=[.!?])\s+|\R/u', $model_text, -1, PREG_SPLIT_NO_EMPTY) as $sentence) {
+        /*
+         * Se corta en el signo de cierre seguido de espacio (así «$4.203,54» no parte la oración), antes de «¿», después de «?»
+         * aunque no haya espacio, en «;» y en el salto de línea.
+         */
+        foreach (preg_split('/(?<=[.!?…])\s+|(?<=\?)|(?=¿)|;|\R/u', $model_text, -1, PREG_SPLIT_NO_EMPTY) as $sentence) {
             $tokens = BusquedaHibridaDeArticulosHelper::tokens($sentence);
 
-            if (preg_match(self::MODEL_DENIAL_PATTERN, implode(' ', $tokens))) {
+            if (strpos($sentence, '?') !== false || strpos($sentence, '¿') !== false
+                || preg_match(self::MODEL_NOT_AN_ORDER_PATTERN, implode(' ', $tokens))) {
                 continue;
             }
 
@@ -1107,11 +1123,87 @@ class WhatsappOrderRetentionHelper
             }
 
             if ($named >= 2) {
-                $result[] = $tokens;
+                $result[] = $sentence;
             }
         }
 
         return $result;
+    }
+
+    /**
+     * La palabra que NOMBRA el producto de una frase: la primera que no es artículo, cantidad, medida ni envase («1 litro de
+     * aguarrás» → «aguarras»; «el pincel N°3 para el barniz» → «pincel»).
+     *
+     * @param  string  $text  Pieza del cliente o ítem de la enumeración del modelo.
+     * @return string  La palabra (sin tildes, en minúsculas), o '' si no hay.
+     */
+    protected static function head_word(string $text): string
+    {
+        // Si lo último salteado fue una cantidad o un envase, un «de» que le siga también se saltea («litro de aguarrás»).
+        $after_quantity = false;
+
+        foreach (BusquedaHibridaDeArticulosHelper::tokens($text) as $token) {
+            if (isset(self::NUMBER_VALUES[$token]) || preg_match('/^\d+(?:d\d+)?[a-z]{0,3}$/', $token)
+                || in_array($token, WhatsappMultiItemSearchHelper::UNIT_WORDS, true) || in_array($token, self::GENERIC_WORDS, true)) {
+                $after_quantity = true;
+                continue;
+            }
+
+            if (in_array($token, self::ORDER_ITEM_LEAD_WORDS, true) || ($token === 'de' && $after_quantity)) {
+                $after_quantity = false;
+                continue;
+            }
+
+            return $token;
+        }
+
+        return '';
+    }
+
+    /**
+     * ¿La palabra es el producto de algún ítem de la enumeración? Los ítems se separan por coma, «:», «y», «+» o «más» (R1).
+     *
+     * @param  string  $word  Palabra de producto de la pieza.
+     * @param  array<int,string>  $sentences  Oraciones que enumeran el pedido.
+     * @return bool
+     */
+    protected static function is_an_item_of(string $word, array $sentences): bool
+    {
+        foreach ($sentences as $sentence) {
+            foreach (preg_split('/(?<!\d),|,(?!\d)|[:+()]|\s(?:y|e|m[aá]s)\s/iu', $sentence, -1, PREG_SPLIT_NO_EMPTY) as $item) {
+                $head = self::head_word($item);
+
+                if ($head !== '' && BusquedaHibridaDeArticulosHelper::misma_palabra($word, $head)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * ¿En el nombre del artículo la palabra es el destino o el acompañamiento («… PARA BARNIZ», «… CON TANZA») y no el producto?
+     *
+     * @param  string  $word  Palabra de producto.
+     * @param  string  $name  Nombre del artículo.
+     * @return bool
+     */
+    protected static function is_a_complement(string $word, string $name): bool
+    {
+        $complement = false;
+
+        foreach (BusquedaHibridaDeArticulosHelper::tokens($name) as $token) {
+            if (BusquedaHibridaDeArticulosHelper::misma_palabra($word, $token)) {
+                return $complement;
+            }
+
+            if ($token === 'para' || $token === 'con' || $token === 'sin') {
+                $complement = true;
+            }
+        }
+
+        return false;
     }
 
     /**
