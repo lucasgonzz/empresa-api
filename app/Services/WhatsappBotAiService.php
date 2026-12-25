@@ -965,10 +965,17 @@ RULE;
 
             // K1: el detalle y el subtotal del pedido, escritos por el sistema DESPUÉS del filtro (no se filtran).
             if ($total_del_pedido['hubo_marca']) {
+                // asistente-diario-20261225 (chat 186): id => nombre de lo que vio el modelo CON stock, para sumar lo que enumeró y no marcó.
+                $turn_catalog = [];
+                foreach (array_merge($articles, $agreed_articles, $carried_articles) as $article) {
+                    $turn_catalog[(int) $this->article_field($article, 'id', 0)] = (string) $this->article_field($article, 'name', '');
+                }
+
                 $resultado = $this->agregar_total_del_pedido($resultado, $total_del_pedido, (int) $chat->user_id, $owner_user, [
                     'customer'      => (string) $pending_customer_messages,
                     'promos_block'  => (string) $promos_layer['block'],
                     'model'         => (string) $texto_del_modelo,
+                    'turn_catalog'  => $turn_catalog,
                     'catalog_names' => array_map(function ($article) {
                         return (string) $this->article_field($article, 'name', '');
                     }, $catalog_articles),
@@ -2189,7 +2196,15 @@ RULE;
         // (lógica en WhatsappOrderRetentionHelper). Nunca puede dejar la respuesta vacía: ante cualquier falla, bloque incompleto.
         if ($history !== null) {
             try {
-                $conciliado      = WhatsappOrderRetentionHelper::reconcile($renglones, $pendientes, $history, $owner_id, $chat_id);
+                $conciliado      = WhatsappOrderRetentionHelper::reconcile(
+                    $renglones,
+                    $pendientes,
+                    $history,
+                    $owner_id,
+                    $chat_id,
+                    (string) (isset($promo_context['model']) ? $promo_context['model'] : ''),
+                    isset($promo_context['turn_catalog']) ? (array) $promo_context['turn_catalog'] : []
+                );
                 $renglones       = $conciliado['lines'];
                 $pendientes      = $conciliado['pending'];
                 $sin_declarar    = $conciliado['undeclared'];

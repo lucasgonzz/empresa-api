@@ -296,10 +296,19 @@ class PropuestaGenericaIaHelper
             $extras = $preparada['extras'];
             $bebida = $preparada['bebida'];
             $renglones_bebida = $preparada['renglones'];
+            /*
+             * Misión asistente-diario-20261225 (AC1; Truvari, conv. 226): el modo pack cambia la presentación. Va en
+             * `payload` (lo que se guarda) y en `pedidos` (lo que hereda una corrección de la tarjeta).
+             */
+            if (!is_null($preparada['presentacion'])) {
+                $validado['payload']['presentacion'] = $preparada['presentacion'];
+                $validado['pedidos']['presentacion'] = $preparada['presentacion'];
+            }
         }
 
         $payload = self::payload_de_alta($declaracion, $validado['payload']);
-        if (count($bebida) && PermisosIaHelper::tiene_extencion($contexto->owner, 'articulos_con_propiedades_de_distribuidora')) {
+        // En modo pack no se guardan unidades por bulto: la unidad de venta es el pack.
+        if (count($bebida) && empty($bebida['es_el_pack']) && PermisosIaHelper::tiene_extencion($contexto->owner, 'articulos_con_propiedades_de_distribuidora')) {
             $payload['unidades_por_bulto'] = $bebida['botellas_por_caja'];
             $renglones_bebida[] = ['etiqueta' => 'Unidades por bulto guardadas', 'valor' => (string) $bebida['botellas_por_caja']];
         }
@@ -369,6 +378,27 @@ class PropuestaGenericaIaHelper
         if (count($bebida)) {
             $datos_de_la_tarjeta[AltaBebidasIaHelper::CLAVE] = $bebida;
             $renglones = array_merge($renglones, $renglones_bebida);
+        }
+
+        /*
+         * Misión asistente-diario-20261225 (AC1; Truvari, conv. 226): el precio de venta a la vista ANTES del «sí» y la
+         * pregunta del pack. Ver precio_del_alta_en_la_tarjeta().
+         */
+        $aviso_del_pack = null;
+
+        if ($es_articulo) {
+
+            list($renglon_del_precio, $aviso_del_pack) = self::precio_del_alta_en_la_tarjeta($contexto, $payload, $bebida);
+
+            if (!is_null($renglon_del_precio)) {
+
+                $renglones[] = $renglon_del_precio;
+            }
+
+            if (!is_null($aviso_del_pack)) {
+
+                $aviso = is_null($aviso) ? $aviso_del_pack : $aviso.' '.$aviso_del_pack;
+            }
         }
 
         /*
@@ -494,6 +524,11 @@ class PropuestaGenericaIaHelper
             $extra_de_la_respuesta['razon_social_pendiente'] = $razon_social_pendiente;
         }
         if (count($bebida)) $extra_de_la_respuesta['requiere_confirmacion'] = true;
+        // AC1 (asistente-diario-20261225): la pregunta del pack viaja al modelo y la tarjeta espera el sí, en cualquier modo.
+        if (!is_null($aviso_del_pack)) {
+            $extra_de_la_respuesta['aviso'] = $aviso;
+            $extra_de_la_respuesta['requiere_confirmacion'] = true;
+        }
         // P6 (16/11/2026, V13): la foto de internet va aparte (AltaBebidasIaHelper::preparar), con su imagen_id para después.
         if (!empty($bebida['foto_web_aparte'])) {
             $extra_de_la_respuesta['foto_aparte'] = [
@@ -522,6 +557,72 @@ class PropuestaGenericaIaHelper
         }
 
         return AccionesIaHelper::respuesta_de_propuesta($creada, $resumen, $extra_de_la_respuesta);
+    }
+
+    /**
+     * El renglón «Precio de venta» y la pregunta del pack de la tarjeta del alta de un artículo.
+     *
+     * Misión asistente-diario-20261225 (AC1). Caso real (Truvari, conv. 226): «pack x 24» a $ 41.800 el pack salió a
+     * $ 1.254.000 y la tarjeta no mostraba ningún precio antes del «sí».
+     *
+     * El renglón va en toda alta de bebida y, en la genérica, sólo si la presentación multiplica el precio. En la
+     * genérica la presentación NO se cambia (no hay dónde contestar «por botella»): se muestran los dos precios.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  array  $payload  Payload del alta, ya armado.
+     * @param  array  $bebida  Lo que devolvió AltaBebidasIaHelper::preparar(), o vacío en el alta genérica.
+     * @return array{0: array|null, 1: string|null}  [renglón del precio, aviso con la pregunta]
+     */
+    protected static function precio_del_alta_en_la_tarjeta(ContextoDeCargaIa $contexto, array $payload, array $bebida): array
+    {
+        $presentacion = isset($payload['presentacion']) ? (int) (float) $payload['presentacion'] : 0;
+
+        $es_el_pack = !empty($bebida['es_el_pack']);
+
+        if (!count($bebida)) {
+
+            if ($presentacion < 2) {
+
+                return [null, null];
+            }
+
+            // Copia sin guardar, sólo para preguntarle al sistema si esta presentación multiplica el precio.
+            $articulo = new Article();
+
+            foreach ($payload as $columna => $valor) {
+
+                if (is_scalar($valor)) {
+
+                    $articulo->setAttribute($columna, $valor);
+                }
+            }
+
+            if (!ArticleHelper::presentacion_multiplica_el_precio($articulo, $contexto->owner)) {
+
+                return [null, null];
+            }
+        }
+
+        $pack_de = $es_el_pack && !empty($bebida['pack_de']) ? (int) $bebida['pack_de'] : null;
+
+        $renglon = PrecioDelAltaPorCajaIaHelper::renglon_del_precio($contexto, $payload, max(1, $presentacion), $es_el_pack, $pack_de);
+
+        $aviso = null;
+
+        if (count($bebida)) {
+
+            if (!empty($bebida['pregunta_del_pack'])) {
+
+                $aviso = PrecioDelAltaPorCajaIaHelper::aviso_del_pack($contexto, $payload, (int) $pack_de);
+            }
+
+        } elseif (!empty($payload['cost'])
+            && PrecioDelAltaPorCajaIaHelper::unidades_del_pack_en_el_nombre((string) ($payload['name'] ?? '')) === $presentacion) {
+
+            $aviso = PrecioDelAltaPorCajaIaHelper::aviso_del_pack($contexto, $payload, $presentacion, false);
+        }
+
+        return [$renglon, $aviso];
     }
 
     /**

@@ -31,12 +31,13 @@ class AltaBebidasIaHelper
          * excepción va acá, en la misma oración.
          */
         return 'Esto aplica SOLO al alta de bebidas (proponer_alta) y a su stock inicial; NUNCA a ventas, presupuestos ni pedidos: ahí la cantidad son unidades de venta del artículo y "una caja" es 1 (con presentación, el precio ya es el de la caja). '
-            .'Alta completa de bebidas activa: para BEBIDAS mandá dentro de datos la clave bebida como objeto {es_vino: booleano, botellas_por_caja: entero, cajas: entero opcional, cajas_confirmadas: booleano, sin_imagen: booleano opcional, sin_bodega: booleano opcional, sin_proveedor: booleano opcional} de proponer_alta. Los accesorios, insumos y otros artículos siguen por el alta genérica SIN bebida. Reuní nombre, proveedor y bodega EXISTENTES, costo, IVA y margen según listas. '
+            .'Alta completa de bebidas activa: para BEBIDAS mandá dentro de datos la clave bebida como objeto {es_vino: booleano, botellas_por_caja: entero, cajas: entero opcional, cajas_confirmadas: booleano, sin_imagen: booleano opcional, sin_bodega: booleano opcional, sin_proveedor: booleano opcional, costo_del_pack: booleano opcional} de proponer_alta. Los accesorios, insumos y otros artículos siguen por el alta genérica SIN bebida. Reuní nombre, proveedor y bodega EXISTENTES, costo, IVA y margen según listas. '
             .'Si el dueño dice «sin bodega» o «sin proveedor», mandá bebida.sin_bodega=true / bebida.sin_proveedor=true (booleanos opcionales) y NO vuelvas a preguntar por eso ni crees una bodega o un proveedor para sortearlo; sin_bodega vale solo para bebidas que NO son vino (un vino siempre lleva bodega y cepa), sin_proveedor vale también para vinos. Con esas claves no mandes provider_id ni bodega_id. Una sola tarjeta de confirmación (que muestra «Sin bodega» / «Sin proveedor»); si el dueño dice «no me preguntes más», armá la tarjeta en ese mismo turno con lo que hay. '
             .'El tipo de bebida se guarda en categoría/subcategoría de Crear; nunca en marca ni en un campo inventado. '
             .'Mandá bebida.es_vino booleano; solo vinos llevan cepa EXISTENTE. Nunca crees proveedor, bodega o cepa sin consentimiento. '
             .'Presentación es la cantidad de unidades de VENTA y puede cambiar el precio según la configuración: usa el mismo cálculo de Crear. Preguntá si corresponde vender por botella (1) o por presentación. '
             .'Si la persona dice «Presentación: N» o «caja de N», eso es presentacion = N; en una tanda de altas conservá el criterio de la primera. '
+            .'Si el nombre del artículo ya es el pack o la caja («pack x 24», «caja x 6») y el costo que dio el dueño es el de ese pack entero, el artículo ES el pack: presentacion = 1 y bebida.costo_del_pack = true; «se vende por pack completo» NO es presentación N. Presentación N es para un artículo que se vende por caja con el costo de UNA botella. Si el sistema te pregunta si el costo es del pack y el dueño dice «por botella», reenviá con presentacion = N y bebida.costo_del_pack = false. '
             .'Botellas por caja logística va en bebida.botellas_por_caja y no implica presentación de venta. '
             .'Si el stock se dio en cajas, mandá bebida.cajas y bebida.cajas_confirmadas=true solo después de que el dueño haya dicho que son cajas; '
             .'el sistema convierte una sola vez. No mandes además stock_inicial. Si el negocio tiene más de una sucursal, elegí explícitamente el depósito para ese ingreso; con una sola, no lo mandes ni lo preguntes. '
@@ -163,6 +164,22 @@ class AltaBebidasIaHelper
         if (count($faltan)) return RespuestaDeCargaIa::faltan($faltan, ['instrucciones' => self::instrucciones()]);
 
         /*
+         * Misión asistente-diario-20261225 (AC1; Truvari, conv. 226): si el artículo ya es el pack y el costo es el del
+         * pack entero, presentación N multiplica el precio por N otra vez. Ver modo_pack().
+         */
+        list($es_el_pack, $pack_de, $pregunta_del_pack, $presentacion_nueva) = self::modo_pack($p, $bebida);
+        if (!is_null($presentacion_nueva)) $p['presentacion'] = $presentacion_nueva;
+        unset($bebida['es_el_pack'], $bebida['pack_de'], $bebida['pregunta_del_pack']);
+        if ($es_el_pack) {
+            if (isset($bebida['cajas'])) {
+                return RespuestaDeCargaIa::error('El costo que tengo es el del pack entero, así que el artículo es el pack: el stock va en packs. Mandá stock_inicial con la cantidad de packs, sin bebida.cajas. No se cargó nada.');
+            }
+            $bebida['es_el_pack'] = true;
+            $bebida['pack_de'] = $pack_de;
+            $bebida['pregunta_del_pack'] = $pregunta_del_pack;
+        }
+
+        /*
          * M3 (misión asistente-diario-20261117): el renglón «Caja logística» decía siempre que la caja «se usa
          * para convertir este ingreso de stock», también en un alta sin cajas, donde no hay ingreso. Con cajas
          * queda ese texto; sin cajas, que se vende por botella (texto_sin_cajas()). El resultado del alta
@@ -170,9 +187,13 @@ class AltaBebidasIaHelper
          * por caja SÍ se guardan, como unidades por bulto (PropuestaGenericaIaHelper las pone en el payload con
          * la misma condición): el texto lo dice, para no contradecir el renglón «Unidades por bulto guardadas».
          */
-        $texto_de_la_caja = isset($bebida['cajas'])
-            ? 'Se usa para convertir este ingreso de stock; no modifica la presentación de venta.'
-            : self::texto_sin_cajas((int) $botellas, false, PermisosIaHelper::tiene_extencion($contexto->owner, 'articulos_con_propiedades_de_distribuidora'), (int) (float) $p['presentacion']);
+        if ($es_el_pack) {
+            $texto_de_la_caja = self::texto_del_pack($pack_de, false);
+        } else {
+            $texto_de_la_caja = isset($bebida['cajas'])
+                ? 'Se usa para convertir este ingreso de stock; no modifica la presentación de venta.'
+                : self::texto_sin_cajas((int) $botellas, false, PermisosIaHelper::tiene_extencion($contexto->owner, 'articulos_con_propiedades_de_distribuidora'), (int) (float) $p['presentacion']);
+        }
         $renglones = [
             ['etiqueta' => 'Tipo de bebida', 'valor' => $bebida['es_vino'] ? 'Vino' : 'Otra bebida (sin cepa)'],
         ];
@@ -182,7 +203,9 @@ class AltaBebidasIaHelper
         $renglones = array_merge($renglones, [
             ['etiqueta' => 'Botellas por caja logística', 'valor' => (string) (int) $botellas],
             ['etiqueta' => 'Caja logística', 'valor' => $texto_de_la_caja],
-            ['etiqueta' => 'Precio por presentación', 'valor' => 'La presentación de venta es '.(float) $p['presentacion'].' y puede cambiar el precio según la configuración; se usa el mismo cálculo de Crear.'],
+            ['etiqueta' => 'Precio por presentación', 'valor' => $es_el_pack
+                ? 'Presentación 1: el costo y el precio son los del pack entero.'
+                : 'La presentación de venta es '.(float) $p['presentacion'].' y puede cambiar el precio según la configuración; se usa el mismo cálculo de Crear.'],
         ]);
         if (isset($bebida['cajas'])) {
             $cajas = $bebida['cajas'];
@@ -222,7 +245,69 @@ class AltaBebidasIaHelper
             }
         }
         $bebida['botellas_por_caja'] = (int) $botellas;
-        return ['extras' => $extras, 'bebida' => $bebida, 'renglones' => $renglones];
+        // 'presentacion' no es null sólo cuando el modo pack la cambió: proponer_alta la pisa en la tarjeta.
+        return ['extras' => $extras, 'bebida' => $bebida, 'renglones' => $renglones, 'presentacion' => $presentacion_nueva];
+    }
+
+    /**
+     * Decide si el artículo se carga COMO EL PACK (presentación 1, costo y precio del pack entero).
+     *
+     * Misión asistente-diario-20261225 (AC1). Caso real (Truvari, conv. 226): «Cerveza Corona Cero Alcohol pack x 24»
+     * a $ 41.800 el pack se cargó con presentación 24 y quedó en $ 1.254.000. El dueño: «no le pongas nada en
+     * presentación, es por pack».
+     *
+     *  - costo_del_pack = true: es el pack, sin preguntar.
+     *  - costo_del_pack sin declarar y el nombre dice «pack x N» con N = presentación: es el pack y se pregunta.
+     *  - costo_del_pack sin declarar y la tarjeta que se corrige ya era el pack (presentación 1): sigue siéndolo.
+     *  - costo_del_pack = false («por botella»): nunca; si la presentación quedó en 1 por la tarjeta anterior, vuelve a N.
+     *
+     * @param  array  $payload  Payload validado del alta (name, presentacion).
+     * @param  array  $bebida  La bebida pedida, ya combinada con la de la tarjeta que reemplaza.
+     * @return array{0: bool, 1: int|null, 2: bool, 3: int|null}  [es el pack, unidades del pack, hay que preguntar,
+     *                                                           presentación nueva o null si no cambia]
+     */
+    protected static function modo_pack(array $payload, array $bebida): array
+    {
+        $declarado = isset($bebida['costo_del_pack']) ? $bebida['costo_del_pack'] : null;
+        $presentacion = (float) $payload['presentacion'];
+        $del_nombre = PrecioDelAltaPorCajaIaHelper::unidades_del_pack_en_el_nombre((string) ($payload['name'] ?? ''));
+        $anterior = !empty($bebida['pack_de']) ? (int) $bebida['pack_de'] : null;
+
+        if ($declarado === false) {
+            $restaurar = !is_null($anterior) && $presentacion == 1 ? $anterior : null;
+
+            return [false, null, false, $restaurar];
+        }
+
+        $coincide = !is_null($del_nombre) && $del_nombre >= 2 && $presentacion == $del_nombre;
+        $sigue_siendo = !empty($bebida['es_el_pack']) && $presentacion == 1;
+
+        if ($declarado !== true && !$coincide && !$sigue_siendo) {
+            return [false, null, false, null];
+        }
+
+        $pack_de = $del_nombre;
+        if (is_null($pack_de)) $pack_de = $presentacion >= 2 ? (int) $presentacion : $anterior;
+
+        $preguntar = $declarado !== true && ($coincide || !empty($bebida['pregunta_del_pack']));
+
+        return [true, $pack_de, $preguntar && !is_null($pack_de), $presentacion == 1 ? null : 1];
+    }
+
+    /**
+     * Lo que se dice de la caja logística cuando el artículo ES el pack: se vende por pack. Lo usan la tarjeta (en
+     * presente) y el resultado del alta (en pasado).
+     *
+     * @param  int|null  $unidades  Unidades que trae el pack, si se saben.
+     * @param  bool  $ya_hecho  true para el resultado, false para la tarjeta.
+     * @return string
+     */
+    public static function texto_del_pack(?int $unidades, bool $ya_hecho): string
+    {
+        $de_cuantos = is_null($unidades) ? '' : ' de '.$unidades;
+
+        return 'Se vende por pack: el artículo '.($ya_hecho ? 'quedó cargado como' : 'es').' el pack'.$de_cuantos
+            .' y su precio es el del pack entero.';
     }
 
     /**
