@@ -23,7 +23,7 @@ use Tests\TestCase;
  * falta de la tabla NO la borra (el DDL confirma la transacción sola): apunta el modelo a una tabla
  * inexistente con un alcance global y lo restaura en `tearDown()`.
  *
- * PHP 7.4: sin match, sin ?->, sin str_contains, sin argumentos nombrados.
+ * PHP 7.4: nada de sintaxis de PHP 8 (match, nullsafe, str_contains ni argumentos nombrados).
  */
 class RecapAnualTest extends TestCase
 {
