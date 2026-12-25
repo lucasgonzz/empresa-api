@@ -206,6 +206,75 @@ class AC25_2_Detalle_y_falta_confirmar_del_chat_186_Test extends TestCase
         $this->assertCount(2, $pendientes, implode("\n", $pendientes));
     }
 
+    // --- Revisión independiente (ronda 1): ante la duda, el texto del modelo NO suma un renglón ----------------
+
+    /**
+     * «un pincel para barniz» con «el pincel… para el barniz» no suma el barniz: es para qué sirve, no un producto pedido.
+     *
+     * @test
+     */
+    public function r1_un_complemento_con_para_no_suma_un_renglon()
+    {
+        $chat = $this->chat();
+        $this->entrante($chat, 'Necesito un cetol satinado roble 1l, un pincel para barniz y un rodillo de 8cm');
+
+        $this->texto_de_la_ia = 'Sería el Cetol satinado roble 1L, el pincel mecánico N°3 para el barniz y el rodillo mini de 8 cm.'
+            . ' [TOTAL:art' . $this->articulos['satinado']->id . 'x1, art' . $this->articulos['pincel']->id . 'x1, art'
+            . $this->articulos['rodillo']->id . 'x1]';
+
+        $mensaje = $this->correr_job($chat);
+        $bloque  = $this->bloque($mensaje);
+
+        $this->assertContains($this->articulos['barniz']->id, (array) $mensaje->ai_catalog_article_ids, 'El barniz tiene que estar en el catálogo del turno.');
+        $this->assertStringNotContainsString('BARNIZ PARA MADERA', $bloque, $bloque);
+    }
+
+    /**
+     * El aguarrás diferido, ofrecido o negado en el texto del modelo no entra al detalle.
+     *
+     * @test
+     * @dataProvider textos_que_no_suman_el_aguarras
+     *
+     * @param  string  $texto
+     * @return void
+     */
+    public function r1_diferido_u_ofrecido_no_suma($texto)
+    {
+        $bloque = $this->bloque($this->chat_186($texto));
+
+        $this->assertStringNotContainsString('DILUYENTE AGUARRAS', $bloque, $bloque);
+    }
+
+    /**
+     * @return array<string,array{0: string}>
+     */
+    public function textos_que_no_suman_el_aguarras()
+    {
+        $pedido = 'Sería el Cetol satinado roble 1L, el pincel mecánico N°3 y el rodillo mini de 8 cm';
+
+        return [
+            'diferido'                 => [$pedido . ', y el aguarrás lo vemos cuando me confirmes.'],
+            'oferta en pregunta'       => [$pedido . ', ¿te sumo también el aguarrás?'],
+            'pregunta sin espacio'     => [$pedido . ' y el aguarrás?Avisame.'],
+            'oferta condicional'       => [$pedido . ' y si querés te agrego el aguarrás.'],
+            'para después'             => [$pedido . ' y después el aguarrás.'],
+        ];
+    }
+
+    /**
+     * La limpieza nunca deja una viñeta sin producto: «1 maso» (un mazo escrito con s) no queda en «1».
+     *
+     * @test
+     */
+    public function la_limpieza_no_deja_una_vineta_sin_producto()
+    {
+        $limpiar = new \ReflectionMethod(\App\Http\Controllers\Helpers\WhatsappOrderRetentionHelper::class, 'clean_piece');
+        $limpiar->setAccessible(true);
+
+        $this->assertSame('1 maso', $limpiar->invoke(null, '1 maso'));
+        $this->assertSame('rodillo de 8cm', $limpiar->invoke(null, 'rodillo de 8cm maso'));
+    }
+
     // ---------------------------------------------------------------------
 
     /**
