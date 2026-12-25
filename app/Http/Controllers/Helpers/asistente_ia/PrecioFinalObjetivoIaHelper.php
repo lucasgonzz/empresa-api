@@ -6,6 +6,8 @@ use App\Http\Controllers\Helpers\article\ArticlePricesHelper;
 use App\Http\Controllers\Helpers\ArticleHelper;
 use App\Models\Article;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Misión asistente-diario-20261214 (K9, Truvari conv. 139): «que el precio de venta quede en $ 9.000».
@@ -60,6 +62,116 @@ class PrecioFinalObjetivoIaHelper
         DB::rollBack();
 
         return is_null($precio) || $precio <= 0 ? null : $precio;
+    }
+
+    /** Columnas que la simulación de un ALTA nunca copia: identidad, fechas y las que encolan sincronizaciones externas. */
+    const COLUMNAS_QUE_NO_SE_SIMULAN = [
+        'id', 'user_id', 'created_at', 'updated_at', 'deleted_at', 'embedding',
+        'mercado_libre', 'me_li_id', 'disponible_tienda_nube', 'tiendanube_product_id',
+    ];
+
+    /**
+     * Si la tabla `articles` admite deshacer una inserción: null hasta que se consulta, una vez por proceso.
+     *
+     * @var bool|null
+     */
+    protected static $articulos_es_transaccional = null;
+
+    /**
+     * El precio de venta que tendría un artículo que TODAVÍA NO EXISTE, calculado por el sistema y sin dejar nada.
+     *
+     * Misión asistente-diario-20261225 (AC1; Truvari, conv. 226: «Cerveza Corona Cero pack x 24» quedó en $ 1.254.000 y la
+     * tarjeta del alta no había mostrado ningún precio). `simular_precio()` necesita un artículo guardado; acá se inserta
+     * una fila provisoria dentro de una transacción que SIEMPRE se deshace (también ante una excepción).
+     *
+     * La fila se inserta con el constructor de consultas y el cálculo corre sin eventos: no se despacha el embedding
+     * (ArticleObserver) ni ninguna sincronización. Si el motor de `articles` no es InnoDB no hay forma de deshacer la
+     * inserción, así que no se inserta nada y la tarjeta sale sin el número.
+     *
+     * @param  ContextoDeCargaIa  $contexto
+     * @param  array  $payload  El payload del alta ([columna => valor]); lo que no es columna de `articles` se ignora.
+     * @return float|null  null si no se pudo calcular, si el precio no es positivo o si la tabla no es transaccional.
+     */
+    public static function simular_precio_de_alta(ContextoDeCargaIa $contexto, array $payload)
+    {
+        if (!self::tabla_de_articulos_es_transaccional()) {
+
+            return null;
+        }
+
+        // Las columnas reales de la tabla que la propuesta trae con un valor.
+        $fila = [];
+
+        $columnas = array_diff(Schema::getColumnListing('articles'), self::COLUMNAS_QUE_NO_SE_SIMULAN);
+
+        foreach ($columnas as $columna) {
+
+            if (!isset($payload[$columna]) || !is_scalar($payload[$columna]) || $payload[$columna] === '') {
+
+                continue;
+            }
+
+            $fila[$columna] = is_bool($payload[$columna]) ? (int) $payload[$columna] : $payload[$columna];
+        }
+
+        $fila['user_id'] = $contexto->owner_id;
+
+        $precio = null;
+
+        // El nivel de antes: si algo de adentro deja una transacción abierta, se deshace también.
+        $nivel = DB::transactionLevel();
+
+        DB::beginTransaction();
+
+        try {
+
+            $precio = Article::withoutEvents(function () use ($contexto, $fila) {
+
+                $id = DB::table('articles')->insertGetId($fila);
+
+                return self::precio_dentro_de_la_transaccion($contexto, (int) $id, []);
+            });
+
+        } catch (\Throwable $e) {
+
+            Log::warning('No se pudo simular el precio de un alta: '.$e->getMessage());
+
+            $precio = null;
+
+        } finally {
+
+            DB::rollBack($nivel);
+        }
+
+        return is_null($precio) || $precio <= 0 ? null : $precio;
+    }
+
+    /**
+     * ¿La tabla `articles` es InnoDB? Es la condición para insertar una fila provisoria: en MyISAM el rollback no la borra
+     * y la simulación dejaría artículos fantasma en el catálogo del cliente.
+     *
+     * @return bool  false también si no se puede averiguar.
+     */
+    protected static function tabla_de_articulos_es_transaccional(): bool
+    {
+        if (is_null(self::$articulos_es_transaccional)) {
+
+            try {
+
+                $tabla = DB::selectOne(
+                    'select engine as motor from information_schema.tables where table_schema = ? and table_name = ?',
+                    [DB::getDatabaseName(), DB::getTablePrefix().'articles']
+                );
+
+                self::$articulos_es_transaccional = !is_null($tabla) && strtolower((string) $tabla->motor) === 'innodb';
+
+            } catch (\Throwable $e) {
+
+                return false;
+            }
+        }
+
+        return self::$articulos_es_transaccional;
     }
 
     /**

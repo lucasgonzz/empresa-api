@@ -192,7 +192,10 @@ class EjecutorGenericoIaHelper
             $presentacion_guardada = (int) (float) $guardado->presentacion;
             // Las oraciones de la bebida se juntan aparte: van AL FINAL del resultado, después de «creado, con la descripción…».
             $oraciones_de_la_bebida = [];
-            if (isset($payload['unidades_por_bulto']) && !empty($bebida_del_alta['cajas'])) {
+            if (!empty($bebida_del_alta['es_el_pack'])) {
+                // AC1 (asistente-diario-20261225, Truvari conv. 226): el artículo es el pack; ni caja ni botella.
+                $oraciones_de_la_bebida[] = AltaBebidasIaHelper::texto_del_pack(empty($bebida_del_alta['pack_de']) ? null : (int) $bebida_del_alta['pack_de'], true);
+            } elseif (isset($payload['unidades_por_bulto']) && !empty($bebida_del_alta['cajas'])) {
                 $oraciones_de_la_bebida[] = 'Botellas por caja guardadas: '.$guardado->unidades_por_bulto.'.';
             } elseif (isset($payload['unidades_por_bulto'])) {
                 // Sin cajas y con la propiedad de distribuidora: se vende por botella y la caja quedó como bulto.
