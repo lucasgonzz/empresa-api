@@ -411,7 +411,10 @@ class AC25_1_Alta_de_pack_con_el_costo_del_pack_Test extends EmpresaTestCase
             $this->deposito()
         ));
 
-        $this->assertTrue($resultado['is_error'], 'Con un pack y «cajas» tiene que frenar: ' . $resultado['content']);
+        // Un rechazo de negocio vuelve con ok=false y SIN is_error (is_error queda para las fallas técnicas).
+        $decodificado = json_decode($resultado['content'], true);
+        $this->assertFalse($decodificado['ok'], 'Con un pack y «cajas» tiene que frenar: ' . $resultado['content']);
+        $this->assertFalse($resultado['is_error'], $resultado['content']);
         $this->assertStringContainsString('el stock va en packs', $resultado['content']);
         $this->assertStringContainsString('No se cargó nada', $resultado['content']);
         $this->assertSame(0, AiMessageAction::where('ai_conversation_id', $this->conversacion->id)->count(), 'No se arma ninguna tarjeta.');
