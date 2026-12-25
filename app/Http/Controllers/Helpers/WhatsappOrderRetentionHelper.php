@@ -1849,6 +1849,22 @@ class WhatsappOrderRetentionHelper
 
         $text = trim((string) preg_replace('/^[\s.,;:!?¿¡]+|[\s.,;:!?¿¡]+$/u', '', $text));
 
+        /*
+         * Nunca una viñeta sin producto: «1 maso» (un mazo escrito con s) no puede quedar en «1». Si lo que queda no tiene ninguna
+         * palabra, se muestra la pieza original recortada.
+         */
+        $has_word = false;
+        foreach (BusquedaHibridaDeArticulosHelper::tokens($text) as $token) {
+            if (BusquedaHibridaDeArticulosHelper::es_de_letras($token) && ! in_array($token, WhatsappMultiItemSearchHelper::UNIT_WORDS, true)) {
+                $has_word = true;
+                break;
+            }
+        }
+
+        if (! $has_word) {
+            $text = trim($piece);
+        }
+
         return WhatsappOrderTotalHelper::clean_pending_text($text);
     }
 
