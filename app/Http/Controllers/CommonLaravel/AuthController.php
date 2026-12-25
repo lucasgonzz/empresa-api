@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\CommonLaravel;
 
 use App\Http\Controllers\Controller;
+use App\Http\Controllers\Helpers\AnnualRecapHelper;
 use App\Http\Controllers\Helpers\AssignedClientsScopeHelper;
 use App\Http\Controllers\Helpers\ActualizacionDelSistemaHelper;
 use App\Http\Controllers\Helpers\SistemaBloqueadoHelper;
@@ -937,6 +938,8 @@ class AuthController extends Controller
             }
         }
         $user->robotito_soporte_habilitado = SupportTourService::sesion_web_propia(request(), $user, true);
+        // Recap anual (misión recap-anual-link, contrato C3): {year, url} o null; sólo el dueño real, sin pedidos HTTP.
+        $user->recap_anual = AnnualRecapHelper::pending_for_session($user, request());
     }
 
     /**
