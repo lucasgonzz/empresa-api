@@ -2,10 +2,12 @@
 
 namespace Tests\Feature\RecapAnual;
 
+use App\Http\Controllers\Helpers\AnnualRecapHelper;
 use App\Models\AnnualRecap;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
@@ -160,7 +162,15 @@ class RecapAnualTest extends TestCase
      */
     protected function recap_de($usuario)
     {
-        $respuesta = $this->actingAs($usuario, 'web')->getJson('/api/user')->assertOk();
+        // Candado de sesión única: cada consulta de este test simula una sesión nueva del mismo usuario, así que
+        // se libera el candado que dejó la anterior (si no, GET /api/user contesta 403 por «otro dispositivo»).
+        DB::table('users')->where('id', $usuario->id)->update(['session_id' => null, 'last_activity' => null]);
+        $this->app['auth']->forgetGuards();
+        // La sesión de test es una sola: se olvida el usuario que la consulta anterior dejó guardado en ella
+        // (`auth_user`/`owner`), si no GET /api/user devolvería siempre al primero.
+        $this->app['session']->forget(['auth_user', 'owner']);
+
+        $respuesta = $this->actingAs($usuario->fresh(), 'web')->getJson('/api/user')->assertOk();
         $datos     = $respuesta->json('user');
 
         $this->assertArrayHasKey('recap_anual', $datos, 'GET /api/user tiene que traer la clave recap_anual (null si no corresponde).');
@@ -370,11 +380,24 @@ class RecapAnualTest extends TestCase
         $this->assertNull($this->recap_de($empleado));
 
         // Soporte, login maestro y demo: null.
-        foreach (['acceso_soporte_token_id', 'master_login_bypass_user_last_activity', 'demo_ingreso_token_id'] as $clave) {
+        foreach (['acceso_soporte_token_id', 'master_login_bypass_user_last_activity'] as $clave) {
             $this->withSession([$clave => 1]);
             $this->assertNull($this->recap_de($this->dueno), 'La sesión con ' . $clave . ' no tiene que recibirlo.');
             $this->app['session']->forget($clave);
         }
+
+        // Demo: el middleware de demo corta una sesión con un marcador que no es de un token real (401), así que se
+        // consulta el helper directo con un pedido que lleva la sesión de la demo.
+        $this->app['session']->driver()->flush();
+        $pedido = Request::create('/api/user', 'GET');
+        $pedido->setLaravelSession($this->app['session']->driver());
+        $pedido->setUserResolver(function () {
+            return $this->dueno;
+        });
+        $this->assertSame(['year' => self::ANIO, 'url' => $url], AnnualRecapHelper::pending_for_session($this->dueno, $pedido));
+        $this->app['session']->put('demo_ingreso_token_id', 1);
+        $this->assertNull(AnnualRecapHelper::pending_for_session($this->dueno, $pedido), 'La sesión de demo no tiene que recibirlo.');
+        $this->app['session']->forget('demo_ingreso_token_id');
 
         // Visto: null.
         DB::table('annual_recaps')->where('owner_id', $this->dueno->id)->update(['viewed_at' => '2026-12-28 10:15:00']);
@@ -426,13 +449,12 @@ class RecapAnualTest extends TestCase
             $consulta->from('annual_recaps_que_no_existe_zz');
         });
 
-        $this->assertNull($this->recap_de($this->dueno));
-
-        $this->app['auth']->forgetGuards();
         $login = $this->postJson('/login', [
             'doc_number' => $this->dueno->doc_number,
             'password'   => self::PASSWORD,
         ])->assertOk()->assertJsonPath('login', true);
+
+        $this->assertNull($this->recap_de($this->dueno));
 
         $this->assertArrayHasKey('recap_anual', $login->json('user'));
         $this->assertNull($login->json('user.recap_anual'));
