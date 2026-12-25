@@ -2081,6 +2081,10 @@ Route::middleware('admin.api.key:siempre')
         Route::get('support/tours/importaciones/candidatas', 'AdminSync\\SupportTourController@importaciones_candidatas');
         Route::get('support/tours/catalogo', 'AdminSync\\SupportTourController@catalogo');
         Route::get('support/tours/{ticket_uuid}', 'AdminSync\\SupportTourController@index')->whereUuid('ticket_uuid');
+        // Recap anual del dueño (misión recap-anual-link, contrato C2): el admin empuja el link y si ya lo vio. `siempre`: sin clave,
+        // 401 aunque la instancia no tenga clave cargada. 409 si el dueño no es el de esta instancia (base compartida).
+        // Un cliente viejo sin la ruta responde 404/405 y el admin lo muestra como «versión vieja».
+        Route::put('recap-anual', 'AdminSync\\AnnualRecapController@update');
         Route::post('prueba/cupo-imagenes', 'AdminSync\\PruebaController@cupo_imagenes');
         Route::get('ai-excel-import/prueba-pendientes', 'AdminSync\\ImportacionDePruebaController@pendientes');
         Route::post('ai-excel-import/prueba-resolver/{uuid}', 'AdminSync\\ImportacionDePruebaController@resolver');
