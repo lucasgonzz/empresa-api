@@ -3,7 +3,6 @@
 namespace Tests\Feature\RecapAnual;
 
 use App\Http\Controllers\Helpers\AnnualRecapHelper;
-use App\Models\AnnualRecap;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
@@ -20,8 +19,8 @@ use Tests\TestCase;
  * `GET /api/user` como `recap_anual` (contrato C3), sin llamar nunca al admin.
  *
  * Usa `DatabaseTransactions` sobre la base de testing de la misión. El único test que simula la
- * falta de la tabla NO la borra (el DDL confirma la transacción sola): apunta el modelo a una tabla
- * inexistente con un alcance global y lo restaura en `tearDown()`.
+ * falta de la tabla NO la borra (el DDL confirma la transacción sola): apunta el helper a una tabla
+ * inexistente y lo restaura en `tearDown()`.
  *
  * PHP 7.4: nada de sintaxis de PHP 8 (match, nullsafe, str_contains ni argumentos nombrados).
  */
@@ -72,15 +71,14 @@ class RecapAnualTest extends TestCase
     }
 
     /**
-     * Restaura lo que el test de «sin tabla» pudo dejar en el modelo (alcance global).
+     * Restaura el nombre de la tabla que el test de «sin tabla» pudo dejar apuntando a una inexistente.
      *
      * @return void
      */
     protected function tearDown(): void
     {
-        if (class_exists(AnnualRecap::class)) {
-            AnnualRecap::clearBootedModels();
-        }
+        // Restaura el nombre de la tabla que el test de «sin tabla» pudo haber apuntado a una inexistente.
+        AnnualRecapHelper::$table = 'annual_recaps';
 
         parent::tearDown();
     }
@@ -436,7 +434,7 @@ class RecapAnualTest extends TestCase
 
     /**
      * Sin la tabla, el login y `GET /api/user` responden 200 con `recap_anual: null`. La falta de
-     * la tabla se simula apuntando el modelo a una tabla inexistente (no se borra nada).
+     * la tabla se simula apuntando el helper a una tabla inexistente (no se borra nada).
      *
      * @return void
      */
@@ -444,10 +442,8 @@ class RecapAnualTest extends TestCase
     {
         $this->sembrar($this->dueno->id, self::ANIO, 'https://api-admin.comerciocity.com/recap/FFFFFFFFFFFFFFFFFFFFFFFF');
 
-        // Todo select del modelo va a una tabla que no existe (se restaura en tearDown).
-        AnnualRecap::addGlobalScope('sin_tabla', function ($consulta) {
-            $consulta->from('annual_recaps_que_no_existe_zz');
-        });
+        // Todo acceso del helper va a una tabla que no existe (se restaura en tearDown).
+        AnnualRecapHelper::$table = 'annual_recaps_que_no_existe_zz';
 
         $login = $this->postJson('/login', [
             'doc_number' => $this->dueno->doc_number,

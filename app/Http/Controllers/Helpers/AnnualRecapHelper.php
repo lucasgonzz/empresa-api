@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers\Helpers;
 
-use App\Models\AnnualRecap;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -20,6 +19,21 @@ use Illuminate\Support\Facades\Log;
  */
 class AnnualRecapHelper
 {
+    /**
+     * Nombre de la tabla. Es propiedad (y no constante) sólo para que un test pueda apuntarla a una tabla
+     * inexistente y comprobar que el login sigue andando sin ella; el test la cambia y la restaura.
+     *
+     * 🔴 POR QUÉ ESTA TABLA NO TIENE CLASE DE MODELO (no la agregues): las rutas genéricas
+     * (`search`, `global-search`, `search-from-modal`, `update`, `delete`, `papelera`) resuelven cualquier
+     * `App\Models\X` por el nombre que llega en la URL (`GeneralHelper::getModelName`). `annual_recaps` no
+     * tiene `user_id`, así que con un modelo `AnnualRecap` el buscador genérico devolvería, a cualquier
+     * empleado o al otro dueño de una base compartida, los links de recap de TODOS los dueños. Sin clase,
+     * esas rutas no encuentran nada. Se accede siempre con `DB::table()`.
+     *
+     * @var string
+     */
+    public static $table = 'annual_recaps';
+
     /**
      * Guarda el estado que empuja el admin para un dueño y año.
      *
@@ -45,7 +59,13 @@ class AnnualRecapHelper
         }
 
         $guardar = function () use ($owner_id, $year, $url, $viewed_at_local, $state_version) {
-            $existente = AnnualRecap::where('owner_id', $owner_id)
+            // `viewed_at` como texto ya en la zona de la aplicación; sin modelo no hay casts, así que se
+            // escribe el formato de la base a mano.
+            $viewed_at_texto = $viewed_at_local === null ? null : $viewed_at_local->format('Y-m-d H:i:s');
+            $ahora           = Carbon::now()->format('Y-m-d H:i:s');
+
+            $existente = DB::table(self::$table)
+                ->where('owner_id', $owner_id)
                 ->where('year', $year)
                 ->lockForUpdate()
                 ->first();
@@ -54,11 +74,24 @@ class AnnualRecapHelper
                 return false;
             }
 
-            $modelo = $existente ?: new AnnualRecap(['owner_id' => $owner_id, 'year' => $year]);
-            $modelo->url           = $url;
-            $modelo->viewed_at     = $viewed_at_local;
-            $modelo->state_version = $state_version;
-            $modelo->save();
+            if ($existente === null) {
+                DB::table(self::$table)->insert([
+                    'owner_id'      => $owner_id,
+                    'year'          => $year,
+                    'url'           => $url,
+                    'viewed_at'     => $viewed_at_texto,
+                    'state_version' => $state_version,
+                    'created_at'    => $ahora,
+                    'updated_at'    => $ahora,
+                ]);
+            } else {
+                DB::table(self::$table)->where('id', $existente->id)->update([
+                    'url'           => $url,
+                    'viewed_at'     => $viewed_at_texto,
+                    'state_version' => $state_version,
+                    'updated_at'    => $ahora,
+                ]);
+            }
 
             return true;
         };
@@ -99,7 +132,8 @@ class AnnualRecapHelper
                 return null;
             }
 
-            $recap = AnnualRecap::where('owner_id', $user->id)
+            $recap = DB::table(self::$table)
+                ->where('owner_id', $user->id)
                 ->whereNotNull('url')
                 ->where('url', '!=', '')
                 ->orderByDesc('year')
