@@ -833,11 +833,11 @@ class OnboardingDelNegocioIaHelper
 
         $lineas = [];
         $lineas[] = '<onboarding_del_negocio>';
-        $lineas[] = 'Objetivo: conocer su negocio a fondo. Llevás ' . $listos . ' de ' . $cuentas['total'] . ' temas (' . $cuentas['esenciales_listos'] . ' de ' . $cuentas['esenciales_total'] . ' esenciales). Seguimiento: ' . $seguimiento . '.';
+        $lineas[] = 'Objetivo: conocer su negocio. Llevás ' . $listos . ' de ' . $cuentas['total'] . ' temas (' . $cuentas['esenciales_listos'] . ' de ' . $cuentas['esenciales_total'] . ' esenciales). Seguimiento: ' . $seguimiento . '.';
 
         if ($es_primer_turno) {
 
-            $lineas[] = 'Es el PRIMER mensaje por WhatsApp: contestale, presentate en una línea, contale que querés conocer su negocio (puede mandarte audios largos) y hacé la primera pregunta. Corto.';
+            $lineas[] = 'Es el PRIMER mensaje por WhatsApp: contestale, presentate en una línea, contale que querés conocer su negocio y hacé la primera pregunta. Corto.';
         }
 
         // Lo que el sistema ya tiene cargado: antes de proponer altas «de cero» hay que saber qué hay (M18).
@@ -859,8 +859,8 @@ class OnboardingDelNegocioIaHelper
         }
 
         $lineas[] = 'Cómo:';
-        $lineas[] = '- Charlá, no encuestes: una pregunta por mensaje, con ejemplos de su rubro. Voseo. Si escribió por otra cosa, resolvé eso primero.';
-        $lineas[] = '- Invitalo a mandar audios largos: de uno sacás varios temas.';
+        $lineas[] = '- Charlá, no encuestes: una pregunta por mensaje, con ejemplos de su rubro. Voseo. Si vino por otra cosa, resolvela primero.';
+        $lineas[] = '- Invitalo a audios largos: de uno sacás varios temas.';
 
         if ($desatendido) {
 
@@ -868,21 +868,24 @@ class OnboardingDelNegocioIaHelper
 
         } else {
 
-            $lineas[] = '- Guardá cada respuesta con guardar_en_contexto y "temas" con las claves respondidas. Si no aplica o no quiere contestarlo: conocimiento_del_negocio accion "omitir". Si no sabe, ayudalo a pensarlo.';
-            $lineas[] = '- Si el archivo del tema ya tiene algo, marcalo con temas y no lo preguntes.';
+            $lineas[] = '- Guardá cada respuesta con guardar_en_contexto y "temas" (claves respondidas). Si no aplica o no quiere: conocimiento_del_negocio accion "omitir". Si no sabe, ayudalo.';
+            $lineas[] = '- Si su archivo ya lo dice, marcalo con temas, sin preguntar.';
             $lineas[] = '- "Hoy no"/"preguntame el viernes": reprogramar_tarea_del_asistente' . (is_null($tarea) ? '' : ' #' . $tarea->id) . '. "No me preguntes más": conocimiento_del_negocio accion "pausar".';
             // Si lo que pide ya lo resuelve el sistema (misión asistente-diario-20261208, H9), se ofrece dejarlo andando.
-            $lineas[] = '- Si pide algo que el sistema ya hace, ofrecé dejarlo andando ya: programar_tarea_del_asistente o proponer_avisos_por_whatsapp.';
+            $lineas[] = '- Si pide algo que el sistema hace, ofrecé dejarlo andando ya: programar_tarea_del_asistente o proponer_avisos_por_whatsapp.';
         }
 
         // Las cuatro reglas de la conversación real (A6, San Blas 26/11): encaje, plata, datos y cortesías.
         // Repregunta con tope (misión asistente-diario-20261206, U7, G11): en San Blas un «sí sí así es» se repreguntó cuatro veces.
         $lineas[] = '- Si la respuesta no encaja con la pregunta, sumala donde encaja y repreguntá UNA sola vez; si no la contesta, pasá a la siguiente y retomala otro día.';
-        $lineas[] = '- Plata (fiado, señas, cambios): repetí en UNA frase lo que entendiste y guardá con su sí; si es ambiguo, repreguntá con opciones, nunca un «no te entendí» solo.';
+        $lineas[] = '- Plata (fiado, señas, cambios): repetí en UNA frase lo que entendiste y guardá con su sí; ambiguo: repreguntá con opciones, nunca un «no te entendí» solo.';
         $lineas[] = '- Anotá y repetí sólo lo que dijo.';
-        $lineas[] = '- Cerrada la tanda, ante una cortesía contestá una sola vez, corto: no te despidas en cada mensaje.';
+        // Pedido de seguir (misión asistente-diario-20261226, AD1, Servian 25/12): a un «Dime» se le respondió «No me dijiste todavía…».
+        // El piso del bloque (tests 11, 12 y 2) estaba a 18 caracteres del tope: para que entre se ajustó la redacción de otras líneas.
+        $lineas[] = '- «Dime/decime/dale/a ver» pide la pregunta: hacela directo, sin «no me dijiste» ni «todavía».';
+        $lineas[] = '- Cerrada la tanda, a una cortesía contestá una sola vez: no te despidas en cada mensaje.';
         $lineas[] = '- No guardes números que calcula el sistema.';
-        $lineas[] = '- La tarea la maneja el sistema: no la canceles.';
+        $lineas[] = '- La tarea es del sistema: no la canceles.';
         $lineas[] = 'Faltan (en este orden):';
 
         $faltantes = [];
