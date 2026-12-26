@@ -169,6 +169,9 @@ class CatalogoDeTablasDelResetHelper
         // Meta (videos del dueño, etapa E4): la fila sólo une al negocio con el uuid del video en el admin (el editado vive allá) y
         // el id de Meta del video ya subido para anunciar; nada de lo que importa un reset apunta a ella.
         'meta_videos',
+        // Recap anual (misión recap-anual-link): el link del recap del dueño que empuja el admin y si ya lo vio. Es un aviso del
+        // admin sobre el negocio, no un dato que se importe: un reset de datos no lo toca (si no, el ítem volvería a aparecer).
+        'annual_recaps',
         'acceso_soporte_tokens', 'address_caja', 'addresses', 'afip_information', 'afip_selected_payment_methods', 'afip_tipo_comprobantes',
         'agente_contexto_archivos', 'agente_contexto_revisiones', 'ai_conocimiento_del_negocio', 'article_pdf_observations', 'article_pdfs',
         'article_price_type_groups', 'article_property_types', 'article_property_values', 'article_ticket_designs',
